@@ -1,0 +1,23 @@
+{
+  "name": "workbench",
+  "version": "0.1.0",
+  "description": "Desktop dashboard for running Matt Pocock / AI Hero workflows with Copilot agents in local Git repositories.",
+  "main": "src/main.mjs",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test"
+  },
+  "license": "MIT",
+  "type": "module",
+  "dependencies": {
+    "@github/copilot-sdk": "^1.0.34"
+  },
+  "devDependencies": {
+    "electron": "^45.5.0"
+  },
+  "productName": "Workbench",
+  "private": true,
+  "engines": {
+    "node": ">=22.12.0"
+  }
+}

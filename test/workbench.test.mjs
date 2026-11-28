@@ -1,0 +1,1207 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, readFile, writeFile, rm, mkdir, readdir, symlink } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { createWorkbench } from '../src/store.mjs';
+import { serveWorkbench } from '../src/server.mjs';
+import { workflows } from '../src/workflows.mjs';
+import { closeProjectWorkflow } from '../src/project-workflows.mjs';
+import { implementationStepFor, ticketStepFor } from '../src/graph.mjs';
+import { renderMarkdown, renderNotes } from '../src/markdown.mjs';
+import { handoffPrompt, parseBlockers, ticketGroups, workTimeline, workflowProgress } from '../src/insights.mjs';
+import { gitActivity, referencedPaths, repositoryJiraUrl, webUrl } from '../src/git.mjs';
+import { createNavigation } from '../src/navigation.mjs';
+import { canEditLiveChat, canStartChat, permissionIconKind, toolGroupTitle } from '../src/chat.mjs';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+
+test('combined chat titles pluralize counted objects without changing singular or already plural titles', () => {
+    for (const [singular, plural] of [
+        ['Viewing file', 'Viewing files'], ['Read path', 'Read paths'],
+        ['Run shell command', 'Run shell commands'], ['Fetch URL', 'Fetch URLs'],
+        ['Store memory', 'Store memories'], ['Open directory', 'Open directories'],
+        ['Question', 'Questions'], ['Plan', 'Plans'], ['skill', 'Skills'],
+        ['Finding files', 'Finding files'], ['Asking user', 'Asking user'],
+        ['Edit README.md', 'Edit README.md']
+    ]) {
+        assert.equal(toolGroupTitle(singular, 1), singular);
+        assert.equal(toolGroupTitle(singular, 2), plural);
+        assert.equal(toolGroupTitle(singular, 3), plural);
+    }
+});
+
+test('permission summaries use icons for filesystem, shell, URL, MCP, and memory requests', () => {
+    for (const [kind, icon] of [
+        ['read', 'fileTree'], ['write', 'fileEdit'], ['shell', 'shell'],
+        ['url', 'globe'], ['mcp', 'plug'], ['memory', 'bookmark']
+    ]) {
+        assert.equal(permissionIconKind(kind), icon);
+    }
+    assert.equal(permissionIconKind('future-kind'), 'permission');
+});
+
+test('live chat interaction requires an open active session for the selected step', () => {
+    const work = { sessionId: 'session', currentStepId: 'spec', status: 'awaiting-confirmation' };
+    const step = { id: 'spec' };
+    for (const status of ['sending', 'awaiting-confirmation', 'delivery-uncertain']) {
+        assert.equal(canEditLiveChat({ ...work, status }, step), true);
+    }
+    for (const status of ['ready', 'choosing']) {
+        assert.equal(canEditLiveChat({ ...work, status }, step), false);
+    }
+    assert.equal(canEditLiveChat({ ...work, closed: true }, step), false);
+    assert.equal(canEditLiveChat({ ...work, sessionId: null }, step), false);
+    assert.equal(canEditLiveChat(work, { id: 'shape' }), false);
+    assert.equal(canEditLiveChat({ ...work, currentStepId: null }, undefined), false);
+});
+
+test('start chat interaction requires the ready step or an offered branch', () => {
+    const work = { currentStepId: 'spec', status: 'ready' };
+    const step = { id: 'spec' };
+    const workflow = { edges: [{ from: 'review', to: 'fix' }] };
+    assert.equal(canStartChat(work, step, workflow), true);
+    assert.equal(canStartChat(work, { id: 'fix' }, workflow), false);
+    assert.equal(canStartChat({ ...work, closed: true }, step, workflow), false);
+    assert.equal(canStartChat({ ...work, status: 'awaiting-confirmation' }, step, workflow), false);
+    const choosing = { currentStepId: 'review', status: 'choosing' };
+    assert.equal(canStartChat(choosing, { id: 'fix' }, workflow), true);
+    assert.equal(canStartChat(choosing, step, workflow), false);
+});
+
+test('workflow progress combines ticket completion with pending review and does not complete closed work', () => {
+    const workflow = workflows[0];
+    const history = [
+        { stepId: 'shape', nextStepId: 'spec' }, { stepId: 'spec', nextStepId: 'tickets' },
+        { stepId: 'tickets', nextStepId: 'implement' }
+    ];
+    const work = { history, currentStepId: 'implement', project: { tickets: [{ status: 'done' }, { status: 'ready-for-agent' }] } };
+    assert.equal(workflowProgress(work, workflow).percent, 70);
+    work.project.tickets[1].status = 'done';
+    assert.equal(workflowProgress(work, workflow).percent, 80);
+    work.history.push({ stepId: 'implement', nextStepId: 'review' });
+    work.currentStepId = 'review';
+    assert.equal(workflowProgress(work, workflow).percent, 80);
+    assert.equal(workflowProgress({ ...work, closed: true }, workflow).percent, 80);
+    work.history.push({ stepId: 'review', nextStepId: null });
+    work.currentStepId = null;
+    assert.equal(workflowProgress(work, workflow).percent, 100);
+    const inferred = { history: [], inferredHistory: history.slice(0, 3), currentStepId: 'implement',
+        project: { tickets: [{ status: 'done' }, { status: "won't do" }] }, closed: true };
+    assert.equal(workflowProgress(inferred, workflow).percent, 70);
+});
+
+test('implementation progress lists every ticket in number order with its own status', () => {
+    const workflow = workflows[0];
+    const tickets = [
+        { number: 3, title: 'Third', status: 'ready-for-agent', blockedBy: [2] },
+        { number: 1, title: 'First', status: 'done' },
+        { number: 2, title: 'Second', status: 'in-progress' },
+        { number: 4, title: 'Fourth', status: "won't do" }
+    ];
+    const work = { history: [{ stepId: 'shape', nextStepId: 'spec' }], currentStepId: 'spec', project: { tickets } };
+    const stages = workflowProgress(work, workflow).stages;
+    assert.deepEqual(stages.find(stage => stage.id === 'implement').tickets.map(entry => [entry.ticket.number, entry.status, entry.waitingOn]),
+        [[1, 'done', []], [2, 'active', []], [3, 'blocked', [2]], [4, 'dropped', []]]);
+    assert.deepEqual(stages.find(stage => stage.id === 'spec').tickets, []);
+});
+
+test('workflow progress excludes alternative paths and repeated runs, and keeps review open during fixes', () => {
+    const workflow = workflows[1];
+    const work = { currentStepId: 'fix', history: [
+        { stepId: 'baseline', nextStepId: 'approach' }, { stepId: 'approach', nextStepId: 'optimize' },
+        { stepId: 'optimize', nextStepId: 'review' }, { stepId: 'review', nextStepId: 'fix' }
+    ] };
+    const progress = workflowProgress(work, workflow);
+    assert.deepEqual(progress.stages.map(stage => stage.id), ['baseline', 'approach', 'optimize', 'review']);
+    assert.equal(progress.percent, 75);
+    work.history.push({ stepId: 'fix', nextStepId: 'review' });
+    work.currentStepId = 'review';
+    assert.equal(workflowProgress(work, workflow).percent, 75);
+    assert.equal(workflowProgress({ history: [], currentStepId: workflow.start }, workflow).percent, 0);
+    const large = { history: [{ stepId: 'baseline', nextStepId: 'approach' }, { stepId: 'approach', nextStepId: 'spec' },
+        { stepId: 'spec', nextStepId: 'tickets' }, { stepId: 'tickets', nextStepId: 'implement-spec' },
+        { stepId: 'implement-spec', nextStepId: 'implement-spec' }], currentStepId: 'implement-spec' };
+    assert.deepEqual(workflowProgress(large, workflow).stages.map(stage => stage.id),
+        ['baseline', 'approach', 'spec', 'tickets', 'implement-spec', 'review']);
+});
+
+test('GFM task lists render disabled checked and unchecked controls in nested, ordered, quoted, and loose lists', () => {
+    const html = renderMarkdown([
+        '- [X] **Uppercase**', '  - [ ] Nested pending', '  - [x] Nested done', '',
+        '- [ ] Loose pending', '', '  Another paragraph.', '',
+        '1. [x] Ordered done', '', '> - [ ] Quoted pending', '',
+        '- [x]', '- [\t] Tab marker', '',
+        '[x]: https://example.com/reference'
+    ].join('\n'));
+    const inputs = html.match(/<input\b[^>]*>/g) ?? [];
+    assert.equal(inputs.length, 8);
+    assert.deepEqual(inputs.map(input => /\bchecked\b/.test(input)), [true, false, true, false, true, false, true, false]);
+    for (const input of inputs) {
+        assert.match(input, /type="checkbox"/);
+        assert.match(input, /\bdisabled\b/);
+        assert.match(input, /aria-label="(?:Completed|Incomplete) task"/);
+    }
+    assert.match(html, /<strong>Uppercase<\/strong>/);
+    assert.match(html, /<blockquote>[\s\S]*<input/);
+    assert.doesNotMatch(html, /\[[ xX\t]\]/);
+});
+
+test('task-looking text outside the first list-item paragraph remains literal', () => {
+    const html = renderMarkdown([
+        '[X] A normal paragraph', '', '- [] Invalid empty marker', '- [y] Invalid letter',
+        '- [x]missing-space', '- \\[x] Escaped', '- `[x]` Inline code',
+        '- Ordinary first paragraph', '', '  [x] A second paragraph', '',
+        '```markdown', '- [x] Fenced code', '```', '', '    - [x] Indented code'
+    ].join('\n'));
+    assert.doesNotMatch(html, /<input/);
+    assert.match(html, /<code>\[x\]<\/code>/);
+    assert.match(html, /<pre><code class="language-markdown">- \[x\] Fenced code/);
+});
+
+test('Markdown syntax categories follow CommonMark and the supported GFM extensions', async t => {
+    const cases = [
+        ['ATX heading levels', '# One\n## Two\n### Three\n#### Four\n##### Five\n###### Six', /<h1>One<\/h1>[\s\S]*<h6>Six<\/h6>/],
+        ['Setext headings', 'One\n===\n\nTwo\n---', /<h1>One<\/h1>\n<h2>Two<\/h2>/],
+        ['thematic breaks', 'Before\n\n***\n\nAfter', /<p>Before<\/p>\n<hr>\n<p>After<\/p>/],
+        ['paragraphs and soft breaks', 'First line\nsecond line\n\nAnother paragraph', /<p>First line\nsecond line<\/p>\n<p>Another paragraph<\/p>/],
+        ['space hard breaks', 'First  \nSecond', /First<br>\nSecond/],
+        ['backslash hard breaks', 'First\\\nSecond', /First<br>\nSecond/],
+        ['indented code', '    const value = "<tag>";', /<pre><code>const value = &quot;&lt;tag&gt;&quot;;\n<\/code><\/pre>/],
+        ['backtick fences', '```js\n**not emphasis**\n```', /<pre><code class="language-js">\*\*not emphasis\*\*\n<\/code><\/pre>/],
+        ['tilde fences', '~~~\n<tag>\n~~~', /<pre><code>&lt;tag&gt;\n<\/code><\/pre>/],
+        ['nested blockquotes', '> Outer\n>\n> > Inner', /<blockquote>[\s\S]*<p>Outer<\/p>[\s\S]*<blockquote>\n<p>Inner<\/p>/],
+        ['nested unordered lists', '- Parent\n  - Child', /<ul>\n<li>Parent\n<ul>\n<li>Child<\/li>/],
+        ['ordered list starts', '3. Third\n4. Fourth', /<ol start="3">\n<li>Third<\/li>\n<li>Fourth<\/li>/],
+        ['loose lists', '- First\n\n- Second', /<li>\n<p>First<\/p>\n<\/li>[\s\S]*<p>Second<\/p>/],
+        ['emphasis and strong emphasis', '*emphasis* _also emphasis_ **strong** __also strong__', /<em>emphasis<\/em> <em>also emphasis<\/em> <strong>strong<\/strong> <strong>also strong<\/strong>/],
+        ['nested emphasis', '***Nested***', /<em><strong>Nested<\/strong><\/em>/],
+        ['strikethrough', '~~Removed~~', /<s>Removed<\/s>/],
+        ['code spans', '`` code ` with tick ``', /<code>code ` with tick<\/code>/],
+        ['backslash escapes', '\\*literal\\* \\[text\\]', /<p>\*literal\* \[text\]<\/p>/],
+        ['entities', '&amp; &#65; &#x42; &lt;', /<p>&amp; A B &lt;<\/p>/],
+        ['inline links and titles', '[Site](https://example.com "Title")', /<a href="https:\/\/example.com" title="Title"[^>]*>Site<\/a>/],
+        ['reference links', '[Site][ref]\n\n[ref]: https://example.com "Reference"', /<a href="https:\/\/example.com" title="Reference"[^>]*>Site<\/a>/],
+        ['collapsed reference links', '[Site][]\n\n[Site]: https://example.com', /<a href="https:\/\/example.com"[^>]*>Site<\/a>/],
+        ['shortcut reference links', '[Site]\n\n[Site]: https://example.com', /<a href="https:\/\/example.com"[^>]*>Site<\/a>/],
+        ['URI autolinks', '<https://example.com>', /<a href="https:\/\/example.com"[^>]*>https:\/\/example.com<\/a>/],
+        ['email autolinks', '<reader@example.com>', /<a href="mailto:reader@example.com"[^>]*>reader@example.com<\/a>/],
+        ['bare URL autolinks', 'Read https://example.com/path.', /<a href="https:\/\/example.com\/path"[^>]*>https:\/\/example.com\/path<\/a>\./],
+        ['www autolinks', 'Read www.example.com/help.', /<a href="http:\/\/www.example.com\/help"[^>]*>www.example.com\/help<\/a>\./],
+        ['bare email autolinks', 'Contact reader@example.com.', /<a href="mailto:reader@example.com"[^>]*>reader@example.com<\/a>\./],
+        ['images parse as images (fetches blocked by CSP)', '![Description](https://example.com/image.png "Image")', /<img src="https:\/\/example.com\/image.png" alt="Description" title="Image">/],
+        ['reference images', '![Description][image]\n\n[image]: https://example.com/image.png', /<img src="https:\/\/example.com\/image.png" alt="Description">/],
+        ['tables with inline content and escaped pipes', '| Name | Value |\n| --- | --- |\n| **Strong** | A\\|B |', /<table>[\s\S]*<strong>Strong<\/strong>[\s\S]*<td>A\|B<\/td>/]
+    ];
+    for (const [name, source, expected] of cases) {
+        await t.test(name, () => assert.match(renderMarkdown(source), expected));
+    }
+});
+
+test('GFM table alignment uses stylesheet classes compatible with the viewer CSP', () => {
+    const html = renderMarkdown('| Left | Center | Right |\n| :--- | :---: | ---: |\n| A | B | C |');
+    for (const alignment of ['left', 'center', 'right']) {
+        assert.match(html, new RegExp(`<th class="align-${alignment}">`));
+        assert.match(html, new RegExp(`<td class="align-${alignment}">`));
+    }
+    assert.doesNotMatch(html, /style=/);
+});
+
+test('Markdown extensions never enable raw HTML or executable links and leave URLs in code alone', () => {
+    const html = renderMarkdown([
+        '- [x] <input onclick="alert(1)">', '',
+        '<div onmouseover="alert(1)">Raw block</div>', '',
+        '<!-- HTML comment -->', '',
+        '[Script](javascript:alert(1)) [Encoded](javascript&#58;alert(1))',
+        '[Data](data:text/html;base64,PHNjcmlwdD4=)', '',
+        '`https://example.com`', '', '```', 'www.example.com', '```'
+    ].join('\n'));
+    assert.equal((html.match(/<input\b/g) ?? []).length, 1);
+    assert.match(html, /&lt;input onclick=/);
+    assert.match(html, /&lt;div onmouseover=/);
+    assert.match(html, /&lt;!-- HTML comment --&gt;/);
+    assert.doesNotMatch(html, /<a\b|<div\b|<!--/);
+    assert.match(html, /<code>https:\/\/example.com<\/code>/);
+});
+
+test('Markdown documents render structure and local document links without enabling untrusted HTML or scripts', () => {
+    const html = renderMarkdown([
+        '# Spec heading', '', '**Important**', '', '- First ticket', '',
+        '| Name | State |', '| --- | --- |', '| Ticket | Open |', '',
+        '```csharp', 'public class Example {}', '```', '',
+        '[Ticket](issues/01-first.md)', '',
+        '<script>globalThis.unsafe = true</script>', '',
+        '[Unsafe](javascript:alert(1))'
+    ].join('\n'), '.scratch/example/spec.md');
+    assert.match(html, /<h1>Spec heading<\/h1>/);
+    assert.match(html, /<strong>Important<\/strong>/);
+    assert.match(html, /<ul>[\s\S]*<li>First ticket<\/li>/);
+    assert.match(html, /<table>/);
+    assert.match(html, /<pre><code class="language-csharp">/);
+    assert.match(html, /href="\/ticket.html#source=\.scratch%2Fexample%2Fissues%2F01-first.md"/);
+    assert.match(html, /rel="noopener noreferrer"/);
+    assert.doesNotMatch(html, /target="_blank"/);
+    assert.match(html, /&lt;script&gt;/);
+    assert.doesNotMatch(html, /<script|href="javascript:/i);
+});
+
+test('tickets stay on ticket slicing until implementation has actually started', () => {
+    const project = { tickets: [{ status: 'ready-for-agent' }, { status: 'blocked' }] };
+    const waiting = { currentStepId: 'tickets', status: 'ready', history: [], project };
+    assert.equal(ticketStepFor(), undefined);
+    assert.equal(ticketStepFor(waiting), 'tickets');
+    for (const step of ['implement', 'implement-spec']) {
+        const work = { ...waiting, currentStepId: step };
+        assert.equal(ticketStepFor(work), 'tickets');
+        assert.equal(ticketStepFor({ ...work, status: 'awaiting-confirmation' }), step);
+        assert.equal(ticketStepFor({ ...work, history: [{ stepId: step, nextStepId: step }] }), step);
+        assert.equal(ticketStepFor({ ...work, project: { tickets: [{ status: 'in-progress' }] } }), step);
+        assert.equal(ticketStepFor({ ...work, currentStepId: 'review', inferredHistory: [{ stepId: step, nextStepId: 'review' }] }), step);
+        assert.equal(ticketStepFor({ ...work, project: { tickets: [] } }), undefined);
+    }
+});
+
+test('ticket panels follow the selected implementation path through active, inferred, and finished work', () => {
+    assert.equal(implementationStepFor(), undefined);
+    assert.equal(implementationStepFor({ currentStepId: 'tickets', history: [] }), undefined);
+    for (const step of ['implement', 'implement-spec']) {
+        assert.equal(implementationStepFor({ currentStepId: step, history: [] }), step);
+        const history = [{ stepId: step, nextStepId: 'review' }, { stepId: 'review', nextStepId: 'fix' }];
+        assert.equal(implementationStepFor({ currentStepId: 'fix', history }), step);
+        assert.equal(implementationStepFor({ currentStepId: null, history }), step);
+        assert.equal(implementationStepFor({ currentStepId: null, closed: true, history }), step);
+        assert.equal(implementationStepFor({ currentStepId: 'review', inferredHistory: history, history: [] }), step);
+    }
+});
+
+async function fixture(t, send = async () => ({ messageId: 'message-1', sessionId: 'session-1' })) {
+    const directory = await mkdtemp(path.join(os.tmpdir(), 'workbench-'));
+    t.after(() => rm(directory, { recursive: true, force: true }));
+    const file = path.join(directory, 'state.json');
+    const board = createWorkbench(file, send);
+    await board.initialize();
+    return { board, file };
+}
+
+async function add(board, workflow = 'feature', title = 'Example work') {
+    const state = await board.getState();
+    return board.createWork({ revision: state.revision, workflow, title, context: 'Scope: preserve existing behavior.' });
+}
+
+function navigationBrowser(url = 'https://workbench.example/') {
+    const entries = [{ url, state: null }];
+    let index = 0;
+    let browser;
+    const history = {
+        get state() { return entries[index].state; },
+        pushState(state, _title, href) {
+            entries.splice(index + 1, entries.length, { url: new URL(href, entries[index].url).href, state });
+            index++;
+        },
+        replaceState(state, _title, href) {
+            entries[index] = { url: new URL(href, entries[index].url).href, state };
+        },
+        go(delta) {
+            const next = index + delta;
+            assert.ok(next >= 0 && next < entries.length, 'Navigation must not leave the Workbench history');
+            queueMicrotask(() => {
+                index = next;
+                browser.dispatchEvent(new Event('popstate'));
+            });
+        },
+        back() { this.go(-1); }
+    };
+    function reload() {
+        browser = new EventTarget();
+        Object.defineProperty(browser, 'location', { get: () => new URL(entries[index].url) });
+        browser.history = history;
+        return browser;
+    }
+    return { browser: reload(), reload, entries };
+}
+
+test('document navigation goes back through documents and home without stacking duplicate home entries', async () => {
+    const { browser, entries } = navigationBrowser();
+    const shown = [];
+    const navigation = createNavigation(browser, url => shown.push(url.href));
+    const first = '/ticket.html#source=first.md';
+    const second = '/ticket.html#source=second.md';
+    navigation.open(first);
+    navigation.open(second);
+    navigation.back();
+    navigation.back();
+    await Promise.resolve();
+    assert.equal(browser.location.hash, '#source=first.md');
+    navigation.back();
+    await Promise.resolve();
+    assert.equal(browser.location.pathname, '/');
+
+    navigation.open(first);
+    navigation.open(second);
+    navigation.open('/');
+    navigation.open('/');
+    await Promise.resolve();
+    assert.equal(browser.location.pathname, '/');
+    navigation.open(first);
+    assert.equal(entries.length, 2, 'Opening after Home discards the old document branch');
+    navigation.open(first);
+    assert.equal(entries.length, 2, 'Reopening the current document must not add another entry');
+    navigation.back();
+    await Promise.resolve();
+    assert.equal(browser.location.pathname, '/');
+    assert.equal(shown.at(-1), browser.location.href);
+    assert.equal(navigation.open('https://outside.example/'), false);
+    assert.equal(browser.location.pathname, '/');
+});
+
+test('document navigation retains its back chain after reload and handles browser back and forward', async () => {
+    const fixture = navigationBrowser();
+    let navigation = createNavigation(fixture.browser, () => {});
+    navigation.open('/ticket.html#source=first.md');
+    navigation.open('/ticket.html#source=second.md');
+    const browser = fixture.reload();
+    const shown = [];
+    navigation = createNavigation(browser, url => shown.push(url.href));
+    browser.history.back();
+    await Promise.resolve();
+    assert.equal(browser.location.hash, '#source=first.md');
+    browser.history.go(1);
+    await Promise.resolve();
+    assert.equal(browser.location.hash, '#source=second.md');
+    navigation.open('/');
+    await Promise.resolve();
+    assert.equal(browser.location.pathname, '/');
+    assert.equal(shown.at(-1), browser.location.href);
+});
+
+test('direct document entry has a safe home fallback and Home never loops back through documents', async () => {
+    const { browser, entries } = navigationBrowser('https://workbench.example/ticket.html#source=first.md');
+    const navigation = createNavigation(browser, () => {});
+    navigation.open('/ticket.html#source=second.md');
+    navigation.open('/');
+    await Promise.resolve();
+    assert.equal(browser.location.pathname, '/');
+    navigation.open('/ticket.html#source=third.md');
+    navigation.back();
+    await Promise.resolve();
+    assert.equal(browser.location.pathname, '/');
+    assert.equal(entries.length, 2);
+
+    const direct = navigationBrowser('https://workbench.example/ticket.html#source=first.md');
+    createNavigation(direct.browser, () => {}).back();
+    assert.equal(direct.browser.location.pathname, '/');
+    assert.equal(direct.entries.length, 1, 'Back on a direct link replaces it with Home instead of leaving the app');
+});
+
+test('project workflows are rescanned without changing saved progress; completion requires spec and tickets', async t => {
+    const { file } = await fixture(t);
+    const root = path.dirname(file);
+    const folder = path.join(root, '.scratch', 'existing-feature');
+    await mkdir(path.join(folder, 'issues'), { recursive: true });
+    const spec = path.join(folder, 'spec.md');
+    const ticket = path.join(folder, 'issues', '01-first-ticket.md');
+    await writeFile(spec, '# Existing feature\n\nStatus: ready-for-agent\n\n## Notes\nStatus: done\n');
+    await writeFile(ticket, '# First ticket\n\n**Status:** done\n');
+    const board = createWorkbench(file, () => assert.fail('Scanning must not dispatch skills'), { projectRoot: root });
+    await add(board);
+    const before = await readFile(file, 'utf8');
+    let state = await board.getState();
+    assert.equal(state.items.length, 2);
+    assert.equal(state.items[1].currentStepId, 'review');
+    assert.deepEqual(state.items[1].history, []);
+    assert.equal(state.projectWorkflows.length, 1);
+    assert.equal(state.projectWorkflows[0].completed, false);
+    assert.equal(state.projectWorkflows[0].status, 'ready-for-agent');
+    assert.equal(state.projectWorkflows[0].tickets[0].status, 'done');
+    await writeFile(spec, '# Existing feature\n\nStatus: done\n');
+    state = await board.getState();
+    assert.equal(state.projectWorkflows[0].completed, true);
+    assert.equal(state.items[1].currentStepId, null);
+    assert.equal(state.projectWorkflows[0].source, '.scratch/existing-feature/spec.md');
+    await writeFile(ticket, '# First ticket\n\n**Status:** in-progress\n');
+    assert.equal((await board.getState()).projectWorkflows[0].completed, false);
+    await rm(ticket);
+    assert.equal((await board.getState()).projectWorkflows[0].completed, false);
+    assert.equal(await readFile(file, 'utf8'), before);
+    assert.equal(await readFile(spec, 'utf8'), '# Existing feature\n\nStatus: done\n');
+});
+
+test('discovered work resumes, dispatches, confirms, and persists without duplicate items or false confirmations', async t => {
+    const { file } = await fixture(t);
+    const root = path.dirname(file);
+    const folder = path.join(root, '.scratch', 'existing');
+    await mkdir(path.join(folder, 'issues'), { recursive: true });
+    const spec = path.join(folder, 'spec.md');
+    await writeFile(spec, '# Existing optimization\n\nWorkflow: optimization\nStatus: ready-for-agent\n');
+    const messages = [];
+    const board = createWorkbench(file, async message => { messages.push(message); return { messageId: 'message-1', sessionId: 'session-1' }; }, { projectRoot: root });
+    let state = await board.getState();
+    const id = state.items[0].id;
+    assert.equal(state.items[0].workflow, 'optimization');
+    assert.equal(state.items[0].currentStepId, 'tickets');
+    await writeFile(path.join(folder, 'issues', '01-first.md'), '# First\nStatus: ready-for-agent\n');
+    state = await board.getState();
+    assert.equal(state.items[0].id, id);
+    assert.equal(state.items[0].currentStepId, 'implement');
+    assert.deepEqual(state.items[0].history, []);
+    assert.equal(JSON.parse(await readFile(file, 'utf8')).items.length, 0);
+    await assert.rejects(board.startStep({ ...operation(state), stepId: 'shape' }), { code: 'INVALID_STEP' });
+    assert.equal(JSON.parse(await readFile(file, 'utf8')).items.length, 0);
+    state = await board.startStep(operation(state));
+    assert.equal(state.items.length, 1);
+    assert.equal(state.items[0].status, 'awaiting-confirmation');
+    assert.match(messages[0].prompt, /Tracker source: .scratch\/existing\/spec.md/);
+    assert.match(messages[0].prompt, /inferred from artifacts \(not confirmed skill runs\)/);
+    assert.equal(messages[0].skill, 'implement');
+    assert.equal(messages.length, 1);
+    await writeFile(spec, '# Existing optimization\nWorkflow: optimization\nStatus: done\n');
+    await writeFile(path.join(folder, 'issues', '01-first.md'), '# First\nStatus: done\n');
+    state = await board.getState();
+    assert.equal(state.items[0].currentStepId, 'implement', 'External edits must not override an invoked step');
+    state = await board.confirmStep({ ...operation(state), confirmed: true, notes: 'Verified all tickets', nextStepId: 'review' });
+    assert.equal(state.items[0].history.length, 1);
+    assert.equal(state.items[0].currentStepId, 'review');
+    const reopened = createWorkbench(file, async () => assert.fail('Must not dispatch'), { projectRoot: root });
+    assert.deepEqual(await reopened.initialize(), state);
+    assert.equal(await readFile(spec, 'utf8'), '# Existing optimization\nWorkflow: optimization\nStatus: done\n');
+});
+
+test('created items linked to tracker artifacts stay single and retain explicitly confirmed progress', async t => {
+    const { file } = await fixture(t);
+    const root = path.dirname(file);
+    const folder = path.join(root, '.scratch', 'created');
+    await mkdir(folder, { recursive: true });
+    await writeFile(path.join(folder, 'spec.md'), '# Created feature\nStatus: ready-for-agent\n');
+    const board = createWorkbench(file, async () => ({ messageId: 'message-1', sessionId: 'session-1' }), { projectRoot: root });
+    let state = await board.createWork({
+        revision: 0, workflow: 'feature', title: 'Created feature',
+        context: 'Spec: `.scratch/created/spec.md`'
+    });
+    assert.equal(state.items.length, 1);
+    assert.equal(state.items[0].currentStepId, 'shape');
+    assert.equal(state.items[0].project.source, '.scratch/created/spec.md');
+    assert.equal(state.createdId, state.items[0].id);
+    state = await board.startStep(operation(state));
+    assert.equal(state.items.length, 1);
+    assert.equal(state.items[0].status, 'awaiting-confirmation');
+});
+
+test('project scanning handles absent trackers, unknown status, maps, and read errors explicitly', async t => {
+    const { file } = await fixture(t);
+    const root = path.dirname(file);
+    const board = createWorkbench(file, async () => 'unused', { projectRoot: root });
+    assert.deepEqual((await board.getState()).projectWorkflows, []);
+    const folder = path.join(root, '.scratch', 'investigation');
+    await mkdir(folder, { recursive: true });
+    await writeFile(path.join(folder, 'map.md'), '# Investigation\n\n## Notes\nStatus: done\n');
+    let state = await board.getState();
+    assert.equal(state.projectWorkflows[0].status, 'unknown');
+    assert.equal(state.projectWorkflows[0].completed, false);
+    assert.equal(state.projectWorkflows[0].source, '.scratch/investigation/map.md');
+    assert.equal(state.items[0].currentStepId, 'shape');
+    assert.deepEqual(state.items[0].inferredHistory, []);
+    await writeFile(path.join(folder, 'map.md'), '# Investigation\nWorkflow: unsupported\n');
+    await assert.rejects(board.getState(), { code: 'PROJECT_SCAN_ERROR' });
+    await writeFile(path.join(folder, 'map.md'), '# Investigation\n');
+    await writeFile(path.join(folder, 'issues'), 'Not a directory');
+    await assert.rejects(board.getState(), { code: 'PROJECT_SCAN_ERROR' });
+    await rm(path.join(folder, 'issues'));
+    await symlink(root, path.join(folder, 'issues'), 'dir');
+    assert.deepEqual((await board.getState()).projectWorkflows[0].tickets, []);
+    await rm(path.join(root, '.scratch'), { recursive: true });
+    await symlink(root, path.join(root, '.scratch'), 'dir');
+    assert.deepEqual((await board.getState()).projectWorkflows, []);
+});
+
+function operation(state) {
+    const work = state.items[0];
+    return {
+        revision: state.revision, workId: work.id,
+        stepId: work.currentStepId
+    };
+}
+
+test('closing automatically updates all tracker statuses, preserves contents and history, and never invokes an agent', async t => {
+    const { file } = await fixture(t);
+    const root = path.dirname(file);
+    const folder = path.join(root, '.scratch', 'close-me');
+    await mkdir(path.join(folder, 'issues'), { recursive: true });
+    const spec = '# Close me\n\nStatus: done\n\n## Notes\nStatus: keep body unchanged\n';
+    const done = '# Done ticket\r\n\r\n**Status:** done\r\n\r\n## Notes\r\nKeep this.\r\n';
+    const unknown = '# Ticket without status\n\n## Details\nKeep this too.\n';
+    await writeFile(path.join(folder, 'spec.md'), spec);
+    await writeFile(path.join(folder, 'issues', '01-done.md'), done);
+    await writeFile(path.join(folder, 'issues', '02-unknown.md'), unknown);
+    const board = createWorkbench(file, () => assert.fail('Closing must not invoke skills'), { projectRoot: root });
+    let state = await board.getState();
+    const workId = state.items[0].id;
+    await assert.rejects(board.closeWork({ revision: state.revision, workId, confirmed: false }), { code: 'INVALID_INPUT' });
+    assert.equal(await readFile(path.join(folder, 'spec.md'), 'utf8'), spec);
+    const history = state.items[0].history;
+    state = await board.closeWork({ revision: state.revision, workId, confirmed: true });
+    assert.equal(state.items[0].closed, true);
+    assert.deepEqual(state.items[0].history, history, 'Closing must not fabricate graph confirmations');
+    assert.equal(state.items[0].project.closed, true);
+    assert.equal(state.items[0].project.completed, false);
+    assert.ok(state.items[0].project.tickets.every(ticket => ticket.status === "won't do"));
+    assert.equal(await readFile(path.join(folder, 'spec.md'), 'utf8'), spec.replace('Status: done', "Status: won't do"));
+    assert.equal(await readFile(path.join(folder, 'issues', '01-done.md'), 'utf8'), done.replace('**Status:** done', "**Status:** won't do"));
+    assert.equal(await readFile(path.join(folder, 'issues', '02-unknown.md'), 'utf8'), unknown.replace('# Ticket without status\n', "# Ticket without status\nStatus: won't do\n"));
+    await assert.rejects(board.startStep(operation(state)), { code: 'INVALID_STEP' });
+    const reopened = createWorkbench(file, () => assert.fail('Reopening must not dispatch'), { projectRoot: root });
+    assert.deepEqual(await reopened.initialize(), state);
+    assert.deepEqual(await reopened.closeWork({ revision: state.revision, workId, confirmed: true }), state);
+    await writeFile(file, JSON.stringify({ format: state.format, version: 2, revision: 0, items: [] }));
+    assert.equal((await board.getState()).items[0].closed, true, 'Closure must also be discoverable from disk');
+});
+
+test('close failures remain open with a durable error and can be retried after correcting the source', async t => {
+    const { file } = await fixture(t);
+    const root = path.dirname(file);
+    const folder = path.join(root, '.scratch', 'bad-close');
+    await mkdir(path.join(folder, 'issues'), { recursive: true });
+    const spec = '# Bad close\nStatus: ready-for-agent\n';
+    const duplicate = '# Ticket\nStatus: ready-for-agent\nStatus: done\n';
+    await writeFile(path.join(folder, 'spec.md'), spec);
+    await writeFile(path.join(folder, 'issues', '01-ticket.md'), duplicate);
+    const board = createWorkbench(file, () => assert.fail('Closing must not invoke skills'), { projectRoot: root });
+    let state = await board.getState();
+    const workId = state.items[0].id;
+    await assert.rejects(board.closeWork({ revision: state.revision, workId, confirmed: true }), { code: 'CLOSE_FAILED' });
+    state = await board.getState();
+    assert.ok(!state.items[0].closed);
+    assert.match(state.items[0].closeError, /Multiple header Status lines/);
+    assert.equal(state.items[0].currentStepId, 'implement');
+    assert.equal(await readFile(path.join(folder, 'spec.md'), 'utf8'), spec);
+    assert.equal(await readFile(path.join(folder, 'issues', '01-ticket.md'), 'utf8'), duplicate);
+    assert.deepEqual(await createWorkbench(file, async () => 'unused', { projectRoot: root }).initialize(), state);
+    assert.deepEqual(await readdir(folder), ['issues', 'spec.md']);
+    await writeFile(path.join(folder, 'issues', '01-ticket.md'), '# Ticket\nStatus: ready-for-agent\n');
+    state = await board.closeWork({ revision: state.revision, workId, confirmed: true });
+    assert.equal(state.items[0].closed, true);
+    assert.equal(state.items[0].closeError, null);
+});
+
+test('tracker closure rolls back file changes if dashboard commit fails and rejects unsafe paths', async t => {
+    const { file } = await fixture(t);
+    const root = path.dirname(file);
+    const folder = path.join(root, '.scratch', 'rollback');
+    await mkdir(folder, { recursive: true });
+    const source = '.scratch/rollback/map.md';
+    const contents = '# Map without a newline';
+    await writeFile(path.join(root, source), contents);
+    await assert.rejects(closeProjectWorkflow(root, { source, tickets: [] }, async () => {
+        assert.match(await readFile(path.join(root, source), 'utf8'), /Status: won't do/);
+        throw new Error('Dashboard unavailable');
+    }), /Dashboard unavailable/);
+    assert.equal(await readFile(path.join(root, source), 'utf8'), contents);
+    assert.deepEqual(await readdir(folder), ['map.md']);
+    await assert.rejects(closeProjectWorkflow(root, { source: '../state.json', tickets: [] }, () => assert.fail('Unsafe commit')), /Unsafe tracker path/);
+    await rm(path.join(root, source));
+    await symlink(file, path.join(root, source));
+    await assert.rejects(closeProjectWorkflow(root, { source, tickets: [] }, () => assert.fail('Unsafe commit')), /symbolic-link tracker path/);
+});
+
+test('closing dashboard-only work preserves progress and blocks future skills', async t => {
+    const { board, file } = await fixture(t, () => assert.fail('Closing must not invoke skills'));
+    let state = await add(board);
+    const workId = state.items[0].id;
+    state = await board.closeWork({ revision: state.revision, workId, confirmed: true });
+    assert.equal(state.items[0].closed, true);
+    assert.equal(state.items[0].currentStepId, 'shape');
+    assert.deepEqual(state.items[0].history, []);
+    await assert.rejects(board.startStep(operation(state)), { code: 'INVALID_STEP' });
+    assert.deepEqual(await createWorkbench(file, async () => 'unused').initialize(), state);
+});
+
+test('completed work and maps without tickets can close without being mistaken for successful completion', async t => {
+    for (const [document, ticket] of [['spec.md', true], ['map.md', false]]) {
+        await t.test(document, async t => {
+            const { file } = await fixture(t);
+            const root = path.dirname(file);
+            const folder = path.join(root, '.scratch', 'finished');
+            await mkdir(path.join(folder, 'issues'), { recursive: true });
+            await writeFile(path.join(folder, document), '# Finished\nStatus: done\n');
+            if (ticket) {
+                await writeFile(path.join(folder, 'issues', '01-ticket.md'), '# Ticket\nStatus: done\n');
+            }
+            const board = createWorkbench(file, () => assert.fail('Closing must not dispatch'), { projectRoot: root });
+            let state = await board.getState();
+            assert.equal(state.items[0].project.completed, ticket);
+            state = await board.closeWork({ revision: state.revision, workId: state.items[0].id, confirmed: true });
+            assert.equal(state.items[0].closed, true);
+            assert.equal(state.items[0].project.status, "won't do");
+            assert.equal(state.items[0].project.completed, false);
+        });
+    }
+});
+
+test('all workflows traverse alternatives, ticket loops and review/fix merges with confirmed progress', async t => {
+    const paths = {
+        feature: [
+            ['shape', 'spec', 'tickets', 'implement', 'implement', 'review', 'fix', 'review'],
+            ['shape', 'spec', 'tickets', 'implement-spec', 'review']
+        ],
+        optimization: [
+            ['baseline', 'approach', 'optimize', 'review', 'fix', 'review'],
+            ['baseline', 'approach', 'spec', 'tickets', 'implement', 'implement', 'review'],
+            ['baseline', 'approach', 'spec', 'tickets', 'implement-spec', 'review']
+        ],
+        simplification: [
+            ['identify', 'scope', 'simplify', 'review', 'fix', 'review'],
+            ['identify', 'scope', 'spec', 'tickets', 'implement', 'implement', 'review'],
+            ['identify', 'scope', 'spec', 'tickets', 'implement-spec', 'review']
+        ],
+        architecture: [
+            ['survey', 'design', 'spec', 'tickets', 'implement', 'implement', 'review', 'fix', 'review'],
+            ['survey', 'design', 'spec', 'tickets', 'implement-spec', 'review']
+        ]
+    };
+    for (const workflow of workflows) {
+        for (const route of paths[workflow.id]) {
+            await t.test(`${workflow.id}: ${route.join(' -> ')}`, async t => {
+                const messages = [];
+                const { board, file } = await fixture(t, async message => {
+                    messages.push(message);
+                    return { messageId: `message-${messages.length}`, sessionId: 'session-1' };
+                });
+                let state = await add(board, workflow.id);
+                await assert.rejects(board.startStep({ ...operation(state), stepId: workflow.steps[1].id }), { code: 'INVALID_STEP' });
+                for (const [index, stepId] of route.entries()) {
+                    assert.equal(state.items[0].currentStepId, stepId);
+                    const current = workflow.steps.find(step => step.id === stepId);
+                    const nextStepId = route[index + 1] ?? null;
+                    const input = operation(state);
+                    await assert.rejects(board.confirmStep({ ...input, confirmed: true, notes: '' }));
+                    state = await board.startStep(input);
+                    assert.equal(messages.at(-1).previousSessionId, index === 0 ? null : 'session-1');
+                    assert.equal(state.items[0].sessionId, 'session-1');
+                    assert.ok(messages.at(-1).prompt.includes(`"${current.skill}" skill`));
+                    assert.ok(messages.at(-1).prompt.includes('Do not commit, push'));
+                    assert.equal(state.items[0].history.length, index);
+                    assert.equal(state.items[0].status, 'awaiting-confirmation');
+                    await assert.rejects(board.startStep(operation(state)), { code: 'STEP_BUSY' });
+                    await assert.rejects(board.confirmStep({ ...operation(state), confirmed: false, notes: '' }));
+                    await assert.rejects(board.confirmStep({ ...operation(state), confirmed: true, notes: '', nextStepId: 'not-an-edge' }), { code: 'INVALID_STEP' });
+                    if (stepId === 'implement-spec') {
+                        await assert.rejects(board.confirmStep({ ...operation(state), confirmed: true, notes: '', nextStepId: 'implement-spec' }), { code: 'INVALID_STEP' });
+                    }
+                    state = await board.confirmStep({ ...operation(state), confirmed: true, nextStepId, notes: `Verified ${current.id}; spec: .scratch/example/spec.md` });
+                    if (nextStepId !== current.id) {
+                        await assert.rejects(board.startStep({ ...input, revision: state.revision }), { code: 'INVALID_STEP' });
+                    }
+                }
+                const reopened = createWorkbench(file, async () => assert.fail('Reopening must not dispatch'));
+                await reopened.initialize();
+                assert.deepEqual(await reopened.getState(), state);
+                assert.equal(state.items[0].currentStepId, null);
+                assert.equal(state.items[0].history.length, route.length);
+                assert.ok(!state.items[0].context.includes('spec: .scratch/example/spec.md'));
+                assert.ok(state.items[0].history.every(entry => entry.notes.includes('spec: .scratch/example/spec.md')
+                    && Number.isFinite(Date.parse(entry.confirmedAt))));
+                if (route.length > 1) {
+                    assert.ok(messages.at(-1).prompt.includes('Outcomes confirmed by the user in earlier steps'));
+                }
+            });
+        }
+    }
+});
+
+test('two providers cannot overwrite a stale board or duplicate delivery in flight', async t => {
+    let release;
+    let entered;
+    const sending = new Promise(resolve => { entered = resolve; });
+    const { board, file } = await fixture(t, async () => {
+        entered();
+        return new Promise(resolve => { release = resolve; });
+    });
+    const state = await add(board);
+    const second = createWorkbench(file, async () => assert.fail('Duplicate dispatch'));
+    await assert.rejects(second.createWork({ revision: 0, workflow: 'feature', title: 'Stale', context: '' }), { code: 'STALE_STATE' });
+    const pending = board.startStep(operation(state));
+    await sending;
+    try {
+        const inFlight = await second.getState();
+        assert.equal(inFlight.items[0].status, 'sending');
+        await assert.rejects(second.startStep(operation(inFlight)), { code: 'STORAGE_BUSY' });
+        await assert.rejects(second.allowRetry({ ...operation(inFlight), confirmed: true }), { code: 'STORAGE_BUSY' });
+    } finally {
+        release({ messageId: 'message-1', sessionId: 'session-1' });
+        await pending;
+    }
+});
+
+test('uncertain delivery is visible and requires explicit recovery before retrying', async t => {
+    let calls = 0;
+    const { board } = await fixture(t, async () => {
+        calls += 1;
+        throw new Error('Session disconnected');
+    });
+    const state = await add(board);
+    await assert.rejects(board.startStep(operation(state)), { code: 'DELIVERY_FAILED' });
+    const failed = await board.getState();
+    assert.equal(failed.items[0].status, 'delivery-uncertain');
+    assert.equal(failed.items[0].history.length, 0);
+    assert.match(failed.items[0].error, /Session disconnected/);
+    await assert.rejects(board.startStep(operation(failed)), { code: 'STEP_BUSY' });
+    await assert.rejects(board.allowRetry({ ...operation(failed), confirmed: false }));
+    const recovered = await board.allowRetry({ ...operation(failed), confirmed: true });
+    assert.equal(recovered.items[0].status, 'ready');
+    assert.equal(calls, 1);
+});
+
+test('corrupt and unknown state is never overwritten', async t => {
+    const { board, file } = await fixture(t);
+    const good = JSON.parse(await readFile(file, 'utf8'));
+    for (const contents of ['{broken', JSON.stringify({ ...good, format: 'unsupported-dashboard' }),
+        JSON.stringify({ ...good, version: 99 }), JSON.stringify({ ...good, items: [{ workflow: 'feature' }] })]) {
+        await writeFile(file, contents);
+        await assert.rejects(board.initialize(), { code: 'CORRUPT_STATE' });
+        await assert.rejects(add(board), { code: 'CORRUPT_STATE' });
+        assert.equal(await readFile(file, 'utf8'), contents);
+    }
+});
+
+test('invalid input and locked storage report errors without changing state', async t => {
+    const { board, file } = await fixture(t);
+    const before = await readFile(file, 'utf8');
+    for (const input of [
+        null, { revision: 0, workflow: 'unknown', title: 'x', context: '' },
+        { revision: 0, workflow: 'feature', title: ' ', context: '' },
+        { revision: 0, workflow: 'feature', title: 'x', context: 'x'.repeat(12001) },
+        { revision: 0, workflow: 'feature', title: 'x', context: '', unexpected: true }
+    ]) {
+        await assert.rejects(board.createWork(input), { code: 'INVALID_INPUT' });
+    }
+    await mkdir(`${file}.lock`);
+    await assert.rejects(add(board), { code: 'STORAGE_BUSY' });
+    assert.equal(await readFile(file, 'utf8'), before);
+});
+
+test('reopening an existing dashboard reads it without taking the write lock', async t => {
+    const { board, file } = await fixture(t);
+    const before = await readFile(file, 'utf8');
+    await mkdir(`${file}.lock`);
+    t.after(() => rm(`${file}.lock`, { recursive: true, force: true }));
+    await Promise.all([board.initialize(), board.initialize(), board.initialize()]);
+    assert.equal(await readFile(file, 'utf8'), before);
+});
+
+test('writers wait briefly for a lock held by another provider', async t => {
+    const { board, file } = await fixture(t);
+    await mkdir(`${file}.lock`);
+    setTimeout(() => rm(`${file}.lock`, { recursive: true, force: true }), 150);
+    await add(board);
+    assert.equal(JSON.parse(await readFile(file, 'utf8')).items.length, 1);
+});
+
+test('HTTP UI serves local assets and protects state mutations with same-origin tokens', async t => {
+    const { board } = await fixture(t);
+    const errors = [];
+    const live = await serveWorkbench(board, async error => { errors.push(error); });
+    t.after(() => live.close());
+    const page = await fetch(live.url);
+    const html = await page.text();
+    const token = html.match(/name="workbench-token" content="([^"]+)"/)[1];
+    assert.equal(page.status, 200);
+    assert.match(page.headers.get('content-security-policy'), /script-src 'self'/);
+    assert.equal((await fetch(new URL('client.mjs', live.url))).status, 200);
+    assert.equal((await fetch(new URL('graph.mjs', live.url))).status, 200);
+    assert.equal((await fetch(new URL('workflows.mjs', live.url))).status, 200);
+    const createUrl = new URL('api/create', live.url);
+    const body = JSON.stringify({ revision: 0, workflow: 'feature', title: '<script>not executable</script>', context: '' });
+    assert.equal((await fetch(createUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body })).status, 403);
+    const headers = { 'Content-Type': 'application/json', 'X-Workbench-Token': token };
+    assert.equal((await fetch(createUrl, { method: 'POST', headers: { ...headers, Origin: 'https://unrelated.example' }, body })).status, 403);
+    const response = await fetch(createUrl, { method: 'POST', headers, body });
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).items[0].title, '<script>not executable</script>');
+    assert.equal((await fetch(createUrl, { method: 'POST', headers, body: '{broken' })).status, 400);
+    assert.equal((await fetch(new URL('api/state', live.url))).status, 403);
+    assert.deepEqual(errors, [], 'Rejected client requests are answered, not reported as provider errors');
+});
+
+test('unexpected server failures are still reported to the provider log', async t => {
+    const errors = [];
+    const failing = { getState: async () => { throw new Error('Disk unavailable'); } };
+    const live = await serveWorkbench(failing, async error => { errors.push(error); });
+    t.after(() => live.close());
+    const token = (await (await fetch(live.url)).text()).match(/name="workbench-token" content="([^"]+)"/)[1];
+    const response = await fetch(new URL('api/state', live.url), { headers: { 'X-Workbench-Token': token } });
+    assert.equal(response.status, 500);
+    assert.deepEqual(errors.map(error => error.message), ['Disk unavailable']);
+});
+
+test('document routes share the dashboard shell and read only discovered specs and tickets through the authenticated API', async t => {
+    const { file } = await fixture(t);
+    const root = path.dirname(file);
+    const folder = path.join(root, '.scratch', 'ticket-viewer');
+    await mkdir(path.join(folder, 'issues'), { recursive: true });
+    await writeFile(path.join(folder, 'spec.md'), '# Viewer\nStatus: ready-for-agent\n');
+    const source = '.scratch/ticket-viewer/issues/01-ticket.MD';
+    const contents = '# <script>not executable</script>\nStatus: ready-for-agent\n\n## Details\nFull ticket text.\n';
+    await writeFile(path.join(root, source), contents);
+    const board = createWorkbench(file, () => assert.fail('Reading tickets must not dispatch'), { projectRoot: root });
+    const live = await serveWorkbench(board, async () => {});
+    t.after(() => live.close());
+    const html = await (await fetch(new URL('ticket.html', live.url))).text();
+    assert.equal(html, await (await fetch(live.url)).text());
+    const token = html.match(/name="workbench-token" content="([^"]+)"/)[1];
+    assert.ok(token && token !== '__REQUEST_TOKEN__');
+    const headers = { 'X-Workbench-Token': token };
+    const url = new URL(`api/ticket?${new URLSearchParams({ source })}`, live.url);
+    assert.equal((await fetch(url)).status, 403);
+    assert.equal((await fetch(url, { headers: { ...headers, Origin: 'https://unrelated.example' } })).status, 403);
+    let response = await fetch(url, { headers });
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), {
+        title: '<script>not executable</script>', source, status: 'ready-for-agent', contents
+    });
+    const specSource = '.scratch/ticket-viewer/spec.md';
+    response = await fetch(new URL(`api/document?${new URLSearchParams({ source: specSource })}`, live.url), { headers });
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), {
+        title: 'Viewer', source: specSource, status: 'ready-for-agent', contents: '# Viewer\nStatus: ready-for-agent\n'
+    });
+    for (const invalid of ['../state.json', '.scratch/ticket-viewer/issues/02-missing.md']) {
+        response = await fetch(new URL(`api/ticket?${new URLSearchParams({ source: invalid })}`, live.url), { headers });
+        assert.equal(response.status, 404);
+    }
+    assert.equal((await fetch(new URL(`api/ticket?source=${source}&source=${source}`, live.url), { headers })).status, 400);
+    await rm(path.join(root, source));
+    await symlink(file, path.join(root, source));
+    assert.equal((await fetch(url, { headers })).status, 404);
+    assert.equal((await fetch(new URL('ticket.mjs', live.url))).status, 200);
+    assert.equal((await fetch(new URL('markdown.mjs', live.url))).status, 200);
+    assert.equal((await fetch(new URL('vendor/markdown-it.mjs', live.url))).status, 200);
+});
+
+test('a provider interruption preserves progress and requires verification notes to confirm', async t => {
+    const { board, file } = await fixture(t);
+    await add(board);
+    const persisted = JSON.parse(await readFile(file, 'utf8'));
+    persisted.items[0].status = 'sending';
+    await writeFile(file, JSON.stringify(persisted));
+    const reopened = createWorkbench(file, async () => assert.fail('Must not resend on reopen'));
+    const recovered = await reopened.initialize();
+    assert.equal(recovered.items[0].history.length, 0);
+    await assert.rejects(reopened.confirmStep({ ...operation(recovered), confirmed: true, notes: '' }));
+    const confirmed = await reopened.confirmStep({
+        ...operation(recovered), confirmed: true, notes: 'Checked the conversation and verified the result.'
+    });
+    assert.equal(confirmed.items[0].history.length, 1);
+    assert.equal(confirmed.items[0].status, 'ready');
+});
+
+test('branch and loop choices are explicit, persisted, and cannot dispatch alternative paths', async t => {
+    const { board, file } = await fixture(t);
+    let state = await add(board);
+    for (const stepId of ['shape', 'spec', 'tickets']) {
+        state = await board.startStep(operation(state));
+        if (stepId === 'tickets') {
+            await assert.rejects(board.confirmStep({ ...operation(state), confirmed: true, notes: '' }), { code: 'INVALID_STEP' });
+        }
+        state = await board.confirmStep({
+            ...operation(state), confirmed: true, notes: '', nextStepId: { shape: 'spec', spec: 'tickets', tickets: 'implement' }[stepId]
+        });
+    }
+    await assert.rejects(board.startStep({ ...operation(state), stepId: 'implement-spec' }), { code: 'INVALID_STEP' });
+    state = await board.startStep(operation(state));
+    await assert.rejects(board.confirmStep({ ...operation(state), confirmed: true, notes: '' }), { code: 'INVALID_STEP' });
+    state = await board.confirmStep({ ...operation(state), confirmed: true, notes: 'Ticket 01 done; ticket 02 remains.', nextStepId: 'implement' });
+    const reopened = createWorkbench(file, async () => ({ messageId: 'message-2', sessionId: 'session-1' }));
+    state = await reopened.initialize();
+    assert.equal(state.items[0].currentStepId, 'implement');
+    assert.deepEqual({ ...state.items[0].history.at(-1), confirmedAt: undefined },
+        { stepId: 'implement', nextStepId: 'implement', notes: 'Ticket 01 done; ticket 02 remains.', confirmedAt: undefined });
+    state = await reopened.startStep(operation(state));
+    state = await reopened.confirmStep({ ...operation(state), confirmed: true, notes: 'All tickets done.', nextStepId: 'review' });
+    await assert.rejects(reopened.startStep({ ...operation(state), stepId: 'implement-spec' }), { code: 'INVALID_STEP' });
+});
+
+test('completing a step in the chat advances single paths and waits for an explicit chart choice on branches', async t => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), 'workbench-'));
+    t.after(() => rm(directory, { recursive: true, force: true }));
+    const file = path.join(directory, 'state.json');
+    const released = [];
+    const board = createWorkbench(file, async () => ({ messageId: 'message-1', sessionId: 'session-1' }), { release: async id => { released.push(id); } });
+    await board.initialize();
+    let state = await add(board);
+    state = await board.startStep(operation(state));
+    state = await board.completeStep({ ...operation(state), confirmed: true, notes: 'Shape agreed.' });
+    assert.equal(state.items[0].currentStepId, 'spec');
+    assert.equal(state.items[0].status, 'ready');
+    assert.deepEqual(released, ['session-1']);
+    for (const [stepId, status] of [['spec', 'ready'], ['tickets', 'choosing']]) {
+        state = await board.startStep(operation(state));
+        state = await board.completeStep({ ...operation(state), confirmed: true });
+        assert.equal(state.items[0].status, status, `${stepId} ${status === 'choosing' ? 'branches, so it waits for a choice' : 'has one path'}`);
+    }
+    assert.equal(state.items[0].currentStepId, 'tickets');
+    await assert.rejects(board.startStep(operation(state)));
+    await assert.rejects(board.allowRetry({ ...operation(state), confirmed: true }));
+    await assert.rejects(board.confirmStep({ ...operation(state), confirmed: true, notes: '', nextStepId: 'implement' }));
+    await assert.rejects(board.choosePath({ ...operation(state), nextStepId: 'review' }), { code: 'INVALID_STEP' });
+    const reopened = createWorkbench(file, async () => ({ messageId: 'message-2', sessionId: 'session-1' }));
+    state = await reopened.initialize();
+    assert.equal(state.items[0].status, 'choosing', 'the pending choice survives a restart');
+    state = await reopened.choosePath({ ...operation(state), nextStepId: 'implement-spec' });
+    assert.equal(state.items[0].currentStepId, 'implement-spec');
+    assert.equal(state.items[0].status, 'ready');
+    assert.equal(state.items[0].pendingOutcome, undefined);
+    assert.deepEqual(state.items[0].history.map(entry => [entry.stepId, entry.nextStepId]),
+        [['shape', 'spec'], ['spec', 'tickets'], ['tickets', 'implement-spec']]);
+    assert.equal(state.items[0].history[0].notes, 'Shape agreed.');
+    await assert.rejects(reopened.choosePath({ ...operation(state), nextStepId: 'review' }), { code: 'INVALID_STEP' });
+});
+
+test('a choosing state without its pending outcome is reported as corrupt', async t => {
+    const { board, file } = await fixture(t);
+    let state = await add(board);
+    for (const stepId of ['shape', 'spec', 'tickets']) {
+        state = await board.startStep(operation(state));
+        state = await board.completeStep({ ...operation(state), confirmed: true });
+    }
+    const saved = JSON.parse(await readFile(file, 'utf8'));
+    delete saved.items[0].pendingOutcome;
+    await writeFile(file, JSON.stringify(saved));
+    await assert.rejects(createWorkbench(file, async () => ({})).initialize());
+});
+
+test('version 1 progress migrates without losing current delivery, outcomes, or completion', async t => {
+    const { file } = await fixture(t);
+    const items = [
+        { workflow: 'feature', completed: 3, status: 'awaiting-confirmation', currentStepId: 'implement' },
+        { workflow: 'optimization', completed: 3, status: 'ready', currentStepId: 'review' },
+        { workflow: 'simplification', completed: 4, status: 'ready', currentStepId: null },
+        { workflow: 'architecture', completed: 4, status: 'delivery-uncertain', currentStepId: 'implement' }
+    ];
+    const legacy = {
+        format: 'workbench-dashboard', version: 1, revision: 12,
+        items: items.map(({ currentStepId, ...item }, i) => ({
+            ...item, id: `legacy-${i}`, title: 'Existing work', context: 'Existing outcomes',
+            messageId: item.status === 'ready' ? null : 'old-message', error: null, updatedAt: new Date().toISOString()
+        }))
+    };
+    await writeFile(file, JSON.stringify(legacy));
+    const board = createWorkbench(file, async () => assert.fail('Migration must not send'));
+    const state = await board.initialize();
+    assert.equal(state.version, 2);
+    assert.equal(state.revision, 12);
+    for (const [index, expected] of items.entries()) {
+        assert.equal(state.items[index].currentStepId, expected.currentStepId);
+        assert.equal(state.items[index].history.length, expected.completed);
+        assert.equal(state.items[index].status, expected.status);
+        assert.equal(state.items[index].context, 'Existing outcomes');
+        assert.equal(state.items[index].messageId, legacy.items[index].messageId);
+    }
+    assert.equal(JSON.parse(await readFile(file, 'utf8')).version, 2);
+    const before = await readFile(file, 'utf8');
+    const corrupt = JSON.parse(before);
+    corrupt.items[0].history[1].nextStepId = 'implement-spec';
+    await writeFile(file, JSON.stringify(corrupt));
+    await assert.rejects(board.initialize(), { code: 'CORRUPT_STATE' });
+    assert.equal(await readFile(file, 'utf8'), JSON.stringify(corrupt));
+});
+
+async function tracker(root, name, spec, tickets) {
+    const folder = path.join(root, '.scratch', name);
+    await mkdir(path.join(folder, 'issues'), { recursive: true });
+    await writeFile(path.join(folder, 'spec.md'), spec);
+    for (const [file, contents] of Object.entries(tickets)) {
+        await writeFile(path.join(folder, 'issues', file), contents);
+    }
+}
+
+test('ticket frontier follows blocking edges, triage labels, and done or dropped tickets', async t => {
+    assert.deepEqual(parseBlockers('None (can start immediately).'), []);
+    assert.deepEqual(parseBlockers('01: First; 05: Fifth, #07, 05: again'), [1, 5, 7]);
+    assert.deepEqual(parseBlockers(undefined), []);
+    const { file } = await fixture(t);
+    const root = path.dirname(file);
+    await tracker(root, 'frontier', '# Frontier\n\nStatus: ready-for-agent\n', {
+        '01-base.md': '# Base\n\n**Status:** done\n**Blocked by:** None (can start immediately).\n',
+        '02-next.md': '# Next\n\n**Status:** ready-for-agent\n**Blocked by:** 01: Base\n',
+        '03-later.md': '# Later\n\n**Status:** ready-for-agent\n**Blocked by:** 01: Base; 02: Next\n',
+        '04-triage.md': '# Triage\n\n**Status:** needs-info\n**Blocked by:** None\n',
+        '05-active.md': '# Active\n\nStatus: in-progress\n',
+        '06-dropped.md': '# Dropped\n\nStatus: wontfix\n\n## Notes\n**Blocked by:** 99\n'
+    });
+    const board = createWorkbench(file, () => assert.fail('Scanning must not dispatch'), { projectRoot: root });
+    const tickets = (await board.getState()).projectWorkflows[0].tickets;
+    assert.deepEqual(tickets.map(ticket => [ticket.number, ticket.blockedBy]),
+        [[1, []], [2, [1]], [3, [1, 2]], [4, []], [5, []], [6, []]]);
+    const groups = ticketGroups(tickets);
+    const numbers = key => groups[key].map(ticket => ticket.number);
+    assert.deepEqual([numbers('ready'), numbers('active'), numbers('blocked'), numbers('done'), numbers('dropped')],
+        [[2], [5], [3, 4], [1], [6]]);
+    assert.deepEqual(groups.blocked.map(ticket => ticket.waitingOn), [[2], []]);
+});
+
+test('confirmed outcomes keep notes and evidence per step and reach the next skill prompt and handoff', async t => {
+    const messages = [];
+    const { board, file } = await fixture(t, async message => { messages.push(message); return { messageId: `message-${messages.length}`, sessionId: 'session-1' }; });
+    let state = await add(board, 'optimization');
+    const work = () => state.items[0];
+    const step = () => ({ revision: state.revision, workId: work().id, stepId: work().currentStepId });
+    state = await board.startStep(step());
+    const before = await readFile(file, 'utf8');
+    for (const evidence of [{ tests: 'x'.repeat(4001) }, { unknown: 'value' }, ['tests']]) {
+        await assert.rejects(board.confirmStep({ ...step(), confirmed: true, notes: '', evidence }), { code: 'INVALID_INPUT' });
+    }
+    assert.equal(await readFile(file, 'utf8'), before);
+    state = await board.confirmStep({
+        ...step(), confirmed: true, notes: 'Baseline: tournament load 2.4s, see abc1234f',
+        evidence: { tests: ' Project.Tests: 12 passed ', testRuns: '', screenshots: 'Docs/perf/load.png' }
+    });
+    assert.equal(work().context, 'Scope: preserve existing behavior.');
+    assert.equal(work().history[0].notes, 'Baseline: tournament load 2.4s, see abc1234f');
+    assert.deepEqual(work().history[0].evidence, { tests: 'Project.Tests: 12 passed', screenshots: 'Docs/perf/load.png' });
+    state = await board.startStep(step());
+    assert.match(messages.at(-1).prompt, /Outcomes confirmed[\s\S]*Baseline: tournament load 2\.4s[\s\S]*Tests run: Project\.Tests: 12 passed[\s\S]*Context supplied by the user/);
+    const workflow = workflows.find(flow => flow.id === 'optimization');
+    const timeline = workTimeline(work(), workflow);
+    assert.equal(timeline.length, 1);
+    assert.equal(timeline[0].kind, 'confirmed');
+    assert.equal(timeline[0].target, workflow.steps.find(item => item.id === work().currentStepId).title);
+    const prompt = handoffPrompt(work(), workflow);
+    assert.match(prompt, /Resume the Workbench work item "Example work"/);
+    assert.match(prompt, /Screenshots: Docs\/perf\/load\.png/);
+    assert.match(prompt, /Do not commit, push/);
+    const reopened = createWorkbench(file, async () => assert.fail('Reopening must not dispatch'));
+    assert.deepEqual((await reopened.initialize()).items, state.items);
+});
+
+test('editing context updates saved and discovered work, rejects stale or oversized edits, and stays editable when closed', async t => {
+    const { file } = await fixture(t);
+    const root = path.dirname(file);
+    await tracker(root, 'editable', '# Editable\n\nStatus: ready-for-agent\n', {
+        '01-a.md': '# A\n\nStatus: ready-for-agent\n', '02-b.md': '# B\n\nStatus: ready-for-agent\n**Blocked by:** 01\n'
+    });
+    const board = createWorkbench(file, () => assert.fail('Editing must not dispatch'), { projectRoot: root });
+    let state = await board.getState();
+    const discovered = state.items[0];
+    await assert.rejects(board.updateContext({ revision: state.revision, workId: discovered.id, context: 'x'.repeat(12001) }), { code: 'INVALID_INPUT' });
+    await assert.rejects(board.updateContext({ revision: state.revision + 1, workId: discovered.id, context: 'Stale' }), { code: 'STALE_STATE' });
+    state = await board.updateContext({ revision: state.revision, workId: discovered.id, context: 'Decision: keep #02 blocked.' });
+    assert.equal(state.items.length, 1);
+    assert.equal(state.items[0].context, 'Decision: keep #02 blocked.');
+    assert.equal(state.items[0].project.tickets[1].blockedBy[0], 1);
+    const handoff = handoffPrompt(state.items[0], workflows.find(flow => flow.id === state.items[0].workflow));
+    assert.match(handoff, /Ready next: #01 A/);
+    assert.match(handoff, /Waiting: #02 B \(Blocked by #01\)/);
+    state = await board.closeWork({ revision: state.revision, workId: state.items[0].id, confirmed: true });
+    state = await board.updateContext({ revision: state.revision, workId: state.items[0].id, context: 'Closed: superseded by issue #42.' });
+    assert.equal(state.items[0].context, 'Closed: superseded by issue #42.');
+    await assert.rejects(board.updateContext({ revision: state.revision, workId: 'missing', context: '' }), { code: 'NOT_FOUND' });
+});
+
+test('notes link scanned tracker documents and commit SHAs but not bare issue keys', async t => {
+    const { board } = await fixture(t);
+    const state = await board.getState();
+    const references = {
+        ...state.references,
+        documents: new Set(['.scratch/known/spec.md']),
+        commitBase: 'https://git.example/org/repo/commit/'
+    };
+    const html = renderNotes([
+        'See .scratch/known/spec.md, .scratch/unknown/spec.md and `.scratch/known/spec.md`.',
+        'Fixed in abc1234f and ABC-12; not UTF-8, deadbeef, 1234567, release-abc1234f or [ABC-7](https://x.example).',
+        'Line two'
+    ].join('\n'), references);
+    const links = [...html.matchAll(/<a href="([^"]+)"/g)].map(match => match[1].replaceAll('&amp;', '&'));
+    assert.deepEqual(links, [
+        '/ticket.html#source=.scratch%2Fknown%2Fspec.md',
+        '/ticket.html#source=.scratch%2Fknown%2Fspec.md',
+        'https://git.example/org/repo/commit/abc1234f',
+        'https://x.example'
+    ]);
+    assert.match(html, /<code>\.scratch\/known\/spec\.md<\/code><\/a>/);
+    assert.match(html, /\.scratch\/unknown\/spec\.md/);
+    assert.match(html, /and ABC-12;/);
+    assert.match(html, /<br>/);
+    assert.doesNotMatch(renderNotes('Fixed in abc1234f and ABC-12', {}), /<a /);
+    assert.doesNotMatch(renderNotes('<img src=x onerror=alert(1)> ABC-1', references), /<img/);
+});
+
+test('Jira links use the local checkout configuration and reject unsafe base URLs', async t => {
+    const { file } = await fixture(t);
+    const root = path.dirname(file);
+    const git = (...args) => promisify(execFile)('git', args, { cwd: root });
+    await git('init', '-q');
+    assert.equal(await repositoryJiraUrl(root), null);
+
+    await git('config', '--local', 'workbench.jiraUrl', 'https://jira.example.com/team-jira/');
+    const board = createWorkbench(file, () => assert.fail('Reading configuration must not dispatch skills'), {
+        projectRoot: root, jiraBase: await repositoryJiraUrl(root)
+    });
+    const { references } = await board.getState();
+    const html = renderNotes('See ABC-123, `OPS2-7`, [ABC-4](https://elsewhere.example), and UTF-8.', references);
+    assert.deepEqual([...html.matchAll(/<a href="([^"]+)"/g)].map(([, href]) => href), [
+        'https://jira.example.com/team-jira/browse/ABC-123',
+        'https://jira.example.com/team-jira/browse/OPS2-7',
+        'https://elsewhere.example'
+    ]);
+
+    for (const invalid of ['javascript:alert(1)', 'https://user@example.com', 'https://jira.example.com?key=value', 'https://jira.example.com/#fragment']) {
+        await git('config', '--local', 'workbench.jiraUrl', invalid);
+        await assert.rejects(repositoryJiraUrl(root), /Invalid workbench\.jiraUrl/);
+    }
+
+    await git('config', '--local', '--unset', 'workbench.jiraUrl');
+    assert.equal(await repositoryJiraUrl(root), null);
+});
+
+test('git file references normalize Windows separators before validating and deduplicating paths', () => {
+    const notes = 'See Assets\\Code\\A.cs:12:3, Assets/Code/A.cs and Docs\\adr/0001.md. '
+        + 'Skip ..\\Assets\\A.cs, Assets\\..\\secret and Assets/sub\\./file.';
+    assert.deepEqual(referencedPaths(notes), ['Assets/Code/A.cs', 'Docs/adr/0001.md']);
+});
+
+test('git activity reports branch, commits, and uncommitted changes for referenced paths only', async t => {
+    assert.deepEqual(referencedPaths('Edit `Assets/Code/A.cs:12`, Docs/adr/0001.md. Skip ../Assets/x and Assets/../secret and Library/x'),
+        ['Assets/Code/A.cs', 'Docs/adr/0001.md']);
+    assert.equal(webUrl('git@github.example:team/Repo.git'), 'https://github.example/team/Repo');
+    assert.equal(webUrl('https://user:secret@github.example/team/Repo.git'), 'https://github.example/team/Repo');
+    assert.equal(webUrl('file:///tmp/repo'), null);
+    const root = await mkdtemp(path.join(os.tmpdir(), 'workbench-git-'));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const git = (...args) => promisify(execFile)('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', ...args], { cwd: root });
+    await git('init', '-q', '-b', 'feature/test');
+    await git('remote', 'add', 'origin', 'git@github.example:team/Repo.git');
+    await mkdir(path.join(root, 'Assets', 'Code'), { recursive: true });
+    await writeFile(path.join(root, 'Assets', 'Code', 'A.cs'), 'class A {}\n');
+    await writeFile(path.join(root, 'Other.txt'), 'other\n');
+    await git('add', '.');
+    await git('commit', '-q', '-m', 'Add A');
+    await writeFile(path.join(root, 'Other.txt'), 'changed\n');
+    await git('commit', '-q', '-am', 'Change other');
+    await writeFile(path.join(root, 'Assets', 'Code', 'A.cs'), 'class A { }\n');
+    const activity = await gitActivity(root, ['Assets/Code/A.cs', 'Assets/Missing.cs', ':(glob)**']);
+    assert.equal(activity.branch, 'feature/test');
+    assert.equal(activity.uncommitted, 1);
+    assert.deepEqual(activity.commits.map(commit => commit.subject), ['Add A']);
+    assert.equal(activity.commits[0].url, `https://github.example/team/Repo/commit/${activity.commits[0].sha}`);
+    assert.deepEqual((await gitActivity(root, [])).commits, []);
+});
+
+test('HTTP context and git endpoints require the request token and validate input', async t => {
+    const { file } = await fixture(t);
+    const board = createWorkbench(file, async () => ({ messageId: 'message', sessionId: 'session-1' }), { projectRoot: path.dirname(file) });
+    const state = await add(board);
+    const live = await serveWorkbench(board, async () => {});
+    t.after(() => live.close());
+    const token = (await (await fetch(live.url)).text()).match(/name="workbench-token" content="([^"]+)"/)[1];
+    const headers = { 'Content-Type': 'application/json', 'X-Workbench-Token': token };
+    const body = JSON.stringify({ revision: state.revision, workId: state.items[0].id, context: 'Updated' });
+    const contextUrl = new URL('api/context', live.url);
+    assert.equal((await fetch(contextUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body })).status, 403);
+    const response = await fetch(contextUrl, { method: 'POST', headers, body });
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).items[0].context, 'Updated');
+    assert.equal((await fetch(new URL('api/git?workId=a&workId=b', live.url), { headers })).status, 400);
+    assert.equal((await fetch(new URL(`api/git?workId=${state.items[0].id}`, live.url))).status, 403);
+    for (const asset of ['context.mjs', 'insights.mjs']) {
+        assert.equal((await fetch(new URL(asset, live.url))).status, 200);
+    }
+});

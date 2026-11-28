@@ -1,0 +1,19 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Restart Workbench side tab",
+      "type": "process",
+      "command": "node",
+      "args": ["scripts/restart-side-tab.mjs"],
+      "windows": {
+        "command": "./scripts/restart-side-tab.cmd",
+        "args": []
+      },
+      "options": { "cwd": "${workspaceFolder}" },
+      "inAgents": true,
+      "problemMatcher": [],
+      "presentation": { "reveal": "always", "panel": "dedicated", "clear": true }
+    }
+  ]
+}

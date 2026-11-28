@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="workbench-token" content="__REQUEST_TOKEN__">
+    <title>Workbench</title>
+    <link rel="stylesheet" href="/style.css">
+    <script type="module" src="/client.mjs"></script>
+</head>
+<body>
+    <!-- WORKBENCH_HEADER -->
+    <main id="dashboard">
+        <section aria-labelledby="workflow-heading">
+            <details id="workflow-section">
+                <summary class="section-heading">
+                    <span id="workflow-heading" class="section-title" role="heading" aria-level="2">Pick your path</span>
+                </summary>
+                <div id="workflows" class="workflow-grid"></div>
+            </details>
+        </section>
+        <section class="workspace" aria-label="Work items">
+            <aside>
+                <h2>Work queue</h2>
+                <div class="list-group">
+                    <details id="open-work" open>
+                        <summary>Open workflows</summary>
+                        <div class="item-list"></div>
+                    </details>
+                    <button id="new-work-button" type="button" class="add-work" aria-label="New work item" title="New work item" aria-haspopup="dialog"><span class="icon-plus" aria-hidden="true"></span></button>
+                </div>
+                <details id="completed-work" open>
+                    <summary>Completed &amp; closed workflows</summary>
+                    <div class="item-list"></div>
+                </details>
+            </aside>
+            <section id="active" aria-label="Active workflow"></section>
+        </section>
+        <div class="status-row"><p id="status" role="status" aria-live="polite">Loading saved work...</p><button id="refresh" type="button" class="quiet">Refresh</button></div>
+        <p id="error" role="alert" hidden></p>
+        <footer><span>CONFIRM, THEN CONTINUE.</span><span>Each workflow runs in its own Copilot chat. No automatic completion.</span></footer>
+    </main>
+    <main id="document-view" hidden>
+        <button id="document-back" type="button" class="quiet">&larr; Back</button>
+        <p id="document-kind" class="eyebrow">WORKBENCH / DOCUMENT</p>
+        <h1 id="ticket-title" tabindex="-1">Loading document...</h1>
+        <p id="ticket-source" class="hint" role="status"></p>
+        <article id="ticket-contents" class="markdown-body" hidden></article>
+        <p id="document-error" role="alert" hidden></p>
+    </main>
+    <dialog id="new-work-dialog" class="neutral-dialog new-work-dialog" aria-labelledby="new-work-heading">
+        <div class="dialog-header">
+            <div><p class="eyebrow">NEW WORK ITEM</p><h2 id="new-work-heading">Start a work item</h2></div>
+            <button id="new-work-close" type="button" class="dialog-close" aria-label="Close new work item"><span class="icon-plus icon-close" aria-hidden="true"></span></button>
+        </div>
+        <form id="create-form">
+            <label for="workflow">Workflow</label><select id="workflow" name="workflow"></select>
+            <label for="title">What are you working on?</label><input id="title" name="title" required maxlength="160" placeholder="e.g. Speed up tournament loading">
+            <label for="context">Context & artifact references</label><textarea id="context" name="context" rows="4" maxlength="12000" placeholder="Goal, code area, spec path, bug details, or measurement target"></textarea>
+            <p id="create-error" role="alert" hidden></p>
+            <div class="dialog-actions"><button id="create-submit" class="primary" type="submit">Create work item <span aria-hidden="true">&rarr;</span></button></div>
+        </form>
+    </dialog>
+    <dialog id="chat-dialog" class="chat-dialog" aria-labelledby="chat-title">
+        <div class="chat-header">
+            <div class="chat-heading">
+                <p id="chat-eyebrow" class="eyebrow"></p>
+                <h2 id="chat-title"></h2>
+                <div id="chat-session-choice" class="chat-session-choice" hidden>
+                    <span id="chat-session-title" role="status" aria-live="polite" tabindex="0"></span>
+                    <button id="chat-session-change" type="button" class="quiet">Start new session</button>
+                </div>
+            </div>
+            <span id="chat-status" class="chat-status" role="status" aria-live="polite"></span>
+            <button id="chat-close" type="button" class="dialog-close" aria-label="Close chat"><span class="icon-plus icon-close" aria-hidden="true"></span></button>
+        </div>
+        <div id="chat-start" class="chat-start" hidden>
+            <details class="chat-prompt-preview">
+                <summary>Skill request that will be sent</summary>
+                <pre id="chat-prompt"></pre>
+            </details>
+        </div>
+        <div id="chat-log" class="chat-log" role="log" aria-live="polite" aria-label="Chat transcript"></div>
+        <section id="chat-subagents" class="chat-subagents" aria-label="Subagents" hidden>
+            <p class="eyebrow">SUBAGENTS</p>
+            <ul></ul>
+        </section>
+        <p id="chat-intent" class="chat-intent" hidden></p>
+        <section id="chat-finish" class="chat-finish" aria-label="Finish this step" hidden>
+            <div class="chat-finish-bar">
+                <p id="chat-finish-hint" class="chat-finish-hint"></p>
+                <button id="chat-finish-more" type="button" class="quiet" aria-expanded="false" aria-controls="chat-finish-details">More</button>
+                <button id="chat-finish-complete" type="button" class="primary">Complete step</button>
+            </div>
+            <div id="chat-finish-details" class="chat-finish-details" hidden>
+                <label for="chat-finish-notes">Outcome notes / spec, ticket, or verification references</label>
+                <textarea id="chat-finish-notes" rows="2" maxlength="12000"></textarea>
+                <div id="chat-finish-evidence"></div>
+                <button id="chat-finish-retry" type="button" class="quiet">Allow retry…</button>
+            </div>
+        </section>
+        <p id="chat-read-only" class="chat-read-only" role="status" hidden>
+            <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false"><rect x="3" y="7" width="10" height="7" rx="1.5"></rect><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"></path></svg>
+            <span>Read-only</span>
+        </p>
+        <form id="chat-composer" class="chat-composer">
+            <ul id="chat-attachments" class="chat-attachments" aria-label="Attachments"></ul>
+            <label for="chat-input" class="visually-hidden">Message</label>
+            <textarea id="chat-input" rows="3" maxlength="12000" placeholder="Add context for this step, paste a screenshot, or drop files…"></textarea>
+            <div class="chat-toolbar">
+                <div class="chat-options">
+                    <button id="chat-attach" type="button" class="chat-icon-button" aria-label="Attach files" title="Attach files"><span class="icon-plus" aria-hidden="true"></span></button>
+                    <input id="chat-files" type="file" multiple hidden>
+                    <label class="chat-picker"><span class="visually-hidden">Agent</span><select id="chat-agent" title="Agent profile"></select></label>
+                    <div class="chat-picker-group" role="group" aria-label="Mode and permissions">
+                        <label class="chat-picker"><span class="visually-hidden">Mode</span><select id="chat-mode" title="Agent mode">
+                            <button type="button" class="select-button"><selectedcontent></selectedcontent></button>
+                            <option value="interactive" aria-label="Interactive: Step-by-step collaboration"><svg class="opt-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 3h11v7.5h-6l-3 2.5v-2.5h-2z"/></svg><span class="opt-text"><span class="opt-label">Interactive</span><span class="opt-desc">Step-by-step collaboration</span></span></option>
+                            <option value="plan" aria-label="Plan: Plan first, execute when ready"><svg class="opt-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4l1 1 2-2M7.5 4h6.5M2 8.5l1 1 2-2M7.5 8.5h6.5M2.5 13h1.5M7.5 13h6.5"/></svg><span class="opt-text"><span class="opt-label">Plan</span><span class="opt-desc">Plan first, execute when ready</span></span></option>
+                            <option value="autopilot" aria-label="Autopilot: Works autonomously within permissions"><svg class="opt-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M13.5 2.5c-3.5 0-6 2-7.5 5.5l2 2c3.5-1.5 5.5-4 5.5-7.5zM6 8H3.5l2-2.5H8M8 10v2.5l2.5-2V8M4.5 11.5l-2 2"/><circle cx="10.5" cy="5.5" r="1"/></svg><span class="opt-text"><span class="opt-label">Autopilot</span><span class="opt-desc">Works autonomously within permissions</span></span></option>
+                        </select></label>
+                        <label class="chat-picker"><span class="visually-hidden">Permissions</span><select id="chat-permissions" title="Permissions">
+                            <button type="button" class="select-button"><selectedcontent></selectedcontent></button>
+                            <option value="manual" aria-label="Manual permissions: Asks before running tools"><svg class="opt-icon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="5" cy="11" r="2.5"/><path d="M6.8 9.2L13.5 2.5M11 5l1.5 1.5M9.5 6.5l1 1"/></svg><span class="opt-text"><span class="opt-label">Manual<span class="opt-more"> permissions</span></span><span class="opt-desc">Asks before running tools</span></span></option>
+                            <option value="assisted" aria-label="Assisted permissions (recommended): Evaluates risk before running tools"><svg class="opt-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M7 2l1.2 3.3 3.3 1.2-3.3 1.2L7 11 5.8 7.7 2.5 6.5l3.3-1.2zM12.5 9.5l.6 1.4 1.4.6-1.4.6-.6 1.4-.6-1.4-1.4-.6 1.4-.6z"/></svg><span class="opt-text"><span class="opt-label">Assisted<span class="opt-more"> permissions</span> <span class="opt-badge">Recommended</span></span><span class="opt-desc">Evaluates risk before running tools</span></span></option>
+                            <option value="allow-all" aria-label="Allow all: Runs tool calls without asking"><svg class="opt-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5l6 11H2zM8 6.5V10M8 12v.01"/></svg><span class="opt-text"><span class="opt-label">Allow all</span><span class="opt-desc">Runs tool calls without asking</span></span></option>
+                        </select></label>
+                    </div>
+                    <div class="chat-picker-group" role="group" aria-label="Model and reasoning effort">
+                        <label class="chat-picker"><span class="visually-hidden">Model</span><select id="chat-model" title="Model"></select></label>
+                        <label class="chat-picker"><span class="visually-hidden">Reasoning effort</span><select id="chat-effort" title="Reasoning effort: Effort unavailable" disabled>
+                            <button type="button" class="select-button"><selectedcontent></selectedcontent></button>
+                            <option value="" aria-label="Effort unavailable"><svg class="opt-icon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.5"/><path d="m4.1 4.1 7.8 7.8"/></svg><span class="opt-text"><span class="opt-label">Effort unavailable</span></span></option>
+                        </select></label>
+                    </div>
+                </div>
+                <div id="chat-picker-menu" class="chat-picker-menu" popover role="dialog" aria-label="Chat settings"></div>
+                <button id="chat-stop" type="button" class="quiet" hidden>Stop</button>
+                <button id="chat-info-button" type="button" popovertarget="chat-info" aria-label="Session info" title="Session info" hidden>
+                    <span class="chat-info-pill">
+                        <span id="chat-info-percent" aria-hidden="true">&mdash;</span>
+                        <svg viewBox="0 0 16 16" aria-hidden="true">
+                            <circle cx="8" cy="8" r="6" class="chat-info-track"/>
+                            <circle cx="8" cy="8" r="6" pathLength="100" stroke-dasharray="0 100" transform="rotate(-90 8 8)" id="chat-info-ring"/>
+                        </svg>
+                    </span>
+                </button>
+                <section id="chat-info" popover role="dialog" aria-labelledby="chat-info-title">
+                    <span class="chat-info-wedge" aria-hidden="true"></span>
+                    <section id="chat-info-account" aria-labelledby="chat-info-plan" hidden>
+                        <h2 id="chat-info-plan"></h2>
+                        <div id="chat-info-quota">
+                            <div class="chat-info-row"><strong id="chat-info-quota-label"></strong><span id="chat-info-reset" class="chat-info-value"></span></div>
+                            <p id="chat-info-quota-used"><strong></strong> <span></span></p>
+                            <div class="chat-info-bar" aria-hidden="true"><span id="chat-info-quota-fill"></span></div>
+                        </div>
+                    </section>
+                    <h2 id="chat-info-title">Session Info</h2>
+                    <div class="chat-info-row"><span>Session cost</span><strong id="chat-info-cost">Loading&hellip;</strong></div>
+                    <h3>Context Window</h3>
+                    <div class="chat-info-row">
+                        <span id="chat-info-tokens">Loading context usage&hellip;</span>
+                        <span id="chat-info-window-percent" class="chat-info-value"></span>
+                    </div>
+                    <div id="chat-info-breakdown" hidden>
+                        <div class="chat-info-bar" aria-hidden="true">
+                            <span id="chat-info-used"></span>
+                            <span id="chat-info-reserved" class="chat-info-stripes"></span>
+                        </div>
+                        <p id="chat-info-legend"><span class="chat-info-stripes" aria-hidden="true"></span>Reserved for response and buffer</p>
+                        <h3>System</h3>
+                        <dl>
+                            <div class="chat-info-row"><dt>System prompt</dt><dd id="chat-info-system"></dd></div>
+                            <div class="chat-info-row"><dt>Custom instructions</dt><dd id="chat-info-instructions"></dd></div>
+                            <div class="chat-info-row"><dt>Tool definitions</dt><dd id="chat-info-tools"></dd></div>
+                        </dl>
+                        <h3>Conversation</h3>
+                        <dl>
+                            <div class="chat-info-row"><dt>Messages and tool results</dt><dd id="chat-info-messages"></dd></div>
+                        </dl>
+                    </div>
+                    <p id="chat-info-error" role="status"></p>
+                    <details id="chat-info-mcp">
+                        <summary>MCP integrations</summary>
+                        <p id="chat-info-mcp-status" role="status"></p>
+                        <ul id="chat-info-mcp-servers" aria-label="MCP servers"></ul>
+                        <button id="chat-info-mcp-refresh" type="button" class="quiet">Refresh MCP status</button>
+                    </details>
+                    <details id="chat-info-editor">
+                        <summary>VS Code</summary>
+                        <p>Run <strong>Workbench: Copy Pairing Code</strong> in the VS Code window for this project.</p>
+                        <label for="chat-info-editor-code">Pairing code</label>
+                        <input id="chat-info-editor-code" type="password" maxlength="70" autocomplete="off" spellcheck="false">
+                        <div class="chat-info-row">
+                            <button id="chat-info-editor-pair" type="button" class="quiet">Pair VS Code</button>
+                            <button id="chat-info-editor-disconnect" type="button" class="quiet">Disconnect</button>
+                        </div>
+                        <p id="chat-info-editor-status" role="status"></p>
+                    </details>
+                    <p id="chat-info-compact-status" role="status"></p>
+                    <button id="chat-info-compact" type="button" class="quiet" disabled>Compact Conversation</button>
+                </section>
+                <button id="chat-send" type="submit" class="primary" aria-label="Send message" title="Send message (Enter)">
+                    <span id="chat-send-label" hidden></span>
+                    <svg viewBox="0 0 20 16" width="20" height="16" aria-hidden="true" focusable="false"><rect x="1" y="1" width="18" height="14" rx="3"/><path d="M14 4v5H6m3-3L6 9l3 3"/></svg>
+                </button>
+            </div>
+            <p id="chat-error" role="alert" hidden></p>
+        </form>
+        <div class="chat-drop" aria-hidden="true">Drop files to attach</div>
+    </dialog>
+    <dialog id="close-dialog" aria-labelledby="close-heading" aria-describedby="close-description close-warning">
+        <form method="dialog">
+            <p class="eyebrow">DESTRUCTIVE ACTION</p>
+            <h2 id="close-heading">Close workflow?</h2>
+            <p id="close-description"></p>
+            <p id="close-warning">This cannot be undone here. Queued or running agent work will not be cancelled.</p>
+            <div class="dialog-actions">
+                <button type="submit" value="cancel" class="quiet" autofocus>Cancel</button>
+                <button type="submit" value="close" class="danger">Close workflow</button>
+            </div>
+        </form>
+    </dialog>
+    <dialog id="handoff-dialog" class="neutral-dialog" aria-labelledby="handoff-heading">
+        <form method="dialog">
+            <p class="eyebrow">HANDOFF PROMPT</p>
+            <h2 id="handoff-heading">Copy this prompt</h2>
+            <p>Clipboard access was blocked. The prompt is selected; press Cmd+C or Ctrl+C.</p>
+            <label for="handoff-text" class="visually-hidden">Handoff prompt</label>
+            <textarea id="handoff-text" rows="12" readonly></textarea>
+            <div class="dialog-actions"><button type="submit" class="quiet" value="done">Done</button></div>
+        </form>
+    </dialog>
+</body>
+</html>

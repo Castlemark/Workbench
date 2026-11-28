@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="workbench-token" content="__REQUEST_TOKEN__">
+    <title>Workbench</title>
+    <link rel="stylesheet" href="/style.css">
+    <script type="module" src="/home.mjs"></script>
+</head>
+<body>
+    <!-- WORKBENCH_HEADER -->
+    <main class="welcome">
+        <h1>Welcome to Workbench<span>.</span></h1>
+        <p>Open a local Git repository to create work items or pick up existing workflows.</p>
+        <div class="welcome-grid">
+            <section id="welcome-project" aria-labelledby="welcome-project-heading" data-setup-locked>
+                <p class="eyebrow">01 / PROJECT</p>
+                <h2 id="welcome-project-heading">Open a project</h2>
+                <p id="welcome-missing" role="status" hidden></p>
+                <p>Choose the root folder of a Git checkout, not a folder inside it.</p>
+                <button id="welcome-open" class="primary" type="button" disabled>Choose repository&hellip;</button>
+                <p id="welcome-project-status" role="status" class="hint"></p>
+                <ul id="welcome-projects" aria-label="Remembered projects" hidden></ul>
+            </section>
+            <section aria-labelledby="welcome-setup-heading">
+                <p class="eyebrow">02 / SETUP</p>
+                <h2 id="welcome-setup-heading">Set up Workbench</h2>
+                <p>Workbench needs a Copilot CLI sign-in and the Matt Pocock workflow skills.</p>
+                <div class="welcome-step">
+                    <p id="welcome-copilot-status" role="status" class="hint"></p>
+                    <button id="welcome-sign-in" class="quiet" type="button" disabled>Sign in to GitHub</button>
+                </div>
+                <a id="welcome-cli-download" href="https://github.com/github/copilot-cli/releases/latest" target="_blank" rel="noopener noreferrer" hidden>Get Copilot CLI</a>
+                <div class="welcome-step">
+                    <p id="welcome-skills-status" role="status" class="hint"></p>
+                    <button id="welcome-install-skills" class="quiet" type="button" disabled>Install or repair skills</button>
+                </div>
+                <p id="welcome-missing-skills" class="hint" hidden></p>
+                <p id="welcome-setup-error" role="alert" class="hint" hidden></p>
+                <details id="welcome-editor">
+                    <summary>Pair VS Code <span class="hint">(optional)</span></summary>
+                    <p class="hint">In the VS Code window for your project, load the Workbench Editor Bridge extension and run <strong>Workbench: Copy Pairing Code</strong>. Pair here, then open the same folder in Workbench.</p>
+                    <label class="visually-hidden" for="welcome-editor-code">VS Code pairing code</label>
+                    <input id="welcome-editor-code" type="password" maxlength="70" autocomplete="off" spellcheck="false" placeholder="Pairing code from VS Code">
+                    <div class="welcome-step">
+                        <button id="welcome-editor-pair" class="quiet" type="button">Pair VS Code</button>
+                        <button id="welcome-editor-disconnect" class="quiet" type="button" disabled>Disconnect</button>
+                    </div>
+                    <p id="welcome-editor-status" role="status" class="hint"></p>
+                </details>
+            </section>
+        </div>
+    </main>
+</body>
+</html>

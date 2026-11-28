@@ -1,0 +1,195 @@
+import { lstat, readdir, readFile, writeFile, rename, unlink } from 'node:fs/promises';
+import path from 'node:path';
+import { createHash, randomUUID } from 'node:crypto';
+import { workflowFor } from './workflows.mjs';
+import { parseBlockers, ticketNumber } from './insights.mjs';
+
+async function entries(directory, optional = false) {
+    try {
+        if ((await lstat(directory)).isSymbolicLink()) {
+            return [];
+        }
+        return await readdir(directory, { withFileTypes: true });
+    } catch (error) {
+        if (optional && error.code === 'ENOENT') {
+            return [];
+        }
+        throw error;
+    }
+}
+
+function metadata(contents, fallback) {
+    const header = contents.split(/^## /m, 1)[0];
+    return {
+        title: header.match(/^#\s+(.+?)\s*$/m)?.[1] ?? fallback,
+        status: header.match(/^(?:\*\*)?Status:(?:\*\*)?\s*(.+?)\s*$/mi)?.[1].trim().toLowerCase() ?? 'unknown'
+    };
+}
+
+function ticketMetadata(contents, fallback, source) {
+    const header = contents.split(/^## /m, 1)[0];
+    return {
+        ...metadata(contents, fallback),
+        number: ticketNumber(source),
+        blockedBy: parseBlockers(header.match(/^(?:\*\*)?Blocked by:(?:\*\*)?\s*(.+?)\s*$/mi)?.[1])
+    };
+}
+
+export function projectWorkItem(project) {
+    const workflow = workflowFor(project.workflow);
+    const currentStepId = project.completed ? null
+        : project.tickets.length ? (project.tickets.every(ticket => ticket.status === 'done') ? 'review' : 'implement')
+            : project.source.endsWith('/spec.md') ? 'tickets' : workflow.start;
+    const route = workflow.legacySteps.includes('tickets') ? workflow.legacySteps
+        : [...workflow.legacySteps.slice(0, 2), 'spec', 'tickets', 'implement', 'review'];
+    const end = currentStepId === null ? route.length : route.indexOf(currentStepId);
+    return {
+        id: `project-${createHash('sha256').update(project.source).digest('hex').slice(0, 32)}`,
+        workflow: workflow.id, title: project.title.slice(0, 160),
+        context: `Spec/map: ${project.source}\nRead the current tracker and ticket dependencies before acting.`,
+        source: project.source,
+        inferredHistory: route.slice(0, end).map((stepId, index) => ({ stepId, nextStepId: route[index + 1] ?? null })),
+        currentStepId, history: [], status: 'ready', messageId: null, error: null,
+        ...(project.closed ? { closed: true } : {}),
+        updatedAt: new Date(0).toISOString()
+    };
+}
+
+export async function scanProjectWorkflows(root) {
+    const tracker = path.join(root, '.scratch');
+    const workflows = [];
+    for (const directory of (await entries(tracker, true)).sort((a, b) => a.name.localeCompare(b.name))) {
+        if (!directory.isDirectory()) {
+            continue;
+        }
+        const folder = path.join(tracker, directory.name);
+        const files = await entries(folder);
+        const document = ['spec.md', 'map.md'].find(name => files.some(file => file.name === name && file.isFile()));
+        if (!document) {
+            continue;
+        }
+        const source = `.scratch/${directory.name}/${document}`;
+        const contents = await readFile(path.join(folder, document), 'utf8');
+        const summary = metadata(contents, directory.name);
+        const workflow = contents.split(/^## /m, 1)[0].match(/^(?:\*\*)?Workflow:(?:\*\*)?\s*(.+?)\s*$/mi)?.[1].trim().toLowerCase() ?? 'feature';
+        if (!workflowFor(workflow)) {
+            throw new Error(`Unknown Workflow: ${workflow} in ${source}. Use feature, optimization, simplification, or architecture.`);
+        }
+        const tickets = [];
+        for (const issue of (await entries(path.join(folder, 'issues'), true)).sort((a, b) => a.name.localeCompare(b.name))) {
+            if (!issue.isFile() || !/^\d+-.+\.md$/i.test(issue.name)) {
+                continue;
+            }
+            const ticketSource = `.scratch/${directory.name}/issues/${issue.name}`;
+            tickets.push({
+                ...ticketMetadata(await readFile(path.join(folder, 'issues', issue.name), 'utf8'), issue.name, ticketSource),
+                source: ticketSource
+            });
+        }
+        workflows.push({
+            id: source, ...summary, workflow, source, tickets,
+            closed: summary.status === "won't do" && tickets.every(ticket => ticket.status === "won't do"),
+            completed: summary.status === 'done' && tickets.length > 0 && tickets.every(ticket => ticket.status === 'done')
+        });
+    }
+
+    return workflows;
+}
+
+function closedContents(contents, source) {
+    const header = contents.split(/^## /m, 1)[0];
+    const statuses = [...header.matchAll(/^((?:\*\*)?Status:(?:\*\*)?[ \t]*)([^\r\n]*)/gmi)];
+    if (statuses.length > 1) {
+        throw new Error(`Multiple header Status lines in ${source}; keep one before closing.`);
+    }
+    if (statuses.length) {
+        const status = statuses[0];
+        return contents.slice(0, status.index) + `${status[1]}won't do` + contents.slice(status.index + status[0].length);
+    }
+    const newline = contents.includes('\r\n') ? '\r\n' : '\n';
+    const title = header.match(/^# .*(?:\r?\n|$)/m);
+    const index = title ? title.index + title[0].length : 0;
+    return contents.slice(0, index) + `${index && !contents.slice(0, index).endsWith('\n') ? newline : ''}Status: won't do${newline}` + contents.slice(index);
+}
+
+async function trackerFile(root, source) {
+    if (!/^\.scratch\/[^/]+\/(?:spec\.md|map\.md|issues\/\d+-[^/]+\.md)$/i.test(source)
+        || source.split('/').some(part => part === '..')) {
+        throw new Error(`Unsafe tracker path: ${source}`);
+    }
+    let file = root;
+    for (const part of source.split('/')) {
+        file = path.join(file, part);
+        if ((await lstat(file)).isSymbolicLink()) {
+            throw new Error(`Cannot access a symbolic-link tracker path: ${source}`);
+        }
+    }
+    const stat = await lstat(file);
+    if (!stat.isFile()) {
+        throw new Error(`Tracker source is not a regular file: ${source}`);
+    }
+    return { file, stat };
+}
+
+export async function readProjectDocument(root, source) {
+    const { file } = await trackerFile(root, source);
+    return readFile(file, 'utf8');
+}
+
+export async function closeProjectWorkflow(root, project, commit) {
+    const files = [];
+    try {
+        for (const source of [project.source, ...project.tickets.map(ticket => ticket.source)]) {
+            const { file, stat } = await trackerFile(root, source);
+            const before = await readFile(file, 'utf8');
+            files.push({
+                file, source, before, after: closedContents(before, source),
+                mode: stat.mode, temporary: `${file}.close-${randomUUID()}.tmp`, written: false
+            });
+        }
+        for (const entry of files) {
+            await writeFile(entry.temporary, entry.after, { flag: 'wx', mode: entry.mode });
+        }
+        for (const entry of files) {
+            if (await readFile(entry.file, 'utf8') !== entry.before) {
+                throw new Error(`Tracker changed while closing: ${entry.source}. Refresh and retry.`);
+            }
+            await rename(entry.temporary, entry.file);
+            entry.written = true;
+        }
+        const closed = (await scanProjectWorkflows(root)).find(workflow => workflow.source === project.source);
+        if (!closed?.closed || closed.tickets.length !== project.tickets.length
+            || closed.tickets.some(ticket => !project.tickets.some(original => original.source === ticket.source))) {
+            throw new Error('Tracker changed during closing; not every current file is marked won\'t do. Refresh and retry.');
+        }
+        await commit();
+    } catch (error) {
+        const rollbackErrors = [];
+        for (const entry of files.filter(entry => entry.written).reverse()) {
+            try {
+                if (await readFile(entry.file, 'utf8') !== entry.after) {
+                    throw new Error('Changed externally; not overwritten');
+                }
+                await writeFile(entry.temporary, entry.before, { flag: 'wx', mode: entry.mode });
+                await rename(entry.temporary, entry.file);
+            } catch (rollbackError) {
+                rollbackErrors.push(`${entry.source}: ${rollbackError.message}`);
+            }
+        }
+        throw new Error(`${error.message}${rollbackErrors.length ? ` Rollback needs attention: ${rollbackErrors.join('; ')}` : ''}`);
+    } finally {
+        const cleanupErrors = [];
+        for (const entry of files) {
+            try {
+                await unlink(entry.temporary);
+            } catch (error) {
+                if (error.code !== 'ENOENT') {
+                    cleanupErrors.push(`${entry.source}: ${error.message}`);
+                }
+            }
+        }
+        if (cleanupErrors.length) {
+            throw new Error(`Could not clean up tracker staging files: ${cleanupErrors.join('; ')}`);
+        }
+    }
+}

@@ -1,0 +1,175 @@
+const doneStatuses = new Set(['done', 'resolved']);
+const activeStatuses = new Set(['in-progress', 'in progress', 'claimed']);
+const droppedStatuses = new Set(["won't do", 'wontfix']);
+const waitingStatuses = new Set(['needs-triage', 'needs-info']);
+
+export function ticketNumber(source) {
+    const match = /\/issues\/(\d+)-[^/]+$/.exec(source);
+    return match ? Number(match[1]) : null;
+}
+
+export function parseBlockers(value) {
+    if (!value || /^none\b/i.test(value.trim())) {
+        return [];
+    }
+    return [...new Set(value.split(/[;,]/)
+        .map(part => /^\s*#?(\d+)\b/.exec(part)?.[1])
+        .filter(Boolean)
+        .map(Number))];
+}
+
+export function ticketLabel(number) {
+    return `#${String(number).padStart(2, '0')}`;
+}
+
+function ticketStatuses(tickets) {
+    const byNumber = new Map(tickets.filter(ticket => Number.isInteger(ticket.number)).map(ticket => [ticket.number, ticket]));
+    return tickets.map(ticket => {
+        if (doneStatuses.has(ticket.status)) {
+            return { ticket, status: 'done', waitingOn: [] };
+        }
+        if (droppedStatuses.has(ticket.status)) {
+            return { ticket, status: 'dropped', waitingOn: [] };
+        }
+        if (activeStatuses.has(ticket.status)) {
+            return { ticket, status: 'active', waitingOn: [] };
+        }
+        const waitingOn = (ticket.blockedBy ?? []).filter(number => !doneStatuses.has(byNumber.get(number)?.status));
+        return { ticket, status: waitingOn.length || waitingStatuses.has(ticket.status) ? 'blocked' : 'ready', waitingOn };
+    });
+}
+
+export function ticketGroups(tickets = []) {
+    const groups = { ready: [], active: [], blocked: [], done: [], dropped: [] };
+    for (const { ticket, status, waitingOn } of ticketStatuses(tickets)) {
+        groups[status].push(status === 'blocked' ? { ...ticket, waitingOn } : ticket);
+    }
+    return groups;
+}
+
+function ticketOrder(left, right) {
+    const a = Number.isInteger(left.ticket.number) ? left.ticket.number : Infinity;
+    const b = Number.isInteger(right.ticket.number) ? right.ticket.number : Infinity;
+    return a - b;
+}
+
+export function blockerText(ticket) {
+    return ticket.waitingOn.length
+        ? `Blocked by ${ticket.waitingOn.map(ticketLabel).join(', ')}`
+        : ticket.status.replace(/-/g, ' ');
+}
+
+export function workflowProgress(work, workflow) {
+    const history = [...(work.inferredHistory ?? []), ...work.history];
+    const canonical = id => id === 'fix' ? 'review' : id;
+    const current = canonical(work.currentStepId);
+    // Until a branch is chosen, use the shortest remaining route to acceptance.
+    const queue = [[work.currentStepId]];
+    const visited = new Set();
+    let remaining = [];
+    while (queue.length) {
+        const path = queue.shift();
+        const last = path.at(-1);
+        if (last === null) {
+            remaining = path.slice(0, -1);
+            break;
+        }
+        if (visited.has(last)) {
+            continue;
+        }
+        visited.add(last);
+        for (const edge of workflow.edges.filter(edge => edge.from === last)) {
+            queue.push([...path, edge.to]);
+        }
+    }
+    const ids = [...new Set([...history.map(entry => canonical(entry.stepId)), ...remaining.map(canonical)])];
+    const completed = new Set(history.filter(entry => entry.nextStepId !== entry.stepId
+        && !(entry.stepId === 'review' && entry.nextStepId === 'fix'))
+        .map(entry => canonical(entry.stepId)));
+    completed.delete(current);
+    const stages = ids.map(id => {
+        const step = workflow.steps.find(step => step.id === id);
+        const done = completed.has(id);
+        const tickets = ['implement', 'implement-spec'].includes(id) ? work.project?.tickets ?? [] : [];
+        const groups = ticketGroups(tickets);
+        return {
+            id, title: step.title, done, current: id === current, groups,
+            tickets: ticketStatuses(tickets).sort(ticketOrder),
+            fraction: done ? 1 : tickets.length ? groups.done.length / tickets.length : 0
+        };
+    });
+    const percent = stages.length ? Math.round(100 * stages.reduce((sum, stage) => sum + stage.fraction, 0) / stages.length) : 0;
+    return { stages, percent };
+}
+
+function transition(workflow, stepId, nextStepId) {
+    const edge = workflow.edges.find(edge => edge.from === stepId && edge.to === nextStepId);
+    return {
+        step: workflow.steps.find(step => step.id === stepId),
+        pathLabel: edge?.label ?? '',
+        target: nextStepId === null ? 'Workflow complete' : workflow.steps.find(step => step.id === nextStepId)?.title ?? nextStepId
+    };
+}
+
+export function workTimeline(work, workflow) {
+    return [
+        ...(work.inferredHistory ?? []).map(entry => ({
+            kind: 'inferred', ...transition(workflow, entry.stepId, entry.nextStepId),
+            confirmedAt: null, notes: '', evidence: null
+        })),
+        ...work.history.map(entry => ({
+            kind: 'confirmed', ...transition(workflow, entry.stepId, entry.nextStepId),
+            confirmedAt: entry.confirmedAt ?? null, notes: entry.notes ?? '', evidence: entry.evidence ?? null
+        }))
+    ];
+}
+
+export const evidenceFields = [
+    ['tests', 'Tests run'],
+    ['testRuns', 'Test runs and builds'],
+    ['screenshots', 'Screenshots']
+];
+
+function evidenceLines(evidence) {
+    return evidenceFields.filter(([key]) => evidence?.[key]?.trim())
+        .map(([key, label]) => `${label}: ${evidence[key].trim().replace(/\s*\n\s*/g, '; ')}`);
+}
+
+export function outcomeLines(work, workflow) {
+    return workTimeline(work, workflow).filter(entry => entry.kind === 'confirmed').map(entry => {
+        const date = entry.confirmedAt ? ` (${entry.confirmedAt.slice(0, 10)})` : '';
+        const details = [entry.notes.trim(), ...evidenceLines(entry.evidence)].filter(Boolean).join('\n');
+        const indented = details ? `\n${details.split('\n').map(line => `  ${line}`).join('\n')}` : '';
+        return `- ${entry.step?.title ?? 'Step'} -> ${entry.pathLabel ? `${entry.pathLabel}: ` : ''}${entry.target}${date}${indented}`;
+    });
+}
+
+export function handoffPrompt(work, workflow) {
+    const current = workflow.steps.find(step => step.id === work.currentStepId);
+    const lines = [
+        `Resume the Workbench work item "${work.title}" (${workflow.title} workflow).`,
+        work.closed ? 'Status: this workflow is closed.'
+            : current ? `Next step: ${current.title}. Invoke the "${current.skill}" skill. ${current.instruction}`
+                : 'Status: workflow complete. Only follow up if asked.'
+    ];
+    const project = work.project;
+    if (project) {
+        const groups = ticketGroups(project.tickets);
+        const list = tickets => tickets.map(ticket => `${ticketLabel(ticket.number ?? 0)} ${ticket.title} (${ticket.source})`).join('; ');
+        lines.push(`Tracker: ${project.source} (status: ${project.status}); ${groups.done.length}/${project.tickets.length} tickets done.`);
+        for (const [label, tickets] of [['Ready next', groups.ready], ['In progress', groups.active], ['Waiting', groups.blocked]]) {
+            if (tickets.length) {
+                lines.push(`${label}: ${label === 'Waiting'
+                    ? tickets.map(ticket => `${ticketLabel(ticket.number ?? 0)} ${ticket.title} (${blockerText(ticket)})`).join('; ')
+                    : list(tickets)}`);
+            }
+        }
+    }
+    const outcomes = outcomeLines(work, workflow);
+    if (outcomes.length) {
+        lines.push(`Confirmed outcomes so far:\n${outcomes.join('\n')}`);
+    }
+    lines.push(`Context:\n${work.context.trim() || '(none recorded)'}`);
+    lines.push('Read .github/copilot-instructions.md and the tracker files above before acting. Respect blocking dependencies and do not redo done tickets. Do not commit, push, or open a PR without explicit approval.');
+    return lines.join('\n\n');
+}

@@ -1,0 +1,20 @@
+{
+  "name": "workbench-editor-bridge",
+  "displayName": "Workbench Editor Bridge",
+  "description": "Pair a trusted local VS Code workspace with Workbench.",
+  "version": "0.1.0",
+  "publisher": "workbench-local",
+  "engines": { "vscode": "^1.100.0" },
+  "extensionKind": ["ui"],
+  "main": "./extension.cjs",
+  "capabilities": {
+    "untrustedWorkspaces": { "supported": false },
+    "virtualWorkspaces": false
+  },
+  "contributes": {
+    "commands": [
+      { "command": "workbenchBridge.pair", "title": "Workbench: Copy Pairing Code" },
+      { "command": "workbenchBridge.disconnect", "title": "Workbench: Revoke Pairing" }
+    ]
+  }
+}

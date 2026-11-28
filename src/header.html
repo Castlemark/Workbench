@@ -1,0 +1,28 @@
+    <header>
+        <a class="home-link" href="/" aria-label="Workbench home">
+            <svg class="brand" width="52" height="58" viewBox="0 0 52 58" aria-hidden="true" focusable="false">
+                <rect x="1" y="1" width="50" height="56" rx="16" fill="none" stroke="#f5a4ce" stroke-width="1.5"/>
+                <rect x="13" y="23" width="26" height="25" rx="2.5" fill="#181821" stroke="#acaabe" stroke-width="1.4"/>
+                <rect x="16.5" y="26.5" width="19" height="18" rx="1" fill="none" stroke="#acaabe" stroke-width="1"/>
+                <path d="M16.5 32.5h19M16.5 38.5h19" stroke="#acaabe" stroke-width="0.8" opacity="0.6"/>
+                <path d="M16.5 44.5l19-18" stroke="#acaabe" stroke-width="1.2"/>
+                <path d="M13 16c5-5 21-5 26 0" transform="rotate(-8.743 26 14)" fill="none" stroke="#f1d398" stroke-width="3" stroke-linecap="round"/>
+                <path d="M26 14l4.46 29" stroke="#f5a4ce" stroke-width="3" stroke-linecap="round"/>
+            </svg>
+            <h1>Workbench<span>.</span></h1>
+        </a>
+        <div id="project-picker" class="project-picker" hidden>
+            <button id="project-button" type="button" popovertarget="project-menu" aria-label="Switch project" disabled>
+                <span class="eyebrow">PROJECT</span>
+                <span id="project-name" class="project-name">No project</span>
+                <span class="project-chevron" aria-hidden="true"></span>
+            </button>
+            <div id="project-menu" popover aria-labelledby="project-menu-heading">
+                <p id="project-menu-heading" class="eyebrow">PROJECTS</p>
+                <button id="project-home" class="project-option" type="button" hidden>Home screen</button>
+                <ul id="project-list"></ul>
+                <button id="project-add" type="button" class="project-add"><span class="icon-plus" aria-hidden="true"></span> Add project&hellip;</button>
+                <p id="project-status" class="hint" role="status"></p>
+            </div>
+        </div>
+    </header>

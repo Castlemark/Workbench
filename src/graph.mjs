@@ -1,0 +1,450 @@
+const width = 148;
+const height = 82;
+const columnGap = 48;
+const rowGap = 52;
+const arrowheadInset = 8;
+const ticketRowHeight = 30;
+const ticketListHeight = 180;
+const sessionHeadHeight = 54;
+const sessionWidth = 252;
+const inFlight = ['sending', 'awaiting-confirmation', 'delivery-uncertain'];
+const svgNamespace = 'http://www.w3.org/2000/svg';
+
+export function documentLink(ticket) {
+    const link = document.createElement('a');
+    link.textContent = ticket.title;
+    link.href = `/ticket.html#${new URLSearchParams({ source: ticket.source })}`;
+    link.rel = 'noopener noreferrer';
+    return link;
+}
+
+export function implementationStepFor(work) {
+    const implementationSteps = ['implement', 'implement-spec'];
+    if (!work) {
+        return undefined;
+    }
+    return implementationSteps.includes(work.currentStepId) ? work.currentStepId
+        : [...(work.inferredHistory ?? []), ...work.history].findLast(entry => implementationSteps.includes(entry.stepId))?.stepId;
+}
+
+export function ticketStepFor(work) {
+    const selected = implementationStepFor(work);
+    if (!work) {
+        return undefined;
+    }
+    const tickets = work.project?.tickets ?? [];
+    const started = selected && (
+        [...(work.inferredHistory ?? []), ...work.history].some(entry => entry.stepId === selected)
+        || (work.currentStepId === selected && inFlight.includes(work.status))
+        || tickets.some(ticket => ['done', 'in-progress', 'claimed', 'resolved'].includes(ticket.status))
+    );
+    return started ? selected : tickets.length ? 'tickets' : undefined;
+}
+
+function svgElement(tag, attributes) {
+    const node = document.createElementNS(svgNamespace, tag);
+    for (const [key, value] of Object.entries(attributes)) {
+        node.setAttribute(key, value);
+    }
+    return node;
+}
+
+function reachable(workflow, start) {
+    const reached = new Set();
+    const pending = [start];
+    while (pending.length) {
+        const id = pending.pop();
+        if (id === null || reached.has(id)) {
+            continue;
+        }
+        reached.add(id);
+        pending.push(...workflow.edges.filter(edge => edge.from === id).map(edge => edge.to));
+    }
+    return reached;
+}
+
+function connectorPath(waypoints) {
+    const [targetX, targetY] = waypoints.at(-1);
+    const [beforeX, beforeY] = waypoints.at(-2);
+    // End the shaft inside the marker's base, leaving room for its tip before the node.
+    const points = waypoints.with(-1, [
+        targetX + Math.sign(beforeX - targetX) * arrowheadInset,
+        targetY + Math.sign(beforeY - targetY) * arrowheadInset
+    ]);
+    const commands = [`M ${points[0].join(' ')}`];
+    for (let index = 1; index < points.length - 1; index++) {
+        const [x, y] = points[index];
+        const [beforeX, beforeY] = points[index - 1];
+        const [afterX, afterY] = points[index + 1];
+        const radius = Math.min(20, Math.hypot(beforeX - x, beforeY - y) / 2, Math.hypot(afterX - x, afterY - y) / 2);
+        commands.push(`L ${x + Math.sign(beforeX - x) * radius} ${y + Math.sign(beforeY - y) * radius}`,
+            `Q ${x} ${y} ${x + Math.sign(afterX - x) * radius} ${y + Math.sign(afterY - y) * radius}`);
+    }
+    return [...commands, `L ${points.at(-1).join(' ')}`].join(' ');
+}
+
+function route(from, to, self, bottom) {
+    const right = from.x + from.width;
+    const sourceX = from.x + from.width / 2;
+    const targetX = to.x + to.width / 2;
+    if (self) {
+        return {
+            d: connectorPath([[sourceX, from.y], [sourceX, from.y - 28], [right + 26, from.y - 28],
+                [right + 26, from.y + 28], [right, from.y + 28]]),
+            x: sourceX, y: from.y - 38, style: 'repeat'
+        };
+    }
+    if (to.x < from.x) {
+        return {
+            d: connectorPath([[sourceX, from.y + height], [sourceX, bottom], [targetX, bottom], [targetX, to.y + height]]),
+            x: (sourceX + targetX) / 2, y: bottom - 10, style: 'repeat'
+        };
+    }
+    // Fan out from separate ports so differently colored paths don't cover each other at forks or merges.
+    const direction = Math.sign(to.y - from.y);
+    const portOffset = direction * 24;
+    const sourceY = from.y + height / 2 + portOffset;
+    const targetY = to.y + height / 2 - portOffset;
+    const channel = to.x - 30 - direction * 14;
+    const adjacentBend = direction !== 0 && to.column - from.column === 1;
+    const lower = direction > 0 ? to : from;
+    return {
+        d: connectorPath(direction ? [[right, sourceY], [channel, sourceY], [channel, targetY], [to.x, targetY]]
+            : [[right, sourceY], [to.x, targetY]]),
+        x: (right + to.x) / 2,
+        y: adjacentBend ? (lower.top ?? lower.y) - rowGap / 2 + 3
+            : direction ? sourceY - 12 : Math.max(from.y + from.height, to.y + to.height) + 24,
+        style: direction > 0 ? 'descending' : 'forward'
+    };
+}
+
+function svgText(className, x, y, text) {
+    const node = svgElement('text', { class: className, x, y });
+    node.textContent = text;
+    return node;
+}
+
+// A logo-styled pickaxe and rock whose looping animation shows the session's state.
+export function pickaxe() {
+    const icon = svgElement('svg', { class: 'pickaxe', viewBox: '0 0 40 32', width: 40, height: 32, 'aria-hidden': 'true' });
+    const rockShape = 'M 19 31 L 22 22 L 29 18 L 37 21 L 39 31 Z';
+    const rock = svgElement('g', { class: 'pickaxe-rock' });
+    rock.append(
+        svgElement('path', { class: 'pickaxe-rock-shape', d: rockShape }),
+        svgElement('path', { class: 'pickaxe-rock-facet', d: 'M 22 22 L 29 31 L 29 18 M 29 31 L 37 21' })
+    );
+    icon.append(rock, svgElement('path', { class: 'pickaxe-shine', d: rockShape, pathLength: 60 }));
+    const sparks = svgElement('g', { class: 'pickaxe-sparks' });
+    for (const [x, y] of [[24, 14], [29, 11], [20, 20]]) {
+        sparks.append(svgElement('circle', { cx: x, cy: y, r: 1.3 }));
+    }
+    // The curved head sits perpendicular to the handle, as in the logo.
+    const tool = svgElement('g', { class: 'pickaxe-tool' });
+    tool.append(
+        svgElement('path', { class: 'pickaxe-head', d: 'M 10.5 6.8 C 14.8 5.9 23 11.4 23.8 15.7' }),
+        svgElement('path', { class: 'pickaxe-handle', d: 'M 6 28 L 18 10' })
+    );
+    const bubble = svgElement('g', { class: 'pickaxe-bubble' });
+    bubble.append(
+        svgElement('path', { d: 'M 27 -8 H 38 Q 41 -8 41 -5 V 1 Q 41 4 38 4 H 32 L 28 8 L 29 4 Q 24 4 24 1 V -5 Q 24 -8 27 -8 Z' }),
+        svgText('pickaxe-bubble-mark', 32.5, 1.5, '?')
+    );
+    const sleep = svgElement('g', { class: 'pickaxe-sleep' });
+    sleep.append(...Array.from({ length: 3 }, () => svgText('pickaxe-z', 31, 15, 'z')));
+    const pause = svgElement('g', { class: 'pickaxe-pause' });
+    pause.append(
+        svgElement('circle', { cx: 35, cy: 9, r: 5.5 }),
+        svgElement('rect', { x: 32.8, y: 6.5, width: 1.6, height: 5, rx: 0.5 }),
+        svgElement('rect', { x: 35.6, y: 6.5, width: 1.6, height: 5, rx: 0.5 })
+    );
+    const dots = svgElement('g', { class: 'pickaxe-dots' });
+    dots.append(...[23, 29, 35].map(x => svgElement('circle', { cx: x, cy: 11, r: 1.8 })));
+    icon.append(sparks, tool, bubble, sleep, pause, dots);
+    return icon;
+}
+
+const activityText = {
+    busy: 'Working…',
+    waiting: 'Needs your input in the chat',
+    idle: 'Agent finished its turn. Open the chat to review and complete the step.',
+    offline: 'Session paused. Open the chat to resume it.',
+    loading: 'Checking the agent session…'
+};
+
+// Updates the active step's session box in place so polling never re-renders the chart.
+export function paintSessionActivity(root, activity) {
+    for (const head of root.querySelectorAll('.session-head[data-session-id]')) {
+        const info = activity?.[head.dataset.sessionId];
+        // Until the first activity poll returns, the session's state is unknown rather than paused.
+        const state = info?.status ?? (activity || !head.dataset.sessionId ? 'offline' : 'loading');
+        head.dataset.state = state;
+        const summary = head.querySelector('.session-summary');
+        summary.textContent = info?.summary ?? (head.dataset.sessionId ? activityText[state] : 'No agent session was recorded. Check the step below before retrying.');
+        summary.title = summary.textContent;
+        head.querySelector('.session-state').textContent = { busy: 'Agent working', waiting: 'Waiting on you', idle: 'Idle', offline: 'Paused', loading: 'Connecting' }[state];
+    }
+}
+
+export function renderGraph(workflow, work, { onStart, onResume, onChoose, activity } = {}) {
+    const nodes = [...workflow.steps, { id: '$complete', ...workflow.end }];
+    const open = Boolean(work && !work.closed);
+    const sessionStepId = open && inFlight.includes(work.status) ? work.currentStepId : null;
+    const choices = new Map(open && work.status === 'choosing'
+        ? workflow.edges.filter(edge => edge.from === work.currentStepId).map(edge => [edge.to ?? '$complete', edge.label])
+        : []);
+    // Steps that can be started next get the same header as a live session, with guidance instead of activity.
+    const upNext = new Map(open && work.status === 'ready' ? [[work.currentStepId, {
+        kind: 'next', state: 'Up next', summary: 'Start this step to open its chat.'
+    }]] : [...choices].filter(([stepId]) => stepId !== '$complete').map(([stepId, label]) => [stepId, { kind: 'choose', state: 'Pick a path', summary: `${label ?? 'Next'}: choose this step to continue.` }]));
+    const headed = step => step.id === sessionStepId || upNext.has(step.id);
+    const tickets = work?.project?.tickets ?? [];
+    const ticketHost = ticketStepFor(work);
+    const specSource = work?.project?.source.endsWith('/spec.md') ? work.project.source : undefined;
+    const showsTickets = step => step.id === ticketHost;
+    const showsSpec = step => step.id === 'spec' && Boolean(specSource);
+    const expanded = step => showsTickets(step) || showsSpec(step);
+    const ticketHeight = 28 + Math.min(tickets.length * ticketRowHeight, ticketListHeight);
+    const extraHeight = step => showsTickets(step) ? ticketHeight : showsSpec(step) ? 34 : 0;
+    const nodeWidth = step => Math.max(showsTickets(step) ? 230 : width, headed(step) ? sessionWidth : 0);
+    const columns = [];
+    const rows = [];
+    // The session box's header sits above its step, so that row is pushed down to keep step buttons aligned.
+    const rowPads = [];
+    for (const step of nodes) {
+        columns[step.column] = Math.max(columns[step.column] ?? width, nodeWidth(step));
+        rows[step.row] = Math.max(rows[step.row] ?? height, height + extraHeight(step));
+        if (headed(step)) {
+            rowPads[step.row] = sessionHeadHeight;
+        }
+    }
+    const rowTop = row => 64 + Array.from({ length: row }, (_, index) => (rows[index] ?? height) + (rowPads[index] ?? 0) + rowGap)
+        .reduce((sum, size) => sum + size, 0);
+    // `top` includes the session header so edge labels above the session box stay clear of it.
+    const positions = new Map(nodes.map(step => [step.id, {
+        x: 20 + Array.from({ length: step.column }, (_, index) => (columns[index] ?? width) + columnGap).reduce((sum, size) => sum + size, 0),
+        y: rowTop(step.row) + (rowPads[step.row] ?? 0),
+        top: rowTop(step.row) + (rowPads[step.row] ?? 0) - (headed(step) ? sessionHeadHeight : 0),
+        width: nodeWidth(step),
+        height: height + extraHeight(step), column: step.column
+    }]));
+    const graphWidth = Math.max(...[...positions.values()].map(point => point.x + point.width)) + 20;
+    const graphHeight = Math.max(...[...positions.values()].map(point => point.y + point.height)) + 80;
+    const viewport = document.createElement('div');
+    viewport.className = 'graph-viewport';
+    viewport.tabIndex = 0;
+    viewport.setAttribute('role', 'group');
+    viewport.setAttribute('aria-label', `${workflow.title} workflow chart; scroll horizontally to inspect branches and loops`);
+    const graph = document.createElement('div');
+    graph.className = 'workflow-graph';
+    graph.style.width = `${graphWidth}px`;
+    graph.style.height = `${graphHeight}px`;
+    const svg = svgElement('svg', { width: graphWidth, height: graphHeight, 'aria-hidden': 'true', class: 'graph-edges' });
+    const defs = svgElement('defs', {});
+    const markerId = style => `${workflow.id}-${style}-arrow`;
+    for (const style of ['forward', 'descending', 'repeat', 'taken']) {
+        const marker = svgElement('marker', {
+            id: markerId(style), class: `graph-arrow ${style}`, viewBox: '0 0 12 12', refX: 4, refY: 6,
+            markerWidth: 12, markerHeight: 12, markerUnits: 'userSpaceOnUse', orient: 'auto'
+        });
+        marker.append(svgElement('path', {
+            d: 'M 2 2.5 Q 2 0.75 3.5 1.65 L 10 5.2 Q 11.5 6 10 6.8 L 3.5 10.35 Q 2 11.25 2 9.5 Z'
+        }));
+        defs.append(marker);
+    }
+    svg.append(defs);
+    for (const edge of workflow.edges) {
+        const from = positions.get(edge.from);
+        const to = positions.get(edge.to ?? '$complete');
+        const line = route(from, to, edge.from === edge.to, graphHeight - 28);
+        const taken = work?.history.some(entry => entry.stepId === edge.from && entry.nextStepId === edge.to);
+        const style = taken ? 'taken' : line.style;
+        const group = svgElement('g', {
+            class: `graph-edge ${style}`,
+            'data-from': edge.from, 'data-to': edge.to ?? '$complete'
+        });
+        group.append(svgElement('path', { d: line.d, 'marker-end': `url(#${markerId(style)})` }));
+        if (edge.label) {
+            const label = svgElement('text', { x: line.x, y: line.y, 'text-anchor': 'middle' });
+            const words = edge.label.split(' ');
+            const lines = [''];
+            for (const word of words) {
+                if (`${lines.at(-1)} ${word}`.trim().length > 15) {
+                    lines.push(word);
+                } else {
+                    lines[lines.length - 1] = `${lines.at(-1)} ${word}`.trim();
+                }
+            }
+            for (const [index, text] of lines.entries()) {
+                const span = svgElement('tspan', { x: line.x, dy: index === 0 ? -(lines.length - 1) * 12 : 12 });
+                span.textContent = text;
+                label.append(span);
+            }
+            group.append(label);
+        }
+        svg.append(group);
+    }
+    graph.append(svg);
+    const place = (step, element) => {
+        if (!headed(step)) {
+            graph.append(element);
+            return;
+        }
+        const next = upNext.get(step.id);
+        const point = positions.get(step.id);
+        const box = document.createElement('div');
+        box.className = 'graph-node session-node';
+        box.style.left = `${point.x}px`;
+        box.style.top = `${point.y - sessionHeadHeight}px`;
+        box.style.width = `${point.width}px`;
+        box.style.height = `${point.height + sessionHeadHeight}px`;
+        const head = document.createElement('div');
+        head.className = 'session-head';
+        if (next) {
+            head.dataset.state = next.kind;
+        } else {
+            head.dataset.sessionId = work.sessionId ?? '';
+        }
+        head.setAttribute('role', 'status');
+        const state = document.createElement('span');
+        state.className = 'session-state';
+        state.textContent = next?.state ?? '';
+        const summary = document.createElement('p');
+        summary.className = 'session-summary';
+        summary.textContent = next?.summary ?? '';
+        summary.title = summary.textContent;
+        head.append(state, summary, pickaxe());
+        element.classList.remove('graph-node');
+        element.style.left = '';
+        element.style.top = '';
+        element.style.width = '';
+        element.style.height = '';
+        element.classList.add('session-body');
+        box.append(head, element);
+        // The header acts as part of the step button for pointer users; keyboard focus stays on the button itself.
+        const stepButton = element.matches('button.step') ? element : element.querySelector('button.step');
+        if (stepButton && !stepButton.disabled) {
+            box.classList.add('clickable');
+            head.addEventListener('click', () => stepButton.click());
+        }
+        paintSessionActivity(box, activity);
+        graph.append(box);
+    };
+    const future = work ? reachable(workflow, work.currentStepId) : new Set();
+    for (const step of workflow.steps) {
+        const point = positions.get(step.id);
+        const count = work?.history.filter(entry => entry.stepId === step.id).length ?? 0;
+        const inferred = work?.inferredHistory?.some(entry => entry.stepId === step.id);
+        const current = !work?.closed && work?.currentStepId === step.id;
+        const done = !current && (count > 0 || inferred);
+        const skipped = work && !count && !inferred && !future.has(step.id);
+        const status = !work ? 'Not started' : current ? work.status
+            : count ? `Completed (${count})` : inferred ? 'From artifacts' : work.closed ? 'Closed' : skipped ? 'Not chosen' : 'Locked';
+        const button = document.createElement('button');
+        button.className = `step graph-node ${current ? 'current' : done ? 'done' : 'locked'}${skipped ? ' skipped' : ''}`;
+        button.type = 'button';
+        button.dataset.stepId = step.id;
+        const choosing = choices.size > 0;
+        const candidate = choices.has(step.id) && Boolean(onChoose);
+        const resumable = current && !choosing && work.status !== 'ready' && Boolean(work.sessionId) && Boolean(onResume);
+        button.disabled = candidate ? false : !current || choosing || (work.status !== 'ready' && !resumable);
+        if (candidate) {
+            button.classList.add('candidate');
+        }
+        if (current && choosing && !candidate) {
+            button.classList.replace('current', 'done');
+        }
+        button.style.left = `${point.x}px`;
+        button.style.top = `${point.y}px`;
+        button.setAttribute('aria-label', `${step.title}: ${status}. Skill: ${step.skill}`);
+        if (current) {
+            button.setAttribute('aria-current', 'step');
+        }
+        for (const [tag, text, className] of [
+            ['span', candidate ? `Choose: ${choices.get(step.id) ?? 'Next'}`
+                : current && choosing ? 'Completed / pick next'
+                : current ? `Current step${count ? ` / run ${count + 1}` : ''}` : status, 'pill'],
+            ['strong', step.title, ''], ['small', `/${step.skill}`, '']
+        ]) {
+            const child = document.createElement(tag);
+            child.textContent = text;
+            child.className = className;
+            if ((done || (current && choosing && !candidate)) && className === 'pill') {
+                const check = document.createElement('span');
+                check.className = 'step-check';
+                check.textContent = '\u2713';
+                check.setAttribute('aria-hidden', 'true');
+                child.prepend(check);
+            }
+            button.append(child);
+        }
+        if (candidate) {
+            button.setAttribute('aria-label', `Choose ${step.title} as the next step (${choices.get(step.id) ?? 'next'}). Skill: ${step.skill}`);
+        }
+        button.onclick = () => (candidate ? onChoose(step) : resumable ? onResume(step) : onStart(step));
+        if (expanded(step)) {
+            const node = document.createElement('div');
+            node.className = `graph-node artifact-node ${showsTickets(step) ? 'ticket-node' : 'spec-node'}`;
+            node.dataset.artifactStep = step.id;
+            node.style.left = `${point.x}px`;
+            node.style.top = `${point.y}px`;
+            node.style.width = `${point.width}px`;
+            node.style.height = `${point.height}px`;
+            button.classList.remove('graph-node');
+            button.style.left = '';
+            button.style.top = '';
+            node.append(button);
+            if (showsSpec(step)) {
+                const link = documentLink({ title: 'Open spec', source: specSource });
+                link.className = 'spec-link';
+                node.append(link);
+                place(step, node);
+                continue;
+            }
+            const summary = document.createElement('p');
+            summary.className = 'ticket-summary';
+            summary.textContent = tickets.length
+                ? `${tickets.filter(ticket => ticket.status === 'done').length}/${tickets.length} done / ${tickets.filter(ticket => ticket.status === "won't do").length} won't do`
+                : 'No linked tickets yet';
+            node.append(summary);
+            if (tickets.length) {
+                const list = document.createElement('ul');
+                list.className = 'node-tickets';
+                list.style.maxHeight = `${Math.min(tickets.length * ticketRowHeight, ticketListHeight)}px`;
+                list.setAttribute('aria-label', `${step.title} ticket status`);
+                for (const ticket of tickets) {
+                    const item = document.createElement('li');
+                    item.dataset.source = ticket.source;
+                    item.className = ticket.status === 'done' ? 'ticket-done' : ticket.status === "won't do" ? 'ticket-closed' : '';
+                    const status = document.createElement('span');
+                    status.textContent = `${ticket.status === 'done' ? '\u2713 ' : ''}${ticket.status}`;
+                    item.append(documentLink(ticket), status);
+                    list.append(item);
+                }
+                node.append(list);
+            }
+            place(step, node);
+        } else {
+            place(step, button);
+        }
+    }
+    const endChoice = choices.has('$complete') && Boolean(onChoose);
+    const end = document.createElement(endChoice ? 'button' : 'div');
+    const endPoint = positions.get('$complete');
+    end.className = `graph-node graph-end${!work?.closed && work?.currentStepId === null ? ' done' : ''}${endChoice ? ' candidate' : ''}`;
+    end.style.left = `${endPoint.x}px`;
+    end.style.top = `${endPoint.y}px`;
+    end.textContent = work?.closed ? 'Workflow closed' : endChoice ? `Finish: ${choices.get('$complete') ?? 'complete'}` : 'Workflow complete';
+    if (endChoice) {
+        end.type = 'button';
+        end.onclick = () => onChoose(null);
+    }
+    graph.append(end);
+    viewport.append(graph);
+    if (work?.currentStepId) {
+        requestAnimationFrame(() => {
+            const point = positions.get(work.currentStepId);
+            viewport.scrollLeft = Math.max(0, point.x - (viewport.clientWidth - point.width) / 2);
+        });
+    }
+    return viewport;
+}
