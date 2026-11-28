@@ -231,15 +231,14 @@ report it rather than substitute another workflow. Verify `grill-with-docs`,
 
 ### Pair a VS Code window
 
-From the Workbench source directory in PowerShell, launch the companion
-extension in a new VS Code window. Replace `C:\path\to\project` with the
-repository open in Workbench:
+Install [Workbench Editor Bridge](https://marketplace.visualstudio.com/items?itemName=castlemark.workbench-editor-bridge)
+from the VS Code Marketplace, or run:
 
-```powershell
-code --new-window "--extensionDevelopmentPath=$PWD\vscode-extension" 'C:\path\to\project'
+```sh
+code --install-extension castlemark.workbench-editor-bridge
 ```
 
-In that trusted local window, run **Workbench: Copy Pairing Code** from
+Open your project in a trusted local VS Code window and run **Workbench: Copy Pairing Code** from
 the Command Palette and approve the folder. On the Workbench home screen,
 select **Set up Workbench → Pair VS Code**, paste the code, then open the
 same folder as a project. This step is optional. If the project is already
@@ -562,6 +561,15 @@ is not set up yet.
 
 See the [architecture](architecture.md) and [agent action coverage](vscode-agent-actions.md)
 for implementation details.
+
+### Release the VS Code extension
+
+The [publish workflow](.github/workflows/publish-extension.yml) runs automatically
+on pushes to `main` that change `vscode-extension/`. Changes outside that folder
+alone do not trigger it. Bump the version in the
+[extension manifest](vscode-extension/package.json) to release an update;
+versions already on the Marketplace are skipped. The workflow can also be run
+manually from `main`.
 
 ## License
 

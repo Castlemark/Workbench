@@ -1,6 +1,10 @@
 name: Publish Workbench Editor Bridge
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - 'vscode-extension/**'
   workflow_dispatch:
 
 permissions:
@@ -24,4 +28,4 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
-      - run: npx --yes @vscode/vsce@4.1.1 publish --oidc
+      - run: npx --yes @vscode/vsce@4.1.1 publish --oidc --skip-duplicate
