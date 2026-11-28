@@ -1,4 +1,4 @@
-# Workbench
+# ![Workbench](assets/workbench-logo.svg)
 
 **A desktop dashboard for running engineering workflows with GitHub Copilot.**
 
@@ -41,9 +41,7 @@ npm start
 2. Select **Choose repository** to open a local Git checkout.
 3. Pick a workflow card and open its highlighted step to start a chat.
 
-> **Windows:** Use `npm.cmd` if PowerShell blocks the `npm.ps1` shim. See the
-> [Windows handoff](WINDOWS-HANDOFF.md) for unpacking the source bundle and
-> verifying the app.
+> **Windows:** Use `npm.cmd` if PowerShell blocks the `npm.ps1` shim.
 
 ### Run in a VS Code side tab
 
