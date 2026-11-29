@@ -41,7 +41,7 @@
 .document-preview-header .hint { margin: 0 0 4px; font-size: 11px; overflow-wrap: anywhere; }
 .document-preview-header a.preview-fullscreen { flex-shrink: 0; display: grid; place-items: center; width: 34px; height: 34px; padding: 0; color: #9dc8ff; font-size: 20px; line-height: 1; text-decoration: none; }
 .preview-fullscreen:hover, .preview-fullscreen:focus-visible { border-color: #9dc8ff; background: #26324a; }
-.document-preview .markdown-body { overflow-y: auto; min-height: 0; margin: 0; padding: 14px 16px; border: 0; border-radius: 0 0 10px 10px; font-size: 13px; line-height: 1.6; }
+.document-preview .markdown-body { overflow-y: auto; min-height: 0; margin: 0; padding: 14px 16px; background: #181821; border-radius: 0 0 10px 10px; font-size: 13px; line-height: 1.6; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 dialog.neutral-dialog { max-width: 720px; border-color: var(--overlay-border); }
 dialog.neutral-dialog .eyebrow { color: var(--muted); }

@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { createAgentHub, normalizeEvent } from '../src/agent-hub.mjs';
+import { createAgentHub } from '../src/agent-hub.mjs';
+import { normalizeEvent } from '../src/agent-events.mjs';
 import { createWorkbench } from '../src/store.mjs';
 import { serveWorkbench } from '../src/server.mjs';
 
@@ -156,11 +157,17 @@ test('a summary turn isolates Allow all and restores the session mode on success
     permissions.setMode = async options => { modes.push(mode = options.mode); };
     const started = Promise.withResolvers();
     const done = Promise.withResolvers();
-    session.sendAndWait = async ({ prompt, agentMode }) => {
+    let userEvent;
+    session.sendAndWait = async ({ prompt, agentMode, clientTurnId }) => {
         assert.deepEqual({ prompt, agentMode, mode }, { prompt: 'Summarize', agentMode: 'interactive', mode: 'allow-all' });
+        userEvent = { content: prompt, clientTurnId };
+        session.emit('user.message', userEvent);
         started.resolve();
         await done.promise;
     };
+    const events = [];
+    const unsubscribe = await hub.subscribe(sessionId, event => events.push(event));
+    t.after(unsubscribe);
     const run = hub.summarize(sessionId, 'Summarize');
     await started.promise;
     assert.equal(hub.busyCount(), 1);
@@ -168,6 +175,8 @@ test('a summary turn isolates Allow all and restores the session mode on success
     await assert.rejects(hub.configure(sessionId, { permissionMode: 'manual' }), { code: 'SESSION_BUSY' });
     done.resolve();
     await run;
+    assert.equal(events.at(-1).data.request.label, 'Workflow summary request');
+    assert.deepEqual(normalizeEvent({ type: 'user.message', data: userEvent }).data, events.at(-1).data);
     session.sendAndWait = async () => { throw new Error('Fixture timeout'); };
     await assert.rejects(hub.summarize(sessionId, 'Summarize'), /Fixture timeout/);
     assert.deepEqual(modes, ['allow-all', 'assisted', 'allow-all', 'assisted']);
@@ -333,14 +342,40 @@ test('start creates a configured session, sends attachments, and replacing it de
     assert.ok(session.calls.some(([kind]) => kind === 'disconnect'));
 });
 
+test('setup cannot accept a new turn while checking whether its session can be deleted', async t => {
+    const { hub, client } = await hubFixture(t);
+    const { sessionId } = await hub.start({ settings, prompt: 'Set up the repository' });
+    const session = client.sessions.get(sessionId);
+    const checking = Promise.withResolvers();
+    const checked = Promise.withResolvers();
+    session.rpc.metadata.isProcessing = () => {
+        checking.resolve();
+        return checked.promise;
+    };
+    const removal = hub.remove(sessionId, { strict: true, requireIdle: true });
+    await checking.promise;
+    try {
+        await assert.rejects(hub.send(sessionId, { prompt: 'One more request' }), { code: 'SESSION_BUSY' });
+    } finally {
+        checked.resolve({ processing: false });
+        await removal;
+    }
+    assert.deepEqual(client.deleted, [sessionId]);
+    assert.equal(session.calls.filter(([kind]) => kind === 'send').length, 1);
+});
+
 test('a step skill is invoked as a user slash command and shows the workbench request', async t => {
     const { hub, client } = await hubFixture(t);
-    const started = await hub.start({ settings, prompt: 'Shape TEST 01', skill: 'grill-with-docs' });
+    const started = await hub.start({ settings, prompt: 'Shape TEST 01', skill: 'grill-with-docs',
+        generatedRequest: { kind: 'step', title: 'Shape', promptLength: 13 } });
     const session = client.sessions.get(started.sessionId);
     assert.deepEqual(session.calls.find(([kind]) => kind === 'command')[1], { name: 'mattpocock-skills:grill-with-docs', input: 'Shape TEST 01' });
     const [, sent] = session.calls.find(([kind]) => kind === 'send');
     assert.equal(sent.prompt, '<skill-context name="grill-with-docs">Shape TEST 01');
     assert.equal(sent.displayPrompt, 'Shape TEST 01');
+    assert.deepEqual(normalizeEvent({ type: 'user.message', data: { content: sent.displayPrompt, clientTurnId: sent.clientTurnId } }).data.request, {
+        kind: 'step', label: 'Skill request', title: 'Shape', skill: 'grill-with-docs', promptLength: 13, noteLength: undefined
+    });
 
     for (const skill of ['missing', 'switched-off']) {
         await assert.rejects(hub.start({ previousSessionId: started.sessionId, reuse: true, settings, prompt: 'x', skill }), { code: 'SKILL_UNAVAILABLE' });
@@ -783,6 +818,73 @@ test('reconnect restores a recorded stop, not an interrupted or subsequent turn'
         assert.equal(hub.activity()[id].status, status);
         assert.deepEqual(events[0].data.events.filter(event => event.data.resumed).map(event => event.type),
             id === 'continued' ? ['assistant.turn_start'] : []);
+    }
+});
+
+test('concurrent subscribers receive the same complete history after a session attaches', async t => {
+    const { hub, client } = await hubFixture(t);
+    const loading = Promise.withResolvers();
+    const history = Promise.withResolvers();
+    const message = (id, content = id) => ({ id, type: 'assistant.message', data: { messageId: id, content } });
+    client.resumeSession = async (sessionId, config) => {
+        const session = await client.createSession({ ...config, sessionId });
+        session.getEvents = () => {
+            loading.resolve(config.onEvent);
+            return history.promise;
+        };
+        return session;
+    };
+    const subscribe = async () => {
+        const events = [];
+        t.after(await hub.subscribe('replaying', event => events.push(event)));
+        return events;
+    };
+    const first = subscribe();
+    const emit = await loading.promise;
+    const second = subscribe();
+    await Promise.resolve();
+    emit(message('overlap', 'from stream'));
+    emit(message('live'));
+    history.resolve([message('saved'), message('overlap', 'from history')]);
+    for (const events of [await first, await second, await subscribe()]) {
+        assert.deepEqual(events.map(event => event.type), ['workbench.snapshot']);
+        assert.deepEqual(events[0].data.events.map(event => [event.id, event.data.content]), [
+            ['saved', 'saved'], ['overlap', 'from history'], ['live', 'live']
+        ]);
+    }
+});
+
+test('attach uses saved turn order without losing a live start that has not settled', async t => {
+    const { hub, client } = await hubFixture(t);
+    const start = { id: 'start', type: 'assistant.turn_start', data: {} };
+    const end = { id: 'end', type: 'assistant.turn_end', data: {} };
+    const idle = { id: 'idle', type: 'session.idle', data: {} };
+    const cases = {
+        settled: { history: [start, idle], status: 'idle' },
+        ended: { history: [start, end], status: 'idle' },
+        active: { history: [start], status: 'busy' },
+        'new-turn': { history: [start, idle], status: 'busy', extra: { ...start, id: 'next' } }
+    };
+    client.resumeSession = async (sessionId, config) => {
+        const session = await client.createSession({ ...config, sessionId });
+        const fixture = cases[sessionId];
+        session.getEvents = async () => {
+            config.onEvent(start);
+            if (fixture.extra) config.onEvent(fixture.extra);
+            return fixture.history;
+        };
+        return session;
+    };
+    for (const [id, { history, status, extra }] of Object.entries(cases)) {
+        const subscribe = async () => {
+            const snapshots = [];
+            t.after(await hub.subscribe(id, event => snapshots.push(event)));
+            return snapshots[0].data;
+        };
+        for (const snapshot of await Promise.all([subscribe(), subscribe()])) {
+            assert.deepEqual(snapshot.events.map(event => event.id), [...history, ...(extra ? [extra] : [])].map(event => event.id), id);
+            assert.equal(snapshot.status, status, id);
+        }
     }
 });
 

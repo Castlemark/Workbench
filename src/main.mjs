@@ -1,10 +1,10 @@
 import { app, BrowserWindow, desktopCapturer, dialog, Menu, session, shell } from 'electron';
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { CopilotClient } from '@github/copilot-sdk';
 import { createWorkbench, WorkbenchError } from './store.mjs';
 import { serveWorkbench } from './server.mjs';
@@ -182,6 +182,8 @@ async function prepareProject(repository, server) {
     if (!isRepository(repository)) {
         throw new Error(`The project is no longer a Git repository: ${repository}`);
     }
+    const repositoryKey = createHash('sha256').update(await realpath(repository)).digest('hex');
+    const attemptFile = path.join(app.getPath('userData'), 'repository-setup', repositoryKey);
     const jiraBase = await repositoryJiraUrl(repository);
     const attachmentDirectory = path.join(app.getPath('userData'), 'attachments', randomUUID());
     const editorBridge = await editorSetup.forProject(repository);
@@ -209,15 +211,17 @@ async function prepareProject(repository, server) {
             summarize: (sessionId, prompt) => hub.summarize(sessionId, prompt)
         }
     );
-    board.skillSetup = createProjectSkillSetup(repository, hub);
+    board.skillSetup = createProjectSkillSetup(repository, hub, attemptFile);
     const dispose = async () => {
         try {
+            await board.skillSetup.settle();
             await hub.stop();
         } finally {
             await rm(attachmentDirectory, { recursive: true, force: true });
         }
     };
     try {
+        await board.skillSetup.recover();
         await board.initialize();
     } catch (error) {
         await dispose().catch(reportError);

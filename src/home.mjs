@@ -1,4 +1,4 @@
-import { createProjectPicker, createProjectStatus, projectOption } from './project-picker.mjs';
+import { createProjectPicker, createProjectStatus, projectOption, requestProjectOpening } from './project-picker.mjs';
 import { createRequest } from './renderer-request.mjs';
 
 const $ = selector => document.querySelector(selector);
@@ -87,15 +87,8 @@ async function openProject(project, say = showProjectStatus) {
     }
     opening = true;
     updateProjectButtons();
-    say(project ? `Opening ${project.name}\u2026` : 'Choose a repository in the folder picker\u2026', { pending: true });
     try {
-        const result = project ? await request('projects/open', { path: project.path }) : await request('projects/add', {});
-        if (!result.canceled) {
-            say(`Opening ${result.name}\u2026`, { pending: true });
-            window.location.replace('/');
-        } else {
-            say('');
-        }
+        await requestProjectOpening(request, project, say, { reloadUnchanged: true });
     } catch (error) {
         say('Could not open the repository.', { error });
         if (error.code === 'SETUP_REQUIRED') {

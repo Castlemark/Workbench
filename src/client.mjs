@@ -1,4 +1,4 @@
-import { paintSessionActivity, renderGraph } from './graph.mjs';
+import { graphRenderKey, paintSessionActivity, renderGraph } from './graph.mjs';
 import { skillPrompt, transitionsFor } from './workflows.mjs';
 import { hasStepDelivery, isStepDeliveryRejected, isStepDeliveryUncertain } from './step-state.mjs';
 import { createChat } from './chat.mjs';
@@ -11,6 +11,7 @@ import { createDashboardRefresh } from './dashboard-refresh.mjs';
 import { positionOverlay } from './overlay-position.mjs';
 import { createRequest, loadDocument } from './renderer-request.mjs';
 import { renderMarkdown } from './markdown.mjs';
+import { animateBlockSize, measureBlockSize } from './motion.mjs';
 
 const $ = selector => document.querySelector(selector);
 const token = $('meta[name="workbench-token"]').content;
@@ -23,9 +24,9 @@ let busy = false;
 let activity;
 let activitySessionId;
 const closeErrors = new Map();
+const activeSection = $('#active');
+activeSection.append($('#chat-template').content.cloneNode(true));
 const chat = createChat({ token, request });
-const chatDialog = $('#chat-dialog');
-const chatHome = chatDialog.parentNode;
 const completionDialog = $('#complete-workflow-dialog');
 void installProjectPicker(request);
 
@@ -35,6 +36,8 @@ const dashboardRefresh = createDashboardRefresh({
     apply: next => applySnapshot(next, { background: true }),
     onError: showError
 });
+let catalogKey;
+let activeView;
 
 function finished(work) {
     return work.closed || work.currentStepId === null;
@@ -64,7 +67,7 @@ function confirmWorkflowCompletion(work, step) {
     actions.hidden = false;
     cancel.textContent = 'Cancel';
     submit.hidden = false;
-    completionDialog.className = `chat-dialog completion-dialog ${$('#active').className}`;
+    completionDialog.className = `chat-frame completion-dialog ${$('#active').className}`;
     cancel.onclick = close.onclick = () => {
         if (completionDialog.getAttribute('closedby') !== 'none') completionDialog.close();
     };
@@ -74,8 +77,7 @@ function confirmWorkflowCompletion(work, step) {
     form.onsubmit = async event => {
         event.preventDefault();
         if (actions.hidden) return;
-        const from = hasSummary && matchMedia('(prefers-reduced-motion: no-preference)').matches
-            ? completionDialog.getBoundingClientRect().height : 0;
+        const from = hasSummary ? measureBlockSize(completionDialog) : 0;
         completionDialog.setAttribute('closedby', 'none');
         actions.hidden = true;
         error.hidden = true;
@@ -90,13 +92,7 @@ function confirmWorkflowCompletion(work, step) {
                 badge.hidden = false;
                 status.textContent = 'Connecting to the last agent session...';
                 status.classList.add('chat-start-progress');
-                if (from) {
-                    const to = completionDialog.getBoundingClientRect().height;
-                    if (to > from + 0.5) {
-                        completionDialog.animate([{ height: `${from}px` }, { height: `${to}px` }],
-                            { duration: 220, easing: 'ease-in-out' });
-                    }
-                }
+                animateBlockSize(completionDialog, from);
                 status.focus();
                 stream = chat.watchCompletion(work.sessionId, progress.querySelector('.chat-log'), text => { status.textContent = text; });
                 await stream.ready;
@@ -133,11 +129,11 @@ function confirmWorkflowCompletion(work, step) {
 }
 
 function renderCompletionSummary(work) {
-    const panel = persistentDetails(`${work.id}:completion-summary`, 'Workflow summary', 'workflow-completion-summary', true);
+    const panel = persistentDetails(`${work.id}:completion-summary`, 'Workflow summary', 'workflow-completion-summary surface-reveal', true);
     panel.hidden = true;
     void loadDocument(request, work.completionSummary).then(doc => {
         if (!panel.isConnected) return;
-        const body = element('div', undefined, 'markdown-body');
+        const body = element('div', undefined, 'markdown-body markdown-card');
         body.innerHTML = renderMarkdown(doc.contents, doc.source);
         panel.append(body);
         panel.hidden = false;
@@ -386,11 +382,14 @@ document.addEventListener('keydown', event => {
 });
 addEventListener('scroll', event => !itemPreview.hidden && !itemPreview.contains(event.target) && hideItemPreview(), true);
 
-function render() {
-    hideItemPreview();
+function renderCatalog() {
     const cards = $('#workflows');
-    cards.replaceChildren();
     $('#new-work-button').disabled = Boolean(state.skillSetup);
+    for (const card of cards.children) card.disabled = Boolean(state.skillSetup);
+    const key = JSON.stringify(state.workflows);
+    if (catalogKey === key) return;
+    catalogKey = key;
+    cards.replaceChildren();
     const select = $('#workflow');
     const previous = select.value;
     select.replaceChildren();
@@ -413,34 +412,55 @@ function render() {
     if (previous) {
         select.value = previous;
     }
+}
+
+function render() {
+    renderCatalog();
     if (!state.items.some(work => work.id === selected)) {
         selected = (state.items.find(work => !finished(work)) ?? state.items[0])?.id;
     }
     for (const completed of [false, true]) {
         const items = $(completed ? '#completed-work .item-list' : '#open-work .item-list');
-        items.replaceChildren();
         const group = state.items.filter(work => Boolean(finished(work)) === completed);
         if (!group.length) {
-            items.append(element('p', completed ? 'No completed or closed workflows yet.' : 'No open workflows.', 'hint'));
+            if (!items.firstElementChild?.matches('.hint')) {
+                items.replaceChildren(element('p', completed ? 'No completed or closed workflows yet.' : 'No open workflows.', 'hint'));
+            }
             continue;
         }
+        const existing = new Map([...items.children].map(row => [row.dataset.workId, row]));
+        let next = items.firstElementChild;
         for (const work of [...group].reverse()) {
             const workflow = state.workflows.find(flow => flow.id === work.workflow);
-            const button = element('button', work.title, 'item-select');
-            button.type = 'button';
+            let row = existing.get(work.id);
+            existing.delete(work.id);
+            if (!row) {
+                row = element('div');
+                row.dataset.workId = work.id;
+                const heading = element('div', undefined, 'item-heading');
+                const button = element('button', undefined, 'item-select');
+                button.type = 'button';
+                button.onclick = () => { selected = work.id; render(); };
+                heading.append(button, element('span', undefined, 'workflow-badge'));
+                row.append(heading);
+            }
+            const button = row.querySelector('.item-select');
+            if (button.textContent !== work.title) button.textContent = work.title;
             button.setAttribute('aria-pressed', String(work.id === selected));
-            button.onclick = () => { selected = work.id; render(); };
-            const row = element('div', undefined, `item ${workflow.accent}${completed ? ' completed' : ''}`);
+            row.className = `item ${workflow.accent}${completed ? ' completed' : ''}`;
             row.dataset.selected = String(work.id === selected);
-            row.dataset.workId = work.id;
-            const heading = element('div', undefined, 'item-heading');
             const { percent } = workflowProgress(work, workflow);
-            const badge = element('span', `${percent}%`, `workflow-badge ${workflow.accent}`);
+            const badge = row.querySelector('.workflow-badge');
+            badge.className = `workflow-badge ${workflow.accent}`;
+            if (badge.textContent !== `${percent}%`) badge.textContent = `${percent}%`;
             badge.title = `${workflow.title}: ${percent}% workflow progress${work.closed ? ' (closed)' : ''}`;
             button.setAttribute('aria-label', `${work.title}, ${badge.title}`);
-            heading.append(button, badge);
-            row.append(heading);
-            items.append(row);
+            if (row !== next) items.insertBefore(row, next);
+            next = row.nextElementSibling;
+        }
+        for (const row of existing.values()) {
+            if (row === itemPreviewRow) hideItemPreview();
+            row.remove();
         }
     }
     renderActive();
@@ -448,11 +468,11 @@ function render() {
 }
 
 function showProjectSetup(active) {
-    if (chatDialog.parentNode === active) return;
-    if (chat.isOpen()) chat.close();
-    active.replaceChildren(chatDialog);
-    active.className = 'project-skill-setup';
     const { skill, sessionId } = state.skillSetup;
+    if (chat.keepsSetupOpen(sessionId)) return;
+    if (chat.isOpen()) chat.close();
+    clearActiveContent(active);
+    active.className = 'project-skill-setup';
     const work = { id: 'project-skill-setup', title: 'Set up repository skills', sessionId };
     const step = { title: 'Setup', skill };
     const workflow = { title: 'Repository', accent: 'orange', steps: [step] };
@@ -463,22 +483,17 @@ function showProjectSetup(active) {
             dashboardRefresh.invalidate();
             try {
                 const next = await request('project-skill-setup/finish', {});
-                active.dataset.setupComplete = '';
-                await Promise.allSettled(chatDialog.getAnimations().map(animation => animation.finished));
+                await chat.leaveSetup();
                 applySnapshot(next);
-                active.classList.add('project-setup-reveal');
+                active.classList.add('surface-reveal');
                 $('#new-work-button').focus({ preventScroll: true });
             } finally {
                 busy = false;
             }
         }
     };
-    const opening = { work, step, workflow, finish, setup: true };
-    if (sessionId) {
-        void chat.openLive(opening);
-    } else {
-        void chat.openStart({
-            ...opening,
+    void chat.openSetup({
+            work, step, workflow, finish,
             prompt: 'Run the setup skill to configure this repository’s issue tracker and domain documentation.',
             start: async ({ settings, note, attachments }) => {
                 try {
@@ -493,24 +508,38 @@ function showProjectSetup(active) {
                 if (!setup?.sessionId) throw new Error('No setup session was found. Reload Workbench to retry.');
                 return { sessionId: setup.sessionId, finish };
             }
-        });
+    });
+}
+
+function clearActiveContent(active) {
+    for (const child of [...active.children]) {
+        if (child.id !== 'chat-dialog') child.remove();
     }
 }
 
-function renderActive() {
+function renderActive(force = false) {
     const active = $('#active');
+    const work = state.items.find(item => item.id === selected);
+    const workflow = state.workflows.find(flow => flow.id === work?.workflow);
+    const references = work ? referenceContext(state) : undefined;
+    const key = JSON.stringify([work, workflow, references && { ...references, documents: [...references.documents] }, state.skillSetup]);
+    if (!force && key === activeView?.key) return;
+    const sameWork = work && activeView?.workId === work.id;
+    const oldGraph = sameWork && active.querySelector('.graph-viewport');
+    const graphKey = work && graphRenderKey(workflow, work);
+    const reuseGraph = oldGraph && activeView.graphKey === graphKey;
+    const scroll = oldGraph ? [oldGraph.scrollLeft, oldGraph.scrollTop] : null;
+    const focused = oldGraph?.contains?.(document.activeElement) ? document.activeElement : null;
+    activeView = { key, graphKey, workId: work?.id };
     if (state.skillSetup) {
         showProjectSetup(active);
         return;
     }
-    if (chatDialog.parentNode === active) {
+    if (active.classList.contains('project-skill-setup')) {
         chat.close();
-        chatHome.append(chatDialog);
-        delete active.dataset.setupComplete;
     }
-    active.replaceChildren();
+    clearActiveContent(active);
     active.className = '';
-    const work = state.items.find(item => item.id === selected);
     if (!work) {
         const empty = element('div', undefined, 'empty');
         empty.append(element('p', 'LESS GUESSWORK. MORE MOMENTUM.', 'eyebrow'),
@@ -519,7 +548,6 @@ function renderActive() {
         active.append(empty);
         return;
     }
-    const workflow = state.workflows.find(flow => flow.id === work.workflow);
     active.className = workflow.accent;
     active.append(element('p', `${workflow.title.toUpperCase()} / ${work.closed ? 'CLOSED' : work.currentStepId === null ? 'COMPLETED' : 'IN PROGRESS'}`, 'eyebrow'));
     const heading = element('div', undefined, 'active-heading');
@@ -527,19 +555,27 @@ function renderActive() {
     active.append(heading, renderSummary(work, workflow, (prompt, button) => { void copyHandoff(prompt, button); }));
     if (!work.closed && work.currentStepId === null && work.completionSummary) active.append(renderCompletionSummary(work));
     const current = workflow.steps.find(step => step.id === work.currentStepId);
-    const flow = renderGraph(workflow, work, {
+    const flow = reuseGraph ? oldGraph : renderGraph(workflow, work, {
+        center: !scroll,
         activity: activitySessionId === work.sessionId ? activity : undefined,
-        onStart: step => openStepChat(work, step, workflow),
-        onResume: step => openLiveChat(work, step, workflow),
+        onStart: step => openStepChat(liveWork(work), step, workflow),
+        onResume: step => openLiveChat(liveWork(work), step, workflow),
         onChoose: step => {
+            const latest = liveWork(work);
             if (!step) {
-                confirmWorkflowCompletion(work, current);
+                confirmWorkflowCompletion(latest, current);
                 return;
             }
-            openStepChat(work, step, workflow, () => update('choose', { ...operation(liveWork(work), current), nextStepId: step.id }));
+            openStepChat(latest, step, workflow, () => update('choose', { ...operation(liveWork(work), current), nextStepId: step.id }));
         }
     });
     active.append(flow);
+    if (scroll) flow.scrollTo(...scroll);
+    if (focused) {
+        const stepId = focused.dataset.stepId;
+        const nextFocus = reuseGraph ? focused : stepId ? flow.querySelector(`[data-step-id="${CSS.escape(stepId)}"]:enabled`) ?? flow : flow;
+        nextFocus.focus({ preventScroll: true });
+    }
     active.append(element('p', 'Thicker green arrows mark confirmed transitions. Dotted grey arrows lead to or from steps that were not chosen. Scroll the chart to see every branch and loop.', 'hint'));
     if (work.inferredHistory?.length) {
         active.append(element('p', '“From artifacts” marks progress inferred from the tracker, not confirmed skill runs. New steps use the same invocation and confirmation controls.', 'hint'));
@@ -596,9 +632,9 @@ function renderActive() {
         }
         active.append(detail);
     }
-    const context = renderContext(work, workflow, referenceContext(state), {
+    const context = renderContext(work, workflow, references, {
         onSave: context => update('context', { revision: state.revision, workId: work.id, context }),
-        rerender: render,
+        rerender: () => renderActive(true),
         loadGit: workId => request(`git?${new URLSearchParams({ workId })}`)
     });
     active.append(context);
@@ -656,16 +692,13 @@ $('#create-form').onsubmit = async event => {
 };
 
 function editing() {
-    return [...document.querySelectorAll('#active textarea')].some(input => input.value !== input.defaultValue);
+    return [...activeSection.querySelectorAll('textarea')].some(input =>
+        (!input.closest('#chat-dialog') || state?.skillSetup) && input.value !== input.defaultValue);
 }
 
 function applySnapshot(next, { background = false } = {}) {
     if (state && next.revision < state.revision) return;
     if (!background) dashboardRefresh.invalidate();
-    if (background && state && next.revision === state.revision
-        && JSON.stringify(next.skillSetup) === JSON.stringify(state.skillSetup)
-        && JSON.stringify(next.items) === JSON.stringify(state.items)
-        && JSON.stringify(next.projectWorkflows) === JSON.stringify(state.projectWorkflows)) return;
     state = next;
     render();
 }
@@ -676,20 +709,24 @@ $('#create-submit').addEventListener('animationend', event => { event.currentTar
 await dashboardRefresh.refresh();
 setInterval(() => { if (!document.hidden) { void dashboardRefresh.refresh(); } }, 3000);
 
-async function pollActivity() {
+function activeSession() {
     const work = state?.items.find(item => item.id === selected);
-    if (!work?.sessionId || !hasStepDelivery(work.status)) {
-        return;
-    }
-    try {
-        const nextActivity = await request(`agent/activity?${new URLSearchParams({ sessionId: work.sessionId })}`);
-        if (selected !== work.id || state?.items.find(item => item.id === selected)?.sessionId !== work.sessionId) return;
-        activity = nextActivity;
-        activitySessionId = work.sessionId;
-        paintSessionActivity($('#active'), activity);
-    } catch {
-        // State polling reports connection problems; activity is best-effort decoration.
-    }
+    return work?.sessionId && hasStepDelivery(work.status) ? work.sessionId : null;
 }
-void pollActivity();
-setInterval(() => { if (!document.hidden) { void pollActivity(); } }, 1500);
+
+const activityRefresh = createDashboardRefresh({
+    canRefresh: () => !document.hidden && Boolean(activeSession()),
+    async load() {
+        const sessionId = activeSession();
+        return { sessionId, nextActivity: await request(`agent/activity?${new URLSearchParams({ sessionId })}`) };
+    },
+    apply({ sessionId, nextActivity }) {
+        if (sessionId !== activeSession()) return;
+        activity = nextActivity;
+        activitySessionId = sessionId;
+        paintSessionActivity($('#active'), activity);
+    },
+    onError() { /* State polling reports connection problems. */ }
+});
+void activityRefresh.refresh();
+setInterval(activityRefresh.refresh, 1500);

@@ -16,40 +16,82 @@ const [a, b, chosenPath, missing] = ['a', 'b', 'c with spaces', 'missing'].map(n
 test('repository setup gates workflow creation until the skill writes its configuration and the session is deleted', async t => {
     const root = await mkdtemp(path.join(os.tmpdir(), 'workbench-project-setup-'));
     t.after(() => rm(root, { recursive: true, force: true }));
-    const sessionId = 'setup-session';
+    const attemptFile = path.join(root, 'local-profile', 'setup');
+    let sessionId;
+    let busy = true;
+    let cleanupError;
     const removed = [];
+    const reserved = Promise.withResolvers();
+    const delivered = Promise.withResolvers();
     const hub = {
-        async start({ skill, prompt }) {
+        async start({ skill, prompt, attachments, reserveSession }) {
             assert.equal(skill, projectSetupSkill);
             assert.match(prompt, /Follow the skill's confirmation steps/);
+            assert.equal(attachments[0].data.length, 80000);
+            sessionId = await reserveSession();
+            assert.equal(await readFile(attemptFile, 'utf8'), sessionId);
+            reserved.resolve();
+            await delivered.promise;
             return { sessionId };
         },
-        async remove(id) { removed.push(id); }
+        async hasSession(id) { return id === sessionId && !removed.includes(id); },
+        async remove(id, options) {
+            assert.equal(options.requireIdle, true);
+            if (busy) throw Object.assign(new Error('Fixture session is still running.'), { code: 'SESSION_BUSY' });
+            if (cleanupError) throw cleanupError;
+            removed.push(id);
+        }
     };
     const board = {
-        skillSetup: createProjectSkillSetup(root, hub), getState: async () => ({}),
+        skillSetup: createProjectSkillSetup(root, hub, attemptFile), getState: async () => ({}),
         createWork: async () => ({ createdId: 'workflow' })
     };
     const live = await serveWorkbench(board, assert.fail, hub);
     try {
         const page = await (await fetch(live.url)).text();
         const token = page.match(/name="workbench-token" content="([^"]+)"/)[1];
-        const post = route => fetch(new URL(`api/${route}`, live.url), {
-            method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Workbench-Token': token }, body: '{}'
+        const post = (route, input = {}) => fetch(new URL(`api/${route}`, live.url), {
+            method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Workbench-Token': token }, body: JSON.stringify(input)
         });
         assert.equal((await post('create')).status, 409);
-        assert.deepEqual(await (await post('project-skill-setup/start')).json(), { sessionId });
+        const start = post('project-skill-setup/start', { attachments: [{ data: 'a'.repeat(80000) }] });
+        const starting = await Promise.race([reserved.promise.then(() => true), start.then(() => false)]);
+        try {
+            assert.equal(starting, true, 'The setup request reaches session reservation');
+            const snapshot = await (await fetch(new URL('api/state', live.url), { headers: { 'X-Workbench-Token': token } })).json();
+            assert.deepEqual(snapshot.skillSetup, { skill: projectSetupSkill, sessionId: null });
+        } finally {
+            delivered.resolve();
+        }
+        const started = await (await start).json();
+        assert.ok(sessionId);
+        assert.deepEqual(started, { sessionId });
         assert.equal((await post('project-skill-setup/finish')).status, 409);
         assert.deepEqual(removed, []);
         const docs = path.join(root, 'docs', 'agents');
         await mkdir(docs, { recursive: true });
         await writeFile(path.join(docs, 'issue-tracker.md'), '# Local tracker');
         await writeFile(path.join(docs, 'domain.md'), '# Domain docs');
+        board.skillSetup = createProjectSkillSetup(root, hub, attemptFile);
+        await board.skillSetup.recover();
+        assert.deepEqual(await board.skillSetup.status(), { skill: projectSetupSkill, sessionId });
+        assert.equal(board.skillSetup.ownsSession(sessionId), true);
         assert.equal((await post('create')).status, 409);
+        assert.equal((await post('project-skill-setup/finish')).status, 409);
+        assert.equal(await readFile(attemptFile, 'utf8'), sessionId);
+        busy = false;
+        cleanupError = new Error('Fixture session deletion failed.');
+        await assert.rejects(board.skillSetup.finish(), /session deletion failed/);
+        board.skillSetup = createProjectSkillSetup(root, hub, attemptFile);
+        await board.skillSetup.recover();
+        assert.deepEqual(await board.skillSetup.status(), { skill: projectSetupSkill, sessionId });
+        cleanupError = undefined;
         assert.deepEqual(await (await post('project-skill-setup/finish')).json(), { skillSetup: null });
         assert.deepEqual(removed, [sessionId]);
         assert.deepEqual(await (await post('create')).json(), { createdId: 'workflow' });
-        assert.equal(await createProjectSkillSetup(root, hub).status(), null);
+        const restarted = createProjectSkillSetup(root, hub, attemptFile);
+        await restarted.recover();
+        assert.equal(await restarted.status(), null);
     } finally {
         await live.close();
     }

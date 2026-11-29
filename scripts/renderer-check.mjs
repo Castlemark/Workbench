@@ -30,11 +30,12 @@ const catalog = { agents: [{ name: 'reviewer', displayName: 'Reviewer' }],
 const getState = async () => ({ revision: 1, items: queue, workflows, projectWorkflows: [], references: {}, artifact: 'fixture' });
 const stepStarts = [];
 const completionSource = '.scratch/fixture/issues/workflow-completion-summary.md';
-const completionPrompt = `Write a short Markdown completion summary for the Workbench workflow "Open fixture 3".\nWrite it to "${completionSource}".`;
+const completionPrompt = `Summarize the delivered workflow in "${completionSource}".`;
 const completionGate = Promise.withResolvers();
 let rejectCompletion = true;
 const setupSkill = 'mattpocock-skills:setup-matt-pocock-skills';
-let setup = { skill: setupSkill, sessionId: null };
+const journey = process.argv[2];
+let setup = journey === 'setup' ? { skill: setupSkill, sessionId: null } : null;
 const setupId = 'repository-setup';
 const board = {
     getState,
@@ -60,7 +61,7 @@ const board = {
             rejectCompletion = false;
             throw Object.assign(new Error('Endpoint not found.'), { code: 'NOT_FOUND' });
         }
-        publish(event('user.message', { content: completionPrompt }));
+        publish(event('user.message', { content: completionPrompt, request: { kind: 'summary', label: 'Workflow summary request' } }));
         publish(event('assistant.message', { messageId: 'completion-progress', content: 'Checking the verified changes.' }));
         await completionGate.promise;
         Object.assign(queue.find(item => item.id === workId), { status: 'ready', currentStepId: null, completionSummary: completionSource });
@@ -167,8 +168,8 @@ const hub = {
             return () => {};
         }
         publish = write;
-        write(event('workbench.snapshot', { events: attached ? rows : [], pending: [], status: sessionStatus }));
-        if (!attached) {
+        write(event('workbench.snapshot', { events: attached || journey === 'completion' ? rows : [], pending: [], status: sessionStatus }));
+        if (!attached && journey !== 'completion') {
             rows.forEach(write);
             write(event('permission.requested', {
                 requestId: 'delegated', title: 'Update file', delegated: true, canOfferSessionApproval: true,
@@ -234,7 +235,7 @@ async function checkBubbleTails(contents) {
     })()`);
 }
 
-async function run() {
+async function openDashboard() {
     const project = { path: 'fixture', name: 'Renderer project', available: true };
     let active = false;
     live = await serveWorkbench(null, error => { throw error; }, null, {
@@ -261,6 +262,10 @@ async function run() {
     });
     await until(`document.querySelector('#welcome-projects button:not(:disabled)')?.textContent.includes('Renderer project')`);
     await contents.executeJavaScript(`document.querySelector('#welcome-projects button').click()`);
+    return contents;
+}
+
+async function checkSetup(contents) {
     await until(`document.querySelector('#active > #chat-dialog[open]') && !document.querySelector('#chat-send').disabled`);
     assert.ok(await contents.executeJavaScript(`(() => {
         const chat = document.querySelector('#active > #chat-dialog');
@@ -276,16 +281,32 @@ async function run() {
     });
     await contents.executeJavaScript(`document.querySelector('#chat-finish-complete').click()`);
     await until(`document.querySelector('#active > #chat-dialog').getAnimations()
-        .some(animation => animation.animationName === 'project-setup-exit')`);
+        .some(animation => animation.animationName === 'surface-dismiss')`);
     assert.ok(await contents.executeJavaScript(`document.querySelector('#new-work-button').disabled`),
         'Workflow creation stays disabled while setup exits');
     await until(`document.querySelector('.workflow-graph .step.current')`);
     assert.ok(await contents.executeJavaScript(`!document.querySelector('#new-work-button').disabled
-        && !document.querySelector('#chat-dialog').open && !document.querySelector('#active #chat-dialog')`),
+        && !document.querySelector('#chat-dialog').open && !document.querySelector('#active.project-skill-setup')`),
     'Finishing setup restores the normal dashboard and unlocks workflow creation');
-    await contents.debugger.sendCommand('Emulation.setEmulatedMedia', {
-        features: [{ name: 'prefers-reduced-motion', value: 'reduce' }]
-    });
+}
+
+function inputControls(contents) {
+    const pointer = (type, x, y, options = {}) => contents.debugger.sendCommand('Input.dispatchMouseEvent', { type, x, y, ...options });
+    const clickAt = async (x, y) => {
+        await pointer('mousePressed', x, y, { button: 'left', clickCount: 1 });
+        await pointer('mouseReleased', x, y, { button: 'left', clickCount: 1 });
+    };
+    const escape = async () => {
+        for (const type of ['keyDown', 'keyUp']) {
+            await contents.debugger.sendCommand('Input.dispatchKeyEvent', {
+                type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27
+            });
+        }
+    };
+    return { pointer, clickAt, escape };
+}
+
+async function checkDashboard(contents) {
     await contents.debugger.sendCommand('Emulation.setDeviceMetricsOverride', {
         width: 2400, height: 760, deviceScaleFactor: 0, mobile: false
     });
@@ -312,6 +333,39 @@ async function run() {
     })()`), 'The current project retains its selected state without a checkmark');
     await contents.debugger.sendCommand('Emulation.clearDeviceMetricsOverride');
     await until(`document.documentElement.clientWidth < 700`);
+    await contents.executeJavaScript(`(() => {
+        const row = document.querySelector('[data-work-id="fixture"] .item-select');
+        row.focus();
+        const viewport = document.querySelector('.graph-viewport');
+        window.dashboardFixture = { row, viewport, card: document.querySelector('.workflow-card') };
+    })()`);
+    queue.find(item => item.id === 'false-4').title = 'Changed outside the active view';
+    await contents.executeJavaScript(`document.querySelector('#refresh').click()`);
+    await until(`document.querySelector('[data-work-id="false-4"] .item-select').textContent === 'Changed outside the active view'`);
+    assert.ok(await contents.executeJavaScript(`(() => {
+        const { row, viewport, card } = window.dashboardFixture;
+        return document.activeElement === row && viewport === document.querySelector('.graph-viewport')
+            && card === document.querySelector('.workflow-card');
+    })()`), 'An unrelated refresh preserves queue focus, the catalogue, and the active graph');
+    const graphScroll = await contents.executeJavaScript(`(() => {
+        const viewport = document.querySelector('.graph-viewport');
+        viewport.scrollLeft = viewport.scrollWidth;
+        viewport.focus({ preventScroll: true });
+        return viewport.scrollLeft;
+    })()`);
+    assert.ok(graphScroll > 0, 'The fixture graph overflows the narrow viewport');
+    work.title = 'Updated renderer fixture';
+    await contents.executeJavaScript(`document.querySelector('#refresh').click()`);
+    await until(`document.querySelector('.active-title').textContent === 'Updated renderer fixture'`);
+    assert.ok(await contents.executeJavaScript(`window.dashboardFixture.viewport === document.querySelector('.graph-viewport')`),
+        'Changing the dashboard heading does not rebuild the graph');
+    work.project = { ...work.project, tickets: [{ ...work.project.tickets[0], title: 'Updated graph ticket' }, ...work.project.tickets.slice(1)] };
+    await contents.executeJavaScript(`document.querySelector('#refresh').click()`);
+    await until(`document.querySelector('.graph-viewport')?.textContent.includes('Updated graph ticket')`);
+    assert.deepEqual(await contents.executeJavaScript(`(() => {
+        const viewport = document.querySelector('.graph-viewport');
+        return [viewport.scrollLeft, document.activeElement === viewport];
+    })()`), [graphScroll, true], 'A same-work redraw restores graph scroll and focus');
     assert.equal(await contents.executeJavaScript(`(() => {
         const node = document.querySelector('.workflow-graph .step.current');
         const graph = node.closest('.workflow-graph');
@@ -324,7 +378,6 @@ async function run() {
     })()`), true);
     await contents.executeJavaScript(`document.querySelector('[data-work-id="false-0"] .item-select').click()`);
     await until(`document.querySelector('.workflow-graph .step.skipped[data-step-id="implement"]')`);
-    const readyBackground = await contents.executeJavaScript(`getComputedStyle(document.querySelector('.step.current')).backgroundColor`);
     assert.ok(await contents.executeJavaScript(`(() => {
         const svg = document.querySelector('.workflow-graph .graph-edges');
         const dotted = svg.querySelectorAll('.graph-edge:is([data-from="implement"], [data-to="implement"]) > path');
@@ -371,18 +424,7 @@ async function run() {
     assert.deepEqual(await contents.executeJavaScript(`[
         document.querySelector('#document-preview').hidden, document.activeElement.className
     ]`), [true, 'spec-link']);
-    const pointer = (type, x, y, options = {}) => contents.debugger.sendCommand('Input.dispatchMouseEvent', { type, x, y, ...options });
-    const clickAt = async (x, y) => {
-        await pointer('mousePressed', x, y, { button: 'left', clickCount: 1 });
-        await pointer('mouseReleased', x, y, { button: 'left', clickCount: 1 });
-    };
-    const escape = async () => {
-        for (const type of ['keyDown', 'keyUp']) {
-            await contents.debugger.sendCommand('Input.dispatchKeyEvent', {
-                type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27
-            });
-        }
-    };
+    const { clickAt, escape } = inputControls(contents);
     await contents.executeJavaScript(`(() => {
         const link = document.querySelector('.workflow-graph .spec-link');
         link.blur();
@@ -397,6 +439,10 @@ async function run() {
         await dismiss();
         await until(`!document.querySelector('#new-work-dialog').open`);
     }
+}
+
+async function checkChat(contents) {
+    const { pointer, clickAt, escape } = inputControls(contents);
     const open = async () => {
         await until(`Array.from(document.querySelectorAll('button')).find(button => button.textContent === 'Open chat')?.outerHTML`);
         await contents.executeJavaScript(`Array.from(document.querySelectorAll('button')).find(button => button.textContent === 'Open chat').click()`);
@@ -615,7 +661,8 @@ async function run() {
     assert.deepEqual(request, {
         id: work.sessionId,
         prompt: 'Continue where you left off. If applicable, restart cancelled subagents so they may continue their work',
-        attachments: []
+        attachments: [],
+        resume: true
     });
     const checkResumeDisclosure = async () => {
         await until(`document.querySelector('#chat-log [data-resume="request"] details')`);
@@ -995,8 +1042,13 @@ async function run() {
     })()`);
     await until(`document.querySelector('#chat-start').hidden`);
     assert.deepEqual(stepStarts, [{ session: 'continue', agent: null }, { session: 'new', agent: 'reviewer' }]);
+}
+
+async function checkCompletion(contents) {
+    const { clickAt, escape } = inputControls(contents);
+    await contents.executeJavaScript(`document.querySelector('[data-work-id="false-0"] .item-select').click()`);
+    const readyBackground = await contents.executeJavaScript(`getComputedStyle(document.querySelector('.step.current')).backgroundColor`);
     await contents.executeJavaScript(`(() => {
-        document.querySelector('#chat-close').click();
         document.querySelector('[data-work-id="false-2"] .item-select').click();
     })()`);
     const choiceBackgrounds = await contents.executeJavaScript(`Array.from(
@@ -1093,7 +1145,7 @@ async function run() {
         const compact = dialog.getBoundingClientRect().height;
         dialog.querySelector('button[type="submit"]').click();
         const expansion = dialog.getAnimations().find(animation =>
-            animation.effect.getKeyframes().some(frame => 'height' in frame));
+            animation.effect.getKeyframes().some(frame => 'blockSize' in frame));
         if (!expansion) return false;
         expansion.currentTime = 0;
         const start = dialog.getBoundingClientRect().height;
@@ -1147,7 +1199,7 @@ async function run() {
         const panel = document.querySelector('.workflow-completion-summary');
         return [panel.querySelector('li strong')?.textContent, getComputedStyle(panel).animationName,
             document.querySelector('${completionDialog}').open];
-    })()`), ['Verified', 'completion-pop-in', true]);
+    })()`), ['Verified', 'surface-reveal', true]);
     assert.ok(await contents.executeJavaScript(`(() => {
         const body = document.querySelector('.workflow-completion-summary .markdown-body');
         const heading = body.querySelector('h2');
@@ -1199,7 +1251,7 @@ async function run() {
         if (Math.abs(toggle.getBoundingClientRect().left - title.getBoundingClientRect().left) > 1) return 0;
         const height = panel.getBoundingClientRect().height;
         toggle.click();
-        return height;
+        return panel.open ? 0 : height;
     })()`);
     assert.ok(expandedHeight, 'The summary starts expanded and its label aligns with the active title');
     await until(`(() => {
@@ -1210,10 +1262,16 @@ async function run() {
     await contents.executeJavaScript(`document.querySelector('${summaryPanel} > summary').click()`);
     await until(`document.querySelector('${summaryPanel}').getBoundingClientRect().height >= ${expandedHeight - 1}`);
     await checkChevron(true);
-    console.log('Renderer regressions passed: graph bounds, branches, loops, ticket and queue scrolling, live/replayed groups, request paging, delegated task lifecycle, direct resume, step start with an unavailable profile, workflow completion, narrow layout, preview placement and focus, forced colors, reduced motion.');
 }
 
-app.whenReady().then(run).catch(error => {
+app.whenReady().then(async () => {
+    const check = { setup: checkSetup, dashboard: checkDashboard, chat: checkChat, completion: checkCompletion }[journey];
+    if (!check) throw new Error(`Unknown renderer journey: ${journey}`);
+    const contents = await openDashboard();
+    if (journey !== 'setup') await until(`document.querySelector('.workflow-graph .step.current')`);
+    await check(contents);
+    console.log(`Renderer journey passed: ${journey}`);
+}).catch(error => {
     console.error(error);
     process.exitCode = 1;
 }).finally(async () => {

@@ -14,10 +14,14 @@ npm run test:renderer
 ```
 
 The Node suite covers the store, HTTP interface, agent hub, and project list.
-The Electron suite exercises the renderer with a stubbed Copilot session.
-Both use fixtures instead of real agent requests. The full Node suite needs
-permission to create symlinks; on Windows, use Developer Mode or an elevated
-test shell if permitted.
+The Electron suite runs independent `setup`, `dashboard`, `chat`, and
+`completion` journeys with fresh processes and stubbed Copilot sessions.
+Run one journey with `npm run test:renderer -- chat`, for example.
+Both suites use fixtures instead of real agent requests. On Windows, the two
+file symlink cases report a skip if the OS denies symlink creation. Use
+Developer Mode or an elevated test shell if permitted. The
+[pull request check](.github/workflows/verify.yml) runs Node tests on Windows
+and Linux, requires file symlinks on Linux, and runs Electron on Windows.
 
 For manual testing, use the optional
 [testing grounds repository](user-guide.md#testing-grounds) instead of a real

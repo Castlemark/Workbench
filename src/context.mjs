@@ -155,7 +155,7 @@ function notesSection(work, references, actions) {
     section.append(heading);
     const draft = drafts.get(work.id);
     if (draft === undefined) {
-        const notes = element('div', undefined, 'context markdown-body notes');
+        const notes = element('div', undefined, 'context markdown-body markdown-card notes');
         if (work.context.trim()) {
             notes.innerHTML = renderNotes(work.context, references);
         } else {
@@ -257,7 +257,7 @@ function timelineSection(work, workflow, references) {
                 : entry.confirmedAt ? new Date(entry.confirmedAt).toLocaleString() : 'confirmed', 'timeline-meta'));
         item.append(heading);
         if (entry.notes) {
-            const notes = element('div', undefined, 'markdown-body timeline-notes');
+            const notes = element('div', undefined, 'markdown-body markdown-card timeline-notes');
             notes.innerHTML = renderNotes(entry.notes, references);
             item.append(notes);
         }
@@ -265,7 +265,7 @@ function timelineSection(work, workflow, references) {
         if (evidence.length) {
             const list = element('dl', undefined, 'evidence');
             for (const [key, label] of evidence) {
-                const value = element('dd', undefined, 'markdown-body');
+                const value = element('dd', undefined, 'markdown-body markdown-card');
                 value.innerHTML = renderNotes(entry.evidence[key], references);
                 list.append(element('dt', label), value);
             }

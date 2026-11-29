@@ -46,7 +46,7 @@
         <p id="document-kind" class="eyebrow">WORKBENCH / DOCUMENT</p>
         <h1 id="ticket-title" tabindex="-1">Loading document...</h1>
         <p id="ticket-source" class="hint" role="status"></p>
-        <article id="ticket-contents" class="markdown-body" hidden></article>
+        <article id="ticket-contents" class="markdown-body markdown-card" hidden></article>
         <p id="document-error" role="alert" hidden></p>
     </main>
     <dialog id="new-work-dialog" class="neutral-dialog new-work-dialog" closedby="any" aria-labelledby="new-work-heading">
@@ -62,8 +62,9 @@
             <div class="dialog-actions"><button id="create-submit" class="primary" type="submit">Create work item <span aria-hidden="true">&rarr;</span></button></div>
         </form>
     </dialog>
-    <dialog id="chat-dialog" class="chat-dialog" closedby="any" aria-labelledby="chat-title">
-        <div class="chat-header">
+    <template id="chat-template">
+    <dialog id="chat-dialog" class="chat-dialog chat-frame" closedby="any" aria-labelledby="chat-title">
+        <div class="dialog-header chat-header">
             <div class="chat-heading">
                 <p id="chat-eyebrow" class="eyebrow"></p>
                 <h2 id="chat-title"></h2>
@@ -241,6 +242,7 @@
         </form>
         <div class="chat-drop" aria-hidden="true">Drop files to attach</div>
     </dialog>
+    </template>
     <dialog id="close-dialog" closedby="any" aria-labelledby="close-heading" aria-describedby="close-description close-warning">
         <form method="dialog">
             <p class="eyebrow">DESTRUCTIVE ACTION</p>
@@ -253,8 +255,8 @@
             </div>
         </form>
     </dialog>
-    <dialog id="complete-workflow-dialog" class="chat-dialog completion-dialog" closedby="any" aria-labelledby="complete-workflow-heading" aria-describedby="complete-workflow-description">
-        <div class="chat-header">
+    <dialog id="complete-workflow-dialog" class="chat-frame completion-dialog" closedby="any" aria-labelledby="complete-workflow-heading" aria-describedby="complete-workflow-description">
+        <div class="dialog-header chat-header">
             <div class="chat-heading">
                 <p class="eyebrow">FINISH WORKFLOW</p>
                 <h2 id="complete-workflow-heading"></h2>

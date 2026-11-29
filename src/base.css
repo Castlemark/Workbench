@@ -16,7 +16,7 @@ header { display: flex; align-items: center; gap: 18px; padding-block: 16px; bor
 #project-button:hover, #project-button:has(+ :popover-open) { border-color: var(--pink); }
 #project-button .eyebrow { grid-column: 1; font-size: 9px; }
 .project-name { grid-column: 1; font-weight: 650; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.project-chevron { grid-column: 2; grid-row: 1 / span 2; width: 12px; height: 8px; background: var(--muted); clip-path: polygon(0 0, 50% 65%, 100% 0, 100% 35%, 50% 100%, 0 35%); transition: transform .18s ease; }
+.project-chevron { grid-column: 2; grid-row: 1 / span 2; width: 12px; height: 8px; background: var(--muted); clip-path: polygon(0 0, 50% 65%, 100% 0, 100% 35%, 50% 100%, 0 35%); }
 #project-button:has(+ :popover-open) .project-chevron { transform: rotate(180deg); }
 #project-menu { position-anchor: --project-button; position-area: bottom span-left; position-try-fallbacks: flip-inline; inset: auto; margin: 8px 0 0; width: min(420px, calc(100vw - 32px)); padding: 14px; color: inherit; background: var(--popover-surface); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 18px 40px #0009; }
 #project-list { list-style: none; margin: 10px 0; padding: 0; display: grid; gap: 4px; }
@@ -155,6 +155,19 @@ dialog.neutral-dialog.new-work-dialog { max-width: 520px; }
     --fold-duration: 220ms; --fold-easing: ease-in-out;
     --fold-chevron-size: 6px; --fold-chevron-stroke: 1.5px;
     --fold-chevron-closed: rotate(-45deg); --fold-chevron-open: translateY(-2px) rotate(45deg);
+}
+@keyframes surface-reveal {
+    from { opacity: 0; transform: var(--surface-hidden-transform); }
+    to { opacity: 1; transform: none; }
+}
+@keyframes surface-dismiss {
+    to { opacity: 0; transform: var(--surface-hidden-transform); }
+}
+.surface-reveal { --surface-hidden-transform: translateY(6px) scale(.98); transform-origin: top center; }
+@media (prefers-reduced-motion: no-preference) {
+    .surface-reveal { animation: surface-reveal .25s ease-out both; }
+    .surface-reveal[data-leaving] { animation: surface-dismiss var(--fold-duration) ease-in both; }
+    .project-chevron { transition: transform var(--fold-duration) var(--fold-easing); }
 }
 details > summary { cursor: pointer; font-size: 13px; font-weight: 600; list-style: none; }
 details > summary::-webkit-details-marker { display: none; }

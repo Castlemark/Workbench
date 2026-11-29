@@ -1,11 +1,13 @@
-import { lstat, mkdir, open, readFile, realpath, writeFile, rename, unlink, rmdir } from 'node:fs/promises';
+import { lstat, open, realpath } from 'node:fs/promises';
 import path from 'node:path';
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { WorkbenchError, requireValue } from './errors.mjs';
 export { WorkbenchError } from './errors.mjs';
 import { workflowFor, workflows, skillPrompt, transitionsFor } from './workflows.mjs';
 import { hasStepDelivery, isStepDeliveryRejected, needsDeliveryVerification } from './step-state.mjs';
-import { closeProjectWorkflow, completionSummaryTarget, projectWorkItem, readCompletionSummary, readProjectDocument, scanProjectWorkflows } from './project-workflows.mjs';
+import { closeProjectWorkflow, completionSummaryTarget, readCompletionSummary, readProjectDocument, scanProjectWorkflows } from './project-workflows.mjs';
+import { dashboardItems, linkProjects } from './dashboard-projection.mjs';
+import { createDashboardStorage } from './dashboard-storage.mjs';
 import { evidenceFields } from './insights.mjs';
 import { gitActivity, referencedPaths, repositoryWebUrl, workingTreeFiles } from './git.mjs';
 
@@ -119,103 +121,9 @@ function migrate(state) {
     });
 }
 
-function linkProjects(items, projects) {
-    const projectByWork = new Map();
-    const unlinked = new Map();
-    const tokensByItem = items.map(work => new Set(work.context.split(/[\s`"'<>()[\],;]+/)));
-    for (const project of projects) {
-        const index = items.findIndex((work, i) => work.source === project.source || tokensByItem[i].has(project.source));
-        if (index < 0) {
-            const work = projectWorkItem(project);
-            unlinked.set(work.id, { work, project });
-        } else if (!projectByWork.has(items[index].id)) {
-            projectByWork.set(items[index].id, project);
-        }
-    }
-    return { projectByWork, unlinked };
-}
-
-function dashboardItems(items, projects) {
-    const { projectByWork, unlinked } = linkProjects(items, projects);
-    return [
-        ...items.map(work => {
-            const project = projectByWork.get(work.id);
-            return project ? { ...work, project, closed: work.closed || project.closed } : work;
-        }),
-        ...Array.from(unlinked.values(), ({ work, project }) => ({ ...work, project }))
-    ];
-}
-
 export function createWorkbench(file, send, { projectRoot, jiraBase = null, lockWaitMs = 2000, release = async () => {}, summarize } = {}) {
-    const boardLock = `${file}.lock`;
-    const deliveryLock = id => `${file}.delivery-${createHash('sha256').update(id).digest('hex')}.lock`;
-    async function read() {
-        let contents;
-        try {
-            contents = await readFile(file, 'utf8');
-        } catch (error) {
-            if (error.code === 'ENOENT') {
-                return { format: stateFormat, version: 2, revision: 0, items: [] };
-            }
-            throw new WorkbenchError('STORAGE_ERROR', `Cannot read dashboard: ${error.message}`);
-        }
-        try {
-            return migrate(validate(JSON.parse(contents)));
-        } catch (error) {
-            if (error instanceof WorkbenchError) {
-                throw error;
-            }
-            throw new WorkbenchError('CORRUPT_STATE', `Invalid dashboard JSON: ${error.message}. The artifact has not been overwritten.`);
-        }
-    }
-
-    async function locked(operation, lock = boardLock) {
-        const directory = path.dirname(file);
-        let acquired = false;
-        try {
-            await mkdir(directory, { recursive: true });
-            const deadline = Date.now() + lockWaitMs;
-            while (!acquired) {
-                try {
-                    await mkdir(lock);
-                    acquired = true;
-                } catch (error) {
-                    if (error.code !== 'EEXIST') {
-                        throw error;
-                    }
-                    if (Date.now() >= deadline) {
-                        throw new WorkbenchError('STORAGE_BUSY', 'Another dashboard is writing. Refresh and retry. If a provider crashed, see the README for lock recovery.');
-                    }
-                    await new Promise(resolve => setTimeout(resolve, 25 + Math.random() * 50));
-                }
-            }
-            return await operation();
-        } catch (error) {
-            if (error instanceof WorkbenchError) {
-                throw error;
-            }
-            throw new WorkbenchError('STORAGE_ERROR', `Dashboard storage failed: ${error.message}`);
-        } finally {
-            if (acquired) {
-                await rmdir(lock);
-            }
-        }
-    }
-
-    async function write(state) {
-        validate(state);
-        const temporary = `${file}.${randomUUID()}.tmp`;
-        try {
-            await writeFile(temporary, `${JSON.stringify(state, null, 2)}\n`, { flag: 'wx' });
-            await rename(temporary, file);
-        } finally {
-            await unlink(temporary).catch(error => {
-                if (error.code !== 'ENOENT') {
-                    throw error;
-                }
-            });
-        }
-    }
+    const storage = createDashboardStorage(file, { format: stateFormat, validate, migrate, lockWaitMs });
+    const { read, locked, commit } = storage;
 
     async function mutationState(input, { delivering = false } = {}) {
         const state = await read();
@@ -223,11 +131,7 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
         requireValue(input.revision === state.revision, 'Dashboard changed elsewhere. Refresh before trying again.', 'STALE_STATE');
         if (input.workId) {
             if (!delivering && typeof input.workId === 'string') {
-                const activeDelivery = await lstat(deliveryLock(input.workId)).catch(error => {
-                    if (error.code !== 'ENOENT') throw error;
-                    return undefined;
-                });
-                requireValue(!activeDelivery, 'Skill delivery owns this work item. Wait for it to finish, or see the README for lock recovery.', 'STORAGE_BUSY');
+                await storage.requireNotDelivering(input.workId);
             }
             const projects = await scan();
             const { projectByWork, unlinked } = linkProjects(state.items, projects);
@@ -244,11 +148,6 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
             }
         }
         return state;
-    }
-
-    async function commit(state) {
-        state.revision += 1;
-        await write(state);
     }
 
     async function mutate(input, operation) {
@@ -296,25 +195,7 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
     }
 
     async function initialize() {
-        const current = await readFile(file, 'utf8').then(contents => {
-            try {
-                const state = JSON.parse(contents);
-                return state?.version === 2 && state.format === stateFormat;
-            } catch {
-                return false;
-            }
-        }, error => {
-            if (error.code === 'ENOENT') {
-                return false;
-            }
-            throw new WorkbenchError('STORAGE_ERROR', `Cannot read dashboard: ${error.message}`);
-        });
-        if (!current) {
-            await locked(async () => {
-                const state = await read();
-                await write(state);
-            });
-        }
+        await storage.initialize();
         return getState();
     }
 
@@ -351,9 +232,11 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
     async function deliver(work, input) {
         const step = workflowFor(work.workflow).steps.find(item => item.id === work.currentStepId);
         const prompt = skillPrompt(work, step, file);
+        const note = input.note?.trim();
         try {
             const result = await send({
-                prompt: input.note?.trim() ? `${prompt}\n\nMessage from the user for this step:\n\n${input.note.trim()}` : prompt,
+                prompt: note ? `${prompt}\n\nMessage from the user for this step:\n\n${note}` : prompt,
+                generatedRequest: { kind: 'step', title: step.title, promptLength: prompt.length, noteLength: note?.length },
                 skill: step.skill,
                 previousSessionId: work.sessionId ?? null, reuse: input.session === 'continue',
                 settings: input.settings ?? {}, attachments: input.attachments
@@ -397,7 +280,7 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
         requireValue(['new', 'continue'].includes(input.session ?? 'new'), 'Choose a new or continued session.');
         requireValue(input.note === undefined || text(input.note, 12000, true), 'The message must be text of at most 12000 characters.');
         requireValue(text(input.workId, 100), 'Work item not found.', 'NOT_FOUND');
-        await locked(async () => {
+        await storage.deliver(input.workId, async () => {
             const checkpoint = await checkpointDelivery(input);
             const delivery = await deliver(checkpoint, input);
             await recordDelivery(checkpoint, delivery, input.session === 'continue');
@@ -406,7 +289,7 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
                 if (isStepDeliveryRejected(failure.code)) throw new WorkbenchError(failure.code, failure.message);
                 throw new WorkbenchError('DELIVERY_FAILED', `Skill delivery is uncertain: ${failure.message}. Check the chat before allowing a retry.`);
             }
-        }, deliveryLock(input.workId));
+        });
         return getState();
     }
 
@@ -497,7 +380,7 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
                 .some(edge => edge.to === null), 'Complete the final review before finishing the workflow.', 'INVALID_STEP');
             return work;
         }
-        return locked(async () => {
+        return storage.deliver(input.workId, async () => {
             const { sessionId, project, title } = await locked(async () => {
                 const state = await mutationState(input, { delivering: true });
                 const work = finishingWork(state);
@@ -533,7 +416,7 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
                 await commit(state);
             });
             return getState();
-        }, deliveryLock(input.workId));
+        });
     }
 
     async function allowRetry(input) {
@@ -566,17 +449,16 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
             try {
                 const project = linkProjects(state.items, await scan()).projectByWork.get(work.id);
                 requireValue(!work.source || project, 'Linked tracker source is missing; restore it before closing.', 'NOT_FOUND');
-                const commit = async () => {
+                const commitClose = async () => {
                     work.closed = true;
                     work.closeError = null;
                     work.updatedAt = new Date().toISOString();
-                    state.revision = revision + 1;
-                    await write(state);
+                    await commit(state);
                 };
                 if (project) {
-                    await closeProjectWorkflow(projectRoot, project, commit);
+                    await closeProjectWorkflow(projectRoot, project, commitClose);
                 } else {
-                    await commit();
+                    await commitClose();
                 }
             } catch (error) {
                 failure = error;
@@ -584,8 +466,8 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
                     delete work[key];
                 }
                 Object.assign(work, previous, { closeError: `Close failed: ${error.message}`.slice(0, 4000) });
-                state.revision = revision + 1;
-                await write(state);
+                state.revision = revision;
+                await commit(state);
             }
         });
         const closed = (await read()).items.find(work => work.id === input.workId);

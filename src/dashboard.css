@@ -1,5 +1,5 @@
 .work-summary,
-.workflow-completion-summary > .markdown-body { padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: #1a1b25; }
+.workflow-completion-summary { --card-padding: 12px 14px; --card-surface: #1a1b25; }
 .work-summary { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 6px 16px; margin: -4px 0 18px; }
 .summary-facts:last-child { grid-column: 1 / -1; }
 .summary-facts p { margin: 4px 0; font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }

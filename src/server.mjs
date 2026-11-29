@@ -17,6 +17,10 @@ const assets = {
     '/renderer-request.mjs': ['renderer-request.mjs', 'text/javascript; charset=utf-8'],
     '/dashboard-refresh.mjs': ['dashboard-refresh.mjs', 'text/javascript; charset=utf-8'],
     '/chat.mjs': ['chat.mjs', 'text/javascript; charset=utf-8'],
+    '/chat-session.mjs': ['chat-session.mjs', 'text/javascript; charset=utf-8'],
+    '/chat-requests.mjs': ['chat-requests.mjs', 'text/javascript; charset=utf-8'],
+    '/chat-attachments.mjs': ['chat-attachments.mjs', 'text/javascript; charset=utf-8'],
+    '/motion.mjs': ['motion.mjs', 'text/javascript; charset=utf-8'],
     '/chat-transcript.mjs': ['chat-transcript.mjs', 'text/javascript; charset=utf-8'],
     '/session-status.mjs': ['session-status.mjs', 'text/javascript; charset=utf-8'],
     '/step-state.mjs': ['step-state.mjs', 'text/javascript; charset=utf-8'],
@@ -34,11 +38,13 @@ const assets = {
     '/workspace.css': ['workspace.css', 'text/css; charset=utf-8'],
     '/previews.css': ['previews.css', 'text/css; charset=utf-8'],
     '/dashboard.css': ['dashboard.css', 'text/css; charset=utf-8'],
+    '/activity.css': ['activity.css', 'text/css; charset=utf-8'],
     '/chat.css': ['chat.css', 'text/css; charset=utf-8'],
     '/favicon.png': ['../assets/workbench-icon.png', 'image/png']
 };
 
-const largeBodies = new Set(['/api/start', '/api/agent/send']);
+const jsonRoute = (handle, limit = 65536) => ({ handle, limit });
+const attachmentRoute = handle => jsonRoute(handle, 25 * 1024 * 1024);
 
 async function readBody(chunks, limit, message) {
     const body = [];
@@ -77,24 +83,24 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
         '/favicon.png': assets['/favicon.png']
     };
     const projectRoutes = projects ? {
-        '/api/projects/add': () => projects.add(),
-        '/api/projects/open': input => projects.open(input),
-        '/api/projects/remove': input => projects.remove(input)
+        '/api/projects/add': jsonRoute(() => projects.add()),
+        '/api/projects/open': jsonRoute(input => projects.open(input)),
+        '/api/projects/remove': jsonRoute(input => projects.remove(input))
     } : {};
     const homeRoutes = {
         ...projectRoutes,
-        ...(signIn ? { '/api/setup/sign-in': () => signIn() } : {}),
+        ...(signIn ? { '/api/setup/sign-in': jsonRoute(() => signIn()) } : {}),
         ...(cancelSignIn ? {
-            '/api/setup/cancel-sign-in': async () => {
+            '/api/setup/cancel-sign-in': jsonRoute(async () => {
                 await cancelSignIn();
                 return checkSetup();
-            }
+            })
         } : {}),
-        ...(installSkills ? { '/api/setup/install-skills': () => installSkills() } : {}),
-        ...(vscodeSetup ? { '/api/setup/install-editor-bridge': () => vscodeSetup.install() } : {}),
+        ...(installSkills ? { '/api/setup/install-skills': jsonRoute(() => installSkills()) } : {}),
+        ...(vscodeSetup ? { '/api/setup/install-editor-bridge': jsonRoute(() => vscodeSetup.install()) } : {}),
         ...(editorSetup ? {
-            '/api/editor/pair': editorSetup.pair,
-            '/api/editor/disconnect': editorSetup.disconnect
+            '/api/editor/pair': jsonRoute(editorSetup.pair),
+            '/api/editor/disconnect': jsonRoute(editorSetup.disconnect)
         } : {})
     };
     let origin;
@@ -179,39 +185,15 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
                 response.write(': connected\n\n');
                 return;
             }
-            if (request.method === 'GET' && request.url === '/api/projects' && projects) {
-                json(200, await projects.list());
-                return;
-            }
-            if (!board && request.method === 'GET' && request.url === '/api/setup' && checkSetup) {
-                json(200, await checkSetup());
-                return;
-            }
-            if (!board && request.method === 'GET' && request.url === '/api/setup/sign-in' && signInStatus) {
-                json(200, signInStatus());
-                return;
-            }
-            if (!board && request.method === 'GET' && request.url === '/api/setup/vscode' && vscodeSetup) {
-                json(200, await vscodeSetup.check());
-                return;
-            }
-            if (!board && request.method === 'GET' && request.url === '/api/editor/status' && editorSetup) {
-                json(200, await editorSetup.status());
-                return;
-            }
-            if (!board && !Object.hasOwn(homeRoutes, request.url)) {
-                json(404, { error: 'Endpoint not found.' });
-                return;
-            }
-            if (dictation && request.method === 'GET' && url.pathname === '/api/dictation/status') {
+            if (board && dictation && request.method === 'GET' && url.pathname === '/api/dictation/status') {
                 await runDictation(() => dictation.status());
                 return;
             }
-            if (dictation && request.method === 'POST' && url.pathname === '/api/dictation/install') {
+            if (board && dictation && request.method === 'POST' && url.pathname === '/api/dictation/install') {
                 await runDictation(signal => dictation.install(signal));
                 return;
             }
-            if (dictation && request.method === 'POST' && url.pathname === '/api/dictation') {
+            if (board && dictation && request.method === 'POST' && url.pathname === '/api/dictation') {
                 if (request.headers['content-type'] !== 'application/octet-stream') {
                     throw new WorkbenchError('INVALID_INPUT', 'Expected raw microphone audio.');
                 }
@@ -228,7 +210,7 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
                 }
                 return sessionId;
             }
-            if (streaming) {
+            if (board && streaming) {
                 const sessionId = await ownedSession(url.searchParams.get('sessionId'));
                 assertActive();
                 let unsubscribe = () => {};
@@ -252,124 +234,110 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
                 }
                 return;
             }
-            if (request.method === 'GET' && url.pathname === '/api/agent/catalog') {
-                json(200, await hub.catalog());
-                return;
-            }
-            if (request.method === 'GET' && url.pathname === '/api/agent/skills') {
-                const sessionId = url.searchParams.get('sessionId');
-                json(200, await hub.listSkills(sessionId === null ? undefined : await ownedSession(sessionId)));
-                return;
-            }
-            if (request.method === 'GET' && url.pathname === '/api/agent/commands') {
-                json(200, await hub.listCommands(await ownedSession(url.searchParams.get('sessionId'))));
-                return;
-            }
-            if (request.method === 'GET' && url.pathname === '/api/agent/info') {
-                json(200, await hub.sessionInfo(await ownedSession(url.searchParams.get('sessionId'))));
-                return;
-            }
-            if (request.method === 'GET' && url.pathname === '/api/agent/mcp') {
-                json(200, await hub.mcpInfo(await ownedSession(url.searchParams.get('sessionId'))));
-                return;
-            }
-            if (request.method === 'GET' && url.pathname === '/api/editor/status' && editorBridge) {
-                json(200, await editorBridge.status());
-                return;
-            }
-            if (request.method === 'GET' && url.pathname === '/api/agent/activity') {
-                if (url.searchParams.has('sessionId')) {
-                    const sessionId = await ownedSession(url.searchParams.get('sessionId'));
-                    const status = await hub.activityFor(sessionId);
-                    json(200, status ? { [sessionId]: status } : {});
-                    return;
-                }
-                const entries = Object.entries(hub.activity());
-                const owned = await Promise.all(entries.map(([sessionId]) => board.ownsSession(sessionId)));
-                json(200, Object.fromEntries(entries.filter((_, index) => owned[index])));
-                return;
-            }
-            if (request.method === 'GET' && request.url === '/api/state') {
-                json(200, await dashboardState());
-                return;
-            }
-            if (request.method === 'GET' && url.pathname === '/api/project-files') {
-                const files = await board.listProjectFiles();
-                assertActive();
-                json(200, files);
-                return;
-            }
-            if (request.method === 'GET' && url.pathname === '/api/project-files/attachment') {
+            if (board && request.method === 'GET' && url.pathname === '/api/project-files/attachment') {
                 const { bytes, mimeType } = await board.getProjectAttachment(url.searchParams.get('path'));
                 assertActive();
                 response.writeHead(200, { 'Content-Type': mimeType, 'Content-Disposition': 'attachment' });
                 response.end(bytes);
                 return;
             }
-            if (request.method === 'GET' && ['/api/ticket', '/api/document'].includes(url.pathname)) {
-                if ([...url.searchParams.keys()].length !== 1 || !url.searchParams.has('source')) {
-                    throw new WorkbenchError('INVALID_INPUT', 'Provide exactly one document source.');
-                }
-                json(200, await board.getDocument({ source: url.searchParams.get('source') }));
-                return;
-            }
-            if (request.method === 'GET' && url.pathname === '/api/git') {
-                if ([...url.searchParams.keys()].length !== 1 || !url.searchParams.has('workId')) {
-                    throw new WorkbenchError('INVALID_INPUT', 'Provide exactly one work item.');
-                }
-                json(200, await board.getGitActivity({ workId: url.searchParams.get('workId') }));
-                return;
-            }
             async function dashboardState() {
                 const state = await board.getState();
                 return board.skillSetup ? { ...state, skillSetup: await board.skillSetup.status() } : state;
             }
-            const routes = board ? {
-                '/api/create': async input => {
+            function parameter(name, message) {
+                requireValue([...url.searchParams.keys()].length === 1 && url.searchParams.has(name), message);
+                return url.searchParams.get(name);
+            }
+            const readSession = () => ownedSession(url.searchParams.get('sessionId'));
+            const readDocument = () => board.getDocument({ source: parameter('source', 'Provide exactly one document source.') });
+            const exactReads = {
+                ...(projects ? { '/api/projects': projects.list } : {}),
+                ...(board ? { '/api/state': dashboardState } : {
+                    ...(checkSetup ? { '/api/setup': checkSetup } : {}),
+                    ...(signInStatus ? { '/api/setup/sign-in': signInStatus } : {}),
+                    ...(vscodeSetup ? { '/api/setup/vscode': vscodeSetup.check } : {}),
+                    ...(editorSetup ? { '/api/editor/status': editorSetup.status } : {})
+                })
+            };
+            const queryReads = board ? {
+                '/api/agent/catalog': () => hub.catalog(),
+                '/api/agent/skills': async () => hub.listSkills(url.searchParams.has('sessionId') ? await readSession() : undefined),
+                '/api/agent/commands': async () => hub.listCommands(await readSession()),
+                '/api/agent/info': async () => hub.sessionInfo(await readSession()),
+                '/api/agent/mcp': async () => hub.mcpInfo(await readSession()),
+                '/api/agent/activity': async () => {
+                    if (url.searchParams.has('sessionId')) {
+                        const sessionId = await readSession();
+                        const status = await hub.activityFor(sessionId);
+                        return status ? { [sessionId]: status } : {};
+                    }
+                    const entries = Object.entries(hub.activity());
+                    const owned = await Promise.all(entries.map(([sessionId]) => board.ownsSession(sessionId)));
+                    return Object.fromEntries(entries.filter((_, index) => owned[index]));
+                },
+                ...(editorBridge ? { '/api/editor/status': editorBridge.status } : {}),
+                '/api/project-files': () => board.listProjectFiles(),
+                '/api/ticket': readDocument, '/api/document': readDocument,
+                '/api/git': () => board.getGitActivity({ workId: parameter('workId', 'Provide exactly one work item.') })
+            } : {};
+            if (request.method === 'GET') {
+                const read = Object.hasOwn(exactReads, request.url) ? exactReads[request.url]
+                    : Object.hasOwn(queryReads, url.pathname) ? queryReads[url.pathname] : undefined;
+                if (read) {
+                    const result = await read();
+                    assertActive();
+                    json(200, result);
+                    return;
+                }
+            }
+            const writes = board ? {
+                '/api/create': jsonRoute(async input => {
                     await board.skillSetup?.requireReady();
                     assertActive();
                     return board.createWork(input);
-                },
-                '/api/start': async input => {
+                }),
+                '/api/start': attachmentRoute(async input => {
                     await board.skillSetup?.requireReady();
                     assertActive();
                     return board.startStep(input);
-                },
+                }),
                 ...(board.skillSetup ? {
-                    '/api/project-skill-setup/start': board.skillSetup.start,
-                    '/api/project-skill-setup/finish': async () => {
+                    '/api/project-skill-setup/start': attachmentRoute(board.skillSetup.start),
+                    '/api/project-skill-setup/finish': jsonRoute(async () => {
                         await board.skillSetup.finish();
                         return dashboardState();
-                    }
+                    })
                 } : {}),
-                '/api/close': board.closeWork, '/api/context': board.updateContext,
-                '/api/confirm': board.confirmStep, '/api/retry': board.allowRetry,
-                '/api/complete': board.completeStep, '/api/choose': board.choosePath,
-                '/api/finish-workflow': board.finishWorkflow,
-                '/api/agent/send': async ({ sessionId, ...input }) => hub.send(await ownedSession(sessionId), input),
-                '/api/agent/settings': async ({ sessionId, ...changes }) => hub.configure(await ownedSession(sessionId), changes),
-                '/api/agent/respond': async ({ sessionId, ...answer }) => hub.respond(await ownedSession(sessionId), answer),
-                '/api/agent/compact': async ({ sessionId }) => hub.compact(await ownedSession(sessionId)),
-                '/api/agent/abort': async ({ sessionId }) => hub.abort(await ownedSession(sessionId)),
+                '/api/close': jsonRoute(board.closeWork), '/api/context': jsonRoute(board.updateContext),
+                '/api/confirm': jsonRoute(board.confirmStep), '/api/retry': jsonRoute(board.allowRetry),
+                '/api/complete': jsonRoute(board.completeStep), '/api/choose': jsonRoute(board.choosePath),
+                '/api/finish-workflow': jsonRoute(board.finishWorkflow),
+                '/api/agent/send': attachmentRoute(async ({ sessionId, ...input }) => hub.send(await ownedSession(sessionId), input)),
+                '/api/agent/settings': jsonRoute(async ({ sessionId, ...changes }) => hub.configure(await ownedSession(sessionId), changes)),
+                '/api/agent/respond': jsonRoute(async ({ sessionId, ...answer }) => hub.respond(await ownedSession(sessionId), answer)),
+                '/api/agent/compact': jsonRoute(async ({ sessionId }) => hub.compact(await ownedSession(sessionId))),
+                '/api/agent/abort': jsonRoute(async ({ sessionId }) => hub.abort(await ownedSession(sessionId))),
                 ...(editorBridge ? {
-                    '/api/editor/pair': editorBridge.pair,
-                    '/api/editor/disconnect': editorBridge.disconnect,
-                    '/api/editor/diff': editorBridge.openDiff
+                    '/api/editor/pair': jsonRoute(editorBridge.pair),
+                    '/api/editor/disconnect': jsonRoute(editorBridge.disconnect),
+                    '/api/editor/diff': jsonRoute(editorBridge.openDiff)
                 } : {}),
                 ...projectRoutes,
-                ...(projects ? { '/api/projects/home': async () => {
+                ...(projects ? { '/api/projects/home': jsonRoute(async () => {
                     await projects.goHome();
                     return {};
-                } } : {})
+                }) } : {})
             } : homeRoutes;
-            if (request.method !== 'POST' || !Object.hasOwn(routes, request.url)) {
+            if (request.method !== 'POST' || !Object.hasOwn(writes, request.url)) {
                 json(404, { error: 'Endpoint not found.' });
                 return;
             }
             if (request.headers['content-type'] !== 'application/json') {
                 throw new WorkbenchError('INVALID_INPUT', 'Expected application/json.');
             }
-            const body = await readBody(request, largeBodies.has(request.url) ? 26214400 : 65536, 'Request too large.');
+            const { handle, limit } = writes[request.url];
+            const body = await readBody(request, limit, 'Request too large.');
             let input;
             try {
                 input = JSON.parse(body.toString('utf8'));
@@ -377,7 +345,7 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
                 throw new WorkbenchError('INVALID_INPUT', 'Invalid JSON body.');
             }
             assertActive();
-            json(200, await routes[request.url](input));
+            json(200, await handle(input));
         } catch (error) {
             const status = error.code === 'FORBIDDEN' ? 403 : error.code === 'NOT_FOUND' ? 404
                 : ['STALE_STATE', 'STORAGE_BUSY', 'STEP_BUSY', 'INVALID_STEP', 'SESSION_BUSY', 'SETUP_REQUIRED', 'PROJECT_BUSY'].includes(error.code) ? 409

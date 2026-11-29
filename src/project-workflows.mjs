@@ -57,16 +57,14 @@ export function projectWorkItem(project) {
 
 export async function scanProjectWorkflows(root) {
     const tracker = path.join(root, '.scratch');
-    const workflows = [];
-    for (const directory of (await entries(tracker, true)).sort((a, b) => a.name.localeCompare(b.name))) {
-        if (!directory.isDirectory()) {
-            continue;
-        }
+    const directories = (await entries(tracker, true)).filter(directory => directory.isDirectory())
+        .sort((a, b) => a.name.localeCompare(b.name));
+    async function readWorkflow(directory) {
         const folder = path.join(tracker, directory.name);
         const files = await entries(folder);
         const document = ['spec.md', 'map.md'].find(name => files.some(file => file.name === name && file.isFile()));
         if (!document) {
-            continue;
+            return null;
         }
         const source = `.scratch/${directory.name}/${document}`;
         const contents = await readFile(path.join(folder, document), 'utf8');
@@ -86,13 +84,18 @@ export async function scanProjectWorkflows(root) {
                 source: ticketSource
             });
         }
-        workflows.push({
+        return {
             id: source, ...summary, workflow, source, tickets,
             closed: summary.status === "won't do" && tickets.every(ticket => ticket.status === "won't do"),
             completed: summary.status === 'done' && tickets.length > 0 && tickets.every(ticket => ticket.status === 'done')
-        });
+        };
     }
-
+    const workflows = [];
+    // Bound the file work while letting independent tracker folders overlap.
+    for (let index = 0; index < directories.length; index += 8) {
+        const batch = await Promise.all(directories.slice(index, index + 8).map(readWorkflow));
+        workflows.push(...batch.filter(Boolean));
+    }
     return workflows;
 }
 

@@ -194,11 +194,13 @@ export function createTranscriptRenderer({ log, showDiffPreview, summaryIcon, to
     }
 
     function userMessage(data, transcript) {
-        if (data.content.startsWith('Write a short Markdown completion summary for the Workbench workflow "')) {
-            append(foldedRequest('Workflow summary request', data.content), transcript.log);
+        const request = data.request;
+        if (request?.kind === 'summary' || (!request && data.content.startsWith('Write a short Markdown completion summary for the Workbench workflow "'))) {
+            append(foldedRequest(request?.label ?? 'Workflow summary request', data.content), transcript.log);
             return;
         }
-        const [, stepTitle, skill] = /^The user clicked "([^"\n]+)" in (?:[^\n,]+ )?Workbench, which invoked(?: the "([^"\n]+)" skill)?/.exec(data.content) ?? [];
+        const [, stepTitle, skill] = request ? [null, request.title, request.skill]
+            : /^The user clicked "([^"\n]+)" in (?:[^\n,]+ )?Workbench, which invoked(?: the "([^"\n]+)" skill)?/.exec(data.content) ?? [];
         if (stepTitle) {
             if (transcript.stepTitle) {
                 appendPreviousStepDivider(transcript.stepTitle, transcript.log);
@@ -207,10 +209,10 @@ export function createTranscriptRenderer({ log, showDiffPreview, summaryIcon, to
         }
         const bubble = element('div', undefined, 'chat-message user');
         if (stepTitle && (skill || data.content.length > 500)) {
-            const noteStart = data.content.indexOf(noteMarker);
-            const request = noteStart === -1 ? data.content : data.content.slice(0, noteStart);
-            const note = noteStart === -1 ? '' : data.content.slice(noteStart + noteMarker.length).trim();
-            const skillBubble = foldedRequest('Skill request', request, skill ? `${stepTitle} \u00b7 /${skill}` : stepTitle);
+            const noteStart = request ? request.noteLength ? request.promptLength : -1 : data.content.indexOf(noteMarker);
+            const prompt = noteStart === -1 ? data.content : data.content.slice(0, noteStart);
+            const note = noteStart === -1 ? '' : (request ? data.content.slice(-request.noteLength) : data.content.slice(noteStart + noteMarker.length)).trim();
+            const skillBubble = foldedRequest(request?.label ?? 'Skill request', prompt, skill ? `${stepTitle} \u00b7 /${skill}` : stepTitle);
             append(skillBubble, transcript.log);
             if (note) {
                 bubble.append(element('p', note));

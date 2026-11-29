@@ -1,0 +1,26 @@
+import { randomUUID } from 'node:crypto';
+
+const prefix = 'workbench.request.';
+const labels = {
+    step: 'Skill request',
+    setup: 'Skill request',
+    resume: 'Session resumed',
+    summary: 'Workflow summary request'
+};
+
+// Copilot persists clientTurnId in user.message, including when a session is reopened.
+export function generatedTurnId(request, turnId = randomUUID()) {
+    return `${prefix}${Buffer.from(JSON.stringify({ ...request, turnId })).toString('base64url')}`;
+}
+
+export function readGeneratedTurn(id) {
+    if (typeof id !== 'string' || !id.startsWith(prefix)) return null;
+    try {
+        const { kind, title, skill, promptLength, noteLength, turnId } = JSON.parse(Buffer.from(id.slice(prefix.length), 'base64url'));
+        if (!Object.hasOwn(labels, kind) || typeof turnId !== 'string') return null;
+        return { turnId, request: { kind, label: labels[kind], title, skill, promptLength, noteLength } };
+    } catch (error) {
+        if (error instanceof SyntaxError || error instanceof TypeError) return null;
+        throw error;
+    }
+}

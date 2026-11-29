@@ -46,6 +46,17 @@ export function projectOption(project, openProject) {
     return button;
 }
 
+export async function requestProjectOpening(request, project, say, { reloadUnchanged = false } = {}) {
+    say(project ? `Opening ${project.name}\u2026` : 'Choose a repository in the folder picker\u2026', { pending: true });
+    const result = project ? await request('projects/open', { path: project.path }) : await request('projects/add', {});
+    if (!result.canceled && (result.changed || reloadUnchanged)) {
+        say(`Opening ${result.name}\u2026`, { pending: true });
+        window.location.replace('/');
+    } else {
+        say('');
+    }
+}
+
 export function createProjectPicker(request, { openProject, onProjectsChanged } = {}) {
     const picker = $('#project-picker');
     const button = $('#project-button');
@@ -131,15 +142,8 @@ export function createProjectPicker(request, { openProject, onProjectsChanged } 
     async function openDashboardProject(project) {
         opening = true;
         updateButtons();
-        say(project ? `Opening ${project.name}\u2026` : 'Choose a repository in the folder picker\u2026', { pending: true });
         try {
-            const result = project ? await request('projects/open', { path: project.path }) : await request('projects/add', {});
-            if (result.changed) {
-                say(`Opening ${result.name}\u2026`, { pending: true });
-                window.location.replace('/');
-            } else {
-                say('');
-            }
+            await requestProjectOpening(request, project, say);
         } catch (error) {
             say(project ? 'Could not open the repository.' : 'Could not add the repository.', { error });
         } finally {

@@ -562,13 +562,36 @@ test('project scanning handles absent trackers, unknown status, maps, and read e
     await writeFile(path.join(folder, 'map.md'), '# Investigation\n');
     await writeFile(path.join(folder, 'issues'), 'Not a directory');
     await assert.rejects(board.getState(), { code: 'PROJECT_SCAN_ERROR' });
-    await rm(path.join(folder, 'issues'));
-    await symlink(root, path.join(folder, 'issues'), 'dir');
+});
+
+test('project scanning does not follow linked issue or tracker directories', async t => {
+    const { file } = await fixture(t);
+    const root = path.dirname(file);
+    const folder = path.join(root, '.scratch', 'investigation');
+    const board = createWorkbench(file, async () => 'unused', { projectRoot: root });
+    await mkdir(folder, { recursive: true });
+    await writeFile(path.join(folder, 'map.md'), '# Investigation');
+    const type = process.platform === 'win32' ? 'junction' : 'dir';
+    const outside = path.join(root, 'outside');
+    await mkdir(outside);
+    await writeFile(path.join(outside, '01-hidden.md'), '# Not a linked ticket');
+    await symlink(outside, path.join(folder, 'issues'), type);
     assert.deepEqual((await board.getState()).projectWorkflows[0].tickets, []);
     await rm(path.join(root, '.scratch'), { recursive: true });
-    await symlink(root, path.join(root, '.scratch'), 'dir');
+    await symlink(outside, path.join(root, '.scratch'), type);
     assert.deepEqual((await board.getState()).projectWorkflows, []);
 });
+
+async function linkFile(t, target, link) {
+    try {
+        await symlink(target, link, 'file');
+        return true;
+    } catch (error) {
+        if (process.platform !== 'win32' || error.code !== 'EPERM' || process.env.WORKBENCH_REQUIRE_FILE_SYMLINKS === '1') throw error;
+        t.skip('Windows could not create a file symlink; enable Developer Mode or run on a symlink-capable runner.');
+        return false;
+    }
+}
 
 function operation(state) {
     const work = state.items[0];
@@ -654,8 +677,14 @@ test('tracker closure rolls back file changes if dashboard commit fails and reje
     assert.equal(await readFile(path.join(root, source), 'utf8'), contents);
     assert.deepEqual(await readdir(folder), ['map.md']);
     await assert.rejects(closeProjectWorkflow(root, { source: '../state.json', tickets: [] }, () => assert.fail('Unsafe commit')), /Unsafe tracker path/);
-    await rm(path.join(root, source));
-    await symlink(file, path.join(root, source));
+});
+
+test('tracker closure rejects a linked tracker file', async t => {
+    const { file } = await fixture(t);
+    const root = path.dirname(file);
+    const source = '.scratch/rollback/map.md';
+    await mkdir(path.dirname(path.join(root, source)), { recursive: true });
+    if (!await linkFile(t, file, path.join(root, source))) return;
     await assert.rejects(closeProjectWorkflow(root, { source, tickets: [] }, () => assert.fail('Unsafe commit')), /symbolic-link tracker path/);
 });
 
@@ -937,12 +966,26 @@ test('document routes share the dashboard shell and read only discovered specs a
         assert.equal(response.status, 404);
     }
     assert.equal((await fetch(new URL(`api/ticket?source=${source}&source=${source}`, live.url), { headers })).status, 400);
-    await rm(path.join(root, source));
-    await symlink(file, path.join(root, source));
-    assert.equal((await fetch(url, { headers })).status, 404);
     assert.equal((await fetch(new URL('ticket.mjs', live.url))).status, 200);
     assert.equal((await fetch(new URL('markdown.mjs', live.url))).status, 200);
     assert.equal((await fetch(new URL('vendor/markdown-it.mjs', live.url))).status, 200);
+});
+
+test('authenticated document routes do not serve a linked ticket file', async t => {
+    const { file } = await fixture(t);
+    const root = path.dirname(file);
+    const source = '.scratch/ticket-viewer/issues/01-ticket.md';
+    await mkdir(path.dirname(path.join(root, source)), { recursive: true });
+    await writeFile(path.join(root, '.scratch/ticket-viewer/spec.md'), '# Viewer');
+    const target = path.join(root, 'outside.md');
+    await writeFile(target, '# Linked contents');
+    if (!await linkFile(t, target, path.join(root, source))) return;
+    const live = await serveWorkbench(createWorkbench(file, assert.fail, { projectRoot: root }), assert.fail);
+    t.after(() => live.close());
+    const html = await (await fetch(live.url)).text();
+    const token = html.match(/name="workbench-token" content="([^"]+)"/)[1];
+    const url = new URL(`api/ticket?${new URLSearchParams({ source })}`, live.url);
+    assert.equal((await fetch(url, { headers: { 'X-Workbench-Token': token } })).status, 404);
 });
 
 test('a provider interruption preserves progress and requires verification notes to confirm', async t => {

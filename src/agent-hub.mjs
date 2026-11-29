@@ -4,6 +4,9 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { stripVTControlCharacters } from 'node:util';
 import { sessionTurnStatus } from './session-status.mjs';
+import { activitySummary, clip } from './agent-presentation.mjs';
+import { normalizeEvent, pickerModelId, replayable, replayNormalizer } from './agent-events.mjs';
+import { generatedTurnId } from './generated-request.mjs';
 
 import { WorkbenchError as AgentError, requireValue } from './errors.mjs';
 export { WorkbenchError as AgentError } from './errors.mjs';
@@ -14,10 +17,8 @@ const humanDecision = { outcome: 'prompted_user', source: 'human_response', surf
 const assistedDecision = { outcome: 'auto_approved', source: 'assisted_approval', surface: 'sdk', responseCapability: 'interactive' };
 const efforts = ['low', 'medium', 'high', 'xhigh', 'max'];
 const maxAttachmentBytes = 10 * 1024 * 1024;
-const maxResultChars = 4000;
 const maxBufferedEvents = 5000;
 const reasoningSummary = 'detailed';
-const contextChanges = new Set(['session.usage_info', 'session.compaction_complete', 'session.truncation']);
 const slashCommands = {
     context: { outcome: 'text' },
     usage: { outcome: 'text' },
@@ -28,315 +29,6 @@ const planNames = {
     free: 'Copilot Free', edu: 'Copilot Education', pro: 'Copilot Pro', pro_plus: 'Copilot Pro+',
     business: 'Copilot Business', enterprise: 'Copilot Enterprise', access: 'Copilot Access', max: 'Copilot Max'
 };
-
-function clip(value, max) {
-    const text = typeof value === 'string' ? value : value === undefined || value === null ? '' : JSON.stringify(value);
-    return text.length > max ? `${text.slice(0, max)}\u2026` : text;
-}
-
-const argumentKeys = ['command', 'path', 'pattern', 'skill', 'description', 'query', 'url', 'prompt', 'name'];
-
-export function toolSummary(toolName, args) {
-    if (!args || typeof args !== 'object') {
-        return '';
-    }
-    if (toolName === 'read_agent') {
-        return '';
-    }
-    if (toolName === 'write_agent') {
-        return typeof args.message === 'string' ? clip(args.message, 240) : '';
-    }
-    const key = argumentKeys.find(candidate => typeof args[candidate] === 'string' && args[candidate].trim());
-    const value = key ? args[key] : Object.values(args).find(candidate => typeof candidate === 'string' && candidate.trim());
-    return clip(toolName === 'task' && args.agent_type ? `${args.agent_type}: ${value ?? ''}` : value ?? '', 240);
-}
-
-function permissionSummary(request) {
-    switch (request?.kind) {
-        case 'shell':
-            return { title: 'Run shell command', detail: request.fullCommandText, warning: request.warning };
-        case 'write':
-            return { title: `Edit ${request.fileName}`, detail: clip(request.diff, maxResultChars) };
-        case 'read':
-            return { title: 'Read path', detail: request.path };
-        case 'url':
-            return { title: 'Fetch URL', detail: request.url };
-        case 'mcp':
-            return { title: `${request.serverDisplayName ?? request.serverName}: ${request.toolTitle ?? request.toolName}`, detail: clip(request.args, 1000) };
-        case 'memory':
-            return { title: 'Store memory', detail: clip(request.fact ?? request, 1000) };
-        default:
-            return { title: `Use ${request?.toolName ?? request?.kind ?? 'tool'}`, detail: clip(request?.args ?? '', 1000) };
-    }
-}
-
-const toolVerbs = { view: 'Reading', edit: 'Editing', create: 'Creating', bash: 'Running', grep: 'Searching', glob: 'Finding files', skill: 'Loading skill', task: 'Delegating', web_fetch: 'Fetching', web_search: 'Searching the web' };
-
-function firstLine(markdown) {
-    const line = markdown.split('\n').map(text => text.replace(/^[#>*\-\s\d.]+/, '').replace(/[*_`]/g, '').trim()).find(Boolean);
-    return line ? clip(line, 160) : null;
-}
-
-// One line describing what the agent last did, shown on the dashboard's active step.
-export function activitySummary(event) {
-    const { type, data = {} } = event;
-    if (event.agentId || data.parentToolCallId) {
-        return null;
-    }
-    switch (type) {
-        case 'assistant.intent':
-            return data.intent || null;
-        case 'tool.execution_start': {
-            const target = data.summary && /[\\/]/.test(data.summary) && !data.summary.includes(' ') ? path.basename(data.summary) : data.summary;
-            return clip(`${toolVerbs[data.toolName] ?? data.title}${target ? ` ${target}` : ''}`, 160);
-        }
-        case 'assistant.message':
-            return firstLine(data.content ?? '');
-        case 'permission.requested':
-            return clip(`Needs permission: ${data.title}${data.detail && data.kind === 'read' ? ` ${path.basename(data.detail)}` : ''}`, 160);
-        case 'workbench.input':
-            return clip(`Asks: ${data.question}`, 160);
-        case 'workbench.plan':
-            return 'Plan ready for your review';
-        case 'abort':
-            return 'Stopped';
-        default:
-            return null;
-    }
-}
-
-function diffPath(header, editPaths) {
-    const name = header.split('\t', 1)[0].replace(/^"(.*)"$/, '$1').replace(/^[ab]\//, '');
-    if (name === '/dev/null') {
-        return null;
-    }
-    // Tool patches may strip the leading slash from an absolute path after the Git prefix.
-    return path.isAbsolute(name) || editPaths.includes(`/${name}`) ? path.basename(name) : name;
-}
-
-function fileDiffStats(diff, editPaths) {
-    if (!editPaths.length || typeof diff !== 'string') {
-        return null;
-    }
-    const patches = [];
-    let file;
-    let oldRemaining = 0;
-    let newRemaining = 0;
-    let inHunk = false;
-    let remaining = maxResultChars;
-    let truncated = false;
-    let added = 0;
-    let removed = 0;
-
-    function appendLine(line) {
-        const text = `${file.text ? '\n' : ''}${line}`;
-        if (text.length > remaining) {
-            truncated = true;
-            file.truncated = true;
-        }
-        file.text += text.slice(0, remaining);
-        remaining = Math.max(0, remaining - text.length);
-    }
-
-    for (const line of diff.split(/\r?\n/)) {
-        if (line.startsWith('diff --git ')) {
-            file = { name: null, text: '', added: 0, removed: 0, truncated: false };
-            patches.push(file);
-            inHunk = false;
-            continue;
-        }
-        if (!file) {
-            continue;
-        }
-        const hunk = line.match(/^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@/);
-        if (hunk) {
-            oldRemaining = Number(hunk[1] ?? 1);
-            newRemaining = Number(hunk[2] ?? 1);
-            inHunk = true;
-        } else if (!inHunk && line.startsWith('--- ')) {
-            file.name = diffPath(line.slice(4), editPaths);
-            continue;
-        } else if (!inHunk && line.startsWith('+++ ')) {
-            file.name = diffPath(line.slice(4), editPaths) ?? file.name;
-            continue;
-        } else if (inHunk && line.startsWith('+') && newRemaining > 0) {
-            newRemaining -= 1;
-            added += 1;
-            file.added += 1;
-        } else if (inHunk && line.startsWith('-') && oldRemaining > 0) {
-            oldRemaining -= 1;
-            removed += 1;
-            file.removed += 1;
-        } else if (inHunk && line.startsWith(' ') && oldRemaining > 0 && newRemaining > 0) {
-            oldRemaining -= 1;
-            newRemaining -= 1;
-        } else if (!inHunk || line !== '\\ No newline at end of file') {
-            inHunk = false;
-            continue;
-        }
-        appendLine(line);
-    }
-
-    return added || removed ? {
-        added, removed, truncated, patches: patches.map((file, index) => ({
-            ...file, name: file.name ?? (editPaths[index] ? path.basename(editPaths[index]) : 'Changed file')
-        }))
-    } : null;
-}
-
-const subagentEvents = new Set([
-    'user.message', 'assistant.message', 'assistant.message_delta',
-    'tool.execution_start', 'tool.execution_complete', 'assistant.intent', 'assistant.reasoning', 'assistant.reasoning_delta',
-    'permission.requested', 'permission.completed', 'user_input.requested'
-]);
-
-// Reduces runtime events to the stable, size-bounded subset the chat renders.
-function pickerModelId(id, autoTier, fusionRoutingIds) {
-    // The runtime reports Fusion sessions as Auto with a Fusion routing tier.
-    return id === 'auto' && fusionRoutingIds?.has(autoTier) ? 'fusion' : id;
-}
-
-export function normalizeEvent(event, fusionRoutingIds) {
-    const { type, data = {}, agentId } = event;
-    const base = { type, id: event.id, timestamp: event.timestamp, ...(agentId ? { agentId } : {}) };
-    const parent = data.parentToolCallId ? { parentToolCallId: data.parentToolCallId } : {};
-    const delegated = Boolean(agentId || data.parentToolCallId);
-    if (agentId && !subagentEvents.has(type) && !type.startsWith('subagent.')) {
-        return null;
-    }
-    switch (type) {
-        case 'user.message':
-            return { ...base, data: {
-                ...parent, content: delegated ? clip(data.content, maxResultChars) : data.content ?? '', source: data.source,
-                ...(data.clientTurnId ? { clientTurnId: data.clientTurnId } : {}),
-                attachments: (data.attachments ?? []).map(item => item.displayName ?? (item.path ? path.basename(item.path) : item.type))
-            } };
-        case 'assistant.message_delta':
-            return { ...base, data: { ...parent, messageId: data.messageId, delta: delegated ? clip(data.deltaContent, maxResultChars) : data.deltaContent } };
-        case 'assistant.message':
-            return (!data.content && !data.reasoningText) ? null : { ...base, data: {
-                ...parent, messageId: data.messageId, content: delegated ? clip(data.content, maxResultChars) : data.content ?? '',
-                ...(data.reasoningText ? { reasoningText: delegated ? clip(data.reasoningText, maxResultChars) : data.reasoningText, apiCallId: data.apiCallId } : {})
-            } };
-        case 'assistant.reasoning_delta':
-            return data.deltaContent ? { ...base, data: { ...parent, reasoningId: data.reasoningId, delta: data.deltaContent } } : null;
-        case 'assistant.reasoning':
-            return data.content ? { ...base, data: {
-                ...parent, reasoningId: data.reasoningId, content: data.content,
-                ...(data.apiCallId ? { apiCallId: data.apiCallId } : {})
-            } } : null;
-        case 'assistant.intent':
-            return { ...base, data: { ...parent, intent: clip(data.intent, 300) } };
-        case 'tool.execution_start': {
-            const agentAction = data.toolName === 'write_agent' ? 'Writing to subagent'
-                : data.toolName === 'read_agent' ? 'Reading from subagent' : null;
-            const targetAgentId = agentAction && data.arguments?.agent_id;
-            return { ...base, data: {
-                toolCallId: data.toolCallId, toolName: data.toolName, parentToolCallId: data.parentToolCallId ?? null,
-                title: agentAction ?? data.toolTitle ?? data.mcpToolName ?? data.toolName,
-                summary: toolSummary(data.toolName, data.arguments),
-                ...(typeof targetAgentId === 'string' && targetAgentId ? { targetAgentId } : {})
-            } };
-        }
-        case 'tool.execution_complete': {
-            const editPaths = data.success ? (data.fileEdits ?? [])
-                .map(edit => edit.path).filter(value => typeof value === 'string' && value) : [];
-            const modifiedFiles = [...new Set(editPaths.map(value => path.basename(value)).filter(Boolean))];
-            const diffStats = fileDiffStats(data.result?.detailedContent ?? data.result?.content, editPaths);
-            return { ...base, data: {
-                ...parent, toolCallId: data.toolCallId, success: data.success,
-                result: modifiedFiles.length ? '' : clip(data.result?.detailedContent ?? data.result?.content ?? '', maxResultChars),
-                error: data.error?.message ?? null,
-                ...(modifiedFiles.length ? { modifiedFiles } : {}),
-                ...(diffStats ? { diffStats } : {})
-            } };
-        }
-        case 'subagent.started':
-            return { ...base, data: {
-                toolCallId: data.toolCallId, name: data.agentName, displayName: data.agentDisplayName,
-                description: clip(data.agentDescription, 300), model: data.model ?? null
-            } };
-        case 'subagent.completed':
-        case 'subagent.failed':
-            return { ...base, data: {
-                toolCallId: data.toolCallId, displayName: data.agentDisplayName, durationMs: data.durationMs ?? null,
-                cancelled: Boolean(data.cancelled), error: data.error ?? null
-            } };
-        case 'permission.requested':
-            return { ...base, data: {
-                requestId: data.requestId, kind: data.permissionRequest?.kind,
-                ...(delegated ? { delegated: true } : {}),
-                ...(data.permissionRequest?.toolCallId ? { toolCallId: data.permissionRequest.toolCallId } : {}),
-                canOfferSessionApproval: Boolean(data.permissionRequest?.canOfferSessionApproval),
-                intention: data.permissionRequest?.intention ?? '', ...permissionSummary(data.permissionRequest),
-                assisted: data.permissionRequest?.assistedApproval
-                    ? { recommendation: data.permissionRequest.assistedApproval.recommendation, reason: clip(data.permissionRequest.assistedApproval.reason ?? '', 500) }
-                    : null
-            } };
-        case 'permission.completed':
-            return { ...base, data: {
-                requestId: data.requestId, result: data.result?.kind ?? null,
-                ...(data.toolCallId ? { toolCallId: data.toolCallId } : {})
-            } };
-        case 'user_input.requested':
-            return data.requestId && data.toolCallId
-                ? { ...base, data: { requestId: data.requestId, toolCallId: data.toolCallId, ...(delegated ? { delegated: true } : {}) } }
-                : null;
-        case 'session.error':
-            return { ...base, data: { message: data.message } };
-        case 'session.warning':
-        case 'session.info':
-            return { ...base, data: { message: data.message ?? '' } };
-        case 'session.model_change':
-            return { ...base, data: { model: pickerModelId(data.newModel, data.autoTier, fusionRoutingIds), effort: data.reasoningEffort ?? null,
-                ...(data.contextTier !== undefined ? { contextTier: data.contextTier } : {}) } };
-        case 'session.mode_changed':
-            return { ...base, data: { mode: data.newMode } };
-        case 'session.permissions_changed':
-            return data.mode ? { ...base, data: { permissionMode: data.mode } } : null;
-        case 'subagent.selected':
-            return { ...base, data: { agent: data.agentName ?? null } };
-        case 'subagent.deselected':
-            return { ...base, data: { agent: null } };
-        case 'session.title_changed':
-            return { ...base, data: { title: data.title } };
-        case 'assistant.turn_end':
-            return delegated ? null : { ...base, data: {} };
-        case 'assistant.turn_start':
-        case 'session.usage_info':
-        case 'session.compaction_complete':
-        case 'session.truncation':
-        case 'session.idle':
-        case 'abort':
-            return { ...base, data: {} };
-        default:
-            return null;
-    }
-}
-
-function historicalInput(event, questions) {
-    const { type, data } = event;
-    if (event.agentId || data?.parentToolCallId || !data?.toolCallId) {
-        return null;
-    }
-    const { toolCallId } = data;
-    if (type === 'tool.execution_start' && data.toolName === 'ask_user') {
-        questions.set(toolCallId, data.arguments);
-    } else if (type === 'tool.execution_complete' && questions.has(toolCallId)) {
-        const request = questions.get(toolCallId);
-        questions.delete(toolCallId);
-        // The journal keeps the tool call and result, not the live input events.
-        const answer = typeof data.result?.content === 'string' && data.result.content.match(/^User selected: ([\s\S]+)$/)?.[1];
-        if (data.success && answer && typeof request?.question === 'string' && Array.isArray(request.choices)
-            && request.choices.every(choice => typeof choice === 'string') && request.choices.includes(answer)) {
-            return { type: 'workbench.input_history', id: event.id, timestamp: event.timestamp, data: {
-                toolCallId, requestId: `history:${toolCallId}`, question: request.question, choices: request.choices,
-                allowFreeform: request.allowFreeform !== false, answer
-            } };
-        }
-    }
-    return null;
-}
 
 function sessionIdText(value) {
     return typeof value === 'string' && /^[\w.-]{1,200}$/.test(value);
@@ -353,8 +45,12 @@ function restoreTurn(state, event) {
         if (type === 'session.shutdown' && state.delegatesCancelled) state.status = 'stopped';
         state.turnEnded = false;
         state.delegatesCancelled = false;
+        state.startId = type === 'assistant.turn_start' ? event.id : undefined;
     } else if (type === 'assistant.turn_end') {
         state.turnEnded = true;
+        state.startId = undefined;
+    } else if (type === 'session.idle' || type === 'abort') {
+        state.startId = undefined;
     }
     state.status = sessionTurnStatus(state.status, type);
 }
@@ -543,7 +239,11 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
         return { ...raw, data, seq };
     }
 
-    function emit(entry, raw) {
+    function emit(entry, raw, record = true) {
+        if (entry.replaying) {
+            entry.replaying.push(raw);
+            return;
+        }
         const previousStatus = entry.status;
         const status = sessionTurnStatus(previousStatus, raw.type);
         const resume = raw.type === 'assistant.turn_start' && entry.queuedFromStopped;
@@ -572,6 +272,7 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
         } else if (raw.type === 'session.permissions_changed') {
             entry.settings = { ...entry.settings, permissionMode: raw.data.permissionMode };
         }
+        if (!record) return;
         const event = transcriptEvent(raw, resume ? 'stopped' : previousStatus, entry.seq += 1);
         // Usage notifications invalidate live metrics, not the transcript.
         if (replayable(raw)) {
@@ -583,11 +284,6 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
         for (const listener of entry.listeners) {
             listener(event);
         }
-    }
-
-    function replayable({ type, data }) {
-        return type !== 'assistant.intent' && !type.endsWith('_delta') && !contextChanges.has(type)
-            && !(type === 'permission.requested' && data.delegated);
     }
 
     // In assisted mode the runtime's judge only recommends; the client applies the approval.
@@ -653,10 +349,10 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
         };
     }
 
-    async function register(sessionId, open, settings) {
+    async function register(sessionId, open, settings, replaying) {
         const entry = {
             sessionId, session: null, events: [], listeners: new Set(), pending: new Map(), assisting: new Set(),
-            status: 'idle', seq: 0, settings, deliveries: 0, compacting: false
+            status: 'idle', seq: 0, settings, deliveries: 0, compacting: false, replaying
         };
         live.set(sessionId, entry);
         try {
@@ -670,21 +366,24 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
 
     async function resume(sessionId) {
         const copilot = await client();
+        let entry;
         try {
             const catalog = await loadCatalog();
-            const entry = await register(sessionId, onEvent => copilot.resumeSession(sessionId, { ...sessionConfig({ permissionMode: 'manual' }), onEvent }), {});
+            const replaying = [];
+            entry = await register(sessionId, onEvent => copilot.resumeSession(sessionId, { ...sessionConfig({ permissionMode: 'manual' }), onEvent }), {}, replaying);
             const history = await entry.session.getEvents();
             const { items: pendingPermissions } = await entry.session.rpc.permissions.pendingRequests();
-            const resolvedDuringAttach = new Set(entry.events.filter(event => event.type === 'permission.completed').map(event => event.data.requestId));
-            const startedDuringAttach = entry.events.some(event => event.type === 'assistant.turn_start');
-            const pendingIds = new Set(pendingPermissions.map(item => item.requestId).filter(id => !resolvedDuringAttach.has(id)));
-            entry.events = [];
-            entry.seq = 0;
+            const settings = await currentSettings(entry.session);
+            requireValue(live.get(sessionId) === entry, 'The session was closed during attach.', 'SESSION_UNAVAILABLE');
+            const pendingIds = new Set(pendingPermissions.map(item => item.requestId));
+            const seen = new Set();
             const restored = {};
             const turn = { status: 'idle' };
-            const questions = new Map();
+            const normalizeSavedEvent = replayNormalizer(fusionRoutingIds);
             for (const event of history) {
-                const normalized = historicalInput(event, questions) ?? normalizeEvent(event, fusionRoutingIds);
+                if (event.id && seen.has(event.id)) continue;
+                if (event.id) seen.add(event.id);
+                const normalized = normalizeSavedEvent(event);
                 const previousStatus = turn.status;
                 restoreTurn(turn, event);
                 if (normalized) {
@@ -703,23 +402,38 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
                     }
                 }
             }
-            if (!startedDuringAttach && entry.status === 'idle' && turn.status === 'stopped') entry.status = turn.status;
-            entry.settings = tolerantSettings({ ...restored, ...await currentSettings(entry.session) }, catalog);
+            if (turn.status === 'stopped') entry.status = turn.status;
+            // An unfinished saved turn may have been interrupted. Only a matching live start confirms it.
+            if (turn.startId && replaying.some(event => event.id === turn.startId)) entry.status = 'busy';
+            entry.settings = tolerantSettings({ ...restored, ...settings }, catalog);
+            entry.events = entry.events.slice(-maxBufferedEvents);
+            entry.replaying = null;
+            for (const event of replaying) {
+                if (event.id && seen.has(event.id)) {
+                    if (event.type === 'permission.completed') {
+                        emit(entry, event, false);
+                    }
+                    continue;
+                }
+                if (event.id) seen.add(event.id);
+                emit(entry, event);
+            }
             return entry;
         } catch (error) {
+            if (entry && live.get(sessionId) === entry) await release(sessionId);
             throw new AgentError('SESSION_UNAVAILABLE', `Cannot resume the session: ${error.message}`);
         }
     }
 
     async function attach(sessionId) {
         requireValue(sessionIdText(sessionId), 'A valid session ID is required.');
+        if (attaching.has(sessionId)) return attaching.get(sessionId);
         const existing = live.get(sessionId);
         if (existing?.session) {
+            requireValue(!existing.deleting, 'Wait for the setup session to finish closing.', 'SESSION_BUSY');
             return existing;
         }
-        if (!attaching.has(sessionId)) {
-            attaching.set(sessionId, resume(sessionId).finally(() => attaching.delete(sessionId)));
-        }
+        attaching.set(sessionId, resume(sessionId).finally(() => attaching.delete(sessionId)));
         return attaching.get(sessionId);
     }
 
@@ -759,6 +473,7 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
     }
 
     async function sendTo(entry, { prompt, skill, command, displayPrompt = prompt, attachments = [], mode, clientTurnId, stepStart }) {
+        requireValue(!entry.deleting, 'Wait for the setup session to finish closing.', 'SESSION_BUSY');
         requireValue(!entry.compacting, 'Wait for conversation compaction to finish.', 'SESSION_BUSY');
         entry.deliveries += 1;
         try {
@@ -872,7 +587,7 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
         return result.prompt;
     }
 
-    async function start({ previousSessionId = null, reuse = false, settings: requested, prompt, skill, attachments }) {
+    async function start({ previousSessionId = null, reuse = false, settings: requested, prompt, skill, attachments, reserveSession, generatedRequest }) {
         const settings = validateSettings(requested, await loadCatalog());
         const files = validateAttachments(attachments);
         requireValue(typeof prompt === 'string' && prompt.trim(), 'A prompt is required.');
@@ -889,7 +604,7 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
             if (previousSessionId) {
                 await remove(previousSessionId);
             }
-            const sessionId = randomUUID();
+            const sessionId = reserveSession ? await reserveSession() : randomUUID();
             try {
                 entry = await register(sessionId, onEvent => copilot.createSession({ ...sessionConfig(settings), sessionId, onEvent }), settings);
             } catch (error) {
@@ -900,7 +615,10 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
             if (!reuse && settings.mode !== 'interactive') {
                 await entry.session.rpc.mode.set({ mode: settings.mode });
             }
-            const messageId = await sendTo(entry, { prompt, skill, attachments: files, mode: settings.mode, stepStart: Boolean(skill) });
+            const messageId = await sendTo(entry, {
+                prompt, skill, attachments: files, mode: settings.mode, stepStart: Boolean(skill),
+                clientTurnId: generatedRequest && generatedTurnId({ ...generatedRequest, skill })
+            });
             return { sessionId: entry.sessionId, messageId };
         } catch (error) {
             error.sessionId = entry.sessionId;
@@ -908,10 +626,11 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
         }
     }
 
-    async function send(sessionId, { prompt, attachments, mode, clientTurnId, skill, command }) {
+    async function send(sessionId, { prompt, attachments, mode, clientTurnId, skill, command, resume }) {
         requireValue(typeof prompt === 'string' && (prompt.trim() || attachments?.length), 'Write a message or attach a file.');
         requireValue(mode === undefined || agentModes.includes(mode), 'Unknown agent mode.');
         requireValue(clientTurnId === undefined || sessionIdText(clientTurnId), 'Invalid client turn ID.');
+        requireValue(resume === undefined || (resume === true && !skill && !command && !attachments?.length), 'Invalid resume request.');
         requireValue(skill === undefined || command === undefined, 'Choose either a skill or a command.');
         const slash = skill === undefined && command === undefined ? null : /^\/([\w.:-]{1,120})(?:\s+([\s\S]*))?$/.exec(prompt.trim());
         requireValue(skill === undefined || slash?.[1] === skill, 'The skill must match the slash command.');
@@ -932,7 +651,7 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
         if (spec) requireValue(entry.status !== 'busy' && entry.deliveries === 0, 'Wait for the agent to finish before starting research.', 'SESSION_BUSY');
         return { messageId: await sendTo(entry, {
             prompt: slash ? input : prompt || 'See the attached files.', skill, command, displayPrompt: prompt,
-            attachments: files, mode, clientTurnId
+            attachments: files, mode, clientTurnId: resume ? generatedTurnId({ kind: 'resume' }, clientTurnId) : clientTurnId
         }) };
     }
 
@@ -1003,7 +722,7 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
             requireValue(permissionModes.includes(previous), 'Cannot determine the session permission mode.', 'SESSION_UNAVAILABLE');
             await permissions.setMode({ mode: 'allow-all' });
             try {
-                await session.sendAndWait({ prompt, agentMode: 'interactive' }, 180000);
+                await session.sendAndWait({ prompt, agentMode: 'interactive', clientTurnId: generatedTurnId({ kind: 'summary' }) }, 180000);
             } catch (error) {
                 try {
                     await session.abort();
@@ -1246,16 +965,32 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
         await entry.session?.disconnect().catch(error => log(`Disconnect failed: ${error.message}`));
     }
 
-    async function remove(sessionId, { strict = false, requireIdle = false } = {}) {
-        if (requireIdle) {
-            const entry = live.get(sessionId);
-            requireValue(!entry || (entry.status === 'idle' && !entry.pending.size && !entry.deliveries
-                && !entry.compacting && !entry.summarizing), 'Wait for the setup agent to finish.', 'SESSION_BUSY');
-        }
+    async function hasSession(sessionId) {
+        return live.has(sessionId) || Boolean(await (await client()).getSessionMetadata(sessionId));
+    }
+
+    async function remove(sessionId, { strict = false, requireIdle = false, allowMissing = false } = {}) {
+        if (allowMissing && !await hasSession(sessionId)) return;
         if (strict) {
-            const copilot = await client();
-            await copilot.deleteSession(sessionId);
-            await release(sessionId);
+            const entry = requireIdle ? await attach(sessionId) : undefined;
+            const idle = () => ['idle', 'stopped'].includes(entry.status) && !entry.pending.size && !entry.deliveries
+                && !entry.configuring && !entry.compacting && !entry.summarizing && !entry.assisting.size;
+            const message = 'Wait for the setup agent to finish.';
+            if (entry) {
+                requireValue(!entry.deleting && idle(), message, 'SESSION_BUSY');
+                entry.deleting = true;
+            }
+            try {
+                if (entry) {
+                    const { processing } = await entry.session.rpc.metadata.isProcessing();
+                    requireValue(!processing && idle(), message, 'SESSION_BUSY');
+                }
+                const copilot = await client();
+                await copilot.deleteSession(sessionId);
+                await release(sessionId);
+            } finally {
+                if (entry) entry.deleting = false;
+            }
             return;
         }
         await release(sessionId);
@@ -1295,5 +1030,5 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
         return live.has(sessionId) && !attaching.has(sessionId) ? activity()[sessionId] : saved;
     }
 
-    return { catalog, listSkills, listCommands, start, send, configure, summarize, respond, subscribe, sessionInfo, mcpInfo, compact, abort, release, remove, stop, busyCount, activity, activityFor, isLive: sessionId => live.has(sessionId) };
+    return { catalog, listSkills, listCommands, start, send, configure, summarize, respond, subscribe, sessionInfo, mcpInfo, compact, abort, release, remove, hasSession, stop, busyCount, activity, activityFor, isLive: sessionId => live.has(sessionId) };
 }

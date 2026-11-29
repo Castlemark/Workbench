@@ -226,7 +226,12 @@ function layoutGraph(nodes, { headed, nodeWidth, extraHeight }) {
     return { positions, graphWidth, graphHeight };
 }
 
-export function renderGraph(workflow, work, { onStart, onResume, onChoose, activity } = {}) {
+export function graphRenderKey(workflow, work) {
+    const { closed, status, currentStepId, sessionId, history, inferredHistory, project } = work;
+    return JSON.stringify([workflow, closed, status, currentStepId, sessionId, history, inferredHistory, project?.source, project?.tickets]);
+}
+
+export function projectGraph(workflow, work) {
     const nodes = [...workflow.steps, { id: '$complete', ...workflow.end }];
     const open = Boolean(work && !work.closed);
     const sessionStepId = open && hasStepDelivery(work.status) ? work.currentStepId : null;
@@ -243,7 +248,6 @@ export function renderGraph(workflow, work, { onStart, onResume, onChoose, activ
     const specSource = work?.project?.source.endsWith('/spec.md') ? work.project.source : undefined;
     const showsTickets = step => step.id === ticketHost;
     const showsSpec = step => step.id === 'spec' && Boolean(specSource);
-    const expanded = step => showsTickets(step) || showsSpec(step);
     const ticketHeight = 28 + Math.min(tickets.length * ticketRowHeight, ticketListHeight);
     const extraHeight = step => showsTickets(step) ? ticketHeight : showsSpec(step) ? 34 : 0;
     const nodeWidth = step => Math.max(showsTickets(step) ? 230 : width, headed(step) ? sessionWidth : 0);
@@ -256,6 +260,40 @@ export function renderGraph(workflow, work, { onStart, onResume, onChoose, activ
             if (!chosen.has(step.id)) skipped.add(step.id);
         }
     }
+    const edges = workflow.edges.map(edge => {
+        const to = edge.to ?? '$complete';
+        const line = route(positions.get(edge.from), positions.get(to), edge.from === edge.to, graphHeight - 28);
+        const taken = work?.history.some(entry => entry.stepId === edge.from && entry.nextStepId === edge.to);
+        const style = taken ? 'taken' : skipped.has(edge.from) || skipped.has(edge.to) ? 'skipped' : line.style;
+        return { ...edge, to, line, style, available: choices.size > 1 && edge.from === work?.currentStepId && choices.has(to) };
+    });
+    const steps = workflow.steps.map(step => {
+        const count = work?.history.filter(entry => entry.stepId === step.id).length ?? 0;
+        const inferred = work?.inferredHistory?.some(entry => entry.stepId === step.id);
+        const current = !work?.closed && work?.currentStepId === step.id;
+        const done = !current && (count > 0 || inferred);
+        const notChosen = skipped.has(step.id);
+        const status = !work ? 'Not started' : current ? work.status
+            : count ? `Completed (${count})` : inferred ? 'From artifacts' : work.closed ? 'Closed' : notChosen ? 'Not chosen' : 'Locked';
+        return {
+            step, point: positions.get(step.id), headed: headed(step), next: upNext.get(step.id),
+            count, current, done, notChosen, status,
+            action: choices.has(step.id) ? 'choose' : !current || choices.size > 0 ? null
+                : work.status === 'ready' ? 'start' : work.sessionId ? 'resume' : null,
+            choice: choices.get(step.id) ?? 'Next',
+            artifact: showsTickets(step) ? 'tickets' : showsSpec(step) ? 'spec' : null
+        };
+    });
+    return {
+        graphWidth, graphHeight, edges, steps, tickets, specSource, choosing: choices.size > 0,
+        current: positions.get(work?.currentStepId),
+        end: { point: positions.get('$complete'), choice: choices.has('$complete') ? choices.get('$complete') ?? 'complete' : null,
+            done: !work?.closed && work?.currentStepId === null }
+    };
+}
+
+export function renderGraph(workflow, work, { onStart, onResume, onChoose, activity, center = true } = {}) {
+    const { graphWidth, graphHeight, edges, steps, tickets, specSource, choosing, current: currentPoint, end: endNode } = projectGraph(workflow, work);
     const viewport = document.createElement('div');
     viewport.className = 'graph-viewport';
     viewport.tabIndex = 0;
@@ -283,24 +321,18 @@ export function renderGraph(workflow, work, { onStart, onResume, onChoose, activ
         defs.append(marker);
     }
     svg.append(defs);
-    for (const edge of workflow.edges) {
-        const from = positions.get(edge.from);
-        const target = edge.to ?? '$complete';
-        const to = positions.get(target);
-        const line = route(from, to, edge.from === edge.to, graphHeight - 28);
-        const taken = work?.history.some(entry => entry.stepId === edge.from && entry.nextStepId === edge.to);
-        const style = taken ? 'taken' : skipped.has(edge.from) || skipped.has(edge.to) ? 'skipped' : line.style;
+    for (const { from, to, label: caption, line, style, available } of edges) {
         const group = svgElement('g', {
             class: `graph-edge ${style}`,
-            'data-from': edge.from, 'data-to': target
+            'data-from': from, 'data-to': to
         });
         group.append(svgElement('path', { d: line.d, 'marker-end': `url(#${markerId(style)})` }));
-        if (onChoose && choices.size > 1 && edge.from === work.currentStepId && choices.has(target)) {
+        if (onChoose && available) {
             group.append(svgElement('path', { d: line.d, class: 'graph-choice-flow' }));
         }
-        if (edge.label) {
+        if (caption) {
             const label = svgElement('text', { x: line.x, y: line.y, 'text-anchor': 'middle' });
-            const words = edge.label.split(' ');
+            const words = caption.split(' ');
             const lines = [''];
             for (const word of words) {
                 if (`${lines.at(-1)} ${word}`.trim().length > 15) {
@@ -319,13 +351,11 @@ export function renderGraph(workflow, work, { onStart, onResume, onChoose, activ
         svg.append(group);
     }
     graph.append(svg);
-    const place = (step, element) => {
-        if (!headed(step)) {
+    const place = ({ headed, next, point }, element) => {
+        if (!headed) {
             graph.append(element);
             return;
         }
-        const next = upNext.get(step.id);
-        const point = positions.get(step.id);
         const box = document.createElement('div');
         box.className = 'graph-node session-node';
         box.style.left = `${point.x}px`;
@@ -364,23 +394,15 @@ export function renderGraph(workflow, work, { onStart, onResume, onChoose, activ
         paintSessionActivity(box, activity);
         graph.append(box);
     };
-    for (const step of workflow.steps) {
-        const point = positions.get(step.id);
-        const count = work?.history.filter(entry => entry.stepId === step.id).length ?? 0;
-        const inferred = work?.inferredHistory?.some(entry => entry.stepId === step.id);
-        const current = !work?.closed && work?.currentStepId === step.id;
-        const done = !current && (count > 0 || inferred);
-        const notChosen = skipped.has(step.id);
-        const status = !work ? 'Not started' : current ? work.status
-            : count ? `Completed (${count})` : inferred ? 'From artifacts' : work.closed ? 'Closed' : notChosen ? 'Not chosen' : 'Locked';
+    for (const model of steps) {
+        const { step, point, count, current, done, notChosen, status, action, choice, artifact } = model;
         const button = document.createElement('button');
         button.className = `step graph-node ${current ? 'current' : done ? 'done' : 'locked'}${notChosen ? ' skipped' : ''}`;
         button.type = 'button';
         button.dataset.stepId = step.id;
-        const choosing = choices.size > 0;
-        const candidate = choices.has(step.id) && Boolean(onChoose);
-        const resumable = current && !choosing && work.status !== 'ready' && Boolean(work.sessionId) && Boolean(onResume);
-        button.disabled = candidate ? false : !current || choosing || (work.status !== 'ready' && !resumable);
+        const candidate = action === 'choose' && Boolean(onChoose);
+        const activate = candidate ? onChoose : action === 'resume' ? onResume : action === 'start' ? onStart : undefined;
+        button.disabled = !activate;
         if (candidate) {
             button.classList.add('candidate');
         }
@@ -394,7 +416,7 @@ export function renderGraph(workflow, work, { onStart, onResume, onChoose, activ
             button.setAttribute('aria-current', 'step');
         }
         for (const [tag, text, className] of [
-            ['span', candidate ? `Choose: ${choices.get(step.id) ?? 'Next'}`
+            ['span', candidate ? `Choose: ${choice}`
                 : current && choosing ? 'Completed / pick next'
                 : current ? `Current step${count ? ` / run ${count + 1}` : ''}` : status, 'pill'],
             ['strong', step.title, ''], ['small', `/${step.skill}`, '']
@@ -412,12 +434,12 @@ export function renderGraph(workflow, work, { onStart, onResume, onChoose, activ
             button.append(child);
         }
         if (candidate) {
-            button.setAttribute('aria-label', `Choose ${step.title} as the next step (${choices.get(step.id) ?? 'next'}). Skill: ${step.skill}`);
+            button.setAttribute('aria-label', `Choose ${step.title} as the next step (${choice === 'Next' ? 'next' : choice}). Skill: ${step.skill}`);
         }
-        button.onclick = () => (candidate ? onChoose(step) : resumable ? onResume(step) : onStart(step));
-        if (expanded(step)) {
+        if (activate) button.onclick = () => activate(step);
+        if (artifact) {
             const node = document.createElement('div');
-            node.className = `graph-node artifact-node ${showsTickets(step) ? 'ticket-node' : 'spec-node'}`;
+            node.className = `graph-node artifact-node ${artifact === 'tickets' ? 'ticket-node' : 'spec-node'}`;
             node.dataset.artifactStep = step.id;
             node.style.left = `${point.x}px`;
             node.style.top = `${point.y}px`;
@@ -427,11 +449,11 @@ export function renderGraph(workflow, work, { onStart, onResume, onChoose, activ
             button.style.left = '';
             button.style.top = '';
             node.append(button);
-            if (showsSpec(step)) {
+            if (artifact === 'spec') {
                 const link = documentLink({ title: 'Open spec', source: specSource });
                 link.className = 'spec-link';
                 node.append(link);
-                place(step, node);
+                place(model, node);
                 continue;
             }
             const summary = document.createElement('p');
@@ -456,28 +478,27 @@ export function renderGraph(workflow, work, { onStart, onResume, onChoose, activ
                 }
                 node.append(list);
             }
-            place(step, node);
+            place(model, node);
         } else {
-            place(step, button);
+            place(model, button);
         }
     }
-    const endChoice = choices.has('$complete') && Boolean(onChoose);
+    const endChoice = endNode.choice !== null && Boolean(onChoose);
     const end = document.createElement(endChoice ? 'button' : 'div');
-    const endPoint = positions.get('$complete');
-    end.className = `graph-node graph-end${!work?.closed && work?.currentStepId === null ? ' done' : ''}${endChoice ? ' candidate' : ''}`;
+    const endPoint = endNode.point;
+    end.className = `graph-node graph-end${endNode.done ? ' done' : ''}${endChoice ? ' candidate' : ''}`;
     end.style.left = `${endPoint.x}px`;
     end.style.top = `${endPoint.y}px`;
-    end.textContent = work?.closed ? 'Workflow closed' : endChoice ? `Finish: ${choices.get('$complete') ?? 'complete'}` : 'Workflow complete';
+    end.textContent = work?.closed ? 'Workflow closed' : endChoice ? `Finish: ${endNode.choice}` : 'Workflow complete';
     if (endChoice) {
         end.type = 'button';
         end.onclick = () => onChoose(null);
     }
     graph.append(end);
     viewport.append(graph);
-    if (work?.currentStepId) {
+    if (center && currentPoint) {
         requestAnimationFrame(() => {
-            const point = positions.get(work.currentStepId);
-            viewport.scrollLeft = Math.max(0, point.x - (viewport.clientWidth - point.width) / 2);
+            viewport.scrollLeft = Math.max(0, currentPoint.x - (viewport.clientWidth - currentPoint.width) / 2);
         });
     }
     return viewport;

@@ -21,6 +21,10 @@ timing and easing (for example, the fold transitions in [base.css](src/base.css)
 If none fits, add a short animation suited to the transition. Verify that
 `prefers-reduced-motion` shows the same state and feedback without nonessential
 motion.
+Use the shared `surface-reveal` and `surface-dismiss` styles for directional
+surface transitions. Use [the block-size helper](src/motion.mjs) when switching
+between two measured layouts; native disclosures and state-driven grid
+transitions stay in CSS.
 
 ### Chevrons
 
@@ -43,9 +47,12 @@ adding a standalone rotation. Check both states and the transition between them.
 The [repository setup controller](src/project-skill-setup.mjs) checks for nonempty
 issue-tracker and domain documents. An unconfigured repository uses the existing
 chat inline and blocks workflow creation and skill starts at the server. Setup
-uses its own session, not a workflow step. Finishing verifies the documents and
-deletes that session before revealing the dashboard. The document check is
-independent of tracker discovery.
+uses its own session, not a workflow step. Workbench reserves its ID in the
+local app profile before dispatch. Reopening the project recovers that session
+even if the documents already exist. Finishing verifies the documents and
+deletes the idle session before clearing the reservation and revealing the
+dashboard. Setup accepts the same attachment request size as workflow chat.
+The document check is independent of tracker discovery.
 
 ## Workflow step state
 
@@ -55,9 +62,15 @@ confirmation. Both completion routes share the same validation, mutation, and
 session release. Confirm takes a path; Complete defers the path choice when
 there is more than one.
 
-Dashboard reads assemble saved records and tracker files without modifying either.
-Background refreshes are single-flight and discard responses invalidated by a
-mutation or received while a draft is being edited.
+Dashboard reads combine [saved state](src/dashboard-storage.mjs) and
+[tracker scans](src/project-workflows.mjs) using a [read projection](src/dashboard-projection.mjs).
+Scans overlap independent tracker folders with bounded concurrency, preserve
+ordering, and do not cache external edits. Background refreshes are single-flight
+and discard responses invalidated by a mutation or a draft being edited. Queue
+rows and the active graph survive unrelated state changes. Activity uses its
+own single-flight refresh and applies results only to the selected session.
+The [graph model](src/graph.mjs)
+supplies geometry, branch availability, and step state separately from live agent activity.
 
 Delivery holds a per-work lock from checkpoint to acknowledgment. Each write
 takes the dashboard lock separately. The acknowledgment checks the checkpoint
@@ -106,6 +119,10 @@ Workbench binds its HTTP server to `127.0.0.1` with a per-launch token. It uses
 an ephemeral port by default and a fixed port for the VS Code Agents restart
 task. Request rejections are reported to the caller; unexpected server errors
 also appear in the app log.
+JSON writes declare their body limit beside their handler; reads declare the
+exact or parameterized path they accept. Session routes check ownership.
+Streaming and audio retain their own transport rules, and static assets are
+served from an explicit allowlist.
 
 The browser uses the [vendored Markdown renderer](src/vendor/markdown-it.mjs)
 with no CDN or runtime installation. It is the standalone ES module from
@@ -117,19 +134,38 @@ verified against SHA-512 integrity
 Renderer tests cover supported CommonMark and GFM syntax, not unrestricted
 GitHub rendering. Raw HTML is escaped, the content security policy blocks
 image fetching, and table alignment uses stylesheet classes rather than
-inline styles.
+inline styles. Markdown typography is independent of card padding and color.
+The ticket page and dashboard cards opt into a surface; chat and previews
+control their own spacing and scrolling.
 
 ## Chat
 
-Chat owns connection, request routing, and composer state. The [transcript
+The [session feed](src/chat-session.mjs) owns connections, snapshot replay,
+and teardown for live chat, history previews, and completion observers. The
+chat session controller in that module owns connection readiness, submission
+and recovery state, and tracks outgoing messages until their turns appear in
+the transcript. A transcript acknowledgment can confirm a send whose HTTP
+result was lost, without affecting a different chat's draft.
+Modal chat and inline setup use the same mounted chat without reparenting it.
+[Pending request paging](src/chat-requests.mjs) and
+[composer attachments](src/chat-attachments.mjs) have separate interfaces.
+The [transcript
 renderer](src/chat-transcript.mjs) owns message rendering, summary grouping,
 and following the scroll position for both the main chat and subagent previews.
 Grouping uses row metadata; the text and labels in the DOM are presentation.
+Generated setup, step, resume, and completion requests use metadata carried
+by the persisted Copilot turn ID. Only legacy history falls back to prompt
+text matching. [Runtime event normalization](src/agent-events.mjs) translates
+live and saved events separately from the hub's session lifecycle. Concurrent
+attachments wait for the same initialized session. The hub replays history
+and then applies buffered live events without adding overlapping IDs twice.
+Saved turn order takes precedence over overlapping live events. An unfinished
+saved turn only restores Busy if its start was also observed live.
 
 The composer uses container queries to expose secondary controls through the
 combined picker on narrow layouts. Suggestions are in flow so they cannot
-cover the finish actions. The pickaxe owns its animation state and renders a
-static equivalent when reduced motion is requested.
+cover the finish actions. The [activity styles](src/activity.css) read the
+pickaxe's own animation state and show a static equivalent under reduced motion.
 
 When opening the next step, chat clears any inherited agent profile that is
 not in the picker catalog and tells the user before they send the skill.

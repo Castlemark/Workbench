@@ -1,0 +1,14 @@
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import electron from 'electron';
+
+const available = ['setup', 'dashboard', 'chat', 'completion'];
+const journeys = process.argv.length > 2 ? process.argv.slice(2) : available;
+for (const name of journeys) {
+    if (!available.includes(name)) throw new Error(`Unknown renderer journey: ${name}. Choose ${available.join(', ')}.`);
+}
+for (const name of journeys) {
+    const result = spawnSync(electron, [fileURLToPath(new URL('./renderer-check.mjs', import.meta.url)), name], { stdio: 'inherit' });
+    if (result.error) throw result.error;
+    if (result.status !== 0) process.exitCode = result.status ?? 1;
+}
