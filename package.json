@@ -5,6 +5,7 @@
   "main": "src/main.mjs",
   "scripts": {
     "start": "electron .",
+    "package": "electron-builder --publish never",
     "test": "node --test",
     "test:renderer": "node scripts/renderer-suite.mjs"
   },
@@ -17,7 +18,18 @@
     "foundry-local-sdk": "2.5.0"
   },
   "devDependencies": {
-    "electron": "^45.5.0"
+    "electron": "^45.5.0",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "com.castlemark.workbench",
+    "artifactName": "${productName}-${version}-${os}-${arch}.${ext}",
+    "asar": false,
+    "icon": "assets/workbench-icon.png",
+    "files": ["src/**/*", "assets/**/*", "LICENSE"],
+    "win": { "target": "zip" },
+    "mac": { "target": "dmg", "identity": "-", "hardenedRuntime": false },
+    "linux": { "target": "AppImage", "category": "Development" }
   },
   "productName": "Workbench",
   "private": true,

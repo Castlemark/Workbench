@@ -1183,6 +1183,9 @@ test('steps record their session, pass the session choice and note, and release 
     assert.equal(await board.ownsSession('other'), false);
     next = await board.confirmStep({ ...step(next), confirmed: true, notes: '' });
     assert.deepEqual(released, ['session-a']);
+    await assert.rejects(board.startStep({ ...step(next), session: 'continue', note: 'Unexpected note' }), {
+        code: 'INVALID_INPUT', message: '/to-spec does not accept a message before starting.'
+    });
     await board.startStep({ ...step(next), session: 'continue' });
     assert.deepEqual([sent[1].previousSessionId, sent[1].reuse], ['session-a', true]);
 });

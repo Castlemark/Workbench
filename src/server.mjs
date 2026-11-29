@@ -27,6 +27,7 @@ const assets = {
     '/dictation.mjs': ['dictation.mjs', 'text/javascript; charset=utf-8'],
     '/dictation-processor.mjs': ['dictation-processor.mjs', 'text/javascript; charset=utf-8'],
     '/project-picker.mjs': ['project-picker.mjs', 'text/javascript; charset=utf-8'],
+    '/desktop-scrollbar.mjs': ['desktop-scrollbar.mjs', 'text/javascript; charset=utf-8'],
     '/side-tab.mjs': ['side-tab.mjs', 'text/javascript; charset=utf-8'],
     '/tooltip.mjs': ['tooltip.mjs', 'text/javascript; charset=utf-8'],
     '/insights.mjs': ['insights.mjs', 'text/javascript; charset=utf-8'],
@@ -63,7 +64,7 @@ function authorized(supplied, token) {
 }
 
 export async function serveWorkbench(initialBoard, reportError, initialHub, projects, {
-    checkSetup, signIn, signInStatus, cancelSignIn, installSkills, editorSetup, vscodeSetup, onLastTabClosed, port = 0,
+    checkSetup, signIn, signInStatus, cancelSignIn, installSkills, editorSetup, vscodeSetup, onLastTabClosed, port = 0, desktopWindow = false,
     dictation = createNemotronDictation()
 } = {}) {
     let active = { board: initialBoard, hub: initialHub, token: randomBytes(32).toString('hex') };
@@ -76,6 +77,7 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
         '/home.mjs': ['home.mjs', 'text/javascript; charset=utf-8'],
         '/project-picker.mjs': assets['/project-picker.mjs'],
         '/renderer-request.mjs': assets['/renderer-request.mjs'],
+        '/desktop-scrollbar.mjs': assets['/desktop-scrollbar.mjs'],
         '/side-tab.mjs': assets['/side-tab.mjs'],
         '/tooltip.mjs': assets['/tooltip.mjs'],
         '/overlay-position.mjs': assets['/overlay-position.mjs'],
@@ -150,7 +152,9 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
                 if (request.url === '/' || request.url === '/ticket.html') {
                     contents = await readFile(asset, 'utf8');
                     const header = await readFile(new URL('header.html', import.meta.url), 'utf8');
-                    contents = contents.replace('<!-- WORKBENCH_HEADER -->', () => header.trimEnd());
+                    contents = contents.replace('<!-- WORKBENCH_HEADER -->', () => desktopWindow
+                        ? header.trimEnd().replace('<header>', '<header class="desktop-titlebar">')
+                        : header.trimEnd());
                     contents = contents.replace('__REQUEST_TOKEN__', token);
                     contents = contents.replace('__DICTATION_AVAILABLE__', dictation ? 'true' : 'false');
                     if (onLastTabClosed) {

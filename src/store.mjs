@@ -3,7 +3,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { WorkbenchError, requireValue } from './errors.mjs';
 export { WorkbenchError } from './errors.mjs';
-import { workflowFor, workflows, skillPrompt, transitionsFor } from './workflows.mjs';
+import { acceptsStepSkillInput, workflowFor, workflows, skillPrompt, transitionsFor } from './workflows.mjs';
 import { hasStepDelivery, isStepDeliveryRejected, needsDeliveryVerification } from './step-state.mjs';
 import { closeProjectWorkflow, completionSummaryTarget, readCompletionSummary, readProjectDocument, scanProjectWorkflows } from './project-workflows.mjs';
 import { dashboardItems, linkProjects } from './dashboard-projection.mjs';
@@ -54,10 +54,13 @@ function validate(state) {
     const ids = new Set();
     for (const work of state.items) {
         const workflow = workflowFor(work?.workflow);
+        const inferredOutcome = state.version === 2 && work?.pendingOutcome?.inferred === true
+            && Object.keys(work.pendingOutcome).length === 1 && Array.isArray(work.inferredHistory)
+            && Array.isArray(work.history) && work.history.length === 0;
         if (!workflow || !text(work.id, 100) || ids.has(work.id) || !text(work.title, 160)
             || !text(work.context, 12000, true)
             || !(work.status === 'ready' || work.status === 'choosing' || hasStepDelivery(work.status))
-            || (work.status === 'choosing') !== validOutcome(work.pendingOutcome)
+            || (work.status === 'choosing') !== (work.pendingOutcome?.inferred === true ? inferredOutcome : validOutcome(work.pendingOutcome))
             || !text(work.updatedAt, 100) || !Number.isFinite(Date.parse(work.updatedAt))
             || !(work.messageId === null || text(work.messageId, 500))
             || !(work.sessionId === undefined || work.sessionId === null || /^[\w.-]{1,200}$/.test(work.sessionId))
@@ -222,15 +225,16 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
             const work = currentWork(state, input);
             requireValue(work.status === 'ready', 'This step has already been sent or needs delivery recovery.', 'STEP_BUSY');
             requireValue(input.session !== 'continue' || work.sessionId, 'There is no earlier session to continue.');
+            const step = workflowFor(work.workflow).steps.find(item => item.id === work.currentStepId);
+            requireValue(!input.note?.trim() || acceptsStepSkillInput(step.skill), `/${step.skill} does not accept a message before starting.`);
             work.status = 'sending';
             work.updatedAt = new Date().toISOString();
             await commit(state);
-            return work;
+            return { work, step };
         });
     }
 
-    async function deliver(work, input) {
-        const step = workflowFor(work.workflow).steps.find(item => item.id === work.currentStepId);
+    async function deliver(work, step, input) {
         const prompt = skillPrompt(work, step, file);
         const note = input.note?.trim();
         try {
@@ -281,8 +285,8 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
         requireValue(input.note === undefined || text(input.note, 12000, true), 'The message must be text of at most 12000 characters.');
         requireValue(text(input.workId, 100), 'Work item not found.', 'NOT_FOUND');
         await storage.deliver(input.workId, async () => {
-            const checkpoint = await checkpointDelivery(input);
-            const delivery = await deliver(checkpoint, input);
+            const { work: checkpoint, step } = await checkpointDelivery(input);
+            const delivery = await deliver(checkpoint, step, input);
             await recordDelivery(checkpoint, delivery, input.session === 'continue');
             const { failure } = delivery;
             if (failure) {
@@ -314,7 +318,9 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
     function advance(work, transitions, nextStepId, outcome) {
         requireValue(transitions.some(edge => edge.to === nextStepId),
             'Choose one of this step\'s available next paths.', 'INVALID_STEP');
-        work.history.push({ stepId: work.currentStepId, nextStepId, ...outcome });
+        const transition = { stepId: work.currentStepId, nextStepId };
+        if (outcome.inferred === true) work.inferredHistory.push(transition);
+        else work.history.push({ ...transition, ...outcome });
         work.currentStepId = nextStepId;
         work.status = 'ready';
         delete work.pendingOutcome;

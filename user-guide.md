@@ -12,8 +12,8 @@ New to Workbench? Start with the [quick start](README.md#quick-start).
 ## Setup
 
 When a repository does not yet have `docs/agents/issue-tracker.md` and
-`docs/agents/domain.md`, Workbench opens a setup chat in the dashboard and
-disables workflow creation. Send the **setup-matt-pocock-skills** request, answer
+`docs/agents/domain.md`, Workbench opens a setup chat that fills the dashboard's
+work area and disables workflow creation. Send the **setup-matt-pocock-skills** request, answer
 the agent's questions, and review its changes. Select **Finish setup** to verify
 the files, delete the setup session, and unlock workflows. This configures
 future skill runs; it does not import existing ticket-only directories.
@@ -21,6 +21,21 @@ future skill runs; it does not import existing ticket-only directories.
 The desktop app asks before quitting if a Copilot session is running or waiting for
 approval. Choose **Keep Workbench open** to continue the run. Quitting keeps
 the saved chat, but the current run may not resume.
+The desktop header stays above the scrollable page. Drag its empty space to move
+the window.
+The window controls are native; on Windows and Linux, press Alt to show the
+application menu.
+The desktop app starts at 120% zoom. Use **View** → **Zoom In** or **Zoom Out**
+to adjust it without changing VS Code.
+
+In the VS Code **Agents** window for the Workbench source folder, choose
+**Launch Workbench desktop** from the top-bar Run menu. This runs `npm start`
+from source, so install dependencies first. The Agents Run menu can open the
+integrated terminal even when the task is configured not to reveal it. To
+launch without opening the terminal panel, open the Workbench folder in the
+regular VS Code editor window, then choose **Tasks: Run Task** →
+**Launch Workbench desktop** from the Command Palette. Close any running
+Workbench side tabs before switching to the desktop window.
 
 ### Run in a VS Code side tab
 
@@ -107,8 +122,12 @@ and 13 cover editor context, captured diffs, and revoking VS Code pairing. Run
 Clicking the highlighted step opens a modal chat. Use the Enter-key button with
 the skill name to start the step; the same icon sends follow-up messages. The
 first message is the step's skill request. Attachments are available before
-starting; the message field and microphone are available after the step starts.
-The chat supports:
+starting. For `/grill-me` and `/grill-with-docs`, you can also type or dictate a
+note before starting; it is sent with the skill request, not as a separate
+message. For other skills, the message field and microphone are available
+after the step starts.
+Slash and project file suggestions open above the message field without moving
+the draft. The chat supports:
 
 - **Slash autocomplete**: type `/` at the start of a draft to browse available
   actions, Copilot commands, and enabled skills. Type to filter, use Up and Down
@@ -116,7 +135,8 @@ The chat supports:
   its category icon in place of `/`. Submit the draft to run the selection.
   Actions such as `/attach` and `/stop` use the matching Workbench
   controls. Open sessions offer `/context`, `/usage`, `/rename NAME`, and
-  `/research TOPIC` where supported. Starting a workflow still runs its assigned skill.
+  `/research TOPIC` where supported. Before starting a step, a note is treated
+  as text and cannot override the assigned skill.
 - **Project file autocomplete**: type `<` in the message field and search by
   filename or project-relative path. Use Up and Down to move, Enter or click to
   attach the selected file without sending, and Escape to dismiss. Search covers
@@ -217,13 +237,15 @@ history after a reload. Picker choices are remembered between launches.
 Press Escape or click outside a popup to dismiss it. While chat is open,
 scrolling stays inside chat rather than moving the dashboard behind it.
 When Copilot links an ask-user tool call to a question, the question replaces
-the tool row. Answered questions fold into one summary with the answer; opening
-it shows the original prompt and response, with a one-line **Choices** preview
-that expands into the full list.
+the tool row. An answered question folds into a summary with its answer.
+Consecutive answered questions share a **Questions** group; expand it to open
+each prompt and answer independently. The one-line **Choices** preview expands
+into the full list.
 On reopen, Workbench can also restore a selected choice from the saved ask-user
 tool call and its result.
-**Thinking** foldables show summaries supplied by the model for the main agent
-and delegated agents. Workbench requests summaries when supported; older turns
+**Thinking** rows preview the first line of the summary supplied by the model.
+Expand the row to read the full text for the main agent or a delegated agent.
+Workbench requests summaries when supported; older turns
 or models that did not supply one have nothing to show.
 Readable Thinking stored on assistant messages is also restored when replaying
 history; opaque/encrypted reasoning is not displayed.
@@ -324,6 +346,8 @@ window does not create an isolated VS Code profile.
 ## Dashboard
 
 The dashboard and its header use the full window width, with responsive padding.
+The Work queue and work area fill the remaining window height and scroll when
+their content needs more room.
 
 Pick a workflow card or press **+** to open the **New work item** popup. Enter a
 title and context, and create the item; it is selected automatically. The **Pick
@@ -336,7 +360,7 @@ when reduced motion is enabled.
 
 ### Discover existing project workflows
 
-Opening the app, pressing **Refresh**, and the visible-page refresh loop scan
+Opening the app, clicking **Refresh dashboard** beside the project picker, and the visible-page refresh loop scan
 `.scratch/<effort>/spec.md` (or `map.md` when there is no spec) and numbered
 `issues/NN-*.md` tickets. All work appears together under **Open workflows** and
 **Completed & closed workflows**,
@@ -357,18 +381,20 @@ Discovered work defaults to the feature workflow. An optional header
 another graph; an unsupported value reports a scan error. Initial progress uses:
 
 - Spec without tickets: slice the work.
-- Any unfinished tickets: implement one ticket (following its dependencies).
+- Any unfinished tickets: slicing is complete; choose an implementation path.
 - All tickets done but spec/map still open: code review.
 - Spec/map and all tickets done: complete.
 - Map without tickets: the workflow's first step; a map is not an approved spec.
 
 Earlier nodes are labeled **From artifacts**, not recorded as confirmed skill
-runs. No review acceptance or actual skill execution is inferred. Unchosen
-alternative branches stay disabled. Before invocation, external tracker edits
+runs. When artifacts show that a step is complete but don't determine which
+branch comes next, Workbench offers the outgoing paths without invoking the
+completed step again. No review acceptance or actual skill execution is
+inferred. Until a path is chosen or a skill is invoked, external tracker edits
 update the initial chart automatically without writing dashboard state.
 
-The first explicit skill invocation persists the inferred starting path and the
-work item's stable source identity in the dashboard artifact. It then uses the
+The first explicit path selection or skill invocation persists inferred progress
+and the work item's stable source identity in the dashboard artifact. It then uses the
 same durable, explicit confirmations as created work. Later tracker edits update
 ticket details but never override an invoked step or a manually chosen path.
 Existing created items whose context contains the exact source path are linked

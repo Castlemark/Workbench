@@ -1,0 +1,61 @@
+const timers = new WeakMap();
+const fades = new WeakMap();
+const motion = matchMedia('(prefers-reduced-motion: no-preference) and (forced-colors: none)');
+const thumb = '--scrollbar-thumb';
+let hovered;
+
+function show(element, attribute) {
+    fades.get(element)?.cancel();
+    element.setAttribute(attribute, '');
+}
+
+function hide(element, attribute) {
+    element.removeAttribute(attribute);
+    if (motion.matches && !element.matches('[data-scrolling], [data-scrollbar-hover]')) {
+        fades.set(element, element.animate([{ [thumb]: 'var(--muted)' }, { [thumb]: 'transparent' }],
+            { duration: 160, easing: 'ease-out' }));
+    }
+}
+
+document.addEventListener('scroll', ({ target }) => {
+    const element = target === document ? document.scrollingElement : target;
+    if (!(element instanceof HTMLElement)) return;
+    show(element, 'data-scrolling');
+    clearTimeout(timers.get(element));
+    timers.set(element, setTimeout(() => hide(element, 'data-scrolling'), 700));
+}, { capture: true, passive: true });
+
+function gutterAt(element, x, y) {
+    if (!(element instanceof HTMLElement)) return false;
+    const root = element === document.scrollingElement;
+    const width = (root ? innerWidth : element.offsetWidth) - element.clientWidth;
+    const height = (root ? innerHeight : element.offsetHeight) - element.clientHeight;
+    if (width <= 0 && height <= 0) return false;
+    const { left, top, right, bottom } = root
+        ? { left: 0, top: 0, right: innerWidth, bottom: innerHeight }
+        : element.getBoundingClientRect();
+    if (x < left || x > right || y < top || y > bottom) return false;
+    const style = getComputedStyle(element);
+    const nativeTrack = overflow => overflow === 'auto' || overflow === 'scroll';
+    const vertical = width - (root ? 0 : parseFloat(style.borderLeftWidth) + parseFloat(style.borderRightWidth));
+    const horizontal = height - (root ? 0 : parseFloat(style.borderTopWidth) + parseFloat(style.borderBottomWidth));
+    return (vertical > 1 && (root || nativeTrack(style.overflowY)) && right - x <= vertical + 4)
+        || (horizontal > 1 && (root || nativeTrack(style.overflowX)) && bottom - y <= horizontal + 4);
+}
+
+function setHovered(element) {
+    if (element === hovered) return;
+    if (hovered) hide(hovered, 'data-scrollbar-hover');
+    hovered = element;
+    if (hovered) show(hovered, 'data-scrollbar-hover');
+}
+
+document.addEventListener('pointermove', event => {
+    if (event.pointerType !== 'mouse') return;
+    setHovered(event.composedPath().find(element => gutterAt(element, event.clientX, event.clientY)));
+}, { passive: true });
+document.addEventListener('pointerout', ({ relatedTarget }) => {
+    if (!relatedTarget) setHovered(undefined);
+}, { passive: true });
+
+document.documentElement.setAttribute('data-scrollbars-ready', '');

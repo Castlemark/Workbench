@@ -1,5 +1,11 @@
 import { outcomeLines } from './insights.mjs';
 
+const stepSkillsWithInput = new Set(['grill-me', 'grill-with-docs']);
+
+export function acceptsStepSkillInput(skill) {
+    return stepSkillsWithInput.has(skill?.split(':').at(-1));
+}
+
 const step = (id, title, skill, instruction, column, row) => ({ id, title, skill, instruction, column, row });
 const edge = (from, to, label = '') => ({ from, to, label });
 const spec = (column, row) => step('spec', 'Write the spec', 'to-spec',
@@ -97,6 +103,21 @@ export function workflowFor(id) {
 
 export function transitionsFor(workflow, stepId) {
     return workflow.edges.filter(edge => edge.from === stepId);
+}
+
+export function inferWorkflowProgress(workflow, completedSteps, knownNext) {
+    if (!completedSteps.length) return { currentStepId: workflow.start, inferredHistory: [], status: 'ready' };
+    const last = completedSteps.at(-1);
+    const transitions = transitionsFor(workflow, last);
+    const choosing = knownNext === undefined && transitions.length > 1;
+    const currentStepId = choosing ? last : knownNext === undefined ? transitions[0].to : knownNext;
+    const sources = choosing ? completedSteps.slice(0, -1) : completedSteps;
+    return {
+        currentStepId,
+        inferredHistory: sources.map((stepId, index) => ({ stepId, nextStepId: completedSteps[index + 1] ?? currentStepId })),
+        status: choosing ? 'choosing' : 'ready',
+        ...(choosing ? { pendingOutcome: { inferred: true } } : {})
+    };
 }
 
 export function skillPrompt(work, current, artifact) {

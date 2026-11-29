@@ -2,6 +2,17 @@
   "version": "2.0.0",
   "tasks": [
     {
+      "label": "Launch Workbench desktop",
+      "type": "shell",
+      "command": "npm",
+      "args": ["start"],
+      "windows": { "command": "npm.cmd" },
+      "options": { "cwd": "${workspaceFolder}" },
+      "inAgents": true,
+      "problemMatcher": [],
+      "presentation": { "reveal": "never", "revealProblems": "never", "panel": "dedicated", "clear": true }
+    },
+    {
       "label": "Restart Workbench side tab",
       "type": "process",
       "command": "node",

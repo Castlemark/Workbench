@@ -1,4 +1,4 @@
-import { createTranscriptRenderer } from './chat-transcript.mjs';
+import { createTranscriptRenderer, firstSummaryLine } from './chat-transcript.mjs';
 export { toolGroupTitle } from './chat-transcript.mjs';
 import { evidenceInputs } from './context.mjs';
 import { attachTip, hideTip } from './tooltip.mjs';
@@ -10,6 +10,7 @@ import { hasStepDelivery, isStepDeliveryUncertain, needsDeliveryVerification } f
 import { createChatSession, createSessionFeed } from './chat-session.mjs';
 import { createPendingRequests } from './chat-requests.mjs';
 import { createComposerAttachments } from './chat-attachments.mjs';
+import { acceptsStepSkillInput } from './workflows.mjs';
 
 const $ = selector => document.querySelector(selector);
 const resumePrompt = 'Continue where you left off. If applicable, restart cancelled subagents so they may continue their work';
@@ -149,19 +150,20 @@ const permissionIconKinds = {
     memory: 'bookmark'
 };
 
-export function chatActions({ readOnly, starting, completing, loading, submitting, attaching, deliveryUncertain,
+export function chatActions({ readOnly, starting, stepSkill, completing, loading, submitting, attaching, deliveryUncertain,
     compacting, status, sessionId, hasSnapshot, waiting, finishStatus, resuming }) {
     const editable = !readOnly && !completing;
     const canSubmit = editable && !loading && !submitting && !attaching && !deliveryUncertain && !compacting;
     const resumeOnly = !starting && !readOnly && (status === 'stopped' || resuming);
     const send = canSubmit && !resumeOnly;
+    const inputDisabled = resumeOnly || Boolean(starting && !acceptsStepSkillInput(stepSkill));
     const panel = sessionFinishPanel({
         status, ready: !readOnly && sessionId && hasSnapshot && !loading && !waiting, canComplete: hasStepDelivery(finishStatus)
     });
     return {
-        editable, send, panel, inputDisabled: Boolean(starting || resumeOnly),
+        editable, send, panel, inputDisabled,
         attach: editable,
-        dictate: send && !starting,
+        dictate: send && !inputDisabled,
         stop: editable && Boolean(sessionId) && status === 'busy',
         complete: editable && panel === 'complete',
         retry: editable && panel === 'complete' && isStepDeliveryUncertain(finishStatus),
@@ -287,7 +289,7 @@ export function createChat({ token, request }) {
 
     function currentActions() {
         return chatActions({
-            readOnly: isReadOnly(), starting: context?.starting, completing: context?.completing,
+            readOnly: isReadOnly(), starting: context?.starting, stepSkill: context?.skill, completing: context?.completing,
             loading: session.loading, submitting: session.submitting, attaching: projectFileAttachment !== undefined && projectFileAttachment === context,
             deliveryUncertain: session.deliveryUncertain, compacting: info?.compacting,
             status: view?.status, sessionId: context?.sessionId, hasSnapshot: session.hasSnapshot,
@@ -1483,7 +1485,6 @@ export function createChat({ token, request }) {
         return card;
     }
 
-    const firstLine = text => (text ?? '').replace(/[*_`#>]/g, '').trim().split('\n')[0];
     const actionLabel = action => action.replace(/[_-]/g, ' ').replace(/^\w/, letter => letter.toUpperCase());
     const permissionOutcomes = {
         once: { label: 'Allowed once', tone: 'succeeded' },
@@ -1506,8 +1507,8 @@ export function createChat({ token, request }) {
     // Once decided, a request card folds into a tool-style row; expanding it shows the original request.
     function compactCard(card, outcome) {
         const { kind, data } = card.request;
-        const [title, summary] = kind === 'permission' ? [data.title, firstLine(data.detail) || data.intention]
-            : kind === 'input' ? ['Question', firstLine(data.question)] : ['Plan', firstLine(data.summary)];
+        const [title, summary] = kind === 'permission' ? [data.title, firstSummaryLine(data.detail) || data.intention]
+            : kind === 'input' ? ['Question', firstSummaryLine(data.question)] : ['Plan', firstSummaryLine(data.summary)];
         const row = element('details', undefined, `chat-tool chat-request ${outcome?.tone ?? 'neutral'}`);
         describeRow(row, { title, preview: summary, outcome: outcome?.label });
         row.dataset.kind = kind === 'permission' ? 'permission' : 'ask';
@@ -1547,11 +1548,9 @@ export function createChat({ token, request }) {
         card.replaceWith(row);
         row.append(line, card);
         stackSummary(row);
-        if (kind !== 'input') {
-            const editGroup = kind === 'permission' && data.kind === 'write'
-                ? { title: 'Edit file', outcome: outcome?.label } : undefined;
-            groupFinishedSummaries(row, log, editGroup);
-        }
+        const editGroup = kind === 'permission' && data.kind === 'write'
+            ? { title: 'Edit file', outcome: outcome?.label } : undefined;
+        groupFinishedSummaries(row, log, editGroup);
     }
 
     function resolveCard(requestId, outcome, toolCallId) {
@@ -2023,7 +2022,7 @@ export function createChat({ token, request }) {
         return { bubble, status };
     }
 
-    function showSkillStartError(opening, pending, error) {
+    function showSkillStartError(opening, pending, error, clearSubmittedDraft) {
         const uncertain = !error.notSent;
         pending.status.className = 'chat-error';
         pending.status.setAttribute('role', 'alert');
@@ -2042,6 +2041,7 @@ export function createChat({ token, request }) {
                 pending.status.textContent = 'Loading session\u2026';
                 check.remove();
                 connectStartedSession(recovered.sessionId);
+                clearSubmittedDraft();
             } catch (recoveryError) {
                 if (context === opening && dialog.open) {
                     pending.status.textContent = recoveryError.message;
@@ -2062,9 +2062,9 @@ export function createChat({ token, request }) {
             showError('Wait for the project file to finish attaching.');
             return;
         }
-        const draft = resume ? '' : input.value;
+        const draft = resume || input.disabled ? '' : input.value;
         const message = resume ? resumePrompt : draft.trim();
-        const action = slashActions.find(item => item.name === leadingSlash(draft)?.[1]);
+        const action = !opening.starting && slashActions.find(item => item.name === leadingSlash(draft)?.[1]);
         if (action) {
             if (message !== `/${action.name}` || !actionAvailable(action)) {
                 showError(message !== `/${action.name}` ? `/${action.name} does not take arguments.` : `/${action.name} is not available right now.`);
@@ -2105,7 +2105,7 @@ export function createChat({ token, request }) {
         showError(null);
         try {
             if (pendingSkill) {
-                const sessionId = await opening.start({ session: opening.sessionChoice, settings, note: message,
+                const sessionId = await opening.start({ session: opening.sessionChoice, settings, note: message || undefined,
                     attachments: payload });
                 if (context !== opening || !dialog.open) return;
                 pendingSkill.status.textContent = 'Loading session\u2026';
@@ -2143,7 +2143,7 @@ export function createChat({ token, request }) {
         } catch (error) {
             if (context !== opening || !dialog.open) return;
             if (pendingSkill) {
-                showSkillStartError(opening, pendingSkill, error);
+                showSkillStartError(opening, pendingSkill, error, clearSubmittedDraft);
             } else {
                 showError(error.message);
             }
@@ -2162,6 +2162,7 @@ export function createChat({ token, request }) {
     }
 
     function draftSlash(value) {
+        if (context?.starting) return null;
         const match = leadingSlash(value);
         if (!match) return null;
         const remote = skillLookup?.sessionId === context?.sessionId ? skillLookup?.entries : null;
@@ -2208,7 +2209,7 @@ export function createChat({ token, request }) {
     function hideSkillMenu() {
         skillMatch = undefined;
         fileLookup = undefined;
-        skillMenu.hidden = true;
+        if (skillMenu.matches(':popover-open')) skillMenu.hidePopover();
         input.removeAttribute('aria-activedescendant');
     }
 
@@ -2303,7 +2304,7 @@ export function createChat({ token, request }) {
 
     function openAutocomplete(match, label) {
         skillMatch = match;
-        skillMenu.hidden = false;
+        if (!skillMenu.matches(':popover-open')) skillMenu.showPopover();
         skillOptions.setAttribute('aria-label', label);
         input.removeAttribute('aria-activedescendant');
         activeSkill = -1;
@@ -2346,7 +2347,7 @@ export function createChat({ token, request }) {
         const token = /^\s*(\/[\w.:-]*)/.exec(input.value);
         const start = token ? token[0].length - token[1].length : 0;
         const end = token?.[0].length;
-        if (!opening || input.readOnly || input.disabled || !token) {
+        if (!opening || opening.starting || input.readOnly || input.disabled || !token) {
             hideSkillMenu();
             return;
         }
@@ -2404,7 +2405,7 @@ export function createChat({ token, request }) {
         void submit();
     };
     input.addEventListener('keydown', event => {
-        if (!skillMenu.hidden && !event.isComposing && !event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey) {
+        if (skillMenu.matches(':popover-open') && !event.isComposing && !event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey) {
             if (event.key === 'Escape') {
                 event.preventDefault();
                 hideSkillMenu();
@@ -2513,7 +2514,7 @@ export function createChat({ token, request }) {
     };
     dialog.addEventListener('cancel', event => {
         event.preventDefault();
-        if (!skillMenu.hidden) {
+        if (skillMenu.matches(':popover-open')) {
             hideSkillMenu();
             return;
         }

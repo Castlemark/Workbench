@@ -5,9 +5,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { createWorkbench } from '../src/store.mjs';
 import { serveWorkbench } from '../src/server.mjs';
-import { workflows } from '../src/workflows.mjs';
+import { inferWorkflowProgress, workflows } from '../src/workflows.mjs';
 import { closeProjectWorkflow } from '../src/project-workflows.mjs';
-import { implementationStepFor, ticketStepFor } from '../src/graph.mjs';
+import { implementationStepFor, projectGraph, ticketStepFor } from '../src/graph.mjs';
 import { renderMarkdown, renderNotes } from '../src/markdown.mjs';
 import { handoffPrompt, parseBlockers, ticketGroups, workTimeline, workflowProgress } from '../src/insights.mjs';
 import { gitActivity, referencedPaths, repositoryJiraUrl, webUrl } from '../src/git.mjs';
@@ -97,6 +97,19 @@ test('chat actions follow the session snapshot, pending input, and delivery stat
     assert.equal(chatActions({ ...idle, status: 'busy' }).stop, true);
     assert.equal(chatActions({ ...idle, status: 'busy', readOnly: true }).stop, false);
     assert.equal(chatActions({ ...idle, attaching: true }).send, false);
+});
+
+test('only allowlisted starting skills enable a draft and dictation', () => {
+    for (const stepSkill of ['grill-me', 'mattpocock-skills:grill-with-docs']) {
+        const actions = chatActions({ starting: true, stepSkill });
+        assert.equal(actions.inputDisabled, false);
+        assert.equal(actions.dictate, true);
+        assert.equal(chatActions({ starting: true, stepSkill, submitting: true }).dictate, false);
+    }
+    const other = chatActions({ starting: true, stepSkill: 'to-spec' });
+    assert.equal(other.inputDisabled, true);
+    assert.equal(other.dictate, false);
+    assert.equal(other.send, true);
 });
 
 test('dashboard refresh keeps one request in flight and ignores snapshots invalidated by edits or writes', async () => {
@@ -483,6 +496,16 @@ test('project workflows are rescanned without changing saved progress; completio
     assert.equal(await readFile(spec, 'utf8'), '# Existing feature\n\nStatus: done\n');
 });
 
+test('inferred completion defers other workflow forks, including an option to finish', () => {
+    const workflow = workflows.find(workflow => workflow.id === 'optimization');
+    const atFork = steps => projectGraph(workflow, { ...inferWorkflowProgress(workflow, steps), history: [] });
+    const approach = atFork(['baseline', 'approach']);
+    assert.deepEqual(approach.steps.filter(step => step.action === 'choose').map(({ step }) => step.id), ['optimize', 'spec']);
+    const review = atFork(['baseline', 'approach', 'optimize', 'review']);
+    assert.equal(review.steps.find(({ step }) => step.id === 'fix').action, 'choose');
+    assert.equal(review.end.choice, 'Accepted');
+});
+
 test('discovered work resumes, dispatches, confirms, and persists without duplicate items or false confirmations', async t => {
     const { file } = await fixture(t);
     const root = path.dirname(file);
@@ -499,26 +522,40 @@ test('discovered work resumes, dispatches, confirms, and persists without duplic
     await writeFile(path.join(folder, 'issues', '01-first.md'), '# First\nStatus: ready-for-agent\n');
     state = await board.getState();
     assert.equal(state.items[0].id, id);
-    assert.equal(state.items[0].currentStepId, 'implement');
+    assert.equal(state.items[0].currentStepId, 'tickets');
+    assert.equal(state.items[0].status, 'choosing');
     assert.deepEqual(state.items[0].history, []);
+    const graph = projectGraph(workflows.find(workflow => workflow.id === 'optimization'), state.items[0]);
+    assert.deepEqual(graph.steps.filter(step => step.action === 'choose').map(({ step }) => step.id),
+        ['implement', 'implement-spec']);
+    assert.equal(graph.steps.find(({ step }) => step.id === 'tickets').status, 'From artifacts');
+    assert.equal(workflowProgress(state.items[0], workflows.find(workflow => workflow.id === 'optimization'))
+        .stages.find(stage => stage.id === 'tickets').done, true);
     assert.equal(JSON.parse(await readFile(file, 'utf8')).items.length, 0);
-    await assert.rejects(board.startStep({ ...operation(state), stepId: 'shape' }), { code: 'INVALID_STEP' });
+    await assert.rejects(board.startStep(operation(state)), { code: 'STEP_BUSY' });
+    await assert.rejects(board.choosePath({ ...operation(state), nextStepId: 'review' }), { code: 'INVALID_STEP' });
     assert.equal(JSON.parse(await readFile(file, 'utf8')).items.length, 0);
+    state = await board.choosePath({ ...operation(state), nextStepId: 'implement-spec' });
+    assert.equal(state.items[0].currentStepId, 'implement-spec');
+    assert.deepEqual(state.items[0].history, []);
+    assert.deepEqual(state.items[0].inferredHistory.at(-1), { stepId: 'tickets', nextStepId: 'implement-spec' });
+    assert.equal(messages.length, 0);
+    const reopened = createWorkbench(file, async () => assert.fail('Must not dispatch'), { projectRoot: root });
+    assert.deepEqual(await reopened.initialize(), state);
     state = await board.startStep(operation(state));
     assert.equal(state.items.length, 1);
     assert.equal(state.items[0].status, 'awaiting-confirmation');
     assert.match(messages[0].prompt, /Tracker source: .scratch\/existing\/spec.md/);
     assert.match(messages[0].prompt, /inferred from artifacts \(not confirmed skill runs\)/);
-    assert.equal(messages[0].skill, 'implement');
+    assert.equal(messages[0].skill, 'implement-spec');
     assert.equal(messages.length, 1);
     await writeFile(spec, '# Existing optimization\nWorkflow: optimization\nStatus: done\n');
     await writeFile(path.join(folder, 'issues', '01-first.md'), '# First\nStatus: done\n');
     state = await board.getState();
-    assert.equal(state.items[0].currentStepId, 'implement', 'External edits must not override an invoked step');
+    assert.equal(state.items[0].currentStepId, 'implement-spec', 'External edits must not override an invoked step');
     state = await board.confirmStep({ ...operation(state), confirmed: true, notes: 'Verified all tickets', nextStepId: 'review' });
     assert.equal(state.items[0].history.length, 1);
     assert.equal(state.items[0].currentStepId, 'review');
-    const reopened = createWorkbench(file, async () => assert.fail('Must not dispatch'), { projectRoot: root });
     assert.deepEqual(await reopened.initialize(), state);
     assert.equal(await readFile(spec, 'utf8'), '# Existing optimization\nWorkflow: optimization\nStatus: done\n');
 });
@@ -651,7 +688,8 @@ test('close failures remain open with a durable error and can be retried after c
     state = await board.getState();
     assert.ok(!state.items[0].closed);
     assert.match(state.items[0].closeError, /Multiple header Status lines/);
-    assert.equal(state.items[0].currentStepId, 'implement');
+    assert.equal(state.items[0].currentStepId, 'tickets');
+    assert.equal(state.items[0].status, 'choosing');
     assert.equal(await readFile(path.join(folder, 'spec.md'), 'utf8'), spec);
     assert.equal(await readFile(path.join(folder, 'issues', '01-ticket.md'), 'utf8'), duplicate);
     assert.deepEqual(await createWorkbench(file, async () => 'unused', { projectRoot: root }).initialize(), state);

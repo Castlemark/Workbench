@@ -1,5 +1,5 @@
-.step.candidate, .graph-end.candidate { --step-accent: var(--accent); background: color-mix(in srgb, var(--step-accent) var(--available-tint), #1c1c29); border: 1px dashed var(--step-accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--step-accent) 18%, transparent); }
-.step.candidate:hover, .graph-end.candidate:hover { background: color-mix(in srgb, var(--step-accent) var(--available-hover-tint), #1c1c29); }
+.step.candidate, .graph-end.candidate { --step-accent: var(--accent); background: color-mix(in srgb, var(--step-accent) var(--available-tint), var(--graph-surface)); border: 1px dashed var(--step-accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--step-accent) 18%, transparent); }
+.step.candidate:hover, .graph-end.candidate:hover { background: color-mix(in srgb, var(--step-accent) var(--available-hover-tint), var(--graph-surface)); }
 .graph-end.candidate { color: var(--step-accent); font-weight: 700; }
 @keyframes candidate-glow { 50% { box-shadow: 0 0 0 6px color-mix(in srgb, var(--step-accent) 8%, transparent); } }
 .session-node { display: flex; flex-direction: column; border: 1px solid var(--accent); border-radius: 11px; background: color-mix(in srgb, var(--accent) 9%, #171823); box-shadow: 0 6px 22px #0006; overflow: hidden; }
@@ -12,8 +12,8 @@
 .session-node:has(> .session-head:is([data-state="next"], [data-state="choose"])) { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 7%, #171823); }
 .session-node:has(> .session-head[data-state="next"]) { --current-step-tint: var(--available-tint); --current-step-hover-tint: var(--available-hover-tint); }
 .session-node.clickable > .session-head { cursor: pointer; }
-.session-node.clickable:has(> .session-head:hover) .step.current { background: color-mix(in srgb, var(--step-accent) var(--current-step-hover-tint, 34%), #1c1c29); }
-.session-node.clickable:has(> .session-head:hover) .step.candidate { background: color-mix(in srgb, var(--step-accent) var(--available-hover-tint), #1c1c29); }
+.session-node.clickable:has(> .session-head:hover) .step.current { background: color-mix(in srgb, var(--step-accent) var(--current-step-hover-tint, 34%), var(--graph-surface)); }
+.session-node.clickable:has(> .session-head:hover) .step.candidate { background: color-mix(in srgb, var(--step-accent) var(--available-hover-tint), var(--graph-surface)); }
 .session-node > .session-body { position: static; width: 100%; flex: 1; border-radius: 0; border-width: 1px 0 0; }
 .session-node > .artifact-node.session-body > .step { border-radius: 0; }
 .pickaxe { position: absolute; top: 9px; right: 7px; overflow: visible; }

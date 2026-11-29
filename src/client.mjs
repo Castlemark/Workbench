@@ -28,10 +28,18 @@ const activeSection = $('#active');
 activeSection.append($('#chat-template').content.cloneNode(true));
 const chat = createChat({ token, request });
 const completionDialog = $('#complete-workflow-dialog');
+const refreshButton = $('#refresh');
 void installProjectPicker(request);
 
 const dashboardRefresh = createDashboardRefresh({
-    load: () => request('state'),
+    async load() {
+        refreshButton.setAttribute('aria-busy', 'true');
+        try {
+            return await request('state');
+        } finally {
+            refreshButton.removeAttribute('aria-busy');
+        }
+    },
     canRefresh: () => !busy && !completionDialog.open && (!state || !editing()),
     apply: next => applySnapshot(next, { background: true }),
     onError: showError
@@ -329,7 +337,7 @@ function showItemPreview(row) {
         return;
     }
     itemPreviewRow = row;
-    itemPreview.className = `item-preview speech-bubble ${workflow.accent}`;
+    itemPreview.className = `item-preview preview-panel speech-bubble ${workflow.accent}`;
     const body = element('div', undefined, 'item-preview-body');
     body.append(
         element('p', `${workflow.title.toUpperCase()} / ${work.closed ? 'CLOSED' : work.currentStepId === null ? 'COMPLETED' : 'IN PROGRESS'}`, 'eyebrow'),
@@ -464,7 +472,6 @@ function render() {
         }
     }
     renderActive();
-    $('#status').textContent = `Saved locally in repository artifact: ${state.artifact} / revision ${state.revision}. Scanned ${state.projectWorkflows.length} local project workflows.`;
 }
 
 function showProjectSetup(active) {
@@ -606,7 +613,7 @@ function renderActive(force = false) {
                 detail.append(openChat('View previous chat'));
             }
         } else if (work.status === 'choosing') {
-            detail.append(element('p', 'Step complete. Click the next step in the chart (marked “Choose”) to take that path and start its session.', 'hint'));
+            detail.append(element('p', `${work.pendingOutcome?.inferred ? 'Step completion inferred from tracker artifacts.' : 'Step complete.'} Click the next step in the chart (marked “Choose”) to take that path and start its session.`, 'hint'));
             if (work.sessionId) {
                 detail.append(openChat('View last chat'));
             }
@@ -703,7 +710,7 @@ function applySnapshot(next, { background = false } = {}) {
     render();
 }
 
-$('#refresh').onclick = () => { void dashboardRefresh.refresh(); };
+refreshButton.onclick = () => { void dashboardRefresh.refresh(); };
 $('#workflow').onchange = () => { syncCreateAccent(true); };
 $('#create-submit').addEventListener('animationend', event => { event.currentTarget.classList.remove('wipe'); });
 await dashboardRefresh.refresh();

@@ -13,6 +13,14 @@ calling the existing implementation as-is, then extending it at the shared
 point if the difference fits. Recommend a separate implementation when the
 rules genuinely differ or sharing would force unrelated callers to change.
 
+## UI colors
+
+The shared roles in [base.css](src/base.css) define surface levels, text,
+and status colors. Reuse an existing role where it has the same purpose.
+Keep success, warning, error, and info distinct.
+The [chat transcript palette](src/chat.css) is intentionally scoped separately
+so chrome changes do not recolor summaries, expanded details, or history previews.
+
 ## UI motion
 
 Use motion to show what changed when UI appears, expands, collapses, or changes
@@ -26,6 +34,20 @@ surface transitions. Use [the block-size helper](src/motion.mjs) when switching
 between two measured layouts; native disclosures and state-driven grid
 transitions stay in CSS.
 
+Scrollbars on the desktop and in the VS Code side tab share one implementation.
+They keep their native gutters and drag behavior; thumbs appear during scrolling
+or interaction with the scrollbar and hide when idle. Reduced motion skips the
+fade, and forced colors keep the native appearance. Thumbs stay visible if the
+shared scrollbar module has not loaded. Workflow lists balance their gutters
+within the Work queue padding to keep card spacing even on both sides. Workflow
+lists and chat autocomplete share a scroll-linked fade that softens clipped
+rows without fading the scrollbar or the first and last edges when they are
+fully in view. Autocomplete matches its vertical padding to the gutter width.
+
+Chat autocomplete and workflow previews share the preview panel and speech
+bubble wedge styles. Autocomplete keeps its options scrollable inside the
+panel so its wedge remains visible and points back to the draft.
+
 ### Chevrons
 
 Choose the pattern by what the control does. Before adding or changing a
@@ -36,8 +58,9 @@ closed and open directions, and transition:
   when collapsed and down when expanded.
 - **Trailing disclosure** (workflow summary and subagent list): after the label,
   points down when collapsed and up when expanded.
-- **Picker trigger** (project picker): in the trailing slot, points down when
-  closed and flips up while the popover is open.
+- **Picker trigger** (project picker): in the trailing slot, points up when
+  closed and flips down while the popover is open. The project and chat settings
+  popovers share a short fade and slide toward or away from their trigger.
 
 Reuse the matching implementation in [base.css](src/base.css) rather than
 adding a standalone rotation. Check both states and the transition between them.

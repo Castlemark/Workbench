@@ -63,6 +63,7 @@ export function workflowProgress(work, workflow) {
     const history = [...(work.inferredHistory ?? []), ...work.history];
     const canonical = id => id === 'fix' ? 'review' : id;
     const current = canonical(work.currentStepId);
+    const awaitingInferredPath = work.pendingOutcome?.inferred === true;
     // Until a branch is chosen, use the shortest remaining route to acceptance.
     const queue = [[work.currentStepId]];
     const visited = new Set();
@@ -87,13 +88,14 @@ export function workflowProgress(work, workflow) {
         && !(entry.stepId === 'review' && entry.nextStepId === 'fix'))
         .map(entry => canonical(entry.stepId)));
     completed.delete(current);
+    if (awaitingInferredPath) completed.add(current);
     const stages = ids.map(id => {
         const step = workflow.steps.find(step => step.id === id);
         const done = completed.has(id);
         const tickets = ['implement', 'implement-spec'].includes(id) ? work.project?.tickets ?? [] : [];
         const groups = ticketGroups(tickets);
         return {
-            id, title: step.title, done, current: id === current, groups,
+            id, title: step.title, done, current: id === current && !awaitingInferredPath, groups,
             tickets: ticketStatuses(tickets).sort(ticketOrder),
             fraction: done ? 1 : tickets.length ? groups.done.length / tickets.length : 0
         };

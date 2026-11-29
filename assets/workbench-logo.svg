@@ -2,13 +2,13 @@
     <title id="title">Workbench</title>
     <rect width="324" height="82" rx="16" fill="#101119"/>
     <g transform="translate(12 12)">
-        <rect x="1" y="1" width="50" height="56" rx="16" fill="none" stroke="#f5a4ce" stroke-width="1.5"/>
-        <rect x="13" y="23" width="26" height="25" rx="2.5" fill="#181821" stroke="#acaabe" stroke-width="1.4"/>
-        <rect x="16.5" y="26.5" width="19" height="18" rx="1" fill="none" stroke="#acaabe" stroke-width="1"/>
-        <path d="M16.5 32.5h19M16.5 38.5h19" stroke="#acaabe" stroke-width="0.8" opacity="0.6"/>
-        <path d="M16.5 44.5l19-18" stroke="#acaabe" stroke-width="1.2"/>
-        <path d="M13 16c5-5 21-5 26 0" transform="rotate(-8.743 26 14)" fill="none" stroke="#f1d398" stroke-width="3" stroke-linecap="round"/>
-        <path d="M26 14l4.46 29" stroke="#f5a4ce" stroke-width="3" stroke-linecap="round"/>
+        <rect x="1" y="1" width="50" height="56" rx="16" fill="#1B0E0A" stroke="#7B5533" stroke-width="1.5"/>
+        <rect x="13" y="23" width="26" height="25" rx="2.5" fill="#DBA460" stroke="#63482F" stroke-width="1.4"/>
+        <rect x="16.5" y="26.5" width="19" height="18" rx="1" fill="none" stroke="#7B5533" stroke-width="1"/>
+        <path d="M16.5 32.5h19M16.5 38.5h19" stroke="#7B5533" stroke-width="0.8" opacity="0.6"/>
+        <path d="M16.5 44.5l19-18" stroke="#7B5533" stroke-width="1.2"/>
+        <path d="M26 14l4.46 29" stroke="#A87149" stroke-width="3" stroke-linecap="round"/>
+        <path d="M13 16c5-5 21-5 26 0" transform="rotate(-8.743 26 14)" fill="none" stroke="#B4BAC2" stroke-width="3" stroke-linecap="round"/>
     </g>
-    <text x="82" y="55" font-family="system-ui, -apple-system, sans-serif" font-size="41.4" font-weight="700" letter-spacing="-1.2" fill="#eeedf5">Workbench<tspan fill="#f5a4ce">.</tspan></text>
+    <text x="82" y="55" font-family="system-ui, -apple-system, sans-serif" font-size="41.4" font-weight="700" letter-spacing="-1.2" fill="#eeedf5">Workbench<tspan fill="#DBA460">.</tspan></text>
 </svg>

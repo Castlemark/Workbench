@@ -12,6 +12,7 @@ export function installDocumentNavigation(requestDocument) {
         const isHome = url.pathname === '/';
         $('#dashboard').hidden = !isHome;
         $('#document-view').hidden = isHome;
+        $(isHome ? '#dashboard' : '#document-view').scrollTo(0, 0);
         window.scrollTo(0, 0);
         if (isHome) {
             document.title = 'Workbench';

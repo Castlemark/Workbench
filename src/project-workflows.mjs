@@ -1,7 +1,7 @@
 import { lstat, mkdir, open, readdir, readFile, writeFile, rename, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
-import { workflowFor } from './workflows.mjs';
+import { inferWorkflowProgress, workflowFor } from './workflows.mjs';
 import { parseBlockers, ticketNumber } from './insights.mjs';
 
 async function entries(directory, optional = false) {
@@ -37,19 +37,20 @@ function ticketMetadata(contents, fallback, source) {
 
 export function projectWorkItem(project) {
     const workflow = workflowFor(project.workflow);
-    const currentStepId = project.completed ? null
-        : project.tickets.length ? (project.tickets.every(ticket => ticket.status === 'done') ? 'review' : 'implement')
-            : project.source.endsWith('/spec.md') ? 'tickets' : workflow.start;
     const route = workflow.legacySteps.includes('tickets') ? workflow.legacySteps
         : [...workflow.legacySteps.slice(0, 2), 'spec', 'tickets', 'implement', 'review'];
-    const end = currentStepId === null ? route.length : route.indexOf(currentStepId);
+    const allTicketsDone = project.tickets.length > 0 && project.tickets.every(ticket => ticket.status === 'done');
+    const completedSteps = project.completed ? route : allTicketsDone ? route.slice(0, -1)
+        : project.tickets.length ? route.slice(0, route.indexOf('tickets') + 1)
+            : project.source.endsWith('/spec.md') ? route.slice(0, route.indexOf('spec') + 1) : [];
+    const knownNext = project.completed ? null : allTicketsDone ? 'review' : undefined;
     return {
         id: `project-${createHash('sha256').update(project.source).digest('hex').slice(0, 32)}`,
         workflow: workflow.id, title: project.title.slice(0, 160),
         context: `Spec/map: ${project.source}\nRead the current tracker and ticket dependencies before acting.`,
         source: project.source,
-        inferredHistory: route.slice(0, end).map((stepId, index) => ({ stepId, nextStepId: route[index + 1] ?? null })),
-        currentStepId, history: [], status: 'ready', messageId: null, error: null,
+        ...inferWorkflowProgress(workflow, completedSteps, knownNext),
+        history: [], messageId: null, error: null,
         ...(project.closed ? { closed: true } : {}),
         updatedAt: new Date(0).toISOString()
     };

@@ -35,10 +35,15 @@ const completionGate = Promise.withResolvers();
 let rejectCompletion = true;
 const setupSkill = 'mattpocock-skills:setup-matt-pocock-skills';
 const journey = process.argv[2];
+let dashboardRefreshGate;
 let setup = journey === 'setup' ? { skill: setupSkill, sessionId: null } : null;
 const setupId = 'repository-setup';
 const board = {
-    getState,
+    async getState() {
+        await dashboardRefreshGate?.promise;
+        return getState();
+    },
+    listProjectFiles: async () => ['docs/notes.txt'],
     skillSetup: {
         status: async () => setup,
         requireReady: async () => assert.equal(setup, null),
@@ -49,9 +54,9 @@ const board = {
         },
         async finish() { setup = null; }
     },
-    async startStep({ workId, session, settings }) {
+    async startStep({ workId, session, settings, note }) {
         const { agent } = validateSettings(settings, catalog);
-        stepStarts.push({ session, agent });
+        stepStarts.push({ session, agent, note });
         Object.assign(queue.find(item => item.id === workId), { status: 'awaiting-confirmation', sessionId: work.sessionId });
         return getState();
     },
@@ -89,7 +94,9 @@ rows.push(
     event('tool.execution_start', { toolCallId: 'search', toolName: 'powershell', title: 'Search files', summary: 'needle' }),
     event('tool.execution_complete', { toolCallId: 'search', success: true, result: 'One match' })
 );
-rows.push(event('assistant.message', { messageId: 'answer', content: 'Finished checking the files.' }));
+rows.push(event('assistant.message', {
+    messageId: 'answer', content: 'Finished checking the files.\n\n> See [details](https://example.com) in `example.md`.'
+}));
 const readPair = (id, late = false) => {
     const requestId = `${id}-access`;
     const permission = event('permission.completed', { requestId, toolCallId: id, result: 'approve-once' });
@@ -143,7 +150,10 @@ const responses = [];
 const resumeAck = Promise.withResolvers();
 const hub = {
     catalog: async () => catalog,
-    listSkills: async () => [],
+    listSkills: async () => [
+        { name: 'fixture-skill', description: 'A fixture suggestion' },
+        ...Array.from({ length: 12 }, (_, index) => ({ name: `example-${index}`, description: 'An example suggestion' }))
+    ],
     listCommands: async () => [],
     respond: async (_id, answer) => { responses.push(answer); return {}; },
     async send(id, input) {
@@ -237,6 +247,8 @@ async function checkBubbleTails(contents) {
 
 async function openDashboard() {
     const project = { path: 'fixture', name: 'Renderer project', available: true };
+    const desktopWindow = journey === 'dashboard';
+    const zoomFactor = desktopWindow ? 1.2 : 1.25;
     let active = false;
     live = await serveWorkbench(null, error => { throw error; }, null, {
         list: async () => ({ current: active ? project.path : null, lastOpened: project.path, busy: 0, projects: [project] }),
@@ -247,35 +259,151 @@ async function openDashboard() {
             return { changed: true, name: project.name };
         }
     }, {
+        desktopWindow,
+        ...(journey === 'chat' ? { dictation: { status: async () => ({ installed: true }) } } : {}),
         checkSetup: async () => ({ ready: true, authenticated: true, missingSkills: [] }),
         vscodeSetup: { check: async () => ({ installed: false }) }
     });
     window = new BrowserWindow({ show: false, width: 750, height: 760,
-        webPreferences: { partition: 'workbench-renderer-test', backgroundThrottling: false } });
+        ...(desktopWindow ? {
+            titleBarStyle: 'hidden',
+            titleBarOverlay: process.platform === 'darwin' ? true : { color: '#101119', symbolColor: '#eeedf5', height: 36 }
+        } : {}),
+        webPreferences: { partition: 'workbench-renderer-test', backgroundThrottling: false, zoomFactor } });
     const contents = window.webContents;
     await window.loadURL(live.url);
-    contents.setZoomFactor(1.25);
+    assert.ok(Math.abs(contents.getZoomFactor() - zoomFactor) < 0.001, 'The starting window zoom applies on first load');
     contents.debugger.attach();
     await contents.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true });
     await contents.debugger.sendCommand('Emulation.setEmulatedMedia', {
         features: [{ name: 'prefers-reduced-motion', value: 'reduce' }]
     });
     await until(`document.querySelector('#welcome-projects button:not(:disabled)')?.textContent.includes('Renderer project')`);
+    assert.equal(await contents.executeJavaScript(`document.querySelector('body > header').classList.contains('desktop-titlebar')`),
+        desktopWindow, 'Only the desktop view opts into the custom title bar');
     await contents.executeJavaScript(`document.querySelector('#welcome-projects button').click()`);
     return contents;
 }
 
+async function checkDashboardFit(contents) {
+    assert.ok(await contents.executeJavaScript(`(() => {
+        const body = document.body.getBoundingClientRect();
+        return ['body > header', '#dashboard'].every(selector => {
+            const rect = document.querySelector(selector).getBoundingClientRect();
+            return Math.abs(rect.left - body.left) < 1 && Math.abs(rect.right - body.right) < 1;
+        });
+    })()`), 'The header and dashboard fill the viewport width');
+    const { narrow, area, queue } = await contents.executeJavaScript(`(() => {
+        const padding = selector => getComputedStyle(document.querySelector(selector)).padding;
+        return { narrow: matchMedia('(max-width: 700px)').matches, area: padding('#active'), queue: padding('.workspace > aside') };
+    })()`);
+    assert.equal(area, narrow ? '10px' : '15px', 'Work area uses half its previous inset on every side');
+    assert.equal(queue, '8px 12px 12px', 'Work queue keeps half its previous top and side insets');
+    const shortPanel = await contents.insertCSS('#dashboard > .workspace > * { display: none; }');
+    try {
+        const layout = await contents.executeJavaScript(`(() => {
+            const rect = selector => document.querySelector(selector).getBoundingClientRect();
+            const logo = rect('.brand');
+            const picker = rect('#project-button');
+            return {
+                logoTopOffset: Math.round(logo.top - picker.top),
+                logoBottomOffset: Math.round(logo.bottom - picker.bottom),
+                bottomGap: Math.round(innerHeight - rect('#dashboard > .workspace').bottom)
+            };
+        })()`);
+        assert.deepEqual([layout.logoTopOffset, layout.logoBottomOffset], [0, 0],
+            'The logo aligns with the picker');
+        assert.ok(Math.abs(layout.bottomGap - 12) <= 1,
+            `The work panel fills the viewport with a 12px inset (measured ${layout.bottomGap}px)`);
+    } finally {
+        await contents.removeInsertedCSS(shortPanel);
+    }
+}
+
 async function checkSetup(contents) {
     await until(`document.querySelector('#active > #chat-dialog[open]') && !document.querySelector('#chat-send').disabled`);
+    assert.deepEqual(await contents.executeJavaScript(`(() => {
+        const header = getComputedStyle(document.querySelector('body > header'));
+        const dashboard = getComputedStyle(document.querySelector('#dashboard'));
+        return [header.paddingBlockStart, header.paddingBlockEnd, dashboard.paddingBlockEnd];
+    })()`), ['4px', '4px', '12px'], 'The side-tab dashboard uses compact header and bottom padding');
+    await checkDashboardFit(contents);
     assert.ok(await contents.executeJavaScript(`(() => {
         const chat = document.querySelector('#active > #chat-dialog');
         return !chat.matches(':modal') && document.querySelector('#new-work-button').disabled
             && [...document.querySelectorAll('.workflow-card')].every(button => button.disabled)
             && chat.querySelector('#chat-eyebrow').textContent.includes('/${setupSkill}');
     })()`), 'Unconfigured repositories show an inline skill chat and disable workflow creation');
+    const tallWorkArea = await contents.insertCSS('#active.project-skill-setup { min-height: 1100px; }');
+    try {
+        const gap = await contents.executeJavaScript(`(() => {
+            const active = document.querySelector('#active');
+            const dialog = active.querySelector('#chat-dialog');
+            return active.getBoundingClientRect().bottom - parseFloat(getComputedStyle(active).paddingBottom)
+                - dialog.getBoundingClientRect().bottom;
+        })()`);
+        assert.ok(Math.abs(gap) < 1, `The embedded setup chat fills a tall work area (gap: ${gap}px)`);
+    } finally {
+        await contents.removeInsertedCSS(tallWorkArea);
+    }
     await contents.executeJavaScript(`document.querySelector('#chat-send').click()`);
     await until(`document.querySelector('#chat-log').textContent.includes('Repository configuration is ready.')
         && !document.querySelector('#chat-finish-complete').disabled`);
+    const scrollFixture = await contents.insertCSS('#chat-log { max-height: 24px; } #dashboard { min-height: 150vh; }');
+    try {
+        await until(`(() => {
+            const log = document.querySelector('#chat-log');
+            return log.scrollHeight > log.clientHeight && !log.hasAttribute('data-scrolling');
+        })()`);
+        const thumbColors = `(() => {
+            const log = document.querySelector('#chat-log');
+            return [log, log.parentElement].map(element => getComputedStyle(element, '::-webkit-scrollbar-thumb').backgroundColor);
+        })()`;
+        const idle = ['rgba(0, 0, 0, 0)', 'rgba(0, 0, 0, 0)'];
+        assert.deepEqual(await contents.executeJavaScript(thumbColors), idle);
+        await contents.executeJavaScript(`(() => {
+            const log = document.querySelector('#chat-log');
+            log.scrollTop = log.scrollTop > 0 ? 0 : log.scrollHeight;
+        })()`);
+        await until(`document.querySelector('#chat-log').hasAttribute('data-scrolling')`);
+        const [transcriptThumb, dialogThumb] = await contents.executeJavaScript(thumbColors);
+        assert.notEqual(transcriptThumb, idle[0], 'Scrolling reveals the nested transcript thumb');
+        assert.equal(dialogThumb, idle[1], 'The transcript does not reveal its parent scrollbar');
+        await until(`!document.querySelector('#chat-log').hasAttribute('data-scrolling')`);
+        assert.deepEqual(await contents.executeJavaScript(thumbColors), idle, 'The nested thumb hides when idle');
+        await contents.executeJavaScript('document.scrollingElement.scrollTop = 100');
+        await until(`(() => {
+            const page = document.scrollingElement;
+            return page.scrollTop > 0 && page.hasAttribute('data-scrolling')
+                && getComputedStyle(page, '::-webkit-scrollbar-thumb').backgroundColor !== 'rgba(0, 0, 0, 0)';
+        })()`);
+        await until(`!document.scrollingElement.hasAttribute('data-scrolling')`);
+    } finally {
+        await contents.removeInsertedCSS(scrollFixture);
+    }
+    assert.deepEqual(await contents.executeJavaScript(`(() => {
+        const composer = document.querySelector('#chat-composer').getBoundingClientRect();
+        const dialog = document.querySelector('#chat-dialog');
+        const frame = dialog.getBoundingClientRect();
+        const style = getComputedStyle(dialog);
+        return [
+            composer.left - frame.left - parseFloat(style.borderLeftWidth),
+            frame.right - composer.right - parseFloat(style.borderRightWidth),
+            frame.bottom - composer.bottom - parseFloat(style.borderBottomWidth)
+        ].map(Math.round);
+    })()`), [16, 16, 16], 'The composer uses the existing bottom inset on both sides');
+    assert.deepEqual(await contents.executeJavaScript(`(() => {
+        const panel = document.querySelector('#chat-finish').getBoundingClientRect();
+        const composer = document.querySelector('#chat-composer');
+        const box = composer.getBoundingClientRect();
+        const style = getComputedStyle(composer);
+        return {
+            touching: Math.abs(panel.bottom - box.top) < 0.5,
+            aligned: Math.abs(panel.left - box.left) < 0.5 && Math.abs(panel.right - box.right) < 0.5,
+            corners: [style.borderStartStartRadius, style.borderStartEndRadius]
+        };
+    })()`), { touching: true, aligned: true, corners: ['0px', '0px'] },
+    'The finish panel joins both sides of the composer without rounded corners breaking the seam');
     await contents.debugger.sendCommand('Emulation.setEmulatedMedia', {
         features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }]
     });
@@ -306,20 +434,193 @@ function inputControls(contents) {
     return { pointer, clickAt, escape };
 }
 
+const edgeFades = `list => {
+    const style = getComputedStyle(list);
+    return ['--scroll-edge-fade-start', '--scroll-edge-fade-end'].map(edge => parseFloat(style.getPropertyValue(edge)));
+}`;
+
+async function checkWorkflowListScrollbar(contents) {
+    const shortQueue = await contents.insertCSS('.item-list { min-height: 0; max-height: 70px; }');
+    try {
+        assert.deepEqual(await contents.executeJavaScript(`Array.from(
+            document.querySelectorAll('.workspace > aside .item-list'), list => {
+                const queue = list.closest('aside').getBoundingClientRect();
+                const card = list.querySelector('.item').getBoundingClientRect();
+                const border = parseFloat(getComputedStyle(list.closest('aside')).borderRightWidth);
+                return [list.scrollHeight > list.clientHeight,
+                    Math.round(card.left - queue.left), Math.round(queue.right - border - card.right)];
+            })`), [[true, 12, 12], [true, 12, 12]], 'Both workflow lists keep equal card insets when scrolling');
+        await until(`Array.from(document.querySelectorAll('.item-list')).every(list => {
+            const [top, bottom] = (${edgeFades})(list);
+            return top === 0 && bottom === 16;
+        })`);
+        await contents.executeJavaScript(`document.querySelector('#open-work .item-list').scrollTop = 8`);
+        await until(`(() => {
+            const [open, completed] = Array.from(document.querySelectorAll('.item-list'), ${edgeFades});
+            return open[0] > 0 && open[0] < 16 && open[1] === 16 && completed[0] === 0;
+        })()`);
+        await contents.executeJavaScript(`(() => {
+            const list = document.querySelector('#open-work .item-list');
+            list.scrollTop = list.scrollHeight;
+        })()`);
+        await until(`(() => {
+            const list = document.querySelector('#open-work .item-list');
+            const [top, bottom] = (${edgeFades})(list);
+            return list.scrollTop > 0 && list.hasAttribute('data-scrolling')
+                && top === 16 && bottom === 0
+                && getComputedStyle(list, '::-webkit-scrollbar-thumb').backgroundColor !== 'rgba(0, 0, 0, 0)';
+        })()`);
+        await until(`(() => {
+            const list = document.querySelector('#open-work .item-list');
+            return !list.hasAttribute('data-scrolling')
+                && getComputedStyle(list, '::-webkit-scrollbar-thumb').backgroundColor === 'rgba(0, 0, 0, 0)';
+        })()`);
+        await contents.executeJavaScript(`document.querySelector('#open-work .item-list').scrollTop = 0`);
+    } finally {
+        await contents.removeInsertedCSS(shortQueue);
+    }
+}
+
 async function checkDashboard(contents) {
+    await until(`document.querySelector('#project-list .project-option[aria-current="true"]')`);
+    await checkDashboardFit(contents);
+    const titlebar = await contents.executeJavaScript(`(() => {
+        const header = document.querySelector('.desktop-titlebar');
+        const logo = header.querySelector('.home-link');
+        const picker = header.querySelector('.project-picker');
+        const drag = element => getComputedStyle(element).getPropertyValue('-webkit-app-region');
+        const overlay = navigator.windowControlsOverlay?.getTitlebarAreaRect();
+        return {
+            regions: [drag(header), drag(logo), drag(picker)],
+            clear: Boolean(overlay?.width && logo.getBoundingClientRect().left >= overlay.left
+                && picker.getBoundingClientRect().right <= overlay.right
+                && header.getBoundingClientRect().bottom >= overlay.bottom)
+        };
+    })()`);
+    assert.deepEqual(titlebar, { regions: ['drag', 'no-drag', 'no-drag'], clear: true });
+    const headerSize = await contents.executeJavaScript(`(() => {
+        const header = document.querySelector('.desktop-titlebar');
+        const controls = [...header.querySelectorAll('.brand, h1, #project-button, #refresh')];
+        const size = () => controls.map(control => {
+            const { width, height } = control.getBoundingClientRect();
+            return [width, height];
+        });
+        const compact = { height: header.getBoundingClientRect().height, contents: size() };
+        header.style.paddingBlock = '16px';
+        const regularHeight = header.getBoundingClientRect().height;
+        const regularContents = size();
+        header.style.removeProperty('padding-block');
+        return { saved: Math.round(regularHeight - compact.height), unchanged: JSON.stringify(compact.contents) === JSON.stringify(regularContents) };
+    })()`);
+    assert.deepEqual(headerSize, { saved: 24, unchanged: true }, 'The desktop header saves 24px without shrinking its contents');
+    assert.equal(await contents.executeJavaScript(`getComputedStyle(document.querySelector('#dashboard')).paddingBlockEnd`),
+        '12px', 'The dashboard keeps only a small bottom inset');
+    const scroll = await contents.executeJavaScript(`(() => {
+        const header = document.querySelector('.desktop-titlebar');
+        const page = document.querySelector('#dashboard');
+        const root = document.scrollingElement;
+        const before = header.getBoundingClientRect().top;
+        page.scrollTop = 200;
+        const result = {
+            rootOverflow: root.scrollHeight - root.clientHeight,
+            contentScrolled: page.scrollTop > 0,
+            startsBelowTitlebar: page.getBoundingClientRect().top >= header.getBoundingClientRect().bottom,
+            pinned: header.getBoundingClientRect().top === before
+        };
+        page.scrollTop = 0;
+        return result;
+    })()`);
+    assert.deepEqual(scroll, { rootOverflow: 0, contentScrolled: true, startsBelowTitlebar: true, pinned: true },
+        'The desktop scrollbar belongs to the content below the title bar, not the window');
+    contents.setZoomFactor(1);
+    const originalContentSize = window.getContentSize();
+    window.setContentSize(1157, 768);
+    await until('document.documentElement.clientWidth === 1157');
+    const scrollbarStartsBelowTitlebar = await contents.executeJavaScript(`(() => {
+        const header = document.querySelector('.desktop-titlebar').getBoundingClientRect();
+        const page = document.querySelector('#dashboard');
+        const { right, top } = page.getBoundingClientRect();
+        const x = right - 2;
+        const hit = document.elementFromPoint(x, header.bottom - 2);
+        return header.right === right && top === header.bottom
+            && Boolean(hit?.closest('.desktop-titlebar'))
+            && page.scrollHeight > page.clientHeight;
+    })()`);
+    assert.equal(scrollbarStartsBelowTitlebar, true, 'The right edge above the content scrollbar is part of the title bar');
+    const { pointer } = inputControls(contents);
+    const rail = await contents.executeJavaScript(`(() => {
+        const page = document.querySelector('#dashboard');
+        const { right, top, bottom } = page.getBoundingClientRect();
+        return { x: right - (page.offsetWidth - page.clientWidth) / 2, top: top + 8, bottom: bottom - 8,
+            scale: devicePixelRatio, width: page.clientWidth };
+    })()`);
+    const thumbPosition = async () => {
+        const image = await contents.capturePage();
+        const { width, height } = image.getSize();
+        const bitmap = image.toBitmap();
+        const x = Math.floor(rail.x * rail.scale);
+        for (let y = Math.ceil(rail.top * rail.scale); y < Math.min(height, rail.bottom * rail.scale); y++) {
+            if (bitmap[4 * (y * width + x)] > 100) return y / rail.scale;
+        }
+        return null;
+    };
+    await pointer('mouseMoved', 200, rail.top + 10);
+    await until(`!document.querySelector('#dashboard').matches('[data-scrolling], [data-scrollbar-hover]')`);
+    await delay(200);
+    assert.equal(await thumbPosition(), null, 'The idle scrollbar is not painted');
+    await pointer('mouseWheel', 200, rail.top + 10, { deltaX: 0, deltaY: 400 });
+    await until(`document.querySelector('#dashboard').scrollTop > 0`);
+    assert.notEqual(await thumbPosition(), null, 'Scrolling paints the native thumb');
+    assert.equal(await contents.executeJavaScript(`document.querySelector('#dashboard').clientWidth`), rail.width);
+    await until(`!document.querySelector('#dashboard').hasAttribute('data-scrolling')`);
+    await delay(200);
+    assert.equal(await thumbPosition(), null, 'The scrollbar hides again after scrolling');
+    await pointer('mouseMoved', rail.x, rail.top);
+    await until(`(() => {
+        const page = document.querySelector('#dashboard');
+        return page.hasAttribute('data-scrollbar-hover');
+    })()`);
+    let thumbTop = await thumbPosition();
+    for (let attempt = 0; thumbTop === null && attempt < 10; attempt++) {
+        await delay(30);
+        thumbTop = await thumbPosition();
+    }
+    assert.notEqual(thumbTop, null, 'Hovering the scrollbar track reveals the thumb');
+    const scrollBeforeDrag = await contents.executeJavaScript(`document.querySelector('#dashboard').scrollTop`);
+    await pointer('mouseMoved', rail.x, thumbTop + 8);
+    await pointer('mousePressed', rail.x, thumbTop + 8, { button: 'left', buttons: 1, clickCount: 1 });
+    await delay(50);
+    await pointer('mouseMoved', rail.x, thumbTop + 48, { button: 'left', buttons: 1 });
+    await until(`document.querySelector('#dashboard').scrollTop !== ${scrollBeforeDrag}`);
+    await until(`!document.querySelector('#dashboard').hasAttribute('data-scrolling')`);
+    await delay(200);
+    assert.notEqual(await thumbPosition(), null, 'The scrollbar stays visible while held during a drag');
+    await pointer('mouseReleased', rail.x, thumbTop + 48, { button: 'left', clickCount: 1 });
+    await pointer('mouseMoved', 200, rail.top + 10);
+    await until(`!document.querySelector('#dashboard').matches('[data-scrolling], [data-scrollbar-hover]')`);
+    await delay(200);
+    assert.equal(await thumbPosition(), null, 'The scrollbar hides after release and pointer exit');
+    await contents.executeJavaScript(`document.querySelector('#dashboard').scrollTop = 0`);
+    await checkWorkflowListScrollbar(contents);
+    window.setContentSize(...originalContentSize);
+    contents.setZoomFactor(1.25);
     await contents.debugger.sendCommand('Emulation.setDeviceMetricsOverride', {
         width: 2400, height: 760, deviceScaleFactor: 0, mobile: false
     });
     await until(`document.documentElement.clientWidth > 1540`);
     const wideLayout = await contents.executeJavaScript(`(() => {
         const viewport = document.documentElement.clientWidth;
-        const edges = selector => {
+        const edges = (selector, rightEdge = viewport) => {
             const {left, right} = document.querySelector(selector).getBoundingClientRect();
-            return [Math.round(left), Math.round(viewport - right)];
+            return [Math.round(left), Math.round(rightEdge - right) + 0];
         };
-        return [edges('body > header'), edges('#dashboard'), edges('#dashboard > .workspace')];
+        return {
+            edges: [edges('body > header'), edges('#dashboard'),
+                edges('#dashboard > .workspace', document.querySelector('#dashboard').clientWidth)],
+            workAreaPadding: getComputedStyle(document.querySelector('#active')).padding
+        };
     })()`);
-    assert.deepEqual(wideLayout, [[0, 0], [0, 0], [38, 38]]);
+    assert.deepEqual(wideLayout, { edges: [[0, 0], [0, 0], [38, 38]], workAreaPadding: '15px' });
     assert.ok(await contents.executeJavaScript(`(() => {
         const title = document.querySelector('.active-heading .active-title').getBoundingClientRect();
         const close = document.querySelector('.active-heading .close-toggle').getBoundingClientRect();
@@ -331,6 +632,15 @@ async function checkDashboard(contents) {
         const name = document.querySelector('#project-list .project-option[aria-current="true"] .project-option-name');
         return name.textContent === 'Renderer project' && ['none', 'normal'].includes(getComputedStyle(name, '::after').content);
     })()`), 'The current project retains its selected state without a checkmark');
+    assert.deepEqual(await contents.executeJavaScript(`(() => {
+        const button = document.querySelector('#project-button');
+        const menu = document.querySelector('#project-menu');
+        button.click();
+        const open = menu.matches(':popover-open') && getComputedStyle(button.querySelector('.project-chevron')).rotate === '0deg';
+        const animationCount = menu.getAnimations().length + button.querySelector('.project-chevron').getAnimations().length;
+        menu.hidePopover();
+        return { open, animationCount };
+    })()`), { open: true, animationCount: 0 }, 'Reduced motion opens the picker and flips its chevron immediately');
     await contents.debugger.sendCommand('Emulation.clearDeviceMetricsOverride');
     await until(`document.documentElement.clientWidth < 700`);
     await contents.executeJavaScript(`(() => {
@@ -339,9 +649,49 @@ async function checkDashboard(contents) {
         const viewport = document.querySelector('.graph-viewport');
         window.dashboardFixture = { row, viewport, card: document.querySelector('.workflow-card') };
     })()`);
+    await until(`!document.querySelector('#refresh').hasAttribute('aria-busy')`);
+    await contents.debugger.sendCommand('Emulation.setEmulatedMedia', {
+        features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }]
+    });
+    const pickerTransitionAngle = `(() => {
+        const menu = document.querySelector('#project-menu');
+        const chevron = document.querySelector('.project-chevron');
+        const transitions = menu.getAnimations().map(animation => animation.transitionProperty);
+        const rotation = chevron.getAnimations().find(animation => animation.transitionProperty === 'rotate');
+        if (!rotation || !transitions.includes('opacity') || !transitions.includes('transform')) return null;
+        const time = rotation.currentTime;
+        rotation.currentTime = rotation.effect.getComputedTiming().duration / 2;
+        const angle = getComputedStyle(chevron).rotate;
+        rotation.currentTime = time;
+        return angle;
+    })()`;
+    await contents.executeJavaScript(`document.querySelector('#project-button').click()`);
+    assert.equal(await until(pickerTransitionAngle), '90deg', 'The chevron rotates counterclockwise from up to down');
+    await until(`getComputedStyle(document.querySelector('#project-menu')).opacity === '1'
+        && !document.querySelector('.project-chevron').getAnimations().length`);
+    await contents.executeJavaScript(`document.querySelector('#project-menu').hidePopover()`);
+    assert.equal(await until(pickerTransitionAngle), '90deg', 'The chevron returns along the same arc');
+    await until(`getComputedStyle(document.querySelector('#project-menu')).display === 'none'
+        && getComputedStyle(document.querySelector('.project-chevron')).rotate === '180deg'`);
     queue.find(item => item.id === 'false-4').title = 'Changed outside the active view';
-    await contents.executeJavaScript(`document.querySelector('#refresh').click()`);
+    dashboardRefreshGate = Promise.withResolvers();
+    try {
+        await contents.executeJavaScript(`document.querySelector('#refresh').click()`);
+        await until(`document.querySelector('#refresh[aria-busy="true"] svg')?.getAnimations().length`);
+        assert.ok(await contents.executeJavaScript(`(() => {
+            const button = document.querySelector('header #project-button + #refresh');
+            const { width, height } = button.getBoundingClientRect();
+            return width > 0 && width === height && !document.querySelector('.status-row');
+        })()`), 'Refresh is a square header icon and the status row is removed');
+    } finally {
+        dashboardRefreshGate.resolve();
+        dashboardRefreshGate = undefined;
+    }
     await until(`document.querySelector('[data-work-id="false-4"] .item-select').textContent === 'Changed outside the active view'`);
+    assert.equal(await contents.executeJavaScript(`document.querySelector('#refresh svg').getAnimations().length`), 0);
+    await contents.debugger.sendCommand('Emulation.setEmulatedMedia', {
+        features: [{ name: 'prefers-reduced-motion', value: 'reduce' }]
+    });
     assert.ok(await contents.executeJavaScript(`(() => {
         const { row, viewport, card } = window.dashboardFixture;
         return document.activeElement === row && viewport === document.querySelector('.graph-viewport')
@@ -452,6 +802,30 @@ async function checkChat(contents) {
     const transcript = () => contents.executeJavaScript(`Array.from(document.querySelector('#chat-log').children, row => row.textContent)`);
     await open();
     await until(`document.querySelector('#chat-pending-requests .permission h3')?.textContent === 'Update file'`);
+    assert.deepEqual(await contents.executeJavaScript(`(() => {
+        const dialog = document.querySelector('#chat-dialog');
+        const log = dialog.querySelector('.chat-log');
+        const button = dialog.querySelector('.permission button.primary');
+        const summary = log.querySelector('.chat-tool-summary:not([hidden])');
+        const quote = log.querySelector('.chat-message.assistant blockquote');
+        return {
+            chrome: getComputedStyle(dialog).backgroundColor,
+            transcript: getComputedStyle(log).backgroundColor,
+            summary: getComputedStyle(summary).color,
+            quote: getComputedStyle(quote).borderLeftColor,
+            link: getComputedStyle(quote.querySelector('a')).color,
+            code: getComputedStyle(quote.querySelector('code')).backgroundColor,
+            permission: [getComputedStyle(button).backgroundColor, getComputedStyle(button).color]
+        };
+    })()`), {
+        chrome: 'rgb(27, 27, 39)',
+        transcript: 'rgb(27, 27, 39)',
+        summary: 'rgb(172, 170, 190)',
+        quote: 'rgb(116, 112, 131)',
+        link: 'rgb(157, 200, 255)',
+        code: 'rgb(36, 36, 49)',
+        permission: ['rgb(245, 164, 206)', 'rgb(37, 23, 35)']
+    }, 'Chat chrome, summaries, Markdown details, and request actions retain their original colors');
     assert.ok(await contents.executeJavaScript(`(() => {
         const row = document.querySelector('#chat-pending-requests .permission .permission-row');
         const preview = row.querySelector('pre').getBoundingClientRect();
@@ -683,13 +1057,79 @@ async function checkChat(contents) {
     resumeAck.resolve();
     await until(`!document.querySelector('#chat-input').disabled`);
     assert.equal(await contents.executeJavaScript(`document.querySelector('#chat-input').value`), 'Keep this draft');
+    const composerTop = await contents.executeJavaScript(`document.querySelector('#chat-input').getBoundingClientRect().top`);
+    const autocompleteLayout = [];
+    for (const [draft, option] of [['/fixture', '/fixture-skill'], ['<notes', 'docs/notes.txt']]) {
+        await contents.executeJavaScript(`document.querySelector('#chat-input').value = ''`);
+        await contents.executeJavaScript(`document.querySelector('#chat-input').focus()`);
+        await contents.insertText(draft);
+        await until(`document.querySelector('#chat-skill-options [aria-selected="true"] strong')?.textContent === ${JSON.stringify(option)}`);
+        autocompleteLayout.push(await contents.executeJavaScript(`(() => {
+            const panel = document.querySelector('#chat-skill-menu');
+            const menu = panel.getBoundingClientRect();
+            const input = document.querySelector('#chat-input').getBoundingClientRect();
+            const wedge = getComputedStyle(panel, '::after');
+            const style = getComputedStyle(panel);
+            return { aboveDraft: menu.bottom <= input.top, visible: menu.top >= 0 && menu.height > 0,
+                draftStayedPut: Math.abs(input.top - ${composerTop}) < 1,
+                wedgePointsToDraft: wedge.clipPath !== 'none' && parseFloat(wedge.bottom) < 0
+                    && wedge.backgroundColor === style.backgroundColor && style.overflow === 'visible' };
+        })()`));
+        contents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
+        contents.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' });
+        await until(`!document.querySelector('#chat-skill-menu').checkVisibility() && document.querySelector('#chat-dialog').open`);
+    }
+    assert.deepEqual(autocompleteLayout, Array.from({ length: 2 }, () => ({
+        aboveDraft: true, visible: true, draftStayedPut: true, wedgePointsToDraft: true
+    })), 'Slash and project-file suggestions point to the draft without moving it');
+    await contents.debugger.sendCommand('Emulation.setEmulatedMedia', {
+        features: [{ name: 'prefers-reduced-motion', value: 'reduce' }]
+    });
     await contents.executeJavaScript(`document.querySelector('#chat-input').value = ''`);
-    await contents.executeJavaScript(`document.querySelector('#chat-input').focus()`);
-    await contents.insertText('/complet');
-    await until(`!document.querySelector('#chat-skill-menu').hidden`);
+    await contents.insertText('/example');
+    const autocompleteFade = `(() => {
+        const list = document.querySelector('.chat-skill-menu-body');
+        return (${edgeFades})(list);
+    })()`;
+    await until(`document.querySelector('#chat-skill-options li:last-child strong')?.textContent === '/example-11'
+        && ${autocompleteFade}.every((fade, index) => fade === (index === 0 ? 0 : 16))`);
+    assert.deepEqual(await contents.executeJavaScript(`(() => {
+        const list = document.querySelector('.chat-skill-menu-body');
+        const panel = list.parentElement;
+        const viewport = list.getBoundingClientRect();
+        const frame = panel.getBoundingClientRect();
+        const row = list.querySelector('[aria-selected="true"]').getBoundingClientRect();
+        const border = getComputedStyle(panel);
+        return [row.left - frame.left - parseFloat(border.borderLeftWidth),
+            frame.right - row.right - parseFloat(border.borderRightWidth),
+            viewport.top - frame.top - parseFloat(border.borderTopWidth),
+            frame.bottom - viewport.bottom - parseFloat(border.borderBottomWidth)].map(Math.round);
+    })()`), [12, 12, 12, 12], 'The scrollbar gutter and other three autocomplete insets match');
+    contents.sendInputEvent({ type: 'keyDown', keyCode: 'Up' });
+    contents.sendInputEvent({ type: 'keyUp', keyCode: 'Up' });
+    await until(`document.querySelector('#chat-skill-options li:last-child').getAttribute('aria-selected') === 'true'
+        && ${autocompleteFade}.every((fade, index) => fade === (index === 0 ? 16 : 0))`);
     contents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
     contents.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' });
-    await until(`document.querySelector('#chat-skill-menu').hidden && document.querySelector('#chat-dialog').open`);
+    await until(`!document.querySelector('#chat-skill-menu').checkVisibility()`);
+    const highDraft = await contents.insertCSS(`.chat-input-wrap { top: ${4 - composerTop}px; }`);
+    try {
+        await contents.executeJavaScript(`document.querySelector('#chat-input').value = ''`);
+        await contents.insertText('/fixture');
+        await until(`(() => {
+            const panel = document.querySelector('#chat-skill-menu:popover-open');
+            if (!panel) return false;
+            const input = document.querySelector('#chat-input').getBoundingClientRect();
+            const wedge = getComputedStyle(panel, '::after');
+            return panel.getBoundingClientRect().top >= input.bottom
+                && parseFloat(wedge.top) < 0 && wedge.transform === 'none';
+        })()`);
+        contents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
+        contents.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' });
+        await until(`!document.querySelector('#chat-skill-menu').checkVisibility()`);
+    } finally {
+        await contents.removeInsertedCSS(highDraft);
+    }
     assert.equal(await contents.executeJavaScript(`document.activeElement.id`), 'chat-input');
     assert.equal(await contents.executeJavaScript(`getComputedStyle(document.querySelector('#chat-effort').closest('label')).display`), 'none');
     await contents.executeJavaScript(`document.querySelector('#chat-model').focus()`);
@@ -794,6 +1234,11 @@ async function checkChat(contents) {
     await activeDelegates(0, []);
     await until(`!document.querySelector('#subagent-preview:popover-open')`);
     await openDelegatePreview('Interrupted assignment', 'cancelled');
+    assert.deepEqual(await contents.executeJavaScript(`(() => {
+        const preview = document.querySelector('#subagent-preview');
+        const message = preview.querySelector('.chat-message.assistant');
+        return [getComputedStyle(preview).backgroundColor, getComputedStyle(message).color];
+    })()`), ['rgb(27, 27, 39)', 'rgb(238, 237, 245)'], 'Subagent previews keep the legacy transcript palette');
     await escape();
     await until(`!document.querySelector('#subagent-preview:popover-open') && document.querySelector('#chat-dialog').open`);
     await openDelegatePreview('Interrupted assignment', 'cancelled');
@@ -860,6 +1305,9 @@ async function checkChat(contents) {
     })()`), 'The pager stays in the top-right, short previews use a horizontal row, and Allow once is the fallback');
     await turnPage('Next');
     await pendingPage('question', '2/2');
+    assert.equal(await contents.executeJavaScript(`getComputedStyle(
+        document.querySelector('#chat-pending-requests .chat-card.question textarea')
+    ).backgroundColor`), 'rgb(16, 17, 25)', 'Question inputs keep the legacy transcript surface');
     await until(`!document.querySelector('#chat-finish-reveal').getAnimations().length`);
     const requestLayout = await contents.executeJavaScript(`(() => {
         const panel = document.querySelector('#chat-pending-requests');
@@ -938,12 +1386,19 @@ async function checkChat(contents) {
     emit('workbench.resolved', { requestId: 'long-plan', kind: 'plan', approved: true });
     await until(`!document.querySelector('#chat-pending-requests').firstElementChild`);
 
+    for (const [index, question, answer] of [[1, 'Which tracker?', 'Local Markdown'], [2, 'Use default labels?', 'Yes']]) {
+        emit('workbench.input_history', { requestId: `setup-question-${index}`, question, answer, choices: [answer] });
+    }
+
     sessionStatus = 'busy';
     emit('assistant.turn_start', {});
     emit('assistant.intent', { intent: 'Checking the setup' });
     await until(`document.querySelector('#chat-log > .chat-message.assistant.chat-progress:last-child')?.textContent === 'Checking the setup'`);
     emit('assistant.intent', { intent: 'Verifying the result' });
-    emit('assistant.reasoning', { reasoningId: 'progress-reasoning', content: 'Readable reasoning fixture.' });
+    emit('assistant.reasoning_delta', { reasoningId: 'progress-reasoning', delta: '**Readable** reasoning' });
+    await until(`Array.from(document.querySelectorAll('#chat-log .chat-reasoning > summary .chat-tool-summary'))
+        .some(node => node.textContent === 'Readable reasoning')`);
+    emit('assistant.reasoning', { reasoningId: 'progress-reasoning', content: '**Readable** reasoning fixture.\n\nMore detail here.' });
     emit('permission.requested', { requestId: 'stack-anchor', kind: 'read', title: 'Delegated stack fixture', delegated: true });
     for (const [index, title] of ['Reading the setup', 'Verifying the setup'].entries()) {
         const toolCallId = `activity-tool-${index}`;
@@ -968,6 +1423,21 @@ async function checkChat(contents) {
         && Array.from(document.querySelectorAll('#chat-log > .chat-message.assistant')).some(row => row.textContent.trim() === 'Here is the result.')`;
     const verifyNarration = async () => {
         await until(finishedProgress);
+        assert.deepEqual(await contents.executeJavaScript(`(() => {
+            const group = Array.from(document.querySelectorAll('#chat-log .chat-group.chat-request'))
+                .find(row => row.firstElementChild.querySelector('.chat-tool-title')?.textContent === 'Questions');
+            return [...group.lastElementChild.children].map(row => {
+                const summary = row.firstElementChild;
+                return [summary.querySelector('.chat-tool-summary').textContent, summary.querySelector('.chat-request-outcome').textContent];
+            });
+        })()`), [['Which tracker?', 'Local Markdown'], ['Use default labels?', 'Yes']],
+        'Consecutive questions share a group and keep their separate answers in order');
+        assert.deepEqual(await contents.executeJavaScript(`(() => {
+            const preview = Array.from(document.querySelectorAll('#chat-log .chat-reasoning > summary .chat-tool-summary'))
+                .find(node => node.textContent === 'Readable reasoning fixture.');
+            return [preview.title, preview.closest('details').lastElementChild.lastElementChild.textContent];
+        })()`), ['Readable reasoning fixture.', 'More detail here.'],
+        'Thinking previews show only the first line without replacing the full details');
         assert.deepEqual(await contents.executeJavaScript(`(() => {
             const narration = Array.from(document.querySelectorAll('#chat-log > .chat-message.assistant.markdown-body'))
                 .find(row => row.textContent.trim() === 'Checking the next file.');
@@ -1021,6 +1491,12 @@ async function checkChat(contents) {
         document.querySelector('.workflow-graph .step.current').click();
     })()`);
     await until(`document.querySelector('#chat-dialog').open && !document.querySelector('#chat-send').disabled`);
+    const skillInput = `['input', 'dictate'].map(name => {
+        const element = document.querySelector('#chat-' + name);
+        return [element.checkVisibility(), element.disabled];
+    })`;
+    assert.deepEqual(await contents.executeJavaScript(skillInput), [[false, true], [false, true]],
+        'Other step skills still start without text or voice input');
     const profileNotice = await contents.executeJavaScript(`document.querySelector('#chat-error').textContent`);
     await contents.executeJavaScript(`document.querySelector('#chat-send').click()`);
     const startOutcome = await until(`document.querySelector('#chat-log .chat-start-feedback .chat-error')?.textContent
@@ -1034,14 +1510,22 @@ async function checkChat(contents) {
         document.querySelector('.workflow-graph .step.current').click();
     })()`);
     await until(`document.querySelector('#chat-dialog').open && !document.querySelector('#chat-send').disabled`);
+    assert.deepEqual(await contents.executeJavaScript(skillInput), [[true, false], [true, false]],
+        'Grill with docs enables the draft and microphone before starting');
     await contents.executeJavaScript(`(() => {
         const picker = document.querySelector('#chat-agent');
         picker.value = 'reviewer';
         picker.dispatchEvent(new Event('change'));
-        document.querySelector('#chat-send').click();
+        document.querySelector('#chat-input').focus();
     })()`);
+    await contents.insertText('/stop and compare the two approaches');
+    assert.equal(await contents.executeJavaScript(`document.querySelector('#chat-skill-menu').matches(':popover-open')`), false);
+    await contents.executeJavaScript(`document.querySelector('#chat-send').click()`);
     await until(`document.querySelector('#chat-start').hidden`);
-    assert.deepEqual(stepStarts, [{ session: 'continue', agent: null }, { session: 'new', agent: 'reviewer' }]);
+    assert.deepEqual(stepStarts, [
+        { session: 'continue', agent: null, note: undefined },
+        { session: 'new', agent: 'reviewer', note: '/stop and compare the two approaches' }
+    ]);
 }
 
 async function checkCompletion(contents) {

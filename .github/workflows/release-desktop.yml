@@ -1,0 +1,124 @@
+name: Release Workbench Desktop
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Stable desktop version (for example 0.2.0, without the v)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: workbench-desktop-release
+  cancel-in-progress: false
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Validate release version
+        run: |
+          test "$GITHUB_REF" = refs/heads/main || { echo "::error::Release from main."; exit 1; }
+          node <<'NODE'
+          const current = require('./package.json').version;
+          const next = process.env.VERSION;
+          if (next !== next.trim() || !/^(0|[1-9]\d*)(\.(0|[1-9]\d*)){2}$/.test(next)) throw new Error('Use a stable version such as 0.2.0.');
+          const nextParts = next.split('.').map(Number);
+          if (nextParts.some(part => !Number.isSafeInteger(part))) throw new Error('Version components must be safe integers.');
+          const differences = nextParts.map((part, index) => part - Number(current.split('.')[index]));
+          if (!(differences.find(part => part !== 0) > 0)) throw new Error(`Version must be higher than ${current}.`);
+          NODE
+
+  verify:
+    needs: version
+    uses: ./.github/workflows/verify.yml
+
+  package:
+    needs: version
+    strategy:
+      matrix:
+        include:
+          - runner: windows-latest
+            platform: win
+            arch: x64
+            extension: zip
+          - runner: macos-15-intel
+            platform: mac
+            arch: x64
+            extension: dmg
+          - runner: macos-15
+            platform: mac
+            arch: arm64
+            extension: dmg
+          - runner: ubuntu-24.04
+            platform: linux
+            arch: x64
+            extension: AppImage
+    runs-on: ${{ matrix.runner }}
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Set package version
+        shell: bash
+        run: npm version "$VERSION" --no-git-tag-version --ignore-scripts
+      - name: Package desktop app
+        run: npm run package -- --${{ matrix.platform }} --${{ matrix.arch }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ matrix.platform }}-${{ matrix.arch }}
+          path: dist/Workbench-${{ inputs.version }}-*-${{ matrix.arch }}.${{ matrix.extension }}
+          if-no-files-found: error
+
+  publish:
+    needs: [verify, package]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: desktop-*
+          path: release-assets
+          merge-multiple: true
+      - name: Commit and tag the release
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          npm version "$VERSION" --no-git-tag-version --ignore-scripts
+          git add package.json package-lock.json
+          git commit -m "Release Workbench v$VERSION"
+          git tag "v$VERSION"
+          git push --atomic origin HEAD:refs/heads/main "refs/tags/v$VERSION"
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v$VERSION" release-assets/* --verify-tag --draft --title "Workbench v$VERSION" --generate-notes
+          gh release edit "v$VERSION" --draft=false

@@ -227,8 +227,8 @@ function layoutGraph(nodes, { headed, nodeWidth, extraHeight }) {
 }
 
 export function graphRenderKey(workflow, work) {
-    const { closed, status, currentStepId, sessionId, history, inferredHistory, project } = work;
-    return JSON.stringify([workflow, closed, status, currentStepId, sessionId, history, inferredHistory, project?.source, project?.tickets]);
+    const { closed, status, currentStepId, sessionId, history, inferredHistory, pendingOutcome, project } = work;
+    return JSON.stringify([workflow, closed, status, currentStepId, sessionId, history, inferredHistory, pendingOutcome?.inferred, project?.source, project?.tickets]);
 }
 
 export function projectGraph(workflow, work) {
@@ -273,7 +273,7 @@ export function projectGraph(workflow, work) {
         const current = !work?.closed && work?.currentStepId === step.id;
         const done = !current && (count > 0 || inferred);
         const notChosen = skipped.has(step.id);
-        const status = !work ? 'Not started' : current ? work.status
+        const status = !work ? 'Not started' : current ? work.pendingOutcome?.inferred ? 'From artifacts' : work.status
             : count ? `Completed (${count})` : inferred ? 'From artifacts' : work.closed ? 'Closed' : notChosen ? 'Not chosen' : 'Locked';
         return {
             step, point: positions.get(step.id), headed: headed(step), next: upNext.get(step.id),
@@ -417,7 +417,7 @@ export function renderGraph(workflow, work, { onStart, onResume, onChoose, activ
         }
         for (const [tag, text, className] of [
             ['span', candidate ? `Choose: ${choice}`
-                : current && choosing ? 'Completed / pick next'
+                : current && choosing ? work.pendingOutcome?.inferred ? 'From artifacts / pick next' : 'Completed / pick next'
                 : current ? `Current step${count ? ` / run ${count + 1}` : ''}` : status, 'pill'],
             ['strong', step.title, ''], ['small', `/${step.skill}`, '']
         ]) {

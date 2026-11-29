@@ -128,6 +128,7 @@ async function startServer() {
     });
     const server = await serveWorkbench(null, reportError, null, projects, {
         ...setup, editorSetup, vscodeSetup: createVSCodeSetup(),
+        desktopWindow: !sideTab,
         port: restartSideTab ? 47631 : 0,
         onLastTabClosed: sideTab ? () => app.quit() : undefined
     });
@@ -274,7 +275,10 @@ function createWindow() {
     window = new BrowserWindow({
         width: 1440, height: 960, minWidth: 900, minHeight: 600,
         title: 'Workbench', backgroundColor: '#14121f', icon,
-        webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: true }
+        titleBarStyle: 'hidden',
+        titleBarOverlay: process.platform === 'darwin' ? true : { color: '#101119', symbolColor: '#eeedf5', height: 36 },
+        autoHideMenuBar: true,
+        webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: true, zoomFactor: 1.2 }
     });
     window.on('close', event => {
         if (!readyToQuit && (quitPending || activeSessionCount())) {

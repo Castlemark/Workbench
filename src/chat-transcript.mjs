@@ -24,6 +24,8 @@ export function toolGroupTitle(title, count) {
         .replace(/\b(memory|directory|query)$/i, noun => `${noun.slice(0, -1)}ies`);
 }
 
+export const firstSummaryLine = text => (text ?? '').replace(/[*_`#>]/g, '').trim().split('\n')[0];
+
 export function createTranscriptRenderer({ log, showDiffPreview, summaryIcon, toolPreview, subagentStateLabels }) {
     const records = new WeakMap();
     const pairs = new WeakMap();
@@ -267,6 +269,21 @@ export function createTranscriptRenderer({ log, showDiffPreview, summaryIcon, to
             transcript.reasoning.set(callKey, block);
         }
         return block;
+    }
+
+    function renderReasoning(block, text, target) {
+        block.dataset.text = text;
+        const summary = block.firstElementChild;
+        const preview = summary.querySelector('.chat-tool-summary');
+        const line = firstSummaryLine(text);
+        if (line && preview) {
+            preview.textContent = preview.title = line;
+        } else if (line) {
+            summary.append(toolPreview(line));
+        } else {
+            preview?.remove();
+        }
+        markdown(block.lastElementChild, text, target);
     }
 
     function renderFileSummaries(summary, edits) {
@@ -556,8 +573,7 @@ export function createTranscriptRenderer({ log, showDiffPreview, summaryIcon, to
             case 'assistant.message':
                 if (data.reasoningText) {
                     const block = reasoningBlock(`message:${data.messageId}`, data.apiCallId, transcript);
-                    block.dataset.text = data.reasoningText;
-                    markdown(block.lastChild, block.dataset.text, target);
+                    renderReasoning(block, data.reasoningText, target);
                 }
                 if (data.content) {
                     const node = assistantMessage(data, transcript);
@@ -568,8 +584,7 @@ export function createTranscriptRenderer({ log, showDiffPreview, summaryIcon, to
             case 'assistant.reasoning_delta':
             case 'assistant.reasoning': {
                 const block = reasoningBlock(data.reasoningId, data.apiCallId, transcript);
-                block.dataset.text = type === 'assistant.reasoning_delta' ? block.dataset.text + data.delta : data.content;
-                markdown(block.lastChild, block.dataset.text, target);
+                renderReasoning(block, type === 'assistant.reasoning_delta' ? block.dataset.text + data.delta : data.content, target);
                 break;
             }
         }

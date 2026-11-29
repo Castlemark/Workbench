@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="10.3 12.1 41.9 41.9" role="img" aria-labelledby="title">
+    <title id="title">Workbench</title>
+    <rect x="17" y="23" width="30" height="30" rx="3" fill="#DBA460" stroke="#63482F" stroke-width="2"/>
+    <path d="M21 27h22v22H21z M21 34h22m-22 8h22m-22 7 22-22" fill="none" stroke="#7B5533" stroke-width="1.55"/>
+    <g transform="translate(-3.23 0) scale(1.103 1) rotate(-12 30 15)" fill="none" stroke-width="4.7" stroke-linecap="round">
+        <path d="M30 15v31" stroke="#A87149"/>
+        <path d="M13 21Q30 9 47 21" stroke="#B4BAC2"/>
+    </g>
+</svg>

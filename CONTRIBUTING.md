@@ -25,9 +25,35 @@ and Linux, requires file symlinks on Linux, and runs Electron on Windows.
 
 For manual testing, use the optional
 [testing grounds repository](user-guide.md#testing-grounds) instead of a real
-project. The browser favicon and desktop window icon share the
-[Workbench mark](assets/workbench-icon.png). Desktop distribution packaging
-and code signing are not set up.
+project. The browser favicon, desktop window, and desktop builds share the
+[Workbench icon PNG](assets/workbench-icon.png). Export the
+[editable SVG](assets/workbench-icon.svg) at 256 × 256 with a transparent background
+when updating the PNG.
+
+## Release the desktop app
+
+In GitHub, go to **Actions > Release Workbench Desktop > Run workflow**.
+Select `main` and enter a stable version higher than the current one, such as
+`0.2.0` (without the `v`). When verification and all four builds pass, the
+[release workflow](.github/workflows/release-desktop.yml) commits the version
+in the desktop manifest and lockfile, pushes that commit and its `v` tag
+together, then publishes a GitHub Release with:
+
+- Windows x64 ZIP (extract before launching `Workbench.exe`).
+- macOS DMGs for Apple Silicon and Intel.
+- Linux x64 AppImage (make it executable before launching).
+
+Windows packages are unsigned and macOS packages are ad-hoc signed, not
+Developer ID signed or notarized. OS trust warnings may apply.
+The workflow uses the GitHub Actions token; repository and branch or tag rules
+must allow it to write the release commit and tag. If `main` advances during
+the builds, the push fails without overwriting the newer commits. Dispatch
+again from the updated branch. If publishing fails **after** the tag is pushed,
+use the workflow's build artifacts to finish the draft (or create a release for
+the existing tag) rather than bumping the version again.
+
+To package locally without publishing, run `npm ci` and then `npm run package`
+on the target OS. Output goes to `dist/`.
 
 ## README goals
 
