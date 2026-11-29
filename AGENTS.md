@@ -1,0 +1,39 @@
+# Workbench agent guidance
+
+## Reuse before implementing
+
+1. Before adding or changing behavior, search the repository for similar
+   implementations and inspect their call sites. Use the
+   [reuse criteria](architecture.md#reuse) to identify a candidate.
+2. If you find a plausible candidate, link to it, explain what would be shared
+   and what differs, and recommend reusing or extending it versus keeping a
+   separate implementation. Ask the user which approach to take and wait for
+   their decision before editing.
+3. If no candidate fits, proceed with the smallest implementation. State what
+   you searched and why the closest matches did not fit in your handoff.
+
+## UI motion
+
+When creating or changing UI, follow the [UI motion guidelines](architecture.md#ui-motion):
+reuse an existing animation or add one when motion clarifies a state change.
+For chevrons, inspect similar controls first and follow the
+[pattern for that interaction](architecture.md#chevrons).
+
+## README
+
+When editing the README, use the [README goals](CONTRIBUTING.md#readme-goals)
+to decide what belongs on the landing page and what to link out to.
+
+## Agent skills
+
+### Issue tracker
+
+Issues and specs live in local Markdown under `.scratch/`. See `docs/agents/issue-tracker.md` before publishing or fetching tickets or specs.
+
+### Triage labels
+
+Triage uses the five default roles. See `docs/agents/triage-labels.md` before setting an issue's status.
+
+### Domain docs
+
+Workbench uses a single context. See `docs/agents/domain.md` before exploring the codebase.

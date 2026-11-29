@@ -1,0 +1,22 @@
+export function createRequest(token) {
+    return async (route, input, { blob = false } = {}) => {
+        const response = await fetch(`/api/${route}`, {
+            headers: { 'X-Workbench-Token': token, ...(input === undefined ? {} : { 'Content-Type': 'application/json' }) },
+            ...(input === undefined ? {} : { method: 'POST', body: JSON.stringify(input) })
+        }).catch(cause => {
+            throw Object.assign(new Error(cause.message, { cause }), { code: 'NETWORK_ERROR' });
+        });
+        if (response.ok && blob) return response.blob();
+        const result = await response.json();
+        if (!response.ok) {
+            throw Object.assign(new Error(result.error || `Request failed (${response.status}).`), {
+                code: result.code, status: response.status
+            });
+        }
+        return result;
+    };
+}
+
+export function loadDocument(request, source) {
+    return request(`document?${new URLSearchParams({ source })}`);
+}

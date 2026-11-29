@@ -10,7 +10,7 @@ uses Local-harness names, not a Copilot SDK compatibility list.
 
 ## What Workbench already has
 
-[Workbench chat](README.md#agent-chat) supports pasted or dropped screenshots
+[Workbench chat](user-guide.md#agent-chat) supports pasted or dropped screenshots
 as attachments, questions, plan approval, permissions, model and agent
 selection, subagent status, session replay and compaction, and transcript diff
 previews. It is not missing ordinary file, search, shell, or Git actions
@@ -78,7 +78,7 @@ describe the host surfaces; availability varies by harness and extension.
 
 | VS Code host capability | Workbench gap |
 |---|---|
-| Read Problems diagnostics and find symbol usages | Supported in a [paired local VS Code window](README.md#pair-a-vs-code-window) |
+| Read Problems diagnostics and find symbol usages | Supported in a [paired local VS Code window](user-guide.md#pair-a-vs-code-window) |
 | Semantic codebase search and editor context such as active selection or symbol | The bridge reads the active file and selection and opens files at a position; it does not expose the VS Code workspace index |
 | Read the selected terminal text or last editor-terminal command | No access to VS Code terminal state; ordinary shell execution is separate |
 | Create and run editor tasks, inspect test failures, and work with editor run/debug configurations | No VS Code task, test-controller, or debug bridge |

@@ -1,9 +1,10 @@
 import { renderMarkdown } from './markdown.mjs';
 import { createNavigation } from './navigation.mjs';
+import { loadDocument } from './renderer-request.mjs';
 
 const $ = selector => document.querySelector(selector);
 
-export function installDocumentNavigation(token) {
+export function installDocumentNavigation(requestDocument) {
     let request = 0;
     const navigation = createNavigation(window, async url => {
         const current = ++request;
@@ -27,15 +28,9 @@ export function installDocumentNavigation(token) {
             if (!source) {
                 throw new Error('No document source provided.');
             }
-            const response = await fetch(`/api/document?${new URLSearchParams({ source })}`, {
-                headers: { 'X-Workbench-Token': token }
-            });
-            const ticket = await response.json();
+            const ticket = await loadDocument(requestDocument, source);
             if (current !== request) {
                 return;
-            }
-            if (!response.ok) {
-                throw new Error(ticket.error || `Cannot open document (${response.status}).`);
             }
             document.title = `${ticket.title} / Workbench`;
             $('#ticket-title').textContent = ticket.title;

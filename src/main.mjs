@@ -2,7 +2,9 @@ import { app, BrowserWindow, desktopCapturer, dialog, Menu, session, shell } fro
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
+import { randomUUID } from 'node:crypto';
 import { CopilotClient } from '@github/copilot-sdk';
 import { createWorkbench, WorkbenchError } from './store.mjs';
 import { serveWorkbench } from './server.mjs';
@@ -11,8 +13,10 @@ import { createAgentBrowser } from './agent-browser.mjs';
 import { createEditorPairingSetup } from './editor-bridge.mjs';
 import { windowsAccessibility } from './windows-accessibility.mjs';
 import { createProjects } from './projects.mjs';
+import { activateProject } from './project-activation.mjs';
+import { createProjectSkillSetup } from './project-skill-setup.mjs';
 import { repositoryJiraUrl } from './git.mjs';
-import { createSetupActions, inspectSetup, installMattPocockSkills, requireSetup, signInToCopilot } from './setup.mjs';
+import { createSetupActions, createVSCodeSetup, inspectSetup, installMattPocockSkills, requireSetup, signInToCopilot } from './setup.mjs';
 
 const prefsFile = () => path.join(app.getPath('userData'), 'prefs.json');
 const restartSideTab = process.argv.includes('--restart-side-tab');
@@ -20,12 +24,18 @@ const sideTab = restartSideTab || process.argv.includes('--side-tab');
 const editorSetup = createEditorPairingSetup();
 let window;
 let running;
+let quitPending = false;
+let readyToQuit = false;
+const activeSessionCount = () => running?.hub?.busyCount() ?? 0;
 
 async function readPrefs() {
     try {
         const prefs = JSON.parse(await readFile(prefsFile(), 'utf8'));
         return prefs && typeof prefs === 'object' && !Array.isArray(prefs) ? prefs : {};
-    } catch {
+    } catch (error) {
+        if (error.code === 'ENOENT') return {};
+        if (!(error instanceof SyntaxError)) throw error;
+        reportError(error);
         return {};
     }
 }
@@ -55,7 +65,7 @@ const projects = createProjects({
     choose: chooseRepository,
     switchTo: switchProject,
     current: () => running?.repository ?? null,
-    busyCount: () => running?.hub?.busyCount() ?? 0,
+    busyCount: activeSessionCount,
     beforeOpen: async () => {
         if (!running?.repository) {
             await requireSetup(checkSetup);
@@ -85,7 +95,30 @@ async function stopRunning() {
     if (current) {
         await current.cancelSignIn?.();
         await current.server.close().catch(reportError);
-        await current.hub?.stop().catch(reportError);
+        await current.dispose?.().catch(reportError);
+    }
+}
+
+async function quitWorkbench() {
+    const count = sideTab ? 0 : activeSessionCount();
+    if (count) {
+        const options = {
+            type: 'warning',
+            title: 'Quit Workbench?',
+            message: 'Quit Workbench?',
+            detail: `${count === 1 ? 'An active Copilot session' : `${count} active Copilot sessions`} will be interrupted. Your chat history will be saved, but the current run may not resume.`,
+            buttons: ['Keep Workbench open', 'Quit anyway'],
+            defaultId: 0,
+            cancelId: 0
+        };
+        const result = await (window && !window.isDestroyed() ? dialog.showMessageBox(window, options) : dialog.showMessageBox(options));
+        if (result.response !== 1) return;
+    }
+    try {
+        await stopRunning();
+    } finally {
+        readyToQuit = true;
+        app.quit();
     }
 }
 
@@ -94,7 +127,7 @@ async function startServer() {
         checkSetup, signIn: signInToCopilot, installSkills: () => withSetupClient(installMattPocockSkills), reportError
     });
     const server = await serveWorkbench(null, reportError, null, projects, {
-        ...setup, editorSetup,
+        ...setup, editorSetup, vscodeSetup: createVSCodeSetup(),
         port: restartSideTab ? 47631 : 0,
         onLastTabClosed: sideTab ? () => app.quit() : undefined
     });
@@ -116,27 +149,48 @@ async function switchProject(repository) {
 }
 
 async function openHome() {
-    const { server, hub, cancelSignIn } = running;
+    const { server, dispose, cancelSignIn } = running;
     server.setProject(null, null);
     running = { server, cancelSignIn };
-    await hub?.stop().catch(reportError);
+    await dispose?.().catch(reportError);
     window?.setTitle('Workbench');
     await window?.loadURL(server.url);
 }
 
 async function openProject(repository) {
+    const previous = running;
+    const { server, cancelSignIn } = previous;
+    await activateProject({
+        prepare: () => prepareProject(repository, server),
+        beforeCommit: async () => {
+            await cancelSignIn?.();
+            await projects.remember(repository);
+            if (running !== previous) throw new Error('Workbench is shutting down.');
+        },
+        commit: ({ board, hub, editorBridge, dispose }) => {
+            server.setProject(board, hub, editorBridge);
+            running = { hub, server, repository, cancelSignIn, dispose };
+        },
+        reportError
+    });
+    await previous.dispose?.().catch(reportError);
+    window?.setTitle(`Workbench \u2014 ${path.basename(repository)}`);
+    await window?.loadURL(server.url);
+}
+
+async function prepareProject(repository, server) {
     if (!isRepository(repository)) {
         throw new Error(`The project is no longer a Git repository: ${repository}`);
     }
     const jiraBase = await repositoryJiraUrl(repository);
-    const attachmentDirectory = path.join(app.getPath('userData'), 'attachments');
+    const attachmentDirectory = path.join(app.getPath('userData'), 'attachments', randomUUID());
     const editorBridge = await editorSetup.forProject(repository);
     const hub = createAgentHub({
         repo: repository, attachmentDirectory, editorBridge,
         agentBrowser: createAgentBrowser({
             BrowserWindow, desktopCapturer, dialog, session, parent: () => window,
             desktopAccessibility: process.platform === 'win32' ? windowsAccessibility : undefined,
-            blockedOrigin: new URL(running.server.url).origin
+            blockedOrigin: new URL(server.url).origin
         }),
         createClient: options => new CopilotClient(options),
         preferences: {
@@ -151,19 +205,25 @@ async function openProject(repository) {
         {
             projectRoot: repository,
             jiraBase,
-            release: sessionId => hub.release(sessionId)
+            release: sessionId => hub.release(sessionId),
+            summarize: (sessionId, prompt) => hub.summarize(sessionId, prompt)
         }
     );
-    await board.initialize();
-    const { server, hub: previousHub, cancelSignIn } = running;
-    await cancelSignIn?.();
-    await previousHub?.stop().catch(reportError);
-    await rm(attachmentDirectory, { recursive: true, force: true });
-    await projects.remember(repository);
-    server.setProject(board, hub, editorBridge);
-    running = { hub, server, repository, cancelSignIn };
-    window?.setTitle(`Workbench \u2014 ${path.basename(repository)}`);
-    await window?.loadURL(server.url);
+    board.skillSetup = createProjectSkillSetup(repository, hub);
+    const dispose = async () => {
+        try {
+            await hub.stop();
+        } finally {
+            await rm(attachmentDirectory, { recursive: true, force: true });
+        }
+    };
+    try {
+        await board.initialize();
+    } catch (error) {
+        await dispose().catch(reportError);
+        throw error;
+    }
+    return { board, hub, editorBridge, dispose };
 }
 
 async function addProject() {
@@ -205,10 +265,18 @@ function buildMenu() {
 }
 
 function createWindow() {
+    const icon = fileURLToPath(new URL('../assets/workbench-icon.png', import.meta.url));
+    app.dock?.setIcon(icon);
     window = new BrowserWindow({
         width: 1440, height: 960, minWidth: 900, minHeight: 600,
-        title: 'Workbench', backgroundColor: '#14121f',
+        title: 'Workbench', backgroundColor: '#14121f', icon,
         webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: true }
+    });
+    window.on('close', event => {
+        if (!readyToQuit && (quitPending || activeSessionCount())) {
+            event.preventDefault();
+            app.quit();
+        }
     });
     window.webContents.setWindowOpenHandler(({ url }) => {
         if (/^https?:\/\//.test(url) && !url.startsWith(new URL(window.webContents.getURL()).origin)) {
@@ -273,14 +341,12 @@ if (await acquireInstance()) {
     app.quit();
 }
 
-let quitting = false;
 app.on('before-quit', event => {
-    if (quitting || !running) {
-        return;
-    }
+    if (readyToQuit || (!running && !quitPending)) return;
     event.preventDefault();
-    quitting = true;
-    void stopRunning().finally(() => app.quit());
+    if (quitPending) return;
+    quitPending = true;
+    void quitWorkbench().catch(reportError).finally(() => { quitPending = false; });
 });
 
 app.on('window-all-closed', () => {

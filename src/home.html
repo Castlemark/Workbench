@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="workbench-token" content="__REQUEST_TOKEN__">
     <title>Workbench</title>
+    <link rel="icon" type="image/png" href="/favicon.png">
     <link rel="stylesheet" href="/style.css">
     <script type="module" src="/home.mjs"></script>
 </head>
@@ -26,23 +27,36 @@
             <section aria-labelledby="welcome-setup-heading">
                 <p class="eyebrow">02 / SETUP</p>
                 <h2 id="welcome-setup-heading">Set up Workbench</h2>
-                <p>Workbench needs a Copilot CLI sign-in and the Matt Pocock workflow skills.</p>
-                <div class="welcome-step">
+                <p id="welcome-setup-description">Workbench needs a Copilot CLI sign-in and the Matt Pocock workflow skills.</p>
+                <div class="welcome-step" data-required>
                     <p id="welcome-copilot-status" role="status" class="hint"></p>
                     <button id="welcome-sign-in" class="quiet" type="button" disabled>Sign in to GitHub</button>
                 </div>
                 <a id="welcome-cli-download" href="https://github.com/github/copilot-cli/releases/latest" target="_blank" rel="noopener noreferrer" hidden>Get Copilot CLI</a>
-                <div class="welcome-step">
+                <div class="welcome-step" data-required>
                     <p id="welcome-skills-status" role="status" class="hint"></p>
                     <button id="welcome-install-skills" class="quiet" type="button" disabled>Install or repair skills</button>
                 </div>
                 <p id="welcome-missing-skills" class="hint" hidden></p>
                 <p id="welcome-setup-error" role="alert" class="hint" hidden></p>
+                <h3 class="welcome-optional-heading">Optional setup</h3>
+                <div class="welcome-step">
+                    <p id="welcome-vscode-status" role="status" class="hint">Checking for VS Code&hellip;</p>
+                    <a id="welcome-vscode-download" class="quiet" href="https://code.visualstudio.com/Download" target="_blank" rel="noopener noreferrer" hidden>Download VS Code</a>
+                </div>
+                <div id="welcome-bridge-step" class="welcome-step" hidden>
+                    <p id="welcome-bridge-status" role="status" class="hint"></p>
+                    <button id="welcome-bridge-install" class="quiet" type="button" hidden>Install extension</button>
+                </div>
+                <p id="welcome-vscode-error" role="alert" class="hint" hidden></p>
+                <a id="welcome-bridge-marketplace" href="https://marketplace.visualstudio.com/items?itemName=castlemark.workbench-editor-bridge" target="_blank" rel="noopener noreferrer" hidden>Open Marketplace listing</a>
                 <details id="welcome-editor">
-                    <summary>Pair VS Code <span class="hint">(optional)</span></summary>
-                    <p class="hint">In the VS Code window for your project, load the Workbench Editor Bridge extension and run <strong>Workbench: Copy Pairing Code</strong>. Pair here, then open the same folder in Workbench.</p>
-                    <label class="visually-hidden" for="welcome-editor-code">VS Code pairing code</label>
-                    <input id="welcome-editor-code" type="password" maxlength="70" autocomplete="off" spellcheck="false" placeholder="Pairing code from VS Code">
+                    <summary><span class="welcome-status">Pair VS Code</span></summary>
+                    <div id="welcome-editor-entry">
+                        <p class="hint">In the VS Code window for your project, run <strong>Workbench: Copy Pairing Code</strong>. Pair here, then open the same folder in Workbench.</p>
+                        <label class="visually-hidden" for="welcome-editor-code">VS Code pairing code</label>
+                        <input id="welcome-editor-code" type="password" maxlength="70" autocomplete="off" spellcheck="false" placeholder="Pairing code from VS Code">
+                    </div>
                     <div class="welcome-step">
                         <button id="welcome-editor-pair" class="quiet" type="button">Pair VS Code</button>
                         <button id="welcome-editor-disconnect" class="quiet" type="button" disabled>Disconnect</button>

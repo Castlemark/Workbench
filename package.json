@@ -5,12 +5,16 @@
   "main": "src/main.mjs",
   "scripts": {
     "start": "electron .",
-    "test": "node --test"
+    "test": "node --test",
+    "test:renderer": "electron scripts/renderer-check.mjs"
   },
   "license": "MIT",
   "type": "module",
   "dependencies": {
     "@github/copilot-sdk": "^1.0.34"
+  },
+  "optionalDependencies": {
+    "foundry-local-sdk": "2.5.0"
   },
   "devDependencies": {
     "electron": "^45.5.0"

@@ -1,22 +1,23 @@
-import { mkdir, readFile, writeFile, rename, unlink, rmdir } from 'node:fs/promises';
+import { lstat, mkdir, open, readFile, realpath, writeFile, rename, unlink, rmdir } from 'node:fs/promises';
 import path from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { WorkbenchError, requireValue } from './errors.mjs';
+export { WorkbenchError } from './errors.mjs';
 import { workflowFor, workflows, skillPrompt, transitionsFor } from './workflows.mjs';
-import { closeProjectWorkflow, projectWorkItem, readProjectDocument, scanProjectWorkflows } from './project-workflows.mjs';
+import { hasStepDelivery, isStepDeliveryRejected, needsDeliveryVerification } from './step-state.mjs';
+import { closeProjectWorkflow, completionSummaryTarget, projectWorkItem, readCompletionSummary, readProjectDocument, scanProjectWorkflows } from './project-workflows.mjs';
 import { evidenceFields } from './insights.mjs';
-import { gitActivity, referencedPaths, repositoryWebUrl } from './git.mjs';
+import { gitActivity, referencedPaths, repositoryWebUrl, workingTreeFiles } from './git.mjs';
 
-export class WorkbenchError extends Error {
-    constructor(code, message) {
-        super(message);
-        this.code = code;
-    }
-}
+const maxProjectAttachmentBytes = 10 * 1024 * 1024;
+const attachmentImageTypes = new Map([
+    ['.png', 'image/png'], ['.jpg', 'image/jpeg'], ['.jpeg', 'image/jpeg'],
+    ['.gif', 'image/gif'], ['.webp', 'image/webp']
+]);
 
-function requireValue(condition, message, code = 'INVALID_INPUT') {
-    if (!condition) {
-        throw new WorkbenchError(code, message);
-    }
+function isProjectFilePath(file) {
+    return typeof file === 'string' && !/[\\:\x00-\x1f]/.test(file)
+        && file.split('/').every(part => part && !['.', '..', '.git'].includes(part.toLowerCase()));
 }
 
 function object(value, keys) {
@@ -53,11 +54,13 @@ function validate(state) {
         const workflow = workflowFor(work?.workflow);
         if (!workflow || !text(work.id, 100) || ids.has(work.id) || !text(work.title, 160)
             || !text(work.context, 12000, true)
-            || !['ready', 'sending', 'awaiting-confirmation', 'delivery-uncertain', 'choosing'].includes(work.status)
+            || !(work.status === 'ready' || work.status === 'choosing' || hasStepDelivery(work.status))
             || (work.status === 'choosing') !== validOutcome(work.pendingOutcome)
             || !text(work.updatedAt, 100) || !Number.isFinite(Date.parse(work.updatedAt))
             || !(work.messageId === null || text(work.messageId, 500))
             || !(work.sessionId === undefined || work.sessionId === null || /^[\w.-]{1,200}$/.test(work.sessionId))
+            || !(work.completionSummary === undefined || (work.currentStepId === null
+                && isProjectFilePath(work.completionSummary) && /^\.scratch\/[^/]+\/issues\/workflow-completion-summary\.md$/.test(work.completionSummary)))
             || !(work.closed === undefined || typeof work.closed === 'boolean')
             || !(work.closeError === undefined || work.closeError === null || text(work.closeError, 4000))
             || !(work.error === null || text(work.error, 2000))) {
@@ -116,9 +119,36 @@ function migrate(state) {
     });
 }
 
-const notDelivered = ['INVALID_INPUT', 'AGENT_UNAVAILABLE', 'SESSION_UNAVAILABLE', 'SKILL_UNAVAILABLE', 'SESSION_BUSY'];
+function linkProjects(items, projects) {
+    const projectByWork = new Map();
+    const unlinked = new Map();
+    const tokensByItem = items.map(work => new Set(work.context.split(/[\s`"'<>()[\],;]+/)));
+    for (const project of projects) {
+        const index = items.findIndex((work, i) => work.source === project.source || tokensByItem[i].has(project.source));
+        if (index < 0) {
+            const work = projectWorkItem(project);
+            unlinked.set(work.id, { work, project });
+        } else if (!projectByWork.has(items[index].id)) {
+            projectByWork.set(items[index].id, project);
+        }
+    }
+    return { projectByWork, unlinked };
+}
 
-export function createWorkbench(file, send, { projectRoot, jiraBase = null, lockWaitMs = 2000, release = async () => {} } = {}) {
+function dashboardItems(items, projects) {
+    const { projectByWork, unlinked } = linkProjects(items, projects);
+    return [
+        ...items.map(work => {
+            const project = projectByWork.get(work.id);
+            return project ? { ...work, project, closed: work.closed || project.closed } : work;
+        }),
+        ...Array.from(unlinked.values(), ({ work, project }) => ({ ...work, project }))
+    ];
+}
+
+export function createWorkbench(file, send, { projectRoot, jiraBase = null, lockWaitMs = 2000, release = async () => {}, summarize } = {}) {
+    const boardLock = `${file}.lock`;
+    const deliveryLock = id => `${file}.delivery-${createHash('sha256').update(id).digest('hex')}.lock`;
     async function read() {
         let contents;
         try {
@@ -139,13 +169,11 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
         }
     }
 
-    async function locked(operation) {
+    async function locked(operation, lock = boardLock) {
         const directory = path.dirname(file);
-        const lock = `${file}.lock`;
         let acquired = false;
         try {
             await mkdir(directory, { recursive: true });
-            // Several sessions' providers may write concurrently; writes take milliseconds, so wait briefly.
             const deadline = Date.now() + lockWaitMs;
             while (!acquired) {
                 try {
@@ -189,32 +217,45 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
         }
     }
 
-    async function mutationState(input) {
+    async function mutationState(input, { delivering = false } = {}) {
         const state = await read();
         requireValue(Number.isSafeInteger(input.revision) && input.revision >= 0, 'A valid revision is required.');
         requireValue(input.revision === state.revision, 'Dashboard changed elsewhere. Refresh before trying again.', 'STALE_STATE');
         if (input.workId) {
+            if (!delivering && typeof input.workId === 'string') {
+                const activeDelivery = await lstat(deliveryLock(input.workId)).catch(error => {
+                    if (error.code !== 'ENOENT') throw error;
+                    return undefined;
+                });
+                requireValue(!activeDelivery, 'Skill delivery owns this work item. Wait for it to finish, or see the README for lock recovery.', 'STORAGE_BUSY');
+            }
             const projects = await scan();
-            if (!state.items.some(work => work.id === input.workId)) {
-                const discovered = (await discoveredItems(state, projects)).find(work => work.id === input.workId);
+            const { projectByWork, unlinked } = linkProjects(state.items, projects);
+            let work = state.items.find(work => work.id === input.workId);
+            let project = projectByWork.get(input.workId);
+            if (!work) {
+                const discovered = unlinked.get(input.workId);
                 requireValue(discovered, 'Work item not found.', 'NOT_FOUND');
-                const { project, ...work } = discovered;
+                ({ work, project } = discovered);
                 state.items.push(work);
             }
-            const project = projects.find(project => linkedWork(state, project)?.id === input.workId);
             if (project?.closed) {
-                state.items.find(work => work.id === input.workId).closed = true;
+                work.closed = true;
             }
         }
         return state;
+    }
+
+    async function commit(state) {
+        state.revision += 1;
+        await write(state);
     }
 
     async function mutate(input, operation) {
         return locked(async () => {
             const state = await mutationState(input);
             await operation(state);
-            state.revision += 1;
-            await write(state);
+            await commit(state);
             return state;
         });
     }
@@ -240,24 +281,10 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
         return projectWorkflows;
     }
 
-    function linkedWork(state, project) {
-        return state.items.find(work => work.source === project.source
-            || work.context.split(/[\s`"'<>()[\],;]+/).includes(project.source));
-    }
-
-    async function discoveredItems(state, projects = undefined) {
-        return (projects ?? await scan()).filter(project => !linkedWork(state, project))
-            .map(project => ({ ...projectWorkItem(project), project }));
-    }
-
     async function getState() {
         const state = await read();
         const projectWorkflows = await scan();
-        const items = state.items.map(work => {
-            const project = projectWorkflows.find(project => linkedWork(state, project)?.id === work.id);
-            return project ? { ...work, project, closed: work.closed || project.closed } : work;
-        });
-        items.push(...await discoveredItems(state, projectWorkflows));
+        const items = dashboardItems(state.items, projectWorkflows);
         return { ...state, items, workflows, artifact: file, projectWorkflows, references: await references() };
     }
 
@@ -308,58 +335,78 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
         return { ...await getState(), createdId };
     }
 
-    async function startStep(input) {
-        object(input, ['revision', 'workId', 'stepId', 'session', 'settings', 'note', 'attachments']);
-        requireValue(['new', 'continue'].includes(input.session ?? 'new'), 'Choose a new or continued session.');
-        requireValue(input.note === undefined || text(input.note, 12000, true), 'The message must be text of at most 12000 characters.');
-        let deliveryError;
-        let rejected;
-        await mutate(input, async state => {
+    async function checkpointDelivery(input) {
+        return locked(async () => {
+            const state = await mutationState(input, { delivering: true });
             const work = currentWork(state, input);
             requireValue(work.status === 'ready', 'This step has already been sent or needs delivery recovery.', 'STEP_BUSY');
             requireValue(input.session !== 'continue' || work.sessionId, 'There is no earlier session to continue.');
-            const previousStatus = work.status;
             work.status = 'sending';
             work.updatedAt = new Date().toISOString();
-            state.revision += 1;
-            await write(state);
-            const step = workflowFor(work.workflow).steps.find(item => item.id === work.currentStepId);
-            const prompt = skillPrompt(work, step, file);
-            try {
-                const result = await send({
-                    prompt: input.note?.trim() ? `${prompt}\n\nMessage from the user for this step:\n\n${input.note.trim()}` : prompt,
-                    skill: step.skill,
-                    previousSessionId: work.sessionId ?? null, reuse: input.session === 'continue',
-                    settings: input.settings ?? {}, attachments: input.attachments
-                });
-                requireValue(text(result?.messageId, 500) && text(result?.sessionId, 200), 'The session did not acknowledge the message.', 'DELIVERY_FAILED');
+            await commit(state);
+            return work;
+        });
+    }
+
+    async function deliver(work, input) {
+        const step = workflowFor(work.workflow).steps.find(item => item.id === work.currentStepId);
+        const prompt = skillPrompt(work, step, file);
+        try {
+            const result = await send({
+                prompt: input.note?.trim() ? `${prompt}\n\nMessage from the user for this step:\n\n${input.note.trim()}` : prompt,
+                skill: step.skill,
+                previousSessionId: work.sessionId ?? null, reuse: input.session === 'continue',
+                settings: input.settings ?? {}, attachments: input.attachments
+            });
+            requireValue(text(result?.messageId, 500) && text(result?.sessionId, 200), 'The session did not acknowledge the message.', 'DELIVERY_FAILED');
+            return { result };
+        } catch (error) {
+            return { failure: error instanceof Error ? error : Object.assign(new Error(String(error)), error) };
+        }
+    }
+
+    async function recordDelivery(checkpoint, { result, failure }, reuse) {
+        await locked(async () => {
+            const state = await read();
+            const work = state.items.find(item => item.id === checkpoint.id);
+            requireValue(work?.currentStepId === checkpoint.currentStepId && work.status === 'sending'
+                && work.updatedAt === checkpoint.updatedAt && !work.closed,
+                'The delivery checkpoint changed before acknowledgment. Check the chat before retrying.', 'STALE_STATE');
+            if (result) {
                 work.messageId = result.messageId;
                 work.sessionId = result.sessionId;
                 work.status = 'awaiting-confirmation';
                 work.error = null;
-            } catch (error) {
-                if (error.sessionId) {
-                    work.sessionId = error.sessionId;
-                } else if (input.session !== 'continue' && error.previousDeleted) {
-                    work.sessionId = null;
-                }
-                if (notDelivered.includes(error.code)) {
-                    rejected = error;
-                    work.status = previousStatus;
+            } else {
+                if (failure.sessionId) work.sessionId = failure.sessionId;
+                else if (!reuse && failure.previousDeleted) work.sessionId = null;
+                if (isStepDeliveryRejected(failure.code)) {
+                    work.status = 'ready';
                 } else {
-                    deliveryError = error;
                     work.status = 'delivery-uncertain';
-                    work.error = String(error.message).slice(0, 2000) || 'Unknown delivery error.';
+                    work.error = String(failure.message).slice(0, 2000) || 'Unknown delivery error.';
                 }
             }
             work.updatedAt = new Date().toISOString();
+            await commit(state);
         });
-        if (rejected) {
-            throw new WorkbenchError(rejected.code, rejected.message);
-        }
-        if (deliveryError) {
-            throw new WorkbenchError('DELIVERY_FAILED', `Skill delivery is uncertain: ${deliveryError.message}. Check the chat before allowing a retry.`);
-        }
+    }
+
+    async function startStep(input) {
+        object(input, ['revision', 'workId', 'stepId', 'session', 'settings', 'note', 'attachments']);
+        requireValue(['new', 'continue'].includes(input.session ?? 'new'), 'Choose a new or continued session.');
+        requireValue(input.note === undefined || text(input.note, 12000, true), 'The message must be text of at most 12000 characters.');
+        requireValue(text(input.workId, 100), 'Work item not found.', 'NOT_FOUND');
+        await locked(async () => {
+            const checkpoint = await checkpointDelivery(input);
+            const delivery = await deliver(checkpoint, input);
+            await recordDelivery(checkpoint, delivery, input.session === 'continue');
+            const { failure } = delivery;
+            if (failure) {
+                if (isStepDeliveryRejected(failure.code)) throw new WorkbenchError(failure.code, failure.message);
+                throw new WorkbenchError('DELIVERY_FAILED', `Skill delivery is uncertain: ${failure.message}. Check the chat before allowing a retry.`);
+            }
+        }, deliveryLock(input.workId));
         return getState();
     }
 
@@ -377,12 +424,12 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
     }
 
     function requireInvoked(work, outcome) {
-        requireValue(['awaiting-confirmation', 'delivery-uncertain', 'sending'].includes(work.status), 'Invoke the step before confirming completion.');
-        requireValue(work.status !== 'sending' || outcome.notes, 'For interrupted delivery, record what you verified in the chat.');
+        requireValue(hasStepDelivery(work.status), 'Invoke the step before confirming completion.');
+        requireValue(!needsDeliveryVerification(work.status) || outcome.notes, 'For interrupted delivery, record what you verified in the chat.');
     }
 
-    function advance(work, nextStepId, outcome) {
-        requireValue(transitionsFor(workflowFor(work.workflow), work.currentStepId).some(edge => edge.to === nextStepId),
+    function advance(work, transitions, nextStepId, outcome) {
+        requireValue(transitions.some(edge => edge.to === nextStepId),
             'Choose one of this step\'s available next paths.', 'INVALID_STEP');
         work.history.push({ stepId: work.currentStepId, nextStepId, ...outcome });
         work.currentStepId = nextStepId;
@@ -396,32 +443,26 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
     async function confirmStep(input) {
         object(input, ['revision', 'workId', 'stepId', 'confirmed', 'notes', 'nextStepId', 'evidence']);
         const outcome = outcomeOf(input);
-        let sessionId;
-        await mutate(input, state => {
-            const work = currentWork(state, input);
-            requireInvoked(work, outcome);
-            sessionId = work.sessionId;
-            const transitions = transitionsFor(workflowFor(work.workflow), work.currentStepId);
-            advance(work, input.nextStepId === undefined && transitions.length === 1 ? transitions[0].to : input.nextStepId, outcome);
-        });
-        if (sessionId) {
-            await release(sessionId);
-        }
-        return getState();
+        return finishStep(input, outcome, { nextStepId: input.nextStepId });
     }
 
     // Completes the step without picking a path; with several next steps the user then picks one in the chart.
     async function completeStep(input) {
         object(input, ['revision', 'workId', 'stepId', 'confirmed', 'notes', 'evidence']);
         const outcome = outcomeOf({ notes: '', ...input });
+        return finishStep(input, outcome, { deferChoice: true });
+    }
+
+    async function finishStep(input, outcome, { nextStepId, deferChoice = false }) {
         let sessionId;
         await mutate(input, state => {
             const work = currentWork(state, input);
             requireInvoked(work, outcome);
             sessionId = work.sessionId;
             const transitions = transitionsFor(workflowFor(work.workflow), work.currentStepId);
-            if (transitions.length === 1) {
-                advance(work, transitions[0].to, outcome);
+            if (!deferChoice || transitions.length === 1) {
+                const next = nextStepId === undefined && transitions.length === 1 ? transitions[0].to : nextStepId;
+                advance(work, transitions, next, outcome);
                 return;
             }
             work.status = 'choosing';
@@ -442,9 +483,57 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
         await mutate(input, state => {
             const work = currentWork(state, input);
             requireValue(work.status === 'choosing', 'Complete the step before choosing its next path.', 'INVALID_STEP');
-            advance(work, input.nextStepId, work.pendingOutcome);
+            advance(work, transitionsFor(workflowFor(work.workflow), work.currentStepId), input.nextStepId, work.pendingOutcome);
         });
         return getState();
+    }
+
+    async function finishWorkflow(input) {
+        object(input, ['revision', 'workId', 'stepId']);
+        requireValue(text(input.workId, 100), 'A work item is required.');
+        function finishingWork(state) {
+            const work = currentWork(state, input);
+            requireValue(work.status === 'choosing' && transitionsFor(workflowFor(work.workflow), work.currentStepId)
+                .some(edge => edge.to === null), 'Complete the final review before finishing the workflow.', 'INVALID_STEP');
+            return work;
+        }
+        return locked(async () => {
+            const { sessionId, project, title } = await locked(async () => {
+                const state = await mutationState(input, { delivering: true });
+                const work = finishingWork(state);
+                return { sessionId: work.sessionId, title: work.title,
+                    project: linkProjects(state.items, await scan()).projectByWork.get(work.id) };
+            });
+            requireValue(summarize && sessionId && project, 'A linked tracker and the last agent session are required for a completion summary.', 'INVALID_STEP');
+            let source;
+            try {
+                source = await completionSummaryTarget(projectRoot, project.source);
+                const previous = await readCompletionSummary(projectRoot, source);
+                await summarize(sessionId, [
+                    `Write a short Markdown completion summary for the Workbench workflow ${JSON.stringify(title)}.`,
+                    'This is a documentation turn, not a workflow skill invocation or a new code review. Use this conversation and the tracker to verify what was delivered.',
+                    `The tracker spec or map is ${JSON.stringify(project.source)}. Write or replace exactly ${JSON.stringify(source)} and do not edit any other files.`,
+                    'Use short headings, bullet points, and bold labels for important facts. Cover the changes, verification actually performed, and any known caveats. Do not invent results.',
+                    'Do not ask questions, delegate, commit, push, or run unrelated commands. If something is unknown, say so. Reply briefly when the file is written.'
+                ].join('\n'));
+                await release(sessionId);
+                const summary = await readCompletionSummary(projectRoot, source);
+                requireValue(summary?.contents.trim() && summary.stamp !== previous?.stamp,
+                    `The agent did not write ${source}. The workflow is still open.`, 'SUMMARY_FAILED');
+            } catch (error) {
+                if (error instanceof WorkbenchError) throw error;
+                throw new WorkbenchError('SUMMARY_FAILED', `Could not generate the completion summary: ${error.message}`);
+            }
+            await locked(async () => {
+                // Other workflows may have changed while the agent was running.
+                const state = await read();
+                const work = finishingWork(state);
+                advance(work, transitionsFor(workflowFor(work.workflow), work.currentStepId), null, work.pendingOutcome);
+                work.completionSummary = source;
+                await commit(state);
+            });
+            return getState();
+        }, deliveryLock(input.workId));
     }
 
     async function allowRetry(input) {
@@ -452,7 +541,7 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
         requireValue(input.confirmed === true, 'Confirm that you checked the chat before retrying.');
         await mutate(input, state => {
             const work = currentWork(state, input);
-            requireValue(!['ready', 'choosing'].includes(work.status), 'This step is not waiting on a skill run.');
+            requireValue(hasStepDelivery(work.status), 'This step is not waiting on a skill run.');
             work.status = 'ready';
             work.messageId = null;
             work.error = null;
@@ -475,7 +564,7 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
             const previous = { ...work };
             const revision = state.revision;
             try {
-                const project = (await scan()).find(project => linkedWork(state, project)?.id === work.id);
+                const project = linkProjects(state.items, await scan()).projectByWork.get(work.id);
                 requireValue(!work.source || project, 'Linked tracker source is missing; restore it before closing.', 'NOT_FOUND');
                 const commit = async () => {
                     work.closed = true;
@@ -512,6 +601,16 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
     async function getDocument(input) {
         object(input, ['source']);
         requireValue(text(input.source, 1000), 'A document source is required.');
+        if ((await read()).items.some(work => !work.closed && work.completionSummary === input.source)) {
+            try {
+                const summary = await readCompletionSummary(projectRoot, input.source);
+                requireValue(summary, 'Workflow summary file not found.', 'NOT_FOUND');
+                return { title: 'Workflow summary', status: 'done', source: input.source, contents: summary.contents };
+            } catch (error) {
+                if (error instanceof WorkbenchError) throw error;
+                throw new WorkbenchError('DOCUMENT_READ_ERROR', `Cannot read workflow summary: ${error.message}`);
+            }
+        }
         const document = (await scan()).flatMap(project => [project, ...project.tickets]).find(document => document.source === input.source);
         requireValue(document, 'Document not found in the local tracker.', 'NOT_FOUND');
         try {
@@ -557,9 +656,49 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
         }
     }
 
+    async function listProjectFiles() {
+        requireValue(projectRoot, 'File search needs a project root.', 'NOT_FOUND');
+        return (await workingTreeFiles(projectRoot)).filter(isProjectFilePath);
+    }
+
+    async function getProjectAttachment(file) {
+        requireValue(projectRoot, 'File attachments need a project root.', 'NOT_FOUND');
+        requireValue(isProjectFilePath(file) && file.length <= 4096, 'Provide a project-relative file path.');
+        requireValue((await workingTreeFiles(projectRoot, file)).includes(file), 'Project file not found.', 'NOT_FOUND');
+        try {
+            const root = await realpath(projectRoot);
+            const requested = path.resolve(root, file);
+            requireValue(path.relative(requested, await realpath(requested)) === '',
+                'Project file links cannot be attached from autocomplete.', 'NOT_FOUND');
+            requireValue((await lstat(requested)).isFile(), 'Project file not found.', 'NOT_FOUND');
+            const handle = await open(requested, 'r');
+            try {
+                const info = await handle.stat();
+                requireValue(info.isFile(), 'Project file not found.', 'NOT_FOUND');
+                const name = path.basename(requested);
+                const sizeMessage = `"${name}" is too large (10 MB per file).`;
+                requireValue(info.size <= maxProjectAttachmentBytes, sizeMessage);
+                const buffer = Buffer.alloc(info.size + 1);
+                let offset = 0;
+                while (offset < buffer.length) {
+                    const { bytesRead } = await handle.read(buffer, offset, buffer.length - offset, offset);
+                    if (!bytesRead) break;
+                    offset += bytesRead;
+                }
+                requireValue(offset <= info.size, offset > maxProjectAttachmentBytes ? sizeMessage : 'The project file changed while reading. Try again.');
+                return { bytes: buffer.subarray(0, offset), mimeType: attachmentImageTypes.get(path.extname(name).toLowerCase()) ?? 'application/octet-stream' };
+            } finally {
+                await handle.close();
+            }
+        } catch (error) {
+            if (['ENOENT', 'ENOTDIR'].includes(error.code)) throw new WorkbenchError('NOT_FOUND', 'Project file not found.');
+            throw error;
+        }
+    }
+
     async function ownsSession(sessionId) {
         return (await read()).items.some(work => work.sessionId === sessionId && !work.closed);
     }
 
-    return { initialize, ownsSession, getState, createWork, startStep, confirmStep, completeStep, choosePath, allowRetry, closeWork, getDocument, updateContext, getGitActivity };
+    return { initialize, ownsSession, getState, createWork, startStep, confirmStep, completeStep, choosePath, finishWorkflow, allowRetry, closeWork, getDocument, updateContext, getGitActivity, listProjectFiles, getProjectAttachment };
 }

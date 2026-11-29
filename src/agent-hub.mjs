@@ -1,13 +1,12 @@
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { homedir } from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { stripVTControlCharacters } from 'node:util';
+import { sessionTurnStatus } from './session-status.mjs';
 
-export class AgentError extends Error {
-    constructor(code, message) {
-        super(message);
-        this.code = code;
-    }
-}
+import { WorkbenchError as AgentError, requireValue } from './errors.mjs';
+export { WorkbenchError as AgentError } from './errors.mjs';
 
 export const agentModes = ['interactive', 'plan', 'autopilot'];
 export const permissionModes = ['manual', 'assisted', 'allow-all'];
@@ -19,6 +18,12 @@ const maxResultChars = 4000;
 const maxBufferedEvents = 5000;
 const reasoningSummary = 'detailed';
 const contextChanges = new Set(['session.usage_info', 'session.compaction_complete', 'session.truncation']);
+const slashCommands = {
+    context: { outcome: 'text' },
+    usage: { outcome: 'text' },
+    rename: { outcome: 'text', input: 'name' },
+    research: { outcome: 'agent-prompt', input: 'topic' }
+};
 const planNames = {
     free: 'Copilot Free', edu: 'Copilot Education', pro: 'Copilot Pro', pro_plus: 'Copilot Pro+',
     business: 'Copilot Business', enterprise: 'Copilot Enterprise', access: 'Copilot Access', max: 'Copilot Max'
@@ -34,6 +39,12 @@ const argumentKeys = ['command', 'path', 'pattern', 'skill', 'description', 'que
 export function toolSummary(toolName, args) {
     if (!args || typeof args !== 'object') {
         return '';
+    }
+    if (toolName === 'read_agent') {
+        return '';
+    }
+    if (toolName === 'write_agent') {
+        return typeof args.message === 'string' ? clip(args.message, 240) : '';
     }
     const key = argumentKeys.find(candidate => typeof args[candidate] === 'string' && args[candidate].trim());
     const value = key ? args[key] : Object.values(args).find(candidate => typeof candidate === 'string' && candidate.trim());
@@ -173,52 +184,67 @@ function fileDiffStats(diff, editPaths) {
     } : null;
 }
 
-const subagentTranscriptEvents = new Set(['tool.execution_start', 'assistant.intent', 'assistant.reasoning', 'assistant.reasoning_delta']);
+const subagentEvents = new Set([
+    'user.message', 'assistant.message', 'assistant.message_delta',
+    'tool.execution_start', 'tool.execution_complete', 'assistant.intent', 'assistant.reasoning', 'assistant.reasoning_delta',
+    'permission.requested', 'permission.completed', 'user_input.requested'
+]);
 
 // Reduces runtime events to the stable, size-bounded subset the chat renders.
-export function normalizeEvent(event) {
+function pickerModelId(id, autoTier, fusionRoutingIds) {
+    // The runtime reports Fusion sessions as Auto with a Fusion routing tier.
+    return id === 'auto' && fusionRoutingIds?.has(autoTier) ? 'fusion' : id;
+}
+
+export function normalizeEvent(event, fusionRoutingIds) {
     const { type, data = {}, agentId } = event;
     const base = { type, id: event.id, timestamp: event.timestamp, ...(agentId ? { agentId } : {}) };
-    if (agentId && !subagentTranscriptEvents.has(type) && !type.startsWith('subagent.')) {
+    const parent = data.parentToolCallId ? { parentToolCallId: data.parentToolCallId } : {};
+    const delegated = Boolean(agentId || data.parentToolCallId);
+    if (agentId && !subagentEvents.has(type) && !type.startsWith('subagent.')) {
         return null;
     }
     switch (type) {
         case 'user.message':
             return { ...base, data: {
-                content: data.content ?? '', source: data.source,
+                ...parent, content: delegated ? clip(data.content, maxResultChars) : data.content ?? '', source: data.source,
+                ...(data.clientTurnId ? { clientTurnId: data.clientTurnId } : {}),
                 attachments: (data.attachments ?? []).map(item => item.displayName ?? (item.path ? path.basename(item.path) : item.type))
             } };
         case 'assistant.message_delta':
-            return data.parentToolCallId ? null : { ...base, data: { messageId: data.messageId, delta: data.deltaContent } };
+            return { ...base, data: { ...parent, messageId: data.messageId, delta: delegated ? clip(data.deltaContent, maxResultChars) : data.deltaContent } };
         case 'assistant.message':
-            return data.parentToolCallId || (!data.content && !data.reasoningText) ? null : { ...base, data: {
-                messageId: data.messageId, content: data.content ?? '',
-                ...(data.reasoningText ? { reasoningText: data.reasoningText, apiCallId: data.apiCallId } : {})
+            return (!data.content && !data.reasoningText) ? null : { ...base, data: {
+                ...parent, messageId: data.messageId, content: delegated ? clip(data.content, maxResultChars) : data.content ?? '',
+                ...(data.reasoningText ? { reasoningText: delegated ? clip(data.reasoningText, maxResultChars) : data.reasoningText, apiCallId: data.apiCallId } : {})
             } };
         case 'assistant.reasoning_delta':
-            return data.deltaContent ? { ...base, data: { reasoningId: data.reasoningId, delta: data.deltaContent } } : null;
+            return data.deltaContent ? { ...base, data: { ...parent, reasoningId: data.reasoningId, delta: data.deltaContent } } : null;
         case 'assistant.reasoning':
             return data.content ? { ...base, data: {
-                reasoningId: data.reasoningId, content: data.content,
+                ...parent, reasoningId: data.reasoningId, content: data.content,
                 ...(data.apiCallId ? { apiCallId: data.apiCallId } : {})
             } } : null;
         case 'assistant.intent':
-            return { ...base, data: { intent: clip(data.intent, 300) } };
-        case 'tool.execution_start':
+            return { ...base, data: { ...parent, intent: clip(data.intent, 300) } };
+        case 'tool.execution_start': {
+            const agentAction = data.toolName === 'write_agent' ? 'Writing to subagent'
+                : data.toolName === 'read_agent' ? 'Reading from subagent' : null;
+            const targetAgentId = agentAction && data.arguments?.agent_id;
             return { ...base, data: {
                 toolCallId: data.toolCallId, toolName: data.toolName, parentToolCallId: data.parentToolCallId ?? null,
-                title: data.toolTitle ?? data.mcpToolName ?? data.toolName, summary: toolSummary(data.toolName, data.arguments)
+                title: agentAction ?? data.toolTitle ?? data.mcpToolName ?? data.toolName,
+                summary: toolSummary(data.toolName, data.arguments),
+                ...(typeof targetAgentId === 'string' && targetAgentId ? { targetAgentId } : {})
             } };
+        }
         case 'tool.execution_complete': {
-            if (data.parentToolCallId) {
-                return null;
-            }
             const editPaths = data.success ? (data.fileEdits ?? [])
                 .map(edit => edit.path).filter(value => typeof value === 'string' && value) : [];
             const modifiedFiles = [...new Set(editPaths.map(value => path.basename(value)).filter(Boolean))];
             const diffStats = fileDiffStats(data.result?.detailedContent ?? data.result?.content, editPaths);
             return { ...base, data: {
-                toolCallId: data.toolCallId, success: data.success,
+                ...parent, toolCallId: data.toolCallId, success: data.success,
                 result: modifiedFiles.length ? '' : clip(data.result?.detailedContent ?? data.result?.content ?? '', maxResultChars),
                 error: data.error?.message ?? null,
                 ...(modifiedFiles.length ? { modifiedFiles } : {}),
@@ -239,6 +265,8 @@ export function normalizeEvent(event) {
         case 'permission.requested':
             return { ...base, data: {
                 requestId: data.requestId, kind: data.permissionRequest?.kind,
+                ...(delegated ? { delegated: true } : {}),
+                ...(data.permissionRequest?.toolCallId ? { toolCallId: data.permissionRequest.toolCallId } : {}),
                 canOfferSessionApproval: Boolean(data.permissionRequest?.canOfferSessionApproval),
                 intention: data.permissionRequest?.intention ?? '', ...permissionSummary(data.permissionRequest),
                 assisted: data.permissionRequest?.assistedApproval
@@ -246,10 +274,13 @@ export function normalizeEvent(event) {
                     : null
             } };
         case 'permission.completed':
-            return { ...base, data: { requestId: data.requestId, result: data.result?.kind ?? null } };
+            return { ...base, data: {
+                requestId: data.requestId, result: data.result?.kind ?? null,
+                ...(data.toolCallId ? { toolCallId: data.toolCallId } : {})
+            } };
         case 'user_input.requested':
             return data.requestId && data.toolCallId
-                ? { ...base, data: { requestId: data.requestId, toolCallId: data.toolCallId } }
+                ? { ...base, data: { requestId: data.requestId, toolCallId: data.toolCallId, ...(delegated ? { delegated: true } : {}) } }
                 : null;
         case 'session.error':
             return { ...base, data: { message: data.message } };
@@ -257,7 +288,8 @@ export function normalizeEvent(event) {
         case 'session.info':
             return { ...base, data: { message: data.message ?? '' } };
         case 'session.model_change':
-            return { ...base, data: { model: data.newModel, effort: data.reasoningEffort ?? null } };
+            return { ...base, data: { model: pickerModelId(data.newModel, data.autoTier, fusionRoutingIds), effort: data.reasoningEffort ?? null,
+                ...(data.contextTier !== undefined ? { contextTier: data.contextTier } : {}) } };
         case 'session.mode_changed':
             return { ...base, data: { mode: data.newMode } };
         case 'session.permissions_changed':
@@ -268,6 +300,8 @@ export function normalizeEvent(event) {
             return { ...base, data: { agent: null } };
         case 'session.title_changed':
             return { ...base, data: { title: data.title } };
+        case 'assistant.turn_end':
+            return delegated ? null : { ...base, data: {} };
         case 'assistant.turn_start':
         case 'session.usage_info':
         case 'session.compaction_complete':
@@ -277,12 +311,6 @@ export function normalizeEvent(event) {
             return { ...base, data: {} };
         default:
             return null;
-    }
-}
-
-function requireValue(condition, message, code = 'INVALID_INPUT') {
-    if (!condition) {
-        throw new AgentError(code, message);
     }
 }
 
@@ -314,17 +342,49 @@ function sessionIdText(value) {
     return typeof value === 'string' && /^[\w.-]{1,200}$/.test(value);
 }
 
+function restoreTurn(state, event) {
+    const { type, data } = event;
+    if (type === 'subagent.completed' && data?.cancelled && state.turnEnded) {
+        state.delegatesCancelled = true;
+    }
+    if (event.agentId || data?.parentToolCallId) return;
+    if (type === 'assistant.turn_start' || type === 'session.shutdown') {
+        // Shutdown can end the owning turn before it cancels its delegates.
+        if (type === 'session.shutdown' && state.delegatesCancelled) state.status = 'stopped';
+        state.turnEnded = false;
+        state.delegatesCancelled = false;
+    } else if (type === 'assistant.turn_end') {
+        state.turnEnded = true;
+    }
+    state.status = sessionTurnStatus(state.status, type);
+}
+
+async function savedSessionHistory(sessionId) {
+    if (!/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(sessionId)) return [];
+    const file = path.join(process.env.COPILOT_HOME || path.join(homedir(), '.copilot'), 'session-state', sessionId, 'events.jsonl');
+    let journal;
+    try {
+        journal = await readFile(file, 'utf8');
+    } catch (error) {
+        if (error.code === 'ENOENT') return [];
+        throw error;
+    }
+    return journal.split(/\r?\n/).filter(line => line.trim()).map(line => JSON.parse(line));
+}
+
 export function validateSettings(settings, catalog) {
     requireValue(settings && typeof settings === 'object' && !Array.isArray(settings), 'Settings must be an object.');
-    requireValue(Object.keys(settings).every(key => ['agent', 'mode', 'permissionMode', 'model', 'effort'].includes(key)), 'Unexpected setting.');
-    const { agent = null, mode = 'interactive', permissionMode = 'manual', model = null, effort = null } = settings;
+    requireValue(Object.keys(settings).every(key => ['agent', 'mode', 'permissionMode', 'model', 'effort', 'contextTier'].includes(key)), 'Unexpected setting.');
+    const { agent = null, mode = 'interactive', permissionMode = 'manual', model = null, effort = null, contextTier = null } = settings;
     requireValue(agentModes.includes(mode), 'Unknown agent mode.');
     requireValue(permissionModes.includes(permissionMode), 'Unknown permission mode.');
     requireValue(agent === null || catalog.agents.some(candidate => candidate.name === agent), 'Unknown agent profile.');
     const modelInfo = model === null ? null : catalog.models.find(candidate => candidate.id === model);
     requireValue(model === null || modelInfo, 'Unknown model.');
     requireValue(effort === null || (efforts.includes(effort) && modelInfo?.efforts.includes(effort)), 'This model does not support that reasoning effort.');
-    return { agent, mode, permissionMode, model, effort };
+    requireValue(contextTier === null || (typeof contextTier === 'string' && Object.hasOwn(modelInfo?.contextSizes ?? {}, contextTier)),
+        'This model does not support that context size.');
+    return { agent, mode, permissionMode, model, effort, contextTier };
 }
 
 // Keeps only resumed-session settings the pickers can represent; the rest fall back to defaults.
@@ -335,7 +395,8 @@ export function tolerantSettings(raw, catalog) {
         mode: agentModes.includes(raw.mode) ? raw.mode : 'interactive',
         permissionMode: permissionModes.includes(raw.permissionMode) ? raw.permissionMode : 'manual',
         model: model ? model.id : null,
-        effort: model?.efforts.includes(raw.effort) ? raw.effort : null
+        effort: model?.efforts.includes(raw.effort) ? raw.effort : null,
+        contextTier: Object.hasOwn(model?.contextSizes ?? {}, raw.contextTier) ? raw.contextTier : null
     };
 }
 
@@ -350,11 +411,49 @@ export function validateAttachments(attachments) {
     });
 }
 
-export function createAgentHub({ repo, attachmentDirectory, createClient, agentBrowser, editorBridge, preferences = { load: async () => ({}), save: async () => {} }, log = () => {} }) {
+function modelPricing(prices, batchSize, unit) {
+    if (!prices || !Number.isSafeInteger(batchSize) || batchSize <= 0 || !['ai_credits', 'nano_aiu'].includes(unit)) {
+        return null;
+    }
+    const rates = {
+        input: prices.inputPrice, output: prices.outputPrice,
+        cacheRead: prices.cacheReadPrice ?? prices.cachePrice, cacheWrite: prices.cacheWritePrice
+    };
+    const divisor = unit === 'nano_aiu' ? 1e9 : 1;
+    const credits = Object.fromEntries(Object.entries(rates)
+        .filter(([, rate]) => Number.isFinite(rate) && rate >= 0)
+        .map(([name, rate]) => [name, rate / divisor]));
+    return Object.keys(credits).length ? { batchSize, credits } : null;
+}
+
+function modelContextSizes(prices) {
+    const standard = prices?.maxPromptTokens ?? prices?.contextMax;
+    const long = prices?.longContext?.maxPromptTokens ?? prices?.longContext?.contextMax;
+    return Number.isSafeInteger(standard) && standard > 0 && Number.isSafeInteger(long) && long > standard
+        ? { default: standard, long_context: long } : null;
+}
+
+function modelListNotices(model) {
+    const retirement = model.infoMessages?.find(notice => notice.code === 'model_pending_deprecation');
+    const promo = model.billing?.promo;
+    const discount = promo?.discountPercent;
+    return {
+        retirement: retirement?.message ? clip(retirement.message, 300) : null,
+        promotion: Number.isFinite(discount) && discount > 0 && discount <= 100
+            && (promo.startsAt == null || Date.parse(promo.startsAt) <= Date.now())
+            && (promo.endsAt == null || Date.parse(promo.endsAt) > Date.now())
+            ? { discount, endsAt: promo.endsAt ?? null, message: clip(promo.message ?? '', 300) } : null
+    };
+}
+
+export function createAgentHub({ repo, attachmentDirectory, createClient, agentBrowser, editorBridge, readSavedHistory = savedSessionHistory, preferences = { load: async () => ({}), save: async () => {} }, log = () => {} }) {
     let clientPromise;
     let catalogPromise;
+    let fusionTier;
+    const fusionRoutingIds = new Set();
     const live = new Map();
     const attaching = new Map();
+    const savedStatuses = new Map();
 
     function client() {
         clientPromise ??= (async () => {
@@ -386,18 +485,47 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
     async function loadCatalog() {
         catalogPromise ??= (async () => {
             const copilot = await client();
-            const [auth, models, discovered] = await Promise.all([
+            const [auth, { models, auto }, discovered] = await Promise.all([
                 copilot.getAuthStatus(),
-                copilot.listModels(),
+                copilot.rpc.models.list(),
                 copilot.rpc.agents.discover({ projectPaths: [repo] })
             ]);
+            const fusionTiers = ['standard', 'high', 'max'].map(tier =>
+                auto?.tiers.find(route => route.fusionTier === tier && route.status.enabled && route.status.pickerVisible)
+            ).filter(Boolean);
+            const fusion = fusionTiers[0];
+            fusionTier = fusion?.fusionTier;
+            for (const route of auto?.tiers ?? []) {
+                if (route.fusionTier) fusionRoutingIds.add(route.id);
+            }
+            const priceUnits = new Map();
+            if (models.some(model => model.policy?.state !== 'disabled' && model.billing?.tokenPrices)) {
+                try {
+                    const { units } = await copilot.rpc.models.listTokenPriceUnits();
+                    for (const { modelId, unit } of units) priceUnits.set(modelId, unit);
+                } catch (error) {
+                    log(`Model pricing unavailable: ${error.message}`);
+                }
+            }
             return {
                 auth: { authenticated: Boolean(auth.isAuthenticated), login: auth.login ?? null, message: auth.statusMessage ?? null },
-                models: models.filter(model => model.policy?.state !== 'disabled').map(model => ({
-                    id: model.id, name: model.name ?? model.id,
-                    efforts: model.capabilities?.supports?.reasoningEffort ? model.supportedReasoningEfforts ?? [] : [],
-                    defaultEffort: model.defaultReasoningEffort ?? null
-                })),
+                models: [...(fusion ? [{
+                    id: 'fusion', name: 'Copilot Fusion', description: 'Picks or combines models to suit your task.',
+                    efforts: [], defaultEffort: null, contextSizes: null, pricing: null, longContextPricing: null,
+                    ...modelListNotices(fusion)
+                }] : []), ...models.filter(model => model.id !== 'fusion' && model.policy?.state !== 'disabled').map(model => {
+                    const prices = model.billing?.tokenPrices;
+                    const unit = priceUnits.get(model.id);
+                    return {
+                        id: model.id, name: model.name ?? model.id,
+                        efforts: model.capabilities?.supports?.reasoningEffort ? model.supportedReasoningEfforts ?? [] : [],
+                        defaultEffort: model.defaultReasoningEffort ?? null,
+                        ...modelListNotices(model),
+                        contextSizes: modelContextSizes(prices),
+                        pricing: modelPricing(prices, prices?.batchSize, unit),
+                        longContextPricing: modelPricing(prices?.longContext, prices?.batchSize, unit)
+                    };
+                })],
                 agents: discovered.agents.filter(agent => agent.userInvocable !== false).map(agent => ({
                     name: agent.name, displayName: agent.displayName ?? agent.name, description: clip(agent.description, 300)
                 }))
@@ -409,13 +537,24 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
         return catalogPromise;
     }
 
+    function transcriptEvent(raw, previousStatus, seq) {
+        const data = raw.type === 'assistant.turn_start' && previousStatus === 'stopped'
+            ? { ...raw.data, resumed: true } : raw.data;
+        return { ...raw, data, seq };
+    }
+
     function emit(entry, raw) {
+        const previousStatus = entry.status;
+        const status = sessionTurnStatus(previousStatus, raw.type);
+        const resume = raw.type === 'assistant.turn_start' && entry.queuedFromStopped;
+        if (raw.type === 'assistant.turn_start' || raw.type === 'session.idle' || raw.type === 'abort') {
+            entry.lastTurnEvent = raw;
+            entry.queuedFromStopped = false;
+        }
+        if (previousStatus === 'stopped' && status === 'busy') entry.summary = null;
+        entry.status = status;
         entry.summary = activitySummary(raw) ?? entry.summary;
-        if (raw.type === 'assistant.turn_start') {
-            entry.status = 'busy';
-        } else if (raw.type === 'session.idle') {
-            entry.status = 'idle';
-        } else if (raw.type === 'permission.requested') {
+        if (raw.type === 'permission.requested') {
             if (raw.data.assisted?.recommendation === 'approve' && entry.session) {
                 approveAssisted(entry, raw);
             } else {
@@ -425,15 +564,17 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
             entry.pending.delete(raw.data.requestId);
             entry.assisting.delete(raw.data.requestId);
         } else if (raw.type === 'session.model_change') {
-            entry.settings = { ...entry.settings, model: raw.data.model, effort: raw.data.effort };
+            entry.settings = { ...entry.settings, model: raw.data.model, effort: raw.data.effort,
+                contextTier: raw.data.contextTier === undefined && raw.data.model === entry.settings.model
+                    ? entry.settings.contextTier : raw.data.contextTier ?? null };
         } else if (raw.type === 'session.mode_changed') {
             entry.settings = { ...entry.settings, mode: raw.data.mode };
         } else if (raw.type === 'session.permissions_changed') {
             entry.settings = { ...entry.settings, permissionMode: raw.data.permissionMode };
         }
-        const event = { ...raw, seq: entry.seq += 1 };
+        const event = transcriptEvent(raw, resume ? 'stopped' : previousStatus, entry.seq += 1);
         // Usage notifications invalidate live metrics, not the transcript.
-        if (replayable(raw.type)) {
+        if (replayable(raw)) {
             entry.events.push(event);
             if (entry.events.length > maxBufferedEvents) {
                 entry.events.splice(0, entry.events.length - maxBufferedEvents);
@@ -444,8 +585,9 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
         }
     }
 
-    function replayable(type) {
-        return !type.endsWith('_delta') && !contextChanges.has(type);
+    function replayable({ type, data }) {
+        return type !== 'assistant.intent' && !type.endsWith('_delta') && !contextChanges.has(type)
+            && !(type === 'permission.requested' && data.delegated);
     }
 
     // In assisted mode the runtime's judge only recommends; the client applies the approval.
@@ -465,7 +607,7 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
     }
 
     function handle(entry, event) {
-        const normalized = normalizeEvent(event);
+        const normalized = normalizeEvent(event, fusionRoutingIds);
         if (normalized) {
             emit(entry, normalized);
         }
@@ -477,6 +619,7 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
             if (!entry) {
                 throw new AgentError('NOT_FOUND', 'Session is not attached.');
             }
+            requireValue(!entry.summarizing, 'This completion-summary turn does not accept interactive requests.', 'SESSION_BUSY');
             const requestId = request.requestId ?? randomUUID();
             return new Promise(resolve => {
                 entry.pending.set(requestId, { kind, data: { requestId, ...toData(request) }, resolve: answer => resolve(toResult(answer)) });
@@ -503,7 +646,9 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
             onPermissionRequest: () => ({ kind: 'no-result' }),
             permissionMode: settings.permissionMode,
             ...(settings.model ? { model: settings.model } : {}),
+            ...(settings.model === 'fusion' ? { capi: { fusionTier } } : {}),
             ...(settings.effort ? { reasoningEffort: settings.effort } : {}),
+            ...(settings.contextTier ? { contextTier: settings.contextTier } : {}),
             ...(settings.agent ? { agent: settings.agent } : {})
         };
     }
@@ -526,22 +671,40 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
     async function resume(sessionId) {
         const copilot = await client();
         try {
+            const catalog = await loadCatalog();
             const entry = await register(sessionId, onEvent => copilot.resumeSession(sessionId, { ...sessionConfig({ permissionMode: 'manual' }), onEvent }), {});
             const history = await entry.session.getEvents();
+            const { items: pendingPermissions } = await entry.session.rpc.permissions.pendingRequests();
+            const resolvedDuringAttach = new Set(entry.events.filter(event => event.type === 'permission.completed').map(event => event.data.requestId));
+            const startedDuringAttach = entry.events.some(event => event.type === 'assistant.turn_start');
+            const pendingIds = new Set(pendingPermissions.map(item => item.requestId).filter(id => !resolvedDuringAttach.has(id)));
             entry.events = [];
             entry.seq = 0;
             const restored = {};
+            const turn = { status: 'idle' };
             const questions = new Map();
             for (const event of history) {
-                const normalized = historicalInput(event, questions) ?? normalizeEvent(event);
-                if (normalized && replayable(normalized.type)) {
-                    entry.events.push({ ...normalized, seq: entry.seq += 1 });
+                const normalized = historicalInput(event, questions) ?? normalizeEvent(event, fusionRoutingIds);
+                const previousStatus = turn.status;
+                restoreTurn(turn, event);
+                if (normalized) {
+                    if (normalized.type === 'permission.requested' && pendingIds.has(normalized.data.requestId)) {
+                        const data = normalized.data;
+                        if (data.assisted?.recommendation === 'approve') {
+                            data.assisted = { recommendation: 'error', reason: 'Approval is still pending after reconnecting.' };
+                        }
+                        entry.pending.set(data.requestId, { kind: 'permission', data });
+                    }
+                    if (replayable(normalized)) {
+                        entry.events.push(transcriptEvent(normalized, previousStatus, entry.seq += 1));
+                    }
                     if (normalized.type === 'session.model_change') {
                         Object.assign(restored, normalized.data);
                     }
                 }
             }
-            entry.settings = tolerantSettings({ ...restored, ...await currentSettings(entry.session) }, await loadCatalog());
+            if (!startedDuringAttach && entry.status === 'idle' && turn.status === 'stopped') entry.status = turn.status;
+            entry.settings = tolerantSettings({ ...restored, ...await currentSettings(entry.session) }, catalog);
             return entry;
         } catch (error) {
             throw new AgentError('SESSION_UNAVAILABLE', `Cannot resume the session: ${error.message}`);
@@ -561,15 +724,21 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
     }
 
     async function currentSettings(session) {
-        const [mode, agent, permission] = await Promise.all([
+        const [mode, agent, permission, model] = await Promise.all([
             session.rpc.mode.get().catch(() => null),
             session.rpc.agent.getCurrent().catch(() => null),
-            session.rpc.permissions.getMode?.().catch(() => null)
+            session.rpc.permissions.getMode?.().catch(() => null),
+            session.rpc.model?.getCurrent?.().catch(() => null)
         ]);
         return {
             ...(mode ? { mode } : {}),
             ...(agent ? { agent: agent.agent?.name ?? null } : {}),
-            ...(permission?.mode ? { permissionMode: permission.mode } : {})
+            ...(permission?.mode ? { permissionMode: permission.mode } : {}),
+            ...(model?.modelId ? {
+                model: pickerModelId(model.modelId, model.pendingAutoTier !== undefined
+                    ? model.pendingAutoTier : model.activatingAutoTier !== undefined ? model.activatingAutoTier : model.autoTier, fusionRoutingIds),
+                effort: model.reasoningEffort ?? null, contextTier: model.contextTier ?? null
+            } : {})
         };
     }
 
@@ -589,19 +758,30 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
         return results;
     }
 
-    async function sendTo(entry, { prompt, skill, attachments = [], mode }) {
+    async function sendTo(entry, { prompt, skill, command, displayPrompt = prompt, attachments = [], mode, clientTurnId, stepStart }) {
         requireValue(!entry.compacting, 'Wait for conversation compaction to finish.', 'SESSION_BUSY');
         entry.deliveries += 1;
         try {
-            const message = skill ? { prompt: await expandSkill(entry, skill, prompt), displayPrompt: prompt } : { prompt };
+            const message = command ? { prompt: (await invokeCommand(entry, command, prompt)).prompt, displayPrompt }
+                : skill ? { prompt: await expandSkill(entry, skill, prompt), displayPrompt } : { prompt };
             if (mode && mode !== entry.settings.mode) {
                 await entry.session.rpc.mode.set({ mode });
                 entry.settings = { ...entry.settings, mode };
             }
             try {
-                return await entry.session.send({
-                    ...message, attachments: await toAttachments(entry.sessionId, attachments), agentMode: entry.settings.mode ?? 'interactive'
+                const files = await toAttachments(entry.sessionId, attachments);
+                const lastTurnEvent = entry.lastTurnEvent;
+                const messageId = await entry.session.send({
+                    ...message, ...(clientTurnId ? { clientTurnId } : {}),
+                    attachments: files, agentMode: entry.settings.mode ?? 'interactive'
                 });
+                // A step can attach after send is acknowledged but before the runtime reports its turn.
+                if (stepStart && entry.lastTurnEvent === lastTurnEvent && entry.status !== 'busy') {
+                    entry.queuedFromStopped = entry.status === 'stopped';
+                    entry.status = 'busy';
+                    entry.summary = null;
+                }
+                return messageId;
             } catch (error) {
                 throw new AgentError('DELIVERY_FAILED', error.message);
             }
@@ -610,14 +790,67 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
         }
     }
 
-    // Workflow skills such as grill-with-docs disable model invocation, so they must run as user slash commands.
-    async function expandSkill(entry, skill, input) {
-        let skills;
+    async function sessionSkills(entry) {
         try {
-            ({ skills } = await entry.session.rpc.skills.list());
+            return (await entry.session.rpc.skills.list()).skills;
         } catch (error) {
             throw new AgentError('SKILL_UNAVAILABLE', `Cannot list the session's skills: ${error.message}`);
         }
+    }
+
+    async function listSkills(sessionId) {
+        let skills;
+        if (sessionId) {
+            skills = await sessionSkills(await attach(sessionId));
+        } else {
+            const copilot = await client();
+            try {
+                ({ skills } = await copilot.rpc.skills.discover({ projectPaths: [repo] }));
+            } catch (error) {
+                throw new AgentError('SKILL_UNAVAILABLE', `Cannot discover skills: ${error.message}`);
+            }
+        }
+        const commands = new Map();
+        for (const skill of skills) {
+            const name = skill.commandName ?? skill.name;
+            if (skill.enabled && skill.userInvocable && /^[\w.:-]{1,120}$/.test(name) && !commands.has(name)) {
+                commands.set(name, { name, description: clip(skill.description ?? '', 300) });
+            }
+        }
+        return [...commands.values()].sort((a, b) => a.name.localeCompare(b.name));
+    }
+
+    async function listCommands(sessionId) {
+        const { session } = await attach(sessionId);
+        try {
+            const { commands } = await session.rpc.commands.list({ includeBuiltins: true, includeSkills: false, includeClientCommands: false });
+            return commands.filter(({ kind, name }) => kind === 'builtin' && Object.hasOwn(slashCommands, name))
+                .map(({ name, description, allowDuringAgentExecution }) => ({
+                    name, description: clip(description, 300), allowDuringAgentExecution,
+                    sendsMessage: slashCommands[name].outcome === 'agent-prompt'
+                }));
+        } catch (error) {
+            throw new AgentError('COMMAND_UNAVAILABLE', `Cannot list Copilot commands: ${error.message}`);
+        }
+    }
+
+    async function invokeCommand(entry, name, input) {
+        let result;
+        try {
+            result = await entry.session.rpc.commands.invoke({ name, input });
+        } catch (error) {
+            throw new AgentError('COMMAND_UNAVAILABLE', `Cannot run /${name}: ${error.message}`);
+        }
+        const outcome = slashCommands[name].outcome;
+        if (result?.kind !== outcome || typeof (outcome === 'text' ? result.text : result.prompt) !== 'string') {
+            throw new AgentError('COMMAND_UNAVAILABLE', `/${name} returned a result Workbench cannot display.`);
+        }
+        return result;
+    }
+
+    // Workflow skills such as grill-with-docs disable model invocation, so they must run as user slash commands.
+    async function expandSkill(entry, skill, input) {
+        const skills = await sessionSkills(entry);
         const matches = skills.filter(item => item.commandName === skill);
         const candidates = matches.length ? matches : skills.filter(item => item.name === skill || item.declaredName === skill);
         const match = candidates.find(item => item.enabled && item.userInvocable) ?? candidates[0];
@@ -662,31 +895,67 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
             } catch (error) {
                 throw Object.assign(new AgentError('AGENT_UNAVAILABLE', `Cannot create the session: ${error.message}`), { previousDeleted: Boolean(previousSessionId) });
             }
-            if (settings.mode !== 'interactive') {
-                await entry.session.rpc.mode.set({ mode: settings.mode });
-            }
         }
         try {
-            return { sessionId: entry.sessionId, messageId: await sendTo(entry, { prompt, skill, attachments: files, mode: settings.mode }) };
+            if (!reuse && settings.mode !== 'interactive') {
+                await entry.session.rpc.mode.set({ mode: settings.mode });
+            }
+            const messageId = await sendTo(entry, { prompt, skill, attachments: files, mode: settings.mode, stepStart: Boolean(skill) });
+            return { sessionId: entry.sessionId, messageId };
         } catch (error) {
             error.sessionId = entry.sessionId;
             throw error;
         }
     }
 
-    async function send(sessionId, { prompt, attachments, mode }) {
+    async function send(sessionId, { prompt, attachments, mode, clientTurnId, skill, command }) {
         requireValue(typeof prompt === 'string' && (prompt.trim() || attachments?.length), 'Write a message or attach a file.');
         requireValue(mode === undefined || agentModes.includes(mode), 'Unknown agent mode.');
+        requireValue(clientTurnId === undefined || sessionIdText(clientTurnId), 'Invalid client turn ID.');
+        requireValue(skill === undefined || command === undefined, 'Choose either a skill or a command.');
+        const slash = skill === undefined && command === undefined ? null : /^\/([\w.:-]{1,120})(?:\s+([\s\S]*))?$/.exec(prompt.trim());
+        requireValue(skill === undefined || slash?.[1] === skill, 'The skill must match the slash command.');
+        requireValue(command === undefined || (slash?.[1] === command && Object.hasOwn(slashCommands, command)), 'Unsupported slash command.');
+        const input = slash?.[2] ?? '';
         const files = validateAttachments(attachments);
+        const spec = command === undefined ? null : slashCommands[command];
+        if (spec) {
+            requireValue(spec.input ? Boolean(input) : !input, spec.input ? `Provide a ${spec.input} after /${command}.` : `/${command} does not take arguments.`);
+            requireValue(spec.outcome !== 'text' || !files.length, `/${command} does not accept attachments.`);
+        }
         const entry = await attach(sessionId);
-        return { messageId: await sendTo(entry, { prompt: prompt || 'See the attached files.', attachments: files, mode }) };
+        requireValue(!entry.summarizing, 'Wait for the workflow summary to finish.', 'SESSION_BUSY');
+        if (spec?.outcome === 'text') {
+            const result = await invokeCommand(entry, command, input);
+            return { commandOutput: clip(stripVTControlCharacters(result.text), 16000) };
+        }
+        if (spec) requireValue(entry.status !== 'busy' && entry.deliveries === 0, 'Wait for the agent to finish before starting research.', 'SESSION_BUSY');
+        return { messageId: await sendTo(entry, {
+            prompt: slash ? input : prompt || 'See the attached files.', skill, command, displayPrompt: prompt,
+            attachments: files, mode, clientTurnId
+        }) };
     }
 
     async function configure(sessionId, changes) {
         const entry = await attach(sessionId);
+        requireValue(!entry.summarizing, 'Wait for the workflow summary to finish.', 'SESSION_BUSY');
         requireValue(!entry.compacting, 'Wait for conversation compaction to finish.', 'SESSION_BUSY');
-        const next = validateSettings({ ...entry.settings, ...changes }, await loadCatalog());
+        entry.configuring = (entry.configuring ?? 0) + 1;
+        try {
+            return await configureEntry(entry, changes);
+        } finally {
+            entry.configuring -= 1;
+        }
+    }
+
+    async function configureEntry(entry, changes) {
+        const catalog = await loadCatalog();
+        const next = validateSettings({ ...entry.settings,
+            ...(changes.model !== undefined && changes.model !== entry.settings.model ? { contextTier: null } : {}),
+            ...changes }, catalog);
         const { session } = entry;
+        const contextChanged = next.model === entry.settings.model && next.contextTier !== entry.settings.contextTier;
+        if (contextChanged) requireValue(entry.status !== 'busy', 'Wait for the agent to finish before changing context size.', 'SESSION_BUSY');
         if (changes.agent !== undefined && changes.agent !== entry.settings.agent) {
             await (next.agent ? session.rpc.agent.select({ name: next.agent }) : session.rpc.agent.deselect());
         }
@@ -696,13 +965,73 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
         if (changes.permissionMode !== undefined && changes.permissionMode !== entry.settings.permissionMode) {
             await session.rpc.permissions.setMode({ mode: next.permissionMode });
         }
-        if ((changes.model !== undefined || changes.effort !== undefined) && next.model
-            && (next.model !== entry.settings.model || next.effort !== entry.settings.effort)) {
-            await session.setModel(next.model, { reasoningSummary, ...(next.effort ? { reasoningEffort: next.effort } : {}) });
+        if (next.model && (next.model !== entry.settings.model || next.effort !== entry.settings.effort || contextChanged)) {
+            const options = { reasoningSummary,
+                ...(next.effort !== null || entry.settings.effort !== null ? { reasoningEffort: next.effort } : {}),
+                ...(next.model === 'fusion' ? { fusionTier } : {}),
+                ...(next.model === 'auto' && fusionTier ? { autoTier: null } : {}),
+                ...(next.contextTier ? { contextTier: next.contextTier } : {}) };
+            if (contextChanged) {
+                const result = await session.rpc.model.switchTo({ modelId: next.model, ...options, runCompactionPreflight: true });
+                requireValue(result.status !== 'confirmation_required',
+                    'Compact the conversation before switching to this context size.', 'SESSION_BUSY');
+                requireValue(!result.deferred, 'The context size change is queued until the current turn finishes.', 'SESSION_BUSY');
+            } else {
+                await session.setModel(next.model, options);
+            }
         }
         entry.settings = next;
         remember(next);
         return snapshot(entry);
+    }
+
+    async function summarize(sessionId, prompt) {
+        const entry = await attach(sessionId);
+        const busy = () => entry.status === 'busy' || entry.deliveries || entry.configuring
+            || entry.compacting || entry.pending.size || entry.assisting.size;
+        const busyMessage = 'Wait for the current agent turn to finish before generating a summary.';
+        requireValue(!entry.summarizing && !busy(), busyMessage, 'SESSION_BUSY');
+        entry.summarizing = true;
+        const { session } = entry;
+        const permissions = session.rpc.permissions;
+        let previous;
+        let discard = false;
+        try {
+            const { processing } = await session.rpc.metadata.isProcessing();
+            requireValue(!processing && !busy(), busyMessage, 'SESSION_BUSY');
+            ({ mode: previous } = await permissions.getMode());
+            requireValue(permissionModes.includes(previous), 'Cannot determine the session permission mode.', 'SESSION_UNAVAILABLE');
+            await permissions.setMode({ mode: 'allow-all' });
+            try {
+                await session.sendAndWait({ prompt, agentMode: 'interactive' }, 180000);
+            } catch (error) {
+                try {
+                    await session.abort();
+                } catch (abortError) {
+                    discard = true;
+                    throw new AgentError('SUMMARY_FAILED', `${error.message} Could not stop the summary turn: ${abortError.message}`);
+                }
+                throw new AgentError('SUMMARY_FAILED', `The summary turn did not finish: ${error.message}`);
+            }
+        } finally {
+            try {
+                if (permissionModes.includes(previous)) {
+                    try {
+                        await permissions.setMode({ mode: previous });
+                        entry.settings = { ...entry.settings, permissionMode: previous };
+                    } catch (error) {
+                        discard = true;
+                        throw new AgentError('SUMMARY_FAILED', `Could not restore the session permission mode: ${error.message}`);
+                    }
+                }
+            } finally {
+                try {
+                    if (discard) await release(sessionId);
+                } finally {
+                    entry.summarizing = false;
+                }
+            }
+        }
     }
 
     function pendingEntry(entry, requestId, kind) {
@@ -721,7 +1050,8 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
             const result = answer.decision === 'once' ? { kind: 'approve-once', approvedInteractively: true }
                 : answer.decision === 'session' ? { kind: 'approve-for-session' }
                     : { kind: 'reject', ...(answer.feedback ? { feedback: clip(answer.feedback, 2000) } : {}) };
-            await entry.session.rpc.permissions.handlePendingPermissionRequest({ requestId, result, decisionContext: humanDecision });
+            const applied = await entry.session.rpc.permissions.handlePendingPermissionRequest({ requestId, result, decisionContext: humanDecision });
+            requireValue(applied.success, 'Copilot did not apply this permission decision. The request may no longer be active.', 'NOT_FOUND');
             return { ok: true };
         }
         if (kind === 'input') {
@@ -875,6 +1205,7 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
 
     async function compact(sessionId) {
         const entry = await attach(sessionId);
+        requireValue(!entry.summarizing, 'Wait for the workflow summary to finish.', 'SESSION_BUSY');
         const busy = () => entry.status === 'busy' || entry.deliveries || entry.pending.size || entry.assisting.size;
         const message = 'Wait until the agent is idle before compacting the conversation.';
         requireValue(!entry.compacting && !busy(), message, 'SESSION_BUSY');
@@ -893,6 +1224,7 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
 
     async function abort(sessionId) {
         const entry = await attach(sessionId);
+        requireValue(!entry.summarizing, 'Wait for the workflow summary to finish.', 'SESSION_BUSY');
         agentBrowser?.close(sessionId);
         await entry.session.abort();
         return { ok: true };
@@ -904,6 +1236,7 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
             return;
         }
         live.delete(sessionId);
+        savedStatuses.delete(sessionId);
         agentBrowser?.close(sessionId);
         for (const pending of entry.pending.values()) {
             pending.resolve?.({ answer: 'The user closed this session.', wasFreeform: true, approved: false });
@@ -913,7 +1246,18 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
         await entry.session?.disconnect().catch(error => log(`Disconnect failed: ${error.message}`));
     }
 
-    async function remove(sessionId) {
+    async function remove(sessionId, { strict = false, requireIdle = false } = {}) {
+        if (requireIdle) {
+            const entry = live.get(sessionId);
+            requireValue(!entry || (entry.status === 'idle' && !entry.pending.size && !entry.deliveries
+                && !entry.compacting && !entry.summarizing), 'Wait for the setup agent to finish.', 'SESSION_BUSY');
+        }
+        if (strict) {
+            const copilot = await client();
+            await copilot.deleteSession(sessionId);
+            await release(sessionId);
+            return;
+        }
         await release(sessionId);
         const copilot = await client();
         await copilot.deleteSession(sessionId).catch(error => log(`Delete session ${sessionId} failed: ${error.message}`));
@@ -926,12 +1270,30 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
         }
     }
 
-    const busyCount = () => [...live.values()].filter(entry => entry.status === 'busy' || entry.pending.size || entry.compacting).length;
+    const busyCount = () => [...live.values()].filter(entry => entry.status === 'busy' || entry.pending.size || entry.compacting || entry.summarizing).length;
 
     const activity = () => Object.fromEntries([...live.values()].map(entry => [entry.sessionId, {
         status: entry.pending.size ? 'waiting' : entry.status,
-        summary: entry.summary ?? null
+        summary: entry.status === 'stopped' && !entry.pending.size ? null : entry.summary ?? null
     }]));
 
-    return { catalog, start, send, configure, respond, subscribe, sessionInfo, mcpInfo, compact, abort, release, remove, stop, busyCount, activity, isLive: sessionId => live.has(sessionId) };
+    async function activityFor(sessionId) {
+        requireValue(sessionIdText(sessionId), 'A valid session ID is required.');
+        if (live.has(sessionId) && !attaching.has(sessionId)) return activity()[sessionId];
+        if (!savedStatuses.has(sessionId)) {
+            savedStatuses.set(sessionId, Promise.resolve().then(() => readSavedHistory(sessionId)).then(history => {
+                const turn = { status: 'idle' };
+                for (const event of history) restoreTurn(turn, event);
+                return turn.status === 'stopped' ? { status: 'stopped', summary: null } : null;
+            }).catch(error => {
+                log(`Cannot read saved session status: ${error.message}`);
+                savedStatuses.delete(sessionId);
+                throw new AgentError('SESSION_UNAVAILABLE', 'Cannot read saved session status.');
+            }));
+        }
+        const saved = await savedStatuses.get(sessionId);
+        return live.has(sessionId) && !attaching.has(sessionId) ? activity()[sessionId] : saved;
+    }
+
+    return { catalog, listSkills, listCommands, start, send, configure, summarize, respond, subscribe, sessionInfo, mcpInfo, compact, abort, release, remove, stop, busyCount, activity, activityFor, isLive: sessionId => live.has(sessionId) };
 }

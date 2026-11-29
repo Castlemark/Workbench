@@ -1,0 +1,28 @@
+export function positionOverlay(panel, anchor, { sides, gap = 8, offset = 14, inset = 24, fitHeight = false, align = 'start' }) {
+    const target = anchor.getBoundingClientRect();
+    const viewportWidth = document.documentElement.clientWidth;
+    const viewportHeight = document.documentElement.clientHeight;
+    if (fitHeight) panel.style.maxHeight = '';
+    const width = panel.offsetWidth;
+    const natural = panel.offsetHeight;
+    const available = {
+        below: viewportHeight - target.bottom - offset - gap,
+        above: target.top - offset - gap,
+        right: viewportWidth - target.right - offset - gap
+    };
+    const side = sides.find(side => available[side] >= (side === 'right' ? width : natural))
+        ?? sides.reduce((best, side) => available[side] > available[best] ? side : best);
+    const beside = side === 'right';
+    const height = fitHeight ? Math.min(natural, Math.max(0, available[side])) : natural;
+    const center = target.left + target.width / 2;
+    const clamp = (value, size, limit) => Math.max(gap, Math.min(value, limit - size - gap));
+    const left = clamp(beside ? target.right + offset : align === 'center' ? center - width / 2 : target.left, width, viewportWidth);
+    const top = clamp(beside ? target.top : side === 'above' ? target.top - offset - height : target.bottom + offset, height, viewportHeight);
+    if (fitHeight) panel.style.maxHeight = `${height}px`;
+    panel.style.left = `${left}px`;
+    panel.style.top = `${top}px`;
+    panel.dataset.wedge = beside ? 'left' : side === 'above' ? 'bottom' : 'top';
+    const at = beside ? target.top + target.height / 2 - top
+        : (align === 'near-start' ? Math.min(center, target.left + inset) : center) - left;
+    panel.style.setProperty('--wedge-at', `${Math.max(inset, Math.min(at, (beside ? height : width) - inset))}px`);
+}

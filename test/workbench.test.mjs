@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, writeFile, rm, mkdir, readdir, symlink } from 'node:fs/promises';
+import { mkdtemp, readFile, writeFile, rm, mkdir, readdir, rmdir, symlink } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createWorkbench } from '../src/store.mjs';
@@ -12,8 +12,11 @@ import { renderMarkdown, renderNotes } from '../src/markdown.mjs';
 import { handoffPrompt, parseBlockers, ticketGroups, workTimeline, workflowProgress } from '../src/insights.mjs';
 import { gitActivity, referencedPaths, repositoryJiraUrl, webUrl } from '../src/git.mjs';
 import { createNavigation } from '../src/navigation.mjs';
-import { canEditLiveChat, canStartChat, permissionIconKind, toolGroupTitle } from '../src/chat.mjs';
+import { canEditLiveChat, canStartChat, chatActions, permissionIconKind, toolGroupTitle } from '../src/chat.mjs';
+import { sessionFinishPanel } from '../src/session-status.mjs';
+import { createDashboardRefresh } from '../src/dashboard-refresh.mjs';
 import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { promisify } from 'node:util';
 
 test('combined chat titles pluralize counted objects without changing singular or already plural titles', () => {
@@ -56,6 +59,17 @@ test('live chat interaction requires an open active session for the selected ste
     assert.equal(canEditLiveChat({ ...work, currentStepId: null }, undefined), false);
 });
 
+test('session activity gates step completion independently of delivery eligibility', () => {
+    const eligible = { ready: true, canComplete: true };
+    assert.equal(sessionFinishPanel({ ...eligible, status: 'idle' }), 'complete');
+    assert.equal(sessionFinishPanel({ ...eligible, status: 'stopped' }), 'continue');
+    for (const status of ['loading', 'busy', 'offline', 'released']) {
+        assert.equal(sessionFinishPanel({ ...eligible, status }), null, status);
+    }
+    assert.equal(sessionFinishPanel({ ...eligible, status: 'stopped', ready: false }), null);
+    assert.equal(sessionFinishPanel({ ...eligible, status: 'idle', canComplete: false }), null);
+});
+
 test('start chat interaction requires the ready step or an offered branch', () => {
     const work = { currentStepId: 'spec', status: 'ready' };
     const step = { id: 'spec' };
@@ -67,6 +81,49 @@ test('start chat interaction requires the ready step or an offered branch', () =
     const choosing = { currentStepId: 'review', status: 'choosing' };
     assert.equal(canStartChat(choosing, { id: 'fix' }, workflow), true);
     assert.equal(canStartChat(choosing, step, workflow), false);
+});
+
+test('chat actions follow the session snapshot, pending input, and delivery state', () => {
+    const idle = { status: 'idle', sessionId: 'session', hasSnapshot: true, finishStatus: 'delivery-uncertain' };
+    const actions = chatActions(idle);
+    assert.equal(actions.complete, true);
+    assert.equal(actions.retry, true);
+    assert.equal(chatActions({ ...idle, finishStatus: 'awaiting-confirmation' }).retry, false);
+    for (const blocked of [{ waiting: true }, { loading: true }, { hasSnapshot: false }, { completing: true }]) {
+        assert.equal(chatActions({ ...idle, ...blocked }).complete, false);
+        assert.equal(chatActions({ ...idle, ...blocked }).retry, false);
+    }
+    assert.equal(chatActions({ ...idle, status: 'stopped' }).continueSession, true);
+    assert.equal(chatActions({ ...idle, status: 'busy' }).stop, true);
+    assert.equal(chatActions({ ...idle, status: 'busy', readOnly: true }).stop, false);
+    assert.equal(chatActions({ ...idle, attaching: true }).send, false);
+});
+
+test('dashboard refresh keeps one request in flight and ignores snapshots invalidated by edits or writes', async () => {
+    const requests = [];
+    const applied = [];
+    let editing = false;
+    const refresh = createDashboardRefresh({
+        load: () => new Promise(resolve => requests.push(resolve)),
+        canRefresh: () => !editing,
+        apply: snapshot => applied.push(snapshot),
+        onError: error => assert.fail(error.message)
+    });
+    const beforeWrite = refresh.refresh();
+    await refresh.refresh();
+    assert.equal(requests.length, 1);
+    refresh.invalidate();
+    requests.shift()('before write');
+    await beforeWrite;
+    const beforeEdit = refresh.refresh();
+    editing = true;
+    requests.shift()('before editing');
+    await beforeEdit;
+    editing = false;
+    const current = refresh.refresh();
+    requests.shift()('current');
+    await current;
+    assert.deepEqual(applied, ['current']);
 });
 
 test('workflow progress combines ticket completion with pending review and does not complete closed work', () => {
@@ -707,7 +764,7 @@ test('all workflows traverse alternatives, ticket loops and review/fix merges wi
     }
 });
 
-test('two providers cannot overwrite a stale board or duplicate delivery in flight', async t => {
+test('delivery blocks same-item actions but preserves unrelated writes made before acknowledgment', async t => {
     let release;
     let entered;
     const sending = new Promise(resolve => { entered = resolve; });
@@ -716,19 +773,29 @@ test('two providers cannot overwrite a stale board or duplicate delivery in flig
         return new Promise(resolve => { release = resolve; });
     });
     const state = await add(board);
-    const second = createWorkbench(file, async () => assert.fail('Duplicate dispatch'));
+    const second = createWorkbench(file, async () => assert.fail('Duplicate dispatch'), { lockWaitMs: 100 });
     await assert.rejects(second.createWork({ revision: 0, workflow: 'feature', title: 'Stale', context: '' }), { code: 'STALE_STATE' });
     const pending = board.startStep(operation(state));
     await sending;
+    let written;
     try {
         const inFlight = await second.getState();
         assert.equal(inFlight.items[0].status, 'sending');
+        assert.equal(inFlight.revision, state.revision + 1);
         await assert.rejects(second.startStep(operation(inFlight)), { code: 'STORAGE_BUSY' });
         await assert.rejects(second.allowRetry({ ...operation(inFlight), confirmed: true }), { code: 'STORAGE_BUSY' });
+        await assert.rejects(second.completeStep({ ...operation(inFlight), confirmed: true }), { code: 'STORAGE_BUSY' });
+        written = await add(second, 'feature', 'Unrelated work');
+        assert.equal(written.items.find(work => work.id === state.items[0].id).status, 'sending');
     } finally {
         release({ messageId: 'message-1', sessionId: 'session-1' });
         await pending;
     }
+    const acknowledged = await second.getState();
+    assert.equal(acknowledged.revision, written.revision + 1);
+    assert.equal(acknowledged.items.find(work => work.id === state.items[0].id).status, 'awaiting-confirmation');
+    assert.ok(acknowledged.items.some(work => work.title === 'Unrelated work'));
+    await second.allowRetry({ ...operation(acknowledged), confirmed: true });
 });
 
 test('uncertain delivery is visible and requires explicit recovery before retrying', async t => {
@@ -806,7 +873,9 @@ test('HTTP UI serves local assets and protects state mutations with same-origin 
     assert.equal(page.status, 200);
     assert.match(page.headers.get('content-security-policy'), /script-src 'self'/);
     assert.equal((await fetch(new URL('client.mjs', live.url))).status, 200);
+    assert.equal((await fetch(new URL('dashboard-refresh.mjs', live.url))).status, 200);
     assert.equal((await fetch(new URL('graph.mjs', live.url))).status, 200);
+    assert.equal((await fetch(new URL('step-state.mjs', live.url))).status, 200);
     assert.equal((await fetch(new URL('workflows.mjs', live.url))).status, 200);
     const createUrl = new URL('api/create', live.url);
     const body = JSON.stringify({ revision: 0, workflow: 'feature', title: '<script>not executable</script>', context: '' });
@@ -882,9 +951,13 @@ test('a provider interruption preserves progress and requires verification notes
     const persisted = JSON.parse(await readFile(file, 'utf8'));
     persisted.items[0].status = 'sending';
     await writeFile(file, JSON.stringify(persisted));
+    const lock = `${file}.delivery-${createHash('sha256').update(persisted.items[0].id).digest('hex')}.lock`;
+    await mkdir(lock);
     const reopened = createWorkbench(file, async () => assert.fail('Must not resend on reopen'));
     const recovered = await reopened.initialize();
     assert.equal(recovered.items[0].history.length, 0);
+    await assert.rejects(reopened.confirmStep({ ...operation(recovered), confirmed: true, notes: 'Verified.' }), { code: 'STORAGE_BUSY' });
+    await rmdir(lock);
     await assert.rejects(reopened.confirmStep({ ...operation(recovered), confirmed: true, notes: '' }));
     const confirmed = await reopened.confirmStep({
         ...operation(recovered), confirmed: true, notes: 'Checked the conversation and verified the result.'
@@ -953,6 +1026,50 @@ test('completing a step in the chat advances single paths and waits for an expli
         [['shape', 'spec'], ['spec', 'tickets'], ['tickets', 'implement-spec']]);
     assert.equal(state.items[0].history[0].notes, 'Shape agreed.');
     await assert.rejects(reopened.choosePath({ ...operation(state), nextStepId: 'review' }), { code: 'INVALID_STEP' });
+});
+
+test('final acceptance waits for a new summary beside the tickets and makes it readable after completion', async t => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'workbench-summary-'));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const folder = path.join(root, '.scratch', 'example');
+    const issues = path.join(folder, 'issues');
+    await mkdir(issues, { recursive: true });
+    await writeFile(path.join(folder, 'spec.md'), '# Example work\nStatus: ready\n');
+    await writeFile(path.join(issues, '01-ticket.md'), '# Ticket\nStatus: done\n');
+    const source = '.scratch/example/issues/workflow-completion-summary.md';
+    const contents = '## Delivered\n\n- **Verified** the change.\n';
+    const started = Promise.withResolvers();
+    const finish = Promise.withResolvers();
+    let write = false;
+    const board = createWorkbench(path.join(root, 'state.json'), async () => ({ sessionId: 'review-session', messageId: 'm' }), {
+        projectRoot: root,
+        summarize: async (id, prompt) => {
+            assert.equal(id, 'review-session');
+            assert.ok(prompt.includes(source));
+            if (write) {
+                started.resolve();
+                await finish.promise;
+                await writeFile(path.join(root, source), contents);
+            }
+        }
+    });
+    let state = await board.initialize();
+    assert.equal(state.items[0].currentStepId, 'review');
+    state = await board.startStep(operation(state));
+    state = await board.completeStep({ ...operation(state), confirmed: true });
+    await assert.rejects(board.finishWorkflow(operation(state)), { code: 'SUMMARY_FAILED' });
+    assert.equal((await board.getState()).items[0].status, 'choosing');
+    await assert.rejects(board.getDocument({ source }), { code: 'NOT_FOUND' });
+    write = true;
+    const accepting = board.finishWorkflow(operation(state));
+    await started.promise;
+    assert.equal((await board.getState()).items[0].currentStepId, 'review');
+    finish.resolve();
+    state = await accepting;
+    assert.equal(state.items[0].currentStepId, null);
+    assert.equal(state.items[0].completionSummary, source);
+    assert.deepEqual(state.items[0].project.tickets.map(ticket => ticket.number), [1]);
+    assert.equal((await board.getDocument({ source })).contents, contents);
 });
 
 test('a choosing state without its pending outcome is reported as corrupt', async t => {
@@ -1150,6 +1267,49 @@ test('Jira links use the local checkout configuration and reject unsafe base URL
 
     await git('config', '--local', '--unset', 'workbench.jiraUrl');
     assert.equal(await repositoryJiraUrl(root), null);
+});
+
+test('project file autocomplete lists tracked and unignored files and serves only safe, size-limited attachments', async t => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'workbench-files-'));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const project = path.join(root, 'project');
+    const outside = path.join(root, 'outside');
+    const docs = path.join(project, 'docs');
+    await Promise.all([mkdir(docs, { recursive: true }), mkdir(outside)]);
+    const git = (...args) => promisify(execFile)('git', args, { cwd: project });
+    await git('init', '-q');
+    const photo = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+    await Promise.all([
+        writeFile(path.join(project, '.gitignore'), 'ignored.txt\n'),
+        writeFile(path.join(project, 'ignored.txt'), 'not indexed'),
+        writeFile(path.join(project, 'large.txt'), Buffer.alloc(10 * 1024 * 1024 + 1)),
+        writeFile(path.join(project, 'new image.png'), photo),
+        writeFile(path.join(docs, 'notes.txt'), 'original'),
+        writeFile(path.join(outside, 'notes.txt'), 'not in project')
+    ]);
+    await git('add', '--', 'docs/notes.txt');
+    await writeFile(path.join(docs, 'notes.txt'), 'working copy');
+    const board = createWorkbench(path.join(root, 'state.json'), assert.fail, { projectRoot: project });
+    const server = await serveWorkbench(board, assert.fail, null);
+    t.after(() => server.close());
+    const token = (await (await fetch(server.url)).text()).match(/name="workbench-token" content="([^"]+)"/)[1];
+    const get = route => fetch(new URL(`api/${route}`, server.url), { headers: { 'X-Workbench-Token': token } });
+    const attach = file => get(`project-files/attachment?${new URLSearchParams({ path: file })}`);
+    assert.equal((await fetch(new URL('api/project-files', server.url))).status, 403);
+    assert.deepEqual(await (await get('project-files')).json(), ['.gitignore', 'docs/notes.txt', 'large.txt', 'new image.png']);
+    assert.equal(await (await attach('docs/notes.txt')).text(), 'working copy');
+    const image = await attach('new image.png');
+    assert.equal(image.headers.get('content-type'), 'image/png');
+    assert.deepEqual(Buffer.from(await image.arrayBuffer()), photo);
+    assert.equal((await attach('ignored.txt')).status, 404);
+    assert.equal((await attach('../outside/notes.txt')).status, 400);
+    assert.equal((await attach('.git/config')).status, 400);
+    assert.equal((await attach('large.txt')).status, 400);
+    await rm(path.join(docs, 'notes.txt'));
+    assert.equal((await attach('docs/notes.txt')).status, 404);
+    await rmdir(docs);
+    await symlink(outside, docs, process.platform === 'win32' ? 'junction' : 'dir');
+    assert.equal((await attach('docs/notes.txt')).status, 404);
 });
 
 test('git file references normalize Windows separators before validating and deduplicating paths', () => {

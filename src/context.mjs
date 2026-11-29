@@ -3,7 +3,7 @@ import { renderNotes } from './markdown.mjs';
 import { blockerText, evidenceFields, handoffPrompt, ticketGroups, ticketLabel, workTimeline, workflowProgress } from './insights.mjs';
 import { hideTip, showTip } from './tooltip.mjs';
 
-const openPanels = new Set();
+const panelStates = new Map();
 const drafts = new Map();
 const gitCache = new Map();
 
@@ -18,16 +18,13 @@ function element(tag, text, className) {
     return node;
 }
 
-function persistentDetails(key, summary, className) {
+export function persistentDetails(key, summary, className, initiallyOpen = false) {
     const details = element('details', undefined, className);
     details.dataset.panel = key;
-    details.open = openPanels.has(key);
+    details.open = panelStates.get(key) ?? initiallyOpen;
     details.addEventListener('toggle', () => {
-        if (details.open) {
-            openPanels.add(key);
-        } else {
-            openPanels.delete(key);
-        }
+        if (details.open === initiallyOpen) panelStates.delete(key);
+        else panelStates.set(key, details.open);
     });
     details.append(element('summary', summary));
     return details;

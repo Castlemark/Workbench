@@ -1,6 +1,6 @@
 import { realpath } from 'node:fs/promises';
 import path from 'node:path';
-import { WorkbenchError } from './store.mjs';
+import { WorkbenchError } from './errors.mjs';
 
 const editorActions = ['diagnostics', 'references', 'active-editor', 'open-file'];
 const unpaired = 'Pair this workspace on the Workbench home screen or in Session Info → VS Code first.';

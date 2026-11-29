@@ -1,4 +1,6 @@
 import { renderMarkdown } from './markdown.mjs';
+import { positionOverlay } from './overlay-position.mjs';
+import { loadDocument } from './renderer-request.mjs';
 
 const openDelayMs = 350;
 const closeDelayMs = 250;
@@ -18,20 +20,12 @@ function kind(source) {
     return source.endsWith('/spec.md') ? 'SPEC' : source.endsWith('/map.md') ? 'MAP' : 'TICKET';
 }
 
-function load(source, token) {
+function load(source, request) {
     const cached = cache.get(source);
     if (cached && Date.now() - cached.loadedAt < cacheMs) {
         return cached.promise;
     }
-    const promise = fetch(`/api/document?${new URLSearchParams({ source })}`, {
-        headers: { 'X-Workbench-Token': token }
-    }).then(async response => {
-        const document = await response.json();
-        if (!response.ok) {
-            throw new Error(document.error || `Cannot open document (${response.status}).`);
-        }
-        return document;
-    });
+    const promise = loadDocument(request, source);
     cache.set(source, { promise, loadedAt: Date.now() });
     promise.catch(() => cache.delete(source));
     return promise;
@@ -62,24 +56,31 @@ function previewPanel(id) {
 }
 
 function placePreview(panel, anchor) {
-    const target = anchor.getBoundingClientRect();
-    const width = panel.offsetWidth;
-    const offset = gap + 6;
-    const spaceBelow = innerHeight - target.bottom - offset - gap;
-    const spaceAbove = target.top - offset - gap;
-    panel.style.maxHeight = '';
-    const natural = panel.offsetHeight;
-    const below = natural <= spaceBelow || spaceBelow >= spaceAbove;
-    const height = Math.min(natural, Math.max(below ? spaceBelow : spaceAbove, 120));
-    const left = Math.min(Math.max(gap, target.left), innerWidth - width - gap);
-    panel.style.maxHeight = `${height}px`;
-    panel.style.top = `${Math.max(gap, below ? target.bottom + offset : target.top - offset - height)}px`;
-    panel.style.left = `${left}px`;
-    panel.dataset.wedge = below ? 'top' : 'bottom';
-    panel.style.setProperty('--wedge-at', `${Math.max(24, Math.min(target.left + Math.min(target.width / 2, 24) - left, width - 24))}px`);
+    positionOverlay(panel, anchor, { sides: ['below', 'above'], gap, offset: gap + 6, fitHeight: true, align: 'near-start' });
 }
 
-export function installDocumentPreviews(token) {
+function previewTimers(hide) {
+    let opening;
+    let closing;
+    const cancelClose = () => clearTimeout(closing);
+    const cancel = () => {
+        clearTimeout(opening);
+        cancelClose();
+    };
+    return {
+        cancel, cancelClose,
+        open(show) {
+            cancel();
+            opening = setTimeout(show, openDelayMs);
+        },
+        close() {
+            cancel();
+            closing = setTimeout(hide, closeDelayMs);
+        }
+    };
+}
+
+export function installDocumentPreviews(requestDocument) {
     const { panel, eyebrow, title, titleRow, meta, body } = previewPanel('document-preview');
     panel.hidden = true;
     const open = document.createElement('a');
@@ -93,8 +94,7 @@ export function installDocumentPreviews(token) {
     document.body.append(panel);
 
     let anchor = null;
-    let openTimer;
-    let closeTimer;
+    const timers = previewTimers(hide);
     let request = 0;
     let suppressedFocus = null;
 
@@ -107,8 +107,7 @@ export function installDocumentPreviews(token) {
     }
 
     function hide() {
-        clearTimeout(openTimer);
-        clearTimeout(closeTimer);
+        timers.cancel();
         request += 1;
         if (anchor) {
             anchor.removeAttribute('aria-describedby');
@@ -118,7 +117,7 @@ export function installDocumentPreviews(token) {
     }
 
     async function show(link, source) {
-        clearTimeout(closeTimer);
+        timers.cancelClose();
         if (anchor === link && !panel.hidden) {
             return;
         }
@@ -135,7 +134,7 @@ export function installDocumentPreviews(token) {
         body.scrollTop = 0;
         place();
         try {
-            const document = await load(source, token);
+            const document = await load(source, requestDocument);
             if (current !== request) {
                 return;
             }
@@ -160,23 +159,15 @@ export function installDocumentPreviews(token) {
         return source ? { link, source } : null;
     }
 
-    function scheduleHide() {
-        clearTimeout(openTimer);
-        clearTimeout(closeTimer);
-        closeTimer = setTimeout(hide, closeDelayMs);
-    }
-
     document.addEventListener('pointerover', event => {
         const found = linkFrom(event.target);
         if (found) {
-            clearTimeout(closeTimer);
-            clearTimeout(openTimer);
-            openTimer = setTimeout(() => show(found.link, found.source), openDelayMs);
+            timers.open(() => show(found.link, found.source));
         }
     });
     document.addEventListener('pointerout', event => {
         if (linkFrom(event.target) && !panel.contains(event.relatedTarget)) {
-            scheduleHide();
+            timers.close();
         }
     });
     document.addEventListener('focusin', event => {
@@ -191,22 +182,26 @@ export function installDocumentPreviews(token) {
     });
     document.addEventListener('focusout', event => {
         if (linkFrom(event.target) && !panel.contains(event.relatedTarget)) {
-            scheduleHide();
+            timers.close();
         }
     });
-    panel.addEventListener('pointerenter', () => clearTimeout(closeTimer));
+    panel.addEventListener('pointerenter', timers.cancelClose);
     panel.addEventListener('pointerleave', event => {
         if (!anchor?.contains(event.relatedTarget)) {
-            scheduleHide();
+            timers.close();
         }
     });
     panel.addEventListener('focusout', event => {
         if (!panel.contains(event.relatedTarget) && event.relatedTarget !== anchor) {
-            scheduleHide();
+            timers.close();
         }
     });
+    document.addEventListener('pointerdown', event => {
+        if (!panel.contains(event.target) && !anchor?.contains(event.target)) hide();
+    });
     document.addEventListener('keydown', event => {
-        if (event.key === 'Escape' && !panel.hidden) {
+        if (event.key === 'Escape' && !event.defaultPrevented && !panel.hidden && !document.querySelector(':modal, :popover-open')) {
+            event.preventDefault();
             const link = anchor;
             const returnFocus = panel.contains(document.activeElement);
             hide();
@@ -219,6 +214,117 @@ export function installDocumentPreviews(token) {
     document.addEventListener('workbench:navigate', hide);
     addEventListener('scroll', event => !panel.hidden && !panel.contains(event.target) && place(), true);
     addEventListener('resize', () => !panel.hidden && place());
+}
+
+export function installSubagentPreview(dialog, chatIntent) {
+    const { panel, eyebrow, title, meta, body } = previewPanel('subagent-preview');
+    panel.popover = 'manual';
+    eyebrow.textContent = 'SUBAGENT CHAT';
+    body.className = 'subagent-preview-body';
+    const intent = chatIntent.cloneNode(true);
+    intent.removeAttribute('id');
+    const intentLabel = intent.querySelector('span');
+    const defaultIntent = intentLabel.textContent;
+    panel.append(intent);
+    dialog.append(panel);
+    let active;
+    const timers = previewTimers(hide);
+
+    function hide() {
+        timers.cancel();
+        if (!active) return false;
+        const returnFocus = panel.contains(document.activeElement);
+        const { trigger } = active;
+        if (trigger.hasAttribute('aria-expanded')) trigger.setAttribute('aria-expanded', 'false');
+        active = undefined;
+        panel.hidePopover();
+        body.replaceChildren();
+        if (returnFocus && trigger.checkVisibility()) trigger.focus();
+        return true;
+    }
+
+    function place() {
+        if (!active) return;
+        if (active.trigger.checkVisibility()) placePreview(panel, active.trigger);
+        else hide();
+    }
+
+    function refresh(agent, follow = false) {
+        if (active?.agent !== agent) return;
+        title.textContent = agent.assignment || agent.displayName;
+        meta.textContent = [agent.assignment && agent.displayName, agent.state[0].toUpperCase() + agent.state.slice(1),
+            agent.error].filter(Boolean).join(' \u00b7 ');
+        intent.hidden = agent.state !== 'running';
+        intentLabel.textContent = agent.intent || defaultIntent;
+        place();
+        if (follow) agent.transcript.log.scrollTop = agent.transcript.log.scrollHeight;
+    }
+
+    function show(agent, trigger) {
+        timers.cancel();
+        if (trigger === active?.trigger || !trigger.checkVisibility()) return;
+        const follow = active?.agent !== agent;
+        if (active?.trigger.hasAttribute('aria-expanded')) active.trigger.setAttribute('aria-expanded', 'false');
+        active = { agent, trigger };
+        if (follow) body.replaceChildren(agent.transcript.log);
+        if (trigger.hasAttribute('aria-expanded')) trigger.setAttribute('aria-expanded', 'true');
+        if (!panel.matches(':popover-open')) panel.showPopover({ source: trigger });
+        refresh(agent, follow);
+    }
+
+    function insidePreview(target) {
+        return panel.contains(target) || dialog.querySelector('#diff-preview:popover-open')?.contains(target);
+    }
+
+    function attach(agent, trigger, { activate = false } = {}) {
+        if (activate) {
+            agent.transcript.log.tabIndex = 0;
+            agent.transcript.log.setAttribute('role', 'log');
+            agent.transcript.log.setAttribute('aria-label', 'Subagent transcript');
+            trigger.setAttribute('aria-controls', panel.id);
+            trigger.setAttribute('aria-haspopup', 'dialog');
+            trigger.setAttribute('aria-expanded', 'false');
+            trigger.addEventListener('click', () => {
+                show(agent, trigger);
+                agent.transcript.log.focus();
+            });
+        }
+        trigger.addEventListener('pointerenter', event => {
+            if (event.pointerType === 'touch') return;
+            timers.open(() => show(agent, trigger));
+        });
+        trigger.addEventListener('pointerleave', event => {
+            if (!insidePreview(event.relatedTarget) && !insidePreview(document.activeElement)) timers.close();
+        });
+        trigger.addEventListener('focusout', event => {
+            if (!insidePreview(event.relatedTarget)) timers.close();
+        });
+    }
+
+    panel.addEventListener('pointerenter', timers.cancelClose);
+    panel.addEventListener('pointerleave', event => {
+        if (!active?.trigger.contains(event.relatedTarget) && !insidePreview(event.relatedTarget) && !insidePreview(document.activeElement)) timers.close();
+    });
+    panel.addEventListener('focusout', event => {
+        if (!insidePreview(event.relatedTarget) && !active?.trigger.contains(event.relatedTarget)) timers.close();
+    });
+    dialog.addEventListener('pointerdown', event => {
+        if (!insidePreview(event.target) && !active?.trigger.contains(event.target)) hide();
+    });
+    dialog.addEventListener('toggle', event => {
+        const trigger = active?.trigger;
+        if (trigger && event.target instanceof HTMLDetailsElement && !event.target.open
+            && event.target.contains(trigger) && trigger !== event.target.firstElementChild) hide();
+    }, true);
+    dialog.addEventListener('keydown', event => {
+        if (event.key === 'Escape' && !event.defaultPrevented && active && !dialog.querySelector('[popover]:popover-open:not(#subagent-preview)')) {
+            event.preventDefault();
+            hide();
+        }
+    });
+    dialog.addEventListener('scroll', event => { if (!panel.contains(event.target)) place(); }, true);
+    addEventListener('resize', place);
+    return { attach, hide, place, refresh };
 }
 
 export function renderFileChanges({ patches, files, truncated }, openDiff) {
@@ -302,7 +408,9 @@ export function installDiffPreview(dialog, log, openDiff) {
         }
     }
 
-    log.addEventListener('scroll', place);
+    dialog.addEventListener('scroll', event => {
+        if (event.target === log || event.target.contains(anchor)) place();
+    }, true);
     addEventListener('resize', place);
     dialog.addEventListener('keydown', event => {
         if (event.key === 'Escape' && panel.matches(':popover-open')) {

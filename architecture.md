@@ -1,6 +1,138 @@
 # Architecture
 
+## Reuse
+
+Similar behavior should share one implementation when its callers need the
+same rules. The [agent workflow](AGENTS.md#reuse-before-implementing) governs
+when to ask the user before choosing an approach.
+
+Search by behavior as well as by name. Check related screens, helpers,
+styles, and tests for an existing implementation. Compare inputs, outputs,
+state transitions, and error handling before recommending reuse. Prefer
+calling the existing implementation as-is, then extending it at the shared
+point if the difference fits. Recommend a separate implementation when the
+rules genuinely differ or sharing would force unrelated callers to change.
+
+## UI motion
+
+Use motion to show what changed when UI appears, expands, collapses, or changes
+state. Reuse an existing animation for the same interaction, including its
+timing and easing (for example, the fold transitions in [base.css](src/base.css)).
+If none fits, add a short animation suited to the transition. Verify that
+`prefers-reduced-motion` shows the same state and feedback without nonessential
+motion.
+
+### Chevrons
+
+Choose the pattern by what the control does. Before adding or changing a
+chevron, inspect a similar control and reuse its position relative to the label,
+closed and open directions, and transition:
+
+- **Leading disclosure** (chat transcript rows): before the label, points right
+  when collapsed and down when expanded.
+- **Trailing disclosure** (workflow summary and subagent list): after the label,
+  points down when collapsed and up when expanded.
+- **Picker trigger** (project picker): in the trailing slot, points down when
+  closed and flips up while the popover is open.
+
+Reuse the matching implementation in [base.css](src/base.css) rather than
+adding a standalone rotation. Check both states and the transition between them.
+
+## Repository skill setup
+
+The [repository setup controller](src/project-skill-setup.mjs) checks for nonempty
+issue-tracker and domain documents. An unconfigured repository uses the existing
+chat inline and blocks workflow creation and skill starts at the server. Setup
+uses its own session, not a workflow step. Finishing verifies the documents and
+deletes that session before revealing the dashboard. The document check is
+independent of tracker discovery.
+
+## Workflow step state
+
+The [store](src/store.mjs) owns durable step progress. It saves the delivery
+attempt before sending a skill and records completion only after explicit user
+confirmation. Both completion routes share the same validation, mutation, and
+session release. Confirm takes a path; Complete defers the path choice when
+there is more than one.
+
+Dashboard reads assemble saved records and tracker files without modifying either.
+Background refreshes are single-flight and discard responses invalidated by a
+mutation or received while a draft is being edited.
+
+Delivery holds a per-work lock from checkpoint to acknowledgment. Each write
+takes the dashboard lock separately. The acknowledgment checks the checkpoint
+and updates the latest saved state so it preserves writes to other work items.
+
+### State format and recovery
+
+The version 2 state artifact records confirmed `{stepId, nextStepId}` transitions
+in order, including repeated runs. Optional `confirmedAt`, `notes`, and `evidence`
+(`tests`, `testRuns`, `screenshots`) fields are validated when present. Version 1
+linear artifacts migrate without discarding outcomes, delivery status, or
+completed work. Optimization and simplification items retain their direct path,
+and ticketed items retain the one-ticket path. Migration does not invoke skills
+or invent confirmed transitions.
+
+Writes use revision checks, an adjacent `state.json.lock` directory, and atomic
+renames of unique temporary files in the same directory. The delivery lock is
+`state.json.delivery-<work-id hash>.lock`. Inspect the saved state directly when
+debugging. If repairing an artifact manually with Workbench closed, preserve its
+format marker, version, item identities, and revision.
+
+### Workflow completion
+
+Final acceptance with a linked tracker holds that same per-work lock while the
+last session writes a Markdown summary in the ticket directory. The agent hub
+temporarily changes the session permission mode without changing preferences.
+The store verifies the file before committing acceptance and publishes only
+its path in dashboard state; the renderer loads it through the document route.
+The dashboard summary starts expanded and uses the shared disclosure animation
+and the same trailing chevron as the subagent list.
+It matches the work summary card's background and padding, uses compact typography,
+and hides the leading Markdown H1 so the work title is not repeated. The saved
+document is unchanged.
+
+[Step delivery rules](src/step-state.mjs) are shared by the store, dashboard,
+graph, and chat. Live session activity is separate: an acknowledged step can
+have an idle or stopped session without changing workflow progress. The
+[session finish policy](src/session-status.mjs) chooses Continue for a stopped
+chat, Complete for an eligible idle chat, or neither while the chat is still
+connecting or waiting for input. [Chat action availability](src/chat.mjs)
+uses that policy for buttons, slash commands, and action handlers.
+
+## Local server and document rendering
+
+Workbench binds its HTTP server to `127.0.0.1` with a per-launch token. It uses
+an ephemeral port by default and a fixed port for the VS Code Agents restart
+task. Request rejections are reported to the caller; unexpected server errors
+also appear in the app log.
+
+The browser uses the [vendored Markdown renderer](src/vendor/markdown-it.mjs)
+with no CDN or runtime installation. It is the standalone ES module from
+[markdown-it 15.0.3](https://registry.npmjs.org/markdown-it/-/markdown-it-15.0.3.tgz)
+and retains its [MIT notice](src/vendor/markdown-it.LICENSE). The package was
+verified against SHA-512 integrity
+`+Az7Ojz3iRGu8KYMvJ6xVhvrxP3eE+vEtJX75Ow88XBpcQNV/0lGX5ZynIIBftREo4DC2jsveAMDaeltmm8QvQ==`.
+
+Renderer tests cover supported CommonMark and GFM syntax, not unrestricted
+GitHub rendering. Raw HTML is escaped, the content security policy blocks
+image fetching, and table alignment uses stylesheet classes rather than
+inline styles.
+
 ## Chat
+
+Chat owns connection, request routing, and composer state. The [transcript
+renderer](src/chat-transcript.mjs) owns message rendering, summary grouping,
+and following the scroll position for both the main chat and subagent previews.
+Grouping uses row metadata; the text and labels in the DOM are presentation.
+
+The composer uses container queries to expose secondary controls through the
+combined picker on narrow layouts. Suggestions are in flow so they cannot
+cover the finish actions. The pickaxe owns its animation state and renders a
+static equivalent when reduced motion is requested.
+
+When opening the next step, chat clears any inherited agent profile that is
+not in the picker catalog and tells the user before they send the skill.
 
 ### Summaries
 
@@ -10,6 +142,8 @@ permission, and plan cards share the same transcript layout.
 [`src/style.css`](src/style.css) defines the shared styles. Sent **Skill
 requests** use their own right-aligned bubble with a folded step and skill
 preview. The user's note and attachments stay visible in a separate bubble.
+Resume and workflow summary requests reuse the same disclosure to keep the
+full prompt available without filling the transcript.
 Ordinary messages are also right-aligned and never fold. Both bubble types
 have the same single-line height and a small speech-bubble tail at the
 bottom-right corner. The pre-send preview stays in the chat's start
@@ -25,11 +159,36 @@ transcript width without a background, border, or tail.
   group. The parent shows a count and a combined preview; each child still
   opens independently. A child shows its preview instead of repeating the
   icon and title, but keeps the title if it has no preview.
-- Requests remain interactive cards until resolved. A question replaces its
+- Pending requests share a full-width panel attached above the composer, outside
+  the scrolling transcript. The panel slides open for the first request and
+  closed after the last; paging or resolving an intermediate request does not
+  replay the slide or discard draft inputs. If an answer brings up a request
+  of a different height, only the panel height animates. The animation clips
+  the scroll area instead of resizing it, so only oversized requests need a
+  scrollbar. Permission previews use whichever button orientation makes the
+  row shorter, favoring the wider preview when heights match.
+  Resolved cards fold into summaries at their original transcript positions.
+  A question replaces its
   related ask-user tool row only when runtime IDs link them, never by matching
   prompt text. On replay, [`src/agent-hub.mjs`](src/agent-hub.mjs) can reconstruct
   that question and answer when the saved result matches an original choice
   from the same tool call. An unrecognized result remains ordinary tool output.
+- Tool rows appear as soon as they start. Within a summary stack, a finished
+  dependent action sits directly below the permission decisions linked to its
+  tool-call ID, even if a decision arrives late. An indented tree branch
+  connects the rows, but each still opens independently. A complete pair
+  folds into a disclosure showing both icons; consecutive matches by request
+  and action type and outcome tone share a disclosure counted by action.
+  The disclosure uses the request tint except for patch, file search, and shell
+  command pairs, which use the action tint. A permission row shared by multiple calls
+  cannot join a pair group. Unlinked rows keep their event order and normal
+  grouping and break a run of pairs.
+- Delegated tool permissions use the owning chat's interactive cards, not the
+  read-only subagent preview. On reconnect, Workbench restores only requests
+  the Copilot SDK still reports as pending.
+- Main-agent intent events update a temporary response bubble that is not
+  restored on replay. Saved narration and final replies render as ordinary
+  assistant messages in their original transcript order.
 - Thinking displays readable summaries supplied by the model, not opaque or
   encrypted reasoning. Its muted color distinguishes it from tool output.
 
@@ -38,16 +197,19 @@ transcript width without a background, border, or tail.
 - Agent summary stacks have a bottom-left speech-bubble tail, mirroring the
   bottom-right tail on user bubbles. Both sides share a width limit of
   39.6 rem or 96.8% of the transcript, whichever is smaller. Agent stacks align
-  left and skill requests align right; both use that width whether folded or
-  expanded. Ordinary user messages align right and grow with their content up
-  to the same limit. The tail matches the bottom row's tint
-  when folded and the stack background when open. Tails sit outside the box
+  left and use that full width. User bubbles align right and fit their content
+  when folded. Skill and resume requests grow to the width limit as they unfold,
+  using the same timing as the vertical slide.
+  The outer border changes tint at each summary row;
+  internal dividers stay neutral. The tail outline follows the final row and
+  its fill matches that row when folded or the stack background when open.
+  Tails sit outside the box
   without changing its size. Their bases align with the bubble border, and
   their tips use a 2 px rounding radius. The 15 px tall tail gives the
   curve more room to blend into the bubble's vertical edge. The fill bridges
   the join, but the wedge outline stops at the bubble edge.
   Inner dividers and expanded panels keep their shapes.
-- Standard single-line headers are 28 px tall, except for sent skill requests,
+- Standard single-line headers are 28 px tall, except for sent skill and resume requests,
   which match ordinary user messages. All disclosures share a
   chevron that indicates state, a hover highlight, and a visible keyboard
   focus outline. Native keyboard toggling is preserved. The 220 ms slide is

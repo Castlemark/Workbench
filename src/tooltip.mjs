@@ -1,3 +1,5 @@
+import { positionOverlay } from './overlay-position.mjs';
+
 let tip;
 let anchor;
 
@@ -27,20 +29,7 @@ export function showTip(target) {
     }
     tip.textContent = target.dataset.tip;
     tip.hidden = false;
-    const rect = target.getBoundingClientRect();
-    const { width, height } = tip.getBoundingClientRect();
-    const margin = 8;
-    const offset = 13;
-    const clamp = (value, size, limit) => Math.max(0, Math.min(Math.max(value, margin), limit - size - margin));
-    const center = rect.left + rect.width / 2;
-    const left = clamp(center - width / 2, width, window.innerWidth);
-    const above = rect.top - height - offset;
-    const below = rect.bottom + offset;
-    const placeAbove = above >= margin || below + height + margin > window.innerHeight;
-    tip.style.left = `${left}px`;
-    tip.style.top = `${placeAbove ? clamp(above, height, window.innerHeight) : below}px`;
-    tip.dataset.wedge = placeAbove ? 'bottom' : 'top';
-    tip.style.setProperty('--wedge-at', `${Math.max(18, Math.min(center - left, width - 18))}px`);
+    positionOverlay(tip, target, { sides: ['above', 'below'], offset: 13, inset: 18, align: 'center' });
 }
 
 export function hideTip(target = anchor) {

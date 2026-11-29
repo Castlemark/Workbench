@@ -1,14 +1,103 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { runInNewContext } from 'node:vm';
 import { createProjects, projectPaths } from '../src/projects.mjs';
+import { activateProject } from '../src/project-activation.mjs';
 import { serveWorkbench } from '../src/server.mjs';
-import { createSetupActions, inspectSetup, installMattPocockSkills, requireSetup } from '../src/setup.mjs';
+import { createSetupActions, createVSCodeSetup, inspectSetup, installMattPocockSkills, requireSetup } from '../src/setup.mjs';
+import { createProjectSkillSetup, projectSetupSkill } from '../src/project-skill-setup.mjs';
 
 const [a, b, chosenPath, missing] = ['a', 'b', 'c with spaces', 'missing'].map(name => path.resolve('test projects', name));
+
+test('repository setup gates workflow creation until the skill writes its configuration and the session is deleted', async t => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'workbench-project-setup-'));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const sessionId = 'setup-session';
+    const removed = [];
+    const hub = {
+        async start({ skill, prompt }) {
+            assert.equal(skill, projectSetupSkill);
+            assert.match(prompt, /Follow the skill's confirmation steps/);
+            return { sessionId };
+        },
+        async remove(id) { removed.push(id); }
+    };
+    const board = {
+        skillSetup: createProjectSkillSetup(root, hub), getState: async () => ({}),
+        createWork: async () => ({ createdId: 'workflow' })
+    };
+    const live = await serveWorkbench(board, assert.fail, hub);
+    try {
+        const page = await (await fetch(live.url)).text();
+        const token = page.match(/name="workbench-token" content="([^"]+)"/)[1];
+        const post = route => fetch(new URL(`api/${route}`, live.url), {
+            method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Workbench-Token': token }, body: '{}'
+        });
+        assert.equal((await post('create')).status, 409);
+        assert.deepEqual(await (await post('project-skill-setup/start')).json(), { sessionId });
+        assert.equal((await post('project-skill-setup/finish')).status, 409);
+        assert.deepEqual(removed, []);
+        const docs = path.join(root, 'docs', 'agents');
+        await mkdir(docs, { recursive: true });
+        await writeFile(path.join(docs, 'issue-tracker.md'), '# Local tracker');
+        await writeFile(path.join(docs, 'domain.md'), '# Domain docs');
+        assert.equal((await post('create')).status, 409);
+        assert.deepEqual(await (await post('project-skill-setup/finish')).json(), { skillSetup: null });
+        assert.deepEqual(removed, [sessionId]);
+        assert.deepEqual(await (await post('create')).json(), { createdId: 'workflow' });
+        assert.equal(await createProjectSkillSetup(root, hub).status(), null);
+    } finally {
+        await live.close();
+    }
+});
+
+test('a failed project preference write leaves the previous dashboard usable', async t => {
+    const live = await serveWorkbench({ getState: async () => ({ project: 'old' }) }, assert.fail);
+    t.after(() => live.close());
+    const page = await (await fetch(live.url)).text();
+    const token = page.match(/name="workbench-token" content="([^"]+)"/)[1];
+    let disposed = false;
+    await assert.rejects(activateProject({
+        prepare: async () => ({ board: { getState: async () => ({ project: 'new' }) }, dispose: async () => { disposed = true; } }),
+        beforeCommit: async () => { throw new Error('cannot save preferences'); },
+        commit: next => live.setProject(next.board, null),
+        reportError: assert.fail
+    }), /cannot save preferences/);
+    assert.equal(disposed, true);
+    const response = await fetch(new URL('api/state', live.url), { headers: { 'X-Workbench-Token': token } });
+    assert.deepEqual(await response.json(), { project: 'old' });
+});
+
+test('activating a prepared project publishes its dashboard and closes the old session stream', async t => {
+    const live = await serveWorkbench(
+        { getState: async () => ({ project: 'old' }), ownsSession: async id => id === 'old-session' },
+        assert.fail,
+        { subscribe: async (_id, write) => { write({ type: 'fixture' }); return () => {}; } }
+    );
+    t.after(() => live.close());
+    const token = async () => (await (await fetch(live.url)).text()).match(/name="workbench-token" content="([^"]+)"/)[1];
+    const oldToken = await token();
+    const streamUrl = new URL('api/agent/events', live.url);
+    streamUrl.search = new URLSearchParams({ sessionId: 'old-session', token: oldToken });
+    const stream = await fetch(streamUrl, { signal: AbortSignal.timeout(5000) });
+    assert.equal(stream.status, 200);
+    const reader = stream.body.getReader();
+    assert.match(new TextDecoder().decode((await reader.read()).value), /fixture/);
+    await activateProject({
+        prepare: async () => ({ board: { getState: async () => ({ project: 'new' }) }, dispose: assert.fail }),
+        beforeCommit: async () => {},
+        commit: next => live.setProject(next.board, null),
+        reportError: assert.fail
+    });
+    assert.equal((await reader.read()).done, true);
+    const state = supplied => fetch(new URL('api/state', live.url), { headers: { 'X-Workbench-Token': supplied } });
+    assert.equal((await state(oldToken)).status, 403);
+    assert.deepEqual(await (await state(await token())).json(), { project: 'new' });
+});
 
 test('an open side tab reloads only when Workbench comes back with a fresh token', async () => {
     const token = 'a'.repeat(64);
@@ -129,6 +218,52 @@ test('project routes require the request token and are absent without a project 
     assert.equal((await fetch(new URL('api/projects', bare.url), { headers: { 'X-Workbench-Token': await tokenFor(bare) } })).status, 404);
 });
 
+test('dictation only sends bounded, authorized microphone audio to the local transcriber', async t => {
+    const calls = [];
+    const board = { getState: async () => ({}) };
+    const live = await serveWorkbench(board, assert.fail, null, null, {
+        dictation: {
+            transcribe: async audio => {
+                calls.push(audio);
+                return 'Draft text';
+            }
+        }
+    });
+    t.after(() => live.close());
+    const page = await (await fetch(live.url)).text();
+    const token = page.match(/name="workbench-token" content="([^"]+)"/)[1];
+    const record = (body, supplied = token) => fetch(new URL('api/dictation', live.url), {
+        method: 'POST', headers: { 'Content-Type': 'application/octet-stream', 'X-Workbench-Token': supplied }, body
+    });
+    const audio = Buffer.from([1, 0, 2, 0]);
+    assert.equal((await record(audio, '')).status, 403);
+    assert.equal((await record(Buffer.of(1))).status, 400);
+    assert.equal((await record(Buffer.alloc(960_002))).status, 400);
+    assert.deepEqual(await (await record(audio)).json(), { text: 'Draft text' });
+    assert.deepEqual(calls, [audio]);
+});
+
+test('checking dictation status never installs the model without an authorized install request', async t => {
+    let installed = false;
+    const live = await serveWorkbench({}, assert.fail, null, null, {
+        dictation: {
+            status: async () => ({ installed }),
+            install: async () => ({ installed: installed = true })
+        }
+    });
+    t.after(() => live.close());
+    const page = await (await fetch(live.url)).text();
+    const token = page.match(/name="workbench-token" content="([^"]+)"/)[1];
+    const headers = { 'X-Workbench-Token': token };
+    const status = () => fetch(new URL('api/dictation/status', live.url), { headers }).then(response => response.json());
+    const installUrl = new URL('api/dictation/install', live.url);
+    assert.deepEqual(await status(), { installed: false });
+    assert.equal((await fetch(installUrl, { method: 'POST' })).status, 403);
+    assert.deepEqual(await status(), { installed: false });
+    assert.deepEqual(await (await fetch(installUrl, { method: 'POST', headers })).json(), { installed: true });
+    assert.deepEqual(await status(), { installed: true });
+});
+
 test('returning home keeps the address and remembered project but discards the dashboard token', async t => {
     const board = { getState: async () => ({ repository: a }) };
     const { projects, saved } = fixture({
@@ -162,7 +297,28 @@ test('returning home keeps the address and remembered project but discards the d
     assert.equal((await request('projects/open', homeToken, { path: a })).status, 409);
 });
 
-test('side-tab shutdown waits for the last tab and survives reconnecting during navigation', { timeout: 20000 }, async t => {
+test('home, dashboard, and ticket pages share the desktop icon as their favicon', async t => {
+    const live = await serveWorkbench(null, assert.fail, null, null);
+    t.after(() => live.close());
+    const expected = await readFile(new URL('../assets/workbench-icon.png', import.meta.url));
+
+    async function checkFavicon(page) {
+        const html = await (await fetch(new URL(page, live.url))).text();
+        const href = /<link rel="icon" type="image\/png" href="([^"]+)">/.exec(html)?.[1];
+        assert.ok(href, `${page} should link its favicon`);
+        const icon = await fetch(new URL(href, live.url));
+        assert.equal(icon.status, 200);
+        assert.equal(icon.headers.get('content-type'), 'image/png');
+        assert.deepEqual(Buffer.from(await icon.arrayBuffer()), expected);
+    }
+
+    await checkFavicon('/');
+    live.setProject({}, null);
+    await checkFavicon('/');
+    await checkFavicon('/ticket.html');
+});
+
+test('side-tab shutdown waits for the last tab and survives reconnecting even with active work', { timeout: 20000 }, async t => {
     let shutdowns = 0;
     let notifyShutdown;
     const shutdown = new Promise(resolve => { notifyShutdown = resolve; });
@@ -187,7 +343,7 @@ test('side-tab shutdown waits for the last tab and survives reconnecting during 
     const closeFirst = await openTab();
     const closeSecond = await openTab();
     closeFirst();
-    live.setProject({}, null);
+    live.setProject({}, { busyCount: () => 1 });
     await delay(5100);
     assert.equal(shutdowns, 0);
     closeSecond();
@@ -203,7 +359,7 @@ test('side-tab shutdown waits for the last tab and survives reconnecting during 
 test('home stays locked until Copilot is signed in and every required plugin skill is usable', async t => {
     let authenticated = false;
     const pluginSkills = ['code-review', 'codebase-design', 'diagnosing-bugs', 'grill-with-docs', 'grilling',
-        'implement', 'implement-spec', 'improve-codebase-architecture', 'tdd', 'to-spec', 'to-tickets']
+        'implement', 'implement-spec', 'improve-codebase-architecture', 'setup-matt-pocock-skills', 'tdd', 'to-spec', 'to-tickets']
         .map(name => ({ name, commandName: `mattpocock-skills:${name}`, source: 'plugin', enabled: true, userInvocable: true }));
     pluginSkills.find(skill => skill.name === 'tdd').enabled = false;
     pluginSkills.find(skill => skill.name === 'code-review').userInvocable = false;
@@ -263,7 +419,15 @@ test('home stays locked until Copilot is signed in and every required plugin ski
 test('setup actions require a request token and return the refreshed status', async t => {
     const calls = [];
     const { projects } = fixture({ active: null });
+    const vscodeSetup = {
+        check: async () => ({ installed: true, bridgeInstalled: false }),
+        install: async () => {
+            calls.push('editor-bridge');
+            return { installed: true, bridgeInstalled: true };
+        }
+    };
     const live = await serveWorkbench(null, assert.fail, null, projects, {
+        vscodeSetup,
         signIn: async () => {
             calls.push('sign-in');
             return { authenticated: true, missingSkills: ['tdd'], ready: false };
@@ -279,12 +443,40 @@ test('setup actions require a request token and return the refreshed status', as
     const post = (route, headers) => fetch(new URL(`api/setup/${route}`, live.url), {
         method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: '{}'
     });
+    const getVSCode = headers => fetch(new URL('api/setup/vscode', live.url), { headers });
+    assert.match(html, /href="https:\/\/code\.visualstudio\.com\/Download"[^>]+hidden/);
+    assert.equal((await getVSCode()).status, 403);
+    assert.deepEqual(await (await getVSCode({ 'X-Workbench-Token': token })).json(), { installed: true, bridgeInstalled: false });
     assert.equal((await post('sign-in')).status, 403);
+    assert.equal((await post('install-editor-bridge')).status, 403);
     assert.equal((await post('install-skills', { 'X-Workbench-Token': token, Origin: 'https://example.com' })).status, 403);
     assert.deepEqual(calls, []);
     assert.equal((await (await post('sign-in', { 'X-Workbench-Token': token })).json()).ready, false);
     assert.equal((await (await post('install-skills', { 'X-Workbench-Token': token })).json()).ready, true);
-    assert.deepEqual(calls, ['sign-in', 'install']);
+    assert.deepEqual(await (await post('install-editor-bridge', { 'X-Workbench-Token': token })).json(), { installed: true, bridgeInstalled: true });
+    assert.deepEqual(calls, ['sign-in', 'install', 'editor-bridge']);
+});
+
+test('optional VS Code setup distinguishes missing VS Code from a missing bridge and verifies installation', async () => {
+    const missing = createVSCodeSetup(async () => null);
+    assert.deepEqual(await missing.check(), { installed: false, bridgeInstalled: false });
+    await assert.rejects(missing.install(), /Install VS Code first/);
+
+    let stdout = 'castlemark.workbench-editor-bridge-other\r\n';
+    let installSucceeds = false;
+    const commands = [];
+    const setup = createVSCodeSetup(async () => async args => {
+        if (args[0] === '--list-extensions') return { stdout };
+        commands.push(args);
+        if (installSucceeds) stdout += 'Castlemark.workbench-editor-bridge\r\n';
+    });
+    assert.deepEqual(await setup.check(), { installed: true, bridgeInstalled: false });
+    await assert.rejects(setup.install(), /did not report the extension as installed/);
+    assert.deepEqual(commands, [['--install-extension', 'castlemark.workbench-editor-bridge']]);
+    installSucceeds = true;
+    assert.deepEqual(await setup.install(), { installed: true, bridgeInstalled: true });
+    assert.deepEqual(await setup.install(), { installed: true, bridgeInstalled: true });
+    assert.equal(commands.length, 2);
 });
 
 test('skills setup installs the official plugin and refuses a mismatched marketplace', async () => {

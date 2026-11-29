@@ -1,4 +1,4 @@
-import { lstat, readdir, readFile, writeFile, rename, unlink } from 'node:fs/promises';
+import { lstat, mkdir, open, readdir, readFile, writeFile, rename, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { workflowFor } from './workflows.mjs';
@@ -113,8 +113,8 @@ function closedContents(contents, source) {
 }
 
 async function trackerFile(root, source) {
-    if (!/^\.scratch\/[^/]+\/(?:spec\.md|map\.md|issues\/\d+-[^/]+\.md)$/i.test(source)
-        || source.split('/').some(part => part === '..')) {
+    if (!/^\.scratch\/[^/]+\/(?:spec\.md|map\.md|issues\/(?:\d+-[^/]+\.md|workflow-completion-summary\.md))$/i.test(source)
+        || /[\\:\x00-\x1f]/.test(source) || source.split('/').some(part => part === '.' || part === '..')) {
         throw new Error(`Unsafe tracker path: ${source}`);
     }
     let file = root;
@@ -134,6 +134,39 @@ async function trackerFile(root, source) {
 export async function readProjectDocument(root, source) {
     const { file } = await trackerFile(root, source);
     return readFile(file, 'utf8');
+}
+
+export async function completionSummaryTarget(root, source) {
+    const { file } = await trackerFile(root, source);
+    const directory = path.join(path.dirname(file), 'issues');
+    await mkdir(directory).catch(error => {
+        if (error.code !== 'EEXIST') throw error;
+    });
+    if (!(await lstat(directory)).isDirectory()) throw new Error('The ticket directory must be a regular directory.');
+    return `${path.posix.dirname(source)}/issues/workflow-completion-summary.md`;
+}
+
+export async function readCompletionSummary(root, source) {
+    const target = await trackerFile(root, source).catch(error => {
+        if (error.code === 'ENOENT') return null;
+        throw error;
+    });
+    if (!target) return null;
+    const handle = await open(target.file, 'r');
+    try {
+        const stat = await handle.stat({ bigint: true });
+        const buffer = Buffer.alloc(32769);
+        let length = 0;
+        while (length < buffer.length) {
+            const { bytesRead } = await handle.read(buffer, length, buffer.length - length);
+            if (!bytesRead) break;
+            length += bytesRead;
+        }
+        if (length === buffer.length) throw new Error('The workflow summary exceeds 32 KiB.');
+        return { contents: buffer.toString('utf8', 0, length), stamp: `${stat.ino}:${stat.mtimeNs}:${stat.ctimeNs}` };
+    } finally {
+        await handle.close();
+    }
 }
 
 export async function closeProjectWorkflow(root, project, commit) {

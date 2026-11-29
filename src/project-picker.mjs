@@ -30,6 +30,22 @@ export function createProjectStatus(status) {
     };
 }
 
+export function projectOption(project, openProject) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'project-option';
+    button.dataset.available = String(project.available);
+    const name = document.createElement('span');
+    name.className = 'project-option-name';
+    name.textContent = project.name;
+    const location = document.createElement('span');
+    location.className = 'project-option-path';
+    location.textContent = project.available ? project.path : `Missing: ${project.path}`;
+    button.append(name, location);
+    button.onclick = () => void openProject(project);
+    return button;
+}
+
 export function createProjectPicker(request, { openProject, onProjectsChanged } = {}) {
     const picker = $('#project-picker');
     const button = $('#project-button');
@@ -71,22 +87,11 @@ export function createProjectPicker(request, { openProject, onProjectsChanged } 
         button.title = projects.current ?? '';
         list.replaceChildren(...projects.projects.map(project => {
             const item = document.createElement('li');
-            const open = document.createElement('button');
-            open.type = 'button';
-            open.className = 'project-option';
-            open.dataset.available = String(project.available);
+            const open = projectOption(project, switchTo);
             open.title = project.available ? project.path : `${project.path} is no longer a git repository`;
             if (project.path === projects.current) {
                 open.setAttribute('aria-current', 'true');
             }
-            const name = document.createElement('span');
-            name.className = 'project-option-name';
-            name.textContent = project.name;
-            const location = document.createElement('span');
-            location.className = 'project-option-path';
-            location.textContent = project.available ? project.path : `Missing: ${project.path}`;
-            open.append(name, location);
-            open.onclick = () => void switchTo(project);
             item.append(open);
             if (project.path !== projects.current) {
                 const remove = document.createElement('button');

@@ -1,7 +1,8 @@
 import http from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
-import { WorkbenchError } from './store.mjs';
+import { WorkbenchError, requireValue } from './errors.mjs';
+import { createNemotronDictation, maxDictationBytes } from './nemotron-dictation.mjs';
 
 const assets = {
     '/': ['index.html', 'text/html; charset=utf-8'],
@@ -10,9 +11,17 @@ const assets = {
     '/navigation.mjs': ['navigation.mjs', 'text/javascript; charset=utf-8'],
     '/markdown.mjs': ['markdown.mjs', 'text/javascript; charset=utf-8'],
     '/preview.mjs': ['preview.mjs', 'text/javascript; charset=utf-8'],
+    '/overlay-position.mjs': ['overlay-position.mjs', 'text/javascript; charset=utf-8'],
     '/vendor/markdown-it.mjs': ['vendor/markdown-it.mjs', 'text/javascript; charset=utf-8'],
     '/client.mjs': ['client.mjs', 'text/javascript; charset=utf-8'],
+    '/renderer-request.mjs': ['renderer-request.mjs', 'text/javascript; charset=utf-8'],
+    '/dashboard-refresh.mjs': ['dashboard-refresh.mjs', 'text/javascript; charset=utf-8'],
     '/chat.mjs': ['chat.mjs', 'text/javascript; charset=utf-8'],
+    '/chat-transcript.mjs': ['chat-transcript.mjs', 'text/javascript; charset=utf-8'],
+    '/session-status.mjs': ['session-status.mjs', 'text/javascript; charset=utf-8'],
+    '/step-state.mjs': ['step-state.mjs', 'text/javascript; charset=utf-8'],
+    '/dictation.mjs': ['dictation.mjs', 'text/javascript; charset=utf-8'],
+    '/dictation-processor.mjs': ['dictation-processor.mjs', 'text/javascript; charset=utf-8'],
     '/project-picker.mjs': ['project-picker.mjs', 'text/javascript; charset=utf-8'],
     '/side-tab.mjs': ['side-tab.mjs', 'text/javascript; charset=utf-8'],
     '/tooltip.mjs': ['tooltip.mjs', 'text/javascript; charset=utf-8'],
@@ -20,10 +29,27 @@ const assets = {
     '/context.mjs': ['context.mjs', 'text/javascript; charset=utf-8'],
     '/graph.mjs': ['graph.mjs', 'text/javascript; charset=utf-8'],
     '/workflows.mjs': ['workflows.mjs', 'text/javascript; charset=utf-8'],
-    '/style.css': ['style.css', 'text/css; charset=utf-8']
+    '/style.css': ['style.css', 'text/css; charset=utf-8'],
+    '/base.css': ['base.css', 'text/css; charset=utf-8'],
+    '/workspace.css': ['workspace.css', 'text/css; charset=utf-8'],
+    '/previews.css': ['previews.css', 'text/css; charset=utf-8'],
+    '/dashboard.css': ['dashboard.css', 'text/css; charset=utf-8'],
+    '/chat.css': ['chat.css', 'text/css; charset=utf-8'],
+    '/favicon.png': ['../assets/workbench-icon.png', 'image/png']
 };
 
 const largeBodies = new Set(['/api/start', '/api/agent/send']);
+
+async function readBody(chunks, limit, message) {
+    const body = [];
+    let size = 0;
+    for await (const chunk of chunks) {
+        size += chunk.length;
+        requireValue(size <= limit, message);
+        body.push(chunk);
+    }
+    return Buffer.concat(body, size);
+}
 
 function authorized(supplied, token) {
     const value = Buffer.from(String(supplied || ''));
@@ -31,7 +57,8 @@ function authorized(supplied, token) {
 }
 
 export async function serveWorkbench(initialBoard, reportError, initialHub, projects, {
-    checkSetup, signIn, signInStatus, cancelSignIn, installSkills, editorSetup, onLastTabClosed, port = 0
+    checkSetup, signIn, signInStatus, cancelSignIn, installSkills, editorSetup, vscodeSetup, onLastTabClosed, port = 0,
+    dictation = createNemotronDictation()
 } = {}) {
     let active = { board: initialBoard, hub: initialHub, token: randomBytes(32).toString('hex') };
     const streams = new Set();
@@ -42,9 +69,12 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
         '/': ['home.html', 'text/html; charset=utf-8'],
         '/home.mjs': ['home.mjs', 'text/javascript; charset=utf-8'],
         '/project-picker.mjs': assets['/project-picker.mjs'],
+        '/renderer-request.mjs': assets['/renderer-request.mjs'],
         '/side-tab.mjs': assets['/side-tab.mjs'],
         '/tooltip.mjs': assets['/tooltip.mjs'],
-        '/style.css': assets['/style.css']
+        '/overlay-position.mjs': assets['/overlay-position.mjs'],
+        ...Object.fromEntries(Object.entries(assets).filter(([url]) => url.endsWith('.css'))),
+        '/favicon.png': assets['/favicon.png']
     };
     const projectRoutes = projects ? {
         '/api/projects/add': () => projects.add(),
@@ -61,6 +91,7 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
             }
         } : {}),
         ...(installSkills ? { '/api/setup/install-skills': () => installSkills() } : {}),
+        ...(vscodeSetup ? { '/api/setup/install-editor-bridge': () => vscodeSetup.install() } : {}),
         ...(editorSetup ? {
             '/api/editor/pair': editorSetup.pair,
             '/api/editor/disconnect': editorSetup.disconnect
@@ -79,20 +110,48 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
             response.writeHead(status, { 'Content-Type': 'application/json' });
             response.end(JSON.stringify(data));
         }
+        function assertActive() {
+            requireValue(context === active, 'The project has changed. Reload Workbench.', 'FORBIDDEN');
+        }
+        async function runDictation(action) {
+            assertActive();
+            if (response.destroyed) return;
+            const controller = new AbortController();
+            streams.add(response);
+            response.once('close', () => {
+                streams.delete(response);
+                controller.abort();
+            });
+            try {
+                const result = await action(controller.signal);
+                if (!response.destroyed && !response.writableEnded) json(200, result);
+            } catch (error) {
+                if (!controller.signal.aborted) {
+                    if (error instanceof WorkbenchError) throw error;
+                    await reportError(error);
+                    if (!response.destroyed && !response.writableEnded) json(503, { error: error.message });
+                }
+            }
+        }
         try {
             if (request.headers.host !== new URL(origin).host) {
                 throw new WorkbenchError('FORBIDDEN', 'Invalid request host.');
             }
             if (request.method === 'GET' && Object.hasOwn(pageAssets, request.url)) {
                 const [file, type] = pageAssets[request.url];
-                let contents = await readFile(new URL(file, import.meta.url), 'utf8');
+                const asset = new URL(file, import.meta.url);
+                let contents;
                 if (request.url === '/' || request.url === '/ticket.html') {
+                    contents = await readFile(asset, 'utf8');
                     const header = await readFile(new URL('header.html', import.meta.url), 'utf8');
                     contents = contents.replace('<!-- WORKBENCH_HEADER -->', () => header.trimEnd());
                     contents = contents.replace('__REQUEST_TOKEN__', token);
+                    contents = contents.replace('__DICTATION_AVAILABLE__', dictation ? 'true' : 'false');
                     if (onLastTabClosed) {
                         contents = contents.replace('</head>', '    <script type="module" src="/side-tab.mjs"></script>\n</head>');
                     }
+                } else {
+                    contents = await readFile(asset);
                 }
                 response.writeHead(200, { 'Content-Type': type });
                 response.end(contents);
@@ -132,6 +191,10 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
                 json(200, signInStatus());
                 return;
             }
+            if (!board && request.method === 'GET' && request.url === '/api/setup/vscode' && vscodeSetup) {
+                json(200, await vscodeSetup.check());
+                return;
+            }
             if (!board && request.method === 'GET' && request.url === '/api/editor/status' && editorSetup) {
                 json(200, await editorSetup.status());
                 return;
@@ -140,17 +203,34 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
                 json(404, { error: 'Endpoint not found.' });
                 return;
             }
+            if (dictation && request.method === 'GET' && url.pathname === '/api/dictation/status') {
+                await runDictation(() => dictation.status());
+                return;
+            }
+            if (dictation && request.method === 'POST' && url.pathname === '/api/dictation/install') {
+                await runDictation(signal => dictation.install(signal));
+                return;
+            }
+            if (dictation && request.method === 'POST' && url.pathname === '/api/dictation') {
+                if (request.headers['content-type'] !== 'application/octet-stream') {
+                    throw new WorkbenchError('INVALID_INPUT', 'Expected raw microphone audio.');
+                }
+                const bytes = await readBody(request.iterator({ destroyOnReturn: false }), maxDictationBytes, 'Dictation is limited to 30 seconds.');
+                if (!bytes.length || bytes.length % 2 !== 0) {
+                    throw new WorkbenchError('INVALID_INPUT', 'Invalid microphone audio.');
+                }
+                await runDictation(async signal => ({ text: await dictation.transcribe(bytes, signal) }));
+                return;
+            }
             async function ownedSession(sessionId) {
-                if (typeof sessionId !== 'string' || !await board.ownsSession(sessionId)) {
+                if (typeof sessionId !== 'string' || !(board.skillSetup?.ownsSession(sessionId) || await board.ownsSession(sessionId))) {
                     throw new WorkbenchError('NOT_FOUND', 'Session not found for an open work item.');
                 }
                 return sessionId;
             }
             if (streaming) {
                 const sessionId = await ownedSession(url.searchParams.get('sessionId'));
-                if (context !== active) {
-                    throw new WorkbenchError('FORBIDDEN', 'The project has changed. Reload Workbench.');
-                }
+                assertActive();
                 let unsubscribe = () => {};
                 response.writeHead(200, { 'Content-Type': 'text/event-stream', Connection: 'keep-alive' });
                 const write = event => response.write(`data: ${JSON.stringify(event)}\n\n`);
@@ -176,6 +256,15 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
                 json(200, await hub.catalog());
                 return;
             }
+            if (request.method === 'GET' && url.pathname === '/api/agent/skills') {
+                const sessionId = url.searchParams.get('sessionId');
+                json(200, await hub.listSkills(sessionId === null ? undefined : await ownedSession(sessionId)));
+                return;
+            }
+            if (request.method === 'GET' && url.pathname === '/api/agent/commands') {
+                json(200, await hub.listCommands(await ownedSession(url.searchParams.get('sessionId'))));
+                return;
+            }
             if (request.method === 'GET' && url.pathname === '/api/agent/info') {
                 json(200, await hub.sessionInfo(await ownedSession(url.searchParams.get('sessionId'))));
                 return;
@@ -189,13 +278,32 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
                 return;
             }
             if (request.method === 'GET' && url.pathname === '/api/agent/activity') {
+                if (url.searchParams.has('sessionId')) {
+                    const sessionId = await ownedSession(url.searchParams.get('sessionId'));
+                    const status = await hub.activityFor(sessionId);
+                    json(200, status ? { [sessionId]: status } : {});
+                    return;
+                }
                 const entries = Object.entries(hub.activity());
                 const owned = await Promise.all(entries.map(([sessionId]) => board.ownsSession(sessionId)));
                 json(200, Object.fromEntries(entries.filter((_, index) => owned[index])));
                 return;
             }
             if (request.method === 'GET' && request.url === '/api/state') {
-                json(200, await board.getState());
+                json(200, await dashboardState());
+                return;
+            }
+            if (request.method === 'GET' && url.pathname === '/api/project-files') {
+                const files = await board.listProjectFiles();
+                assertActive();
+                json(200, files);
+                return;
+            }
+            if (request.method === 'GET' && url.pathname === '/api/project-files/attachment') {
+                const { bytes, mimeType } = await board.getProjectAttachment(url.searchParams.get('path'));
+                assertActive();
+                response.writeHead(200, { 'Content-Type': mimeType, 'Content-Disposition': 'attachment' });
+                response.end(bytes);
                 return;
             }
             if (request.method === 'GET' && ['/api/ticket', '/api/document'].includes(url.pathname)) {
@@ -212,11 +320,32 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
                 json(200, await board.getGitActivity({ workId: url.searchParams.get('workId') }));
                 return;
             }
+            async function dashboardState() {
+                const state = await board.getState();
+                return board.skillSetup ? { ...state, skillSetup: await board.skillSetup.status() } : state;
+            }
             const routes = board ? {
-                '/api/create': board.createWork, '/api/start': board.startStep,
+                '/api/create': async input => {
+                    await board.skillSetup?.requireReady();
+                    assertActive();
+                    return board.createWork(input);
+                },
+                '/api/start': async input => {
+                    await board.skillSetup?.requireReady();
+                    assertActive();
+                    return board.startStep(input);
+                },
+                ...(board.skillSetup ? {
+                    '/api/project-skill-setup/start': board.skillSetup.start,
+                    '/api/project-skill-setup/finish': async () => {
+                        await board.skillSetup.finish();
+                        return dashboardState();
+                    }
+                } : {}),
                 '/api/close': board.closeWork, '/api/context': board.updateContext,
                 '/api/confirm': board.confirmStep, '/api/retry': board.allowRetry,
                 '/api/complete': board.completeStep, '/api/choose': board.choosePath,
+                '/api/finish-workflow': board.finishWorkflow,
                 '/api/agent/send': async ({ sessionId, ...input }) => hub.send(await ownedSession(sessionId), input),
                 '/api/agent/settings': async ({ sessionId, ...changes }) => hub.configure(await ownedSession(sessionId), changes),
                 '/api/agent/respond': async ({ sessionId, ...answer }) => hub.respond(await ownedSession(sessionId), answer),
@@ -240,24 +369,14 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
             if (request.headers['content-type'] !== 'application/json') {
                 throw new WorkbenchError('INVALID_INPUT', 'Expected application/json.');
             }
-            const chunks = [];
-            let size = 0;
-            for await (const chunk of request) {
-                size += chunk.length;
-                if (size > (largeBodies.has(request.url) ? 26214400 : 65536)) {
-                    throw new WorkbenchError('INVALID_INPUT', 'Request too large.');
-                }
-                chunks.push(chunk);
-            }
+            const body = await readBody(request, largeBodies.has(request.url) ? 26214400 : 65536, 'Request too large.');
             let input;
             try {
-                input = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+                input = JSON.parse(body.toString('utf8'));
             } catch {
                 throw new WorkbenchError('INVALID_INPUT', 'Invalid JSON body.');
             }
-            if (context !== active) {
-                throw new WorkbenchError('FORBIDDEN', 'The project has changed. Reload Workbench.');
-            }
+            assertActive();
             json(200, await routes[request.url](input));
         } catch (error) {
             const status = error.code === 'FORBIDDEN' ? 403 : error.code === 'NOT_FOUND' ? 404

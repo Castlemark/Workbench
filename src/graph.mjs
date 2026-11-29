@@ -1,3 +1,5 @@
+import { hasStepDelivery } from './step-state.mjs';
+
 const width = 148;
 const height = 82;
 const columnGap = 48;
@@ -7,7 +9,6 @@ const ticketRowHeight = 30;
 const ticketListHeight = 180;
 const sessionHeadHeight = 54;
 const sessionWidth = 252;
-const inFlight = ['sending', 'awaiting-confirmation', 'delivery-uncertain'];
 const svgNamespace = 'http://www.w3.org/2000/svg';
 
 export function documentLink(ticket) {
@@ -35,7 +36,7 @@ export function ticketStepFor(work) {
     const tickets = work.project?.tickets ?? [];
     const started = selected && (
         [...(work.inferredHistory ?? []), ...work.history].some(entry => entry.stepId === selected)
-        || (work.currentStepId === selected && inFlight.includes(work.status))
+        || (work.currentStepId === selected && hasStepDelivery(work.status))
         || tickets.some(ticket => ['done', 'in-progress', 'claimed', 'resolved'].includes(ticket.status))
     );
     return started ? selected : tickets.length ? 'tickets' : undefined;
@@ -124,9 +125,10 @@ function svgText(className, x, y, text) {
     return node;
 }
 
-// A logo-styled pickaxe and rock whose looping animation shows the session's state.
-export function pickaxe() {
+// A logo-styled pickaxe and rock whose animation shows the session's state.
+export function pickaxe(state) {
     const icon = svgElement('svg', { class: 'pickaxe', viewBox: '0 0 40 32', width: 40, height: 32, 'aria-hidden': 'true' });
+    if (state) icon.dataset.motion = state;
     const rockShape = 'M 19 31 L 22 22 L 29 18 L 37 21 L 39 31 Z';
     const rock = svgElement('g', { class: 'pickaxe-rock' });
     rock.append(
@@ -159,7 +161,17 @@ export function pickaxe() {
     );
     const dots = svgElement('g', { class: 'pickaxe-dots' });
     dots.append(...[23, 29, 35].map(x => svgElement('circle', { cx: x, cy: 11, r: 1.8 })));
-    icon.append(sparks, tool, bubble, sleep, pause, dots);
+    const stop = svgElement('g', { class: 'pickaxe-stop' });
+    stop.append(
+        svgElement('circle', { cx: 35, cy: 9, r: 5.5 }),
+        svgElement('rect', { x: 32.5, y: 6.5, width: 5, height: 5, rx: 1 })
+    );
+    const lock = svgElement('g', { class: 'pickaxe-lock' });
+    lock.append(
+        svgElement('rect', { x: 30, y: 8, width: 10, height: 7, rx: 1.5 }),
+        svgElement('path', { d: 'M 32 8 V 6 A 3 3 0 0 1 38 6 V 8' })
+    );
+    icon.append(sparks, tool, bubble, sleep, pause, stop, lock, dots);
     return icon;
 }
 
@@ -167,6 +179,7 @@ const activityText = {
     busy: 'Working…',
     waiting: 'Needs your input in the chat',
     idle: 'Agent finished its turn. Open the chat to review and complete the step.',
+    stopped: 'Turn stopped. Open the chat to continue.',
     offline: 'Session paused. Open the chat to resume it.',
     loading: 'Checking the agent session…'
 };
@@ -178,34 +191,15 @@ export function paintSessionActivity(root, activity) {
         // Until the first activity poll returns, the session's state is unknown rather than paused.
         const state = info?.status ?? (activity || !head.dataset.sessionId ? 'offline' : 'loading');
         head.dataset.state = state;
+        head.querySelector('.pickaxe').dataset.motion = state;
         const summary = head.querySelector('.session-summary');
         summary.textContent = info?.summary ?? (head.dataset.sessionId ? activityText[state] : 'No agent session was recorded. Check the step below before retrying.');
         summary.title = summary.textContent;
-        head.querySelector('.session-state').textContent = { busy: 'Agent working', waiting: 'Waiting on you', idle: 'Idle', offline: 'Paused', loading: 'Connecting' }[state];
+        head.querySelector('.session-state').textContent = { busy: 'Agent working', waiting: 'Waiting on you', idle: 'Idle', stopped: 'Stopped', offline: 'Paused', loading: 'Connecting' }[state];
     }
 }
 
-export function renderGraph(workflow, work, { onStart, onResume, onChoose, activity } = {}) {
-    const nodes = [...workflow.steps, { id: '$complete', ...workflow.end }];
-    const open = Boolean(work && !work.closed);
-    const sessionStepId = open && inFlight.includes(work.status) ? work.currentStepId : null;
-    const choices = new Map(open && work.status === 'choosing'
-        ? workflow.edges.filter(edge => edge.from === work.currentStepId).map(edge => [edge.to ?? '$complete', edge.label])
-        : []);
-    // Steps that can be started next get the same header as a live session, with guidance instead of activity.
-    const upNext = new Map(open && work.status === 'ready' ? [[work.currentStepId, {
-        kind: 'next', state: 'Up next', summary: 'Start this step to open its chat.'
-    }]] : [...choices].filter(([stepId]) => stepId !== '$complete').map(([stepId, label]) => [stepId, { kind: 'choose', state: 'Pick a path', summary: `${label ?? 'Next'}: choose this step to continue.` }]));
-    const headed = step => step.id === sessionStepId || upNext.has(step.id);
-    const tickets = work?.project?.tickets ?? [];
-    const ticketHost = ticketStepFor(work);
-    const specSource = work?.project?.source.endsWith('/spec.md') ? work.project.source : undefined;
-    const showsTickets = step => step.id === ticketHost;
-    const showsSpec = step => step.id === 'spec' && Boolean(specSource);
-    const expanded = step => showsTickets(step) || showsSpec(step);
-    const ticketHeight = 28 + Math.min(tickets.length * ticketRowHeight, ticketListHeight);
-    const extraHeight = step => showsTickets(step) ? ticketHeight : showsSpec(step) ? 34 : 0;
-    const nodeWidth = step => Math.max(showsTickets(step) ? 230 : width, headed(step) ? sessionWidth : 0);
+function layoutGraph(nodes, { headed, nodeWidth, extraHeight }) {
     const columns = [];
     const rows = [];
     // The session box's header sits above its step, so that row is pushed down to keep step buttons aligned.
@@ -229,6 +223,39 @@ export function renderGraph(workflow, work, { onStart, onResume, onChoose, activ
     }]));
     const graphWidth = Math.max(...[...positions.values()].map(point => point.x + point.width)) + 20;
     const graphHeight = Math.max(...[...positions.values()].map(point => point.y + point.height)) + 80;
+    return { positions, graphWidth, graphHeight };
+}
+
+export function renderGraph(workflow, work, { onStart, onResume, onChoose, activity } = {}) {
+    const nodes = [...workflow.steps, { id: '$complete', ...workflow.end }];
+    const open = Boolean(work && !work.closed);
+    const sessionStepId = open && hasStepDelivery(work.status) ? work.currentStepId : null;
+    const choices = new Map(open && work.status === 'choosing'
+        ? workflow.edges.filter(edge => edge.from === work.currentStepId).map(edge => [edge.to ?? '$complete', edge.label])
+        : []);
+    // Steps that can be started next get the same header as a live session, with guidance instead of activity.
+    const upNext = new Map(open && work.status === 'ready' ? [[work.currentStepId, {
+        kind: 'next', state: 'Up next', summary: 'Start this step to open its chat.'
+    }]] : [...choices].filter(([stepId]) => stepId !== '$complete').map(([stepId, label]) => [stepId, { kind: 'choose', state: 'Pick a path', summary: `${label ?? 'Next'}: choose this step to continue.` }]));
+    const headed = step => step.id === sessionStepId || upNext.has(step.id);
+    const tickets = work?.project?.tickets ?? [];
+    const ticketHost = ticketStepFor(work);
+    const specSource = work?.project?.source.endsWith('/spec.md') ? work.project.source : undefined;
+    const showsTickets = step => step.id === ticketHost;
+    const showsSpec = step => step.id === 'spec' && Boolean(specSource);
+    const expanded = step => showsTickets(step) || showsSpec(step);
+    const ticketHeight = 28 + Math.min(tickets.length * ticketRowHeight, ticketListHeight);
+    const extraHeight = step => showsTickets(step) ? ticketHeight : showsSpec(step) ? 34 : 0;
+    const nodeWidth = step => Math.max(showsTickets(step) ? 230 : width, headed(step) ? sessionWidth : 0);
+    const { positions, graphWidth, graphHeight } = layoutGraph(nodes, { headed, nodeWidth, extraHeight });
+    const skipped = new Set();
+    if (work) {
+        const chosen = reachable(workflow, work.currentStepId);
+        for (const entry of [...work.history, ...(work.inferredHistory ?? [])]) chosen.add(entry.stepId);
+        for (const step of workflow.steps) {
+            if (!chosen.has(step.id)) skipped.add(step.id);
+        }
+    }
     const viewport = document.createElement('div');
     viewport.className = 'graph-viewport';
     viewport.tabIndex = 0;
@@ -236,12 +263,16 @@ export function renderGraph(workflow, work, { onStart, onResume, onChoose, activ
     viewport.setAttribute('aria-label', `${workflow.title} workflow chart; scroll horizontally to inspect branches and loops`);
     const graph = document.createElement('div');
     graph.className = 'workflow-graph';
+    graph.style.setProperty('--step-width', `${width}px`);
+    graph.style.setProperty('--step-height', `${height}px`);
+    graph.style.setProperty('--ticket-row-height', `${ticketRowHeight}px`);
+    graph.style.setProperty('--session-head-height', `${sessionHeadHeight}px`);
     graph.style.width = `${graphWidth}px`;
     graph.style.height = `${graphHeight}px`;
     const svg = svgElement('svg', { width: graphWidth, height: graphHeight, 'aria-hidden': 'true', class: 'graph-edges' });
     const defs = svgElement('defs', {});
     const markerId = style => `${workflow.id}-${style}-arrow`;
-    for (const style of ['forward', 'descending', 'repeat', 'taken']) {
+    for (const style of ['forward', 'descending', 'repeat', 'taken', 'skipped']) {
         const marker = svgElement('marker', {
             id: markerId(style), class: `graph-arrow ${style}`, viewBox: '0 0 12 12', refX: 4, refY: 6,
             markerWidth: 12, markerHeight: 12, markerUnits: 'userSpaceOnUse', orient: 'auto'
@@ -254,15 +285,19 @@ export function renderGraph(workflow, work, { onStart, onResume, onChoose, activ
     svg.append(defs);
     for (const edge of workflow.edges) {
         const from = positions.get(edge.from);
-        const to = positions.get(edge.to ?? '$complete');
+        const target = edge.to ?? '$complete';
+        const to = positions.get(target);
         const line = route(from, to, edge.from === edge.to, graphHeight - 28);
         const taken = work?.history.some(entry => entry.stepId === edge.from && entry.nextStepId === edge.to);
-        const style = taken ? 'taken' : line.style;
+        const style = taken ? 'taken' : skipped.has(edge.from) || skipped.has(edge.to) ? 'skipped' : line.style;
         const group = svgElement('g', {
             class: `graph-edge ${style}`,
-            'data-from': edge.from, 'data-to': edge.to ?? '$complete'
+            'data-from': edge.from, 'data-to': target
         });
         group.append(svgElement('path', { d: line.d, 'marker-end': `url(#${markerId(style)})` }));
+        if (onChoose && choices.size > 1 && edge.from === work.currentStepId && choices.has(target)) {
+            group.append(svgElement('path', { d: line.d, class: 'graph-choice-flow' }));
+        }
         if (edge.label) {
             const label = svgElement('text', { x: line.x, y: line.y, 'text-anchor': 'middle' });
             const words = edge.label.split(' ');
@@ -312,7 +347,7 @@ export function renderGraph(workflow, work, { onStart, onResume, onChoose, activ
         summary.className = 'session-summary';
         summary.textContent = next?.summary ?? '';
         summary.title = summary.textContent;
-        head.append(state, summary, pickaxe());
+        head.append(state, summary, pickaxe(head.dataset.state));
         element.classList.remove('graph-node');
         element.style.left = '';
         element.style.top = '';
@@ -329,18 +364,17 @@ export function renderGraph(workflow, work, { onStart, onResume, onChoose, activ
         paintSessionActivity(box, activity);
         graph.append(box);
     };
-    const future = work ? reachable(workflow, work.currentStepId) : new Set();
     for (const step of workflow.steps) {
         const point = positions.get(step.id);
         const count = work?.history.filter(entry => entry.stepId === step.id).length ?? 0;
         const inferred = work?.inferredHistory?.some(entry => entry.stepId === step.id);
         const current = !work?.closed && work?.currentStepId === step.id;
         const done = !current && (count > 0 || inferred);
-        const skipped = work && !count && !inferred && !future.has(step.id);
+        const notChosen = skipped.has(step.id);
         const status = !work ? 'Not started' : current ? work.status
-            : count ? `Completed (${count})` : inferred ? 'From artifacts' : work.closed ? 'Closed' : skipped ? 'Not chosen' : 'Locked';
+            : count ? `Completed (${count})` : inferred ? 'From artifacts' : work.closed ? 'Closed' : notChosen ? 'Not chosen' : 'Locked';
         const button = document.createElement('button');
-        button.className = `step graph-node ${current ? 'current' : done ? 'done' : 'locked'}${skipped ? ' skipped' : ''}`;
+        button.className = `step graph-node ${current ? 'current' : done ? 'done' : 'locked'}${notChosen ? ' skipped' : ''}`;
         button.type = 'button';
         button.dataset.stepId = step.id;
         const choosing = choices.size > 0;
@@ -402,9 +436,9 @@ export function renderGraph(workflow, work, { onStart, onResume, onChoose, activ
             }
             const summary = document.createElement('p');
             summary.className = 'ticket-summary';
-            summary.textContent = tickets.length
-                ? `${tickets.filter(ticket => ticket.status === 'done').length}/${tickets.length} done / ${tickets.filter(ticket => ticket.status === "won't do").length} won't do`
-                : 'No linked tickets yet';
+            summary.textContent = !tickets.length ? 'No linked tickets yet'
+                : step.id === 'tickets' ? `${tickets.length} ${tickets.length === 1 ? 'ticket' : 'tickets'} created`
+                : `${tickets.filter(ticket => ticket.status === 'done').length}/${tickets.length} done / ${tickets.filter(ticket => ticket.status === "won't do").length} won't do`;
             node.append(summary);
             if (tickets.length) {
                 const list = document.createElement('ul');

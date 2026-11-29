@@ -3,11 +3,17 @@ import { execFile } from 'node:child_process';
 const maxPaths = 40;
 const separator = '\x1f';
 
-function git(root, args) {
+function git(root, args, maxBuffer = 1024 * 1024) {
     return new Promise((resolve, reject) => {
-        execFile('git', ['--no-pager', '--literal-pathspecs', ...args], { cwd: root, timeout: 5000, maxBuffer: 1024 * 1024 },
+        execFile('git', ['--no-pager', '--literal-pathspecs', ...args], { cwd: root, timeout: 5000, maxBuffer },
             (error, stdout, stderr) => error ? reject(new Error(stderr.trim() || error.message, { cause: error })) : resolve(stdout));
     });
+}
+
+export async function workingTreeFiles(root, file) {
+    const output = await git(root, ['ls-files', '-z', '--deduplicate', '--cached', '--others', '--exclude-standard', '--',
+        ...(file === undefined ? [] : [file])], 16 * 1024 * 1024);
+    return output.split('\0').filter(name => name && !name.endsWith('/')).sort();
 }
 
 export function referencedPaths(text) {

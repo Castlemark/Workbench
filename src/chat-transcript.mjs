@@ -1,0 +1,579 @@
+import { renderMarkdown } from './markdown.mjs';
+import { renderFileChanges } from './preview.mjs';
+
+function element(tag, text, className) {
+    const node = document.createElement(tag);
+    if (text !== undefined && text !== null) {
+        node.textContent = text;
+    }
+    if (className) {
+        node.className = className;
+    }
+    return node;
+}
+
+export function toolGroupTitle(title, count) {
+    if (count < 2) {
+        return title;
+    }
+    if (title === 'skill') {
+        return 'Skills';
+    }
+    return title
+        .replace(/\b(file|path|command|URL|question|plan|skill|document|folder|tool|ticket|issue|request|test|image|agent|subagent|message|change|resource|link|session)$/i, '$1s')
+        .replace(/\b(memory|directory|query)$/i, noun => `${noun.slice(0, -1)}ies`);
+}
+
+export function createTranscriptRenderer({ log, showDiffPreview, summaryIcon, toolPreview, subagentStateLabels }) {
+    const records = new WeakMap();
+    const pairs = new WeakMap();
+    const pairGroups = new WeakMap();
+    let progress;
+
+    function describeRow(row, data) {
+        records.set(row, { ...records.get(row), ...data });
+    }
+
+    function makeToolRow(data, transcript, { kind, icon, preview }) {
+        const row = element('details', undefined, 'chat-tool running');
+        row.dataset.kind = kind;
+        row.dataset.icon = icon;
+        if (data.toolName === 'ask_user') row.dataset.inputTool = '';
+        if (data.summary) row.dataset.summary = data.summary;
+        const summary = element('summary', undefined, 'transcript-summary');
+        summary.append(summaryIcon(icon), element('span', data.title, 'chat-tool-title'));
+        if (preview) summary.append(toolPreview(preview));
+        row.append(summary, element('pre', 'Running\u2026', 'chat-tool-result chat-summary-detail'));
+        describeRow(row, { title: data.title, preview, toolName: data.toolName });
+        transcript.tools.set(data.toolCallId, row);
+        return row;
+    }
+
+    function finishToolRow(row, data) {
+        row.classList.remove('running');
+        row.classList.add(data.success ? 'succeeded' : 'failed');
+        const output = row.lastElementChild;
+        if (data.modifiedFiles?.length) {
+            const summary = row.firstElementChild;
+            const edit = { files: data.modifiedFiles, ...data.diffStats };
+            describeRow(row, { edit });
+            renderFileSummaries(summary, [edit]);
+            const changes = element('div', undefined, 'chat-file-changes chat-summary-detail');
+            changes.append(renderFileChanges(edit));
+            output.replaceWith(changes);
+            renderDiffButton(summary, edit.patches ? [edit] : []);
+        } else {
+            output.textContent = data.error ?? (data.result || '(no output)');
+        }
+    }
+
+    function distanceFromBottom(height = log.clientHeight) {
+        return log.scrollHeight - log.scrollTop - height;
+    }
+
+    function nearBottom(target = log) {
+        return target.scrollHeight - target.scrollTop - target.clientHeight < 80;
+    }
+
+    let transcriptHeight = log.clientHeight;
+    new ResizeObserver(() => {
+        const height = log.clientHeight;
+        // Keep a pinned transcript at the bottom as the finish panel takes up space.
+        if (height > 0 && height < transcriptHeight && distanceFromBottom(transcriptHeight) <= 1) {
+            log.scrollTop = log.scrollHeight;
+        }
+        transcriptHeight = height;
+    }).observe(log);
+
+    function precedingSummary(node) {
+        const anchors = [];
+        let before = node.previousElementSibling;
+        while (before?.matches('.chat-request-anchor')) {
+            anchors.unshift(before);
+            before = before.previousElementSibling;
+        }
+        return { before, anchors };
+    }
+
+    function stackSummary(row) {
+        if (row.parentElement.matches('.chat-summary-stack')) return;
+        const { before, anchors } = precedingSummary(row);
+        const after = row.nextElementSibling;
+        if (before?.classList.contains('chat-summary-stack')) {
+            before.append(...anchors, row);
+            if (after?.classList.contains('chat-summary-stack')) {
+                before.append(...after.children);
+                after.remove();
+            }
+        } else if (after?.classList.contains('chat-summary-stack')) {
+            after.prepend(...anchors, row);
+        } else {
+            const stack = element('div', undefined, 'chat-summary-stack');
+            row.replaceWith(stack);
+            stack.append(...anchors, row);
+        }
+    }
+
+    function append(node, target = log) {
+        const stick = nearBottom(target);
+        target.insertBefore(node, target === log ? progress ?? null : null);
+        if (node.matches('.chat-tool, .chat-reasoning')) {
+            stackSummary(node);
+        }
+        if (stick) {
+            target.scrollTop = target.scrollHeight;
+        }
+        return node;
+    }
+
+    function showProgress(intent) {
+        const text = intent?.trim();
+        if (!text) {
+            clearProgress();
+            return;
+        }
+        if (progress?.textContent === text) return;
+        const stick = nearBottom();
+        if (!progress) {
+            progress = element('div', undefined, 'chat-message assistant markdown-body chat-progress');
+            log.append(progress);
+        }
+        progress.textContent = text;
+        if (stick) log.scrollTop = log.scrollHeight;
+    }
+
+    function clearProgress() {
+        progress?.remove();
+        progress = undefined;
+    }
+
+    function markdown(node, text, target = log) {
+        const stick = nearBottom(target);
+        node.innerHTML = renderMarkdown(text);
+        if (stick) {
+            target.scrollTop = target.scrollHeight;
+        }
+    }
+
+    function createTranscript(target) {
+        return { log: target, messages: new Map(), reasoning: new Map(), tools: new Map(), stepTitle: null };
+    }
+
+    const noteMarker = '\n\nMessage from the user for this step:\n\n';
+
+    function appendPreviousStepDivider(title, target = log) {
+        append(element('div', `Previous step: ${title}`, 'chat-step-divider'), target);
+    }
+
+    function appendMessageAttachments(bubble, names) {
+        if (!names?.length) return;
+        const list = element('ul', undefined, 'chat-attachments sent');
+        list.append(...names.map(name => element('li', name, 'chat-chip')));
+        bubble.append(list);
+    }
+
+    function foldedRequest(label, request, preview) {
+        const bubble = element('div', undefined, 'chat-message user chat-request-bubble');
+        const details = element('details', undefined, 'chat-request-details');
+        const summary = element('summary', undefined, 'transcript-summary');
+        summary.append(element('span', label, 'chat-tool-title'));
+        if (preview) summary.append(toolPreview(preview));
+        details.append(summary, element('pre', request));
+        bubble.append(details);
+        return bubble;
+    }
+
+    function appendResumed(prompt) {
+        const previous = progress ? progress.previousElementSibling : log.lastElementChild;
+        if (!prompt && previous?.dataset.resume === 'request') return;
+        const bubble = prompt ? foldedRequest('Session resumed', prompt) : element('div', undefined, 'chat-message user');
+        bubble.dataset.resume = prompt ? 'request' : 'marker';
+        if (!prompt) bubble.append(element('p', 'Session resumed', 'chat-tool-title'));
+        if (prompt && previous?.dataset.resume === 'marker') previous.remove();
+        append(bubble);
+    }
+
+    function userMessage(data, transcript) {
+        if (data.content.startsWith('Write a short Markdown completion summary for the Workbench workflow "')) {
+            append(foldedRequest('Workflow summary request', data.content), transcript.log);
+            return;
+        }
+        const [, stepTitle, skill] = /^The user clicked "([^"\n]+)" in (?:[^\n,]+ )?Workbench, which invoked(?: the "([^"\n]+)" skill)?/.exec(data.content) ?? [];
+        if (stepTitle) {
+            if (transcript.stepTitle) {
+                appendPreviousStepDivider(transcript.stepTitle, transcript.log);
+            }
+            transcript.stepTitle = stepTitle;
+        }
+        const bubble = element('div', undefined, 'chat-message user');
+        if (stepTitle && (skill || data.content.length > 500)) {
+            const noteStart = data.content.indexOf(noteMarker);
+            const request = noteStart === -1 ? data.content : data.content.slice(0, noteStart);
+            const note = noteStart === -1 ? '' : data.content.slice(noteStart + noteMarker.length).trim();
+            const skillBubble = foldedRequest('Skill request', request, skill ? `${stepTitle} \u00b7 /${skill}` : stepTitle);
+            append(skillBubble, transcript.log);
+            if (note) {
+                bubble.append(element('p', note));
+            }
+        } else {
+            bubble.append(element('p', data.content));
+        }
+        appendMessageAttachments(bubble, data.attachments);
+        if (bubble.childElementCount) {
+            append(bubble, transcript.log);
+        }
+    }
+
+    function assistantMessage({ messageId }, transcript) {
+        let node = transcript.messages.get(messageId);
+        if (!node) {
+            node = append(element('div', undefined, 'chat-message assistant markdown-body'), transcript.log);
+            node.dataset.text = '';
+            transcript.messages.set(messageId, node);
+        }
+        return node;
+    }
+
+    function reasoningBlock(reasoningId, apiCallId, transcript) {
+        const callKey = apiCallId ? `api-call:${apiCallId}` : null;
+        const streamed = transcript.reasoning.get(reasoningId);
+        const archived = callKey && transcript.reasoning.get(callKey);
+        let block = streamed || archived;
+        if (streamed && archived && streamed !== archived) {
+            streamed.open ||= archived.open;
+            const stack = archived.parentElement;
+            archived.remove();
+            if (!stack.childElementCount) {
+                stack.remove();
+            }
+            for (const [alias, node] of transcript.reasoning) {
+                if (node === archived) {
+                    transcript.reasoning.set(alias, streamed);
+                }
+            }
+        }
+        if (!block) {
+            block = append(element('details', undefined, 'chat-reasoning'), transcript.log);
+            const summary = element('summary', undefined, 'transcript-summary');
+            summary.append(summaryIcon('thinking'),
+                element('span', 'Thinking', 'chat-tool-title'));
+            block.append(summary, element('div', undefined, 'markdown-body chat-summary-detail'));
+            block.dataset.text = '';
+        }
+        transcript.reasoning.set(reasoningId, block);
+        if (callKey) {
+            transcript.reasoning.set(callKey, block);
+        }
+        return block;
+    }
+
+    function renderFileSummaries(summary, edits) {
+        let list = summary.querySelector(':scope > .chat-tool-summary');
+        if (!list) {
+            list = element('span', undefined, 'chat-tool-summary');
+            summary.append(list);
+        }
+        list.classList.add('chat-modified-files');
+        const files = new Map();
+        for (const edit of edits) {
+            for (const patch of edit.patches ?? edit.files.map(name => ({ name }))) {
+                if (!files.has(patch.name)) {
+                    files.set(patch.name, []);
+                }
+                if (patch.added !== undefined && patch.removed !== undefined) {
+                    files.get(patch.name).push({ ...patch, patches: [patch] });
+                }
+            }
+        }
+        list.replaceChildren();
+        list.title = [...files.keys()].join('\n');
+        for (const [name, changes] of files) {
+            const file = element('span', undefined, 'chat-file-summary');
+            const label = element('span', name, 'chat-file-name');
+            label.title = name;
+            file.append(label);
+            if (files.size > 1) {
+                renderDiffButton(file, changes, name);
+            }
+            list.append(file);
+        }
+    }
+
+    function renderDiffButton(summary, edits, filename) {
+        if (!edits.length) {
+            return;
+        }
+        const added = edits.reduce((total, edit) => total + edit.added, 0);
+        const removed = edits.reduce((total, edit) => total + edit.removed, 0);
+        let button = summary.querySelector(':scope > .chat-diff-button');
+        if (!button) {
+            button = element('button', undefined, 'chat-diff-button');
+            button.type = 'button';
+            button.setAttribute('aria-haspopup', 'dialog');
+            button.setAttribute('aria-controls', 'diff-preview');
+            summary.append(button);
+        }
+        button.title = filename ? `Preview ${filename} changes` : 'Preview total changes';
+        button.setAttribute('aria-label', `${filename ? `${filename}: ` : ''}${added} added, ${removed} removed`);
+        button.replaceChildren(element('span', `+${added}`, 'diff-added'), element('span', `\u2212${removed}`, 'diff-removed'));
+        button.onclick = event => {
+            event.preventDefault();
+            showDiffPreview(button, edits);
+        };
+    }
+
+    const rowTone = row => ['succeeded', 'failed', 'neutral'].find(tone => row.classList.contains(tone));
+    const shortSummary = text => /^\/\S+$/.test(text) ? text.slice(text.lastIndexOf('/') + 1) : text;
+
+    function groupHeading(icon, title) {
+        const line = element('summary', undefined, 'transcript-summary');
+        line.append(summaryIcon(icon), element('span', title, 'chat-tool-title'),
+            element('span', undefined, 'chat-group-count'));
+        return line;
+    }
+
+    function groupFinishedSummaries(row, target, options = {}) {
+        const { title = records.get(row)?.title, outcome } = options;
+        const tone = rowTone(row);
+        if (!title || !tone || !row.parentElement?.classList.contains('chat-summary-stack')) {
+            return;
+        }
+        row.dataset.groupTitle = title;
+        const key = row.dataset.group = [row.dataset.kind, title, outcome ?? row.dataset.launchState ?? tone].join('|');
+        let first = row;
+        while (first.previousElementSibling?.dataset.group === key) {
+            first = first.previousElementSibling;
+        }
+        const rows = [first];
+        for (let next = first.nextElementSibling; next?.dataset.group === key; next = next.nextElementSibling) {
+            rows.push(next);
+        }
+        if (rows.length < 2) {
+            return;
+        }
+        const stick = nearBottom(target);
+        const groups = rows.filter(item => item.classList.contains('chat-group'));
+        const items = rows.flatMap(item => item.classList.contains('chat-group') ? [...item.lastElementChild.children] : [item]);
+        const group = groups[0] ?? element('details', undefined,
+            `chat-tool chat-group ${tone}${row.classList.contains('chat-request') ? ' chat-request' : ''}`);
+        if (!groups.length) {
+            group.dataset.kind = row.dataset.kind;
+            group.dataset.icon = row.dataset.icon;
+            group.dataset.group = key;
+            group.dataset.groupTitle = title;
+            const line = groupHeading(group.dataset.icon, title);
+            line.append(element('code', undefined, 'chat-tool-summary'));
+            if (row.dataset.launchState) {
+                group.dataset.launchState = row.dataset.launchState;
+                line.append(element('span', subagentStateLabels[row.dataset.launchState], 'visually-hidden'));
+            }
+            group.append(line, element('div', undefined, 'chat-group-items'));
+        }
+        if (group !== first) {
+            first.before(group);
+        }
+        group.open ||= groups.some(item => item.open);
+        const list = group.lastElementChild;
+        items.forEach((item, index) => {
+            const current = list.children[index];
+            if (current !== item) {
+                list.insertBefore(item, current ?? null);
+            }
+        });
+        groups.filter(item => item !== group).forEach(item => item.remove());
+        updateToolGroup(group);
+        if (stick) {
+            target.scrollTop = target.scrollHeight;
+        }
+        return group;
+    }
+
+    function updateToolGroup(group) {
+        const items = [...group.lastChild.children];
+        group.querySelector(':scope > summary .chat-tool-title').textContent = toolGroupTitle(group.dataset.groupTitle, items.length);
+        group.querySelector('.chat-group-count').textContent = `\u00d7${items.length}`;
+        const edits = items.map(item => records.get(item)?.edit).filter(Boolean);
+        if (edits.length) {
+            renderFileSummaries(group.firstElementChild, edits);
+        } else {
+            const previews = items
+                .map(item => records.get(item)?.preview)
+                .filter(Boolean);
+            const preview = group.querySelector(':scope > summary > .chat-tool-summary');
+            preview.classList.remove('chat-modified-files');
+            preview.textContent = previews.map(shortSummary).join(' \u00b7 ');
+            preview.title = previews.join(' \u00b7 ');
+        }
+        const diffs = edits.filter(edit => edit.patches);
+        if (diffs.length) renderDiffButton(group.firstElementChild, diffs);
+        else group.querySelector(':scope > summary > .chat-diff-button')?.remove();
+        const labels = new Set(items.map(item => records.get(item)?.outcome));
+        group.querySelector(':scope > summary .chat-request-outcome')?.remove();
+        if (labels.size === 1 && [...labels][0]) {
+            const label = element('span', [...labels][0], 'chat-request-outcome');
+            label.title = label.textContent;
+            group.querySelector(':scope > summary').append(label);
+        }
+    }
+
+    const pairItems = row => [...row.lastElementChild.children];
+    const permissionCards = row => [...row.querySelectorAll('.chat-card.permission.resolved')];
+
+    function groupAdjacentPairs(stack, reopened) {
+        const rows = [...stack.children];
+        let run = [];
+        function flush() {
+            if (run.length) {
+                const { key, kind, request, action } = run[0];
+                const groups = run.flatMap(unit => unit.group ? [unit.group] : []);
+                const group = groups[0] ?? element('details', undefined, 'chat-tool chat-pair-group');
+                const first = run[0].group ?? run[0].items[0];
+                if (!groups.length) {
+                    group.dataset.kind = kind;
+                    const summary = element('summary', undefined, 'transcript-summary');
+                    summary.append(summaryIcon(request.icon), element('span', request.title, 'chat-tool-title'),
+                        element('span', ' + '), summaryIcon(action.icon), element('span', action.title, 'chat-tool-title'),
+                        element('span', undefined, 'chat-group-count'), toolPreview(''));
+                    group.append(summary, element('div', undefined, 'chat-pair-items'));
+                }
+                if (group !== first) first.before(group);
+                const items = run.flatMap(unit => unit.items);
+                const count = run.reduce((total, unit) => total + unit.count, 0);
+                group.open ||= groups.some(item => item.open) || items.some(item => reopened.has(item));
+                const list = group.lastElementChild;
+                items.forEach((item, index) => {
+                    if (list.children[index] !== item) list.insertBefore(item, list.children[index] ?? null);
+                });
+                groups.slice(1).forEach(item => item.remove());
+                const badge = group.firstElementChild.querySelector('.chat-group-count');
+                badge.hidden = count === 1;
+                badge.textContent = count > 1 ? `\u00d7${count}` : '';
+                const previews = new Set(items.filter(item => !item.matches('.chat-request'))
+                    .flatMap(item => {
+                        const { edit, preview } = records.get(item) ?? {};
+                        return edit?.files ?? (preview ? [preview] : []);
+                    }));
+                const preview = group.firstElementChild.querySelector('.chat-tool-summary');
+                preview.hidden = !previews.size;
+                preview.textContent = [...previews].map(shortSummary).join(' \u00b7 ');
+                preview.title = [...previews].join(' \u00b7 ');
+                pairGroups.set(group, { key, kind, request, action, count });
+            }
+            run = [];
+        }
+
+        // Walk backwards so each action can claim only its immediately preceding decisions.
+        for (let index = rows.length - 1; index >= 0; index -= 1) {
+            const row = rows[index];
+            const group = pairGroups.get(row);
+            const pair = pairs.get(row);
+            let unit;
+            if (group) {
+                unit = { ...group, group: row, items: pairItems(row) };
+            } else if (pair?.requests.every((request, offset) => rows[index - pair.requests.length + offset] === request)) {
+                unit = { ...pair, count: 1, items: [...pair.requests, row] };
+                index -= pair.requests.length;
+            }
+            if (!unit || (run.length && run[0].key !== unit.key)) flush();
+            if (unit) run.unshift(unit);
+        }
+        flush();
+    }
+
+    function linkDependentAction(row, matchesPermission) {
+        const anchor = row.parentElement?.matches('.chat-group-items') ? row.parentElement.parentElement : row;
+        const stack = anchor.closest('.chat-summary-stack');
+        if (!stack) return false;
+        const decisions = [...stack.children].flatMap(item => pairGroups.has(item) ? pairItems(item) : [item])
+            .filter(item => item.matches('.chat-request'))
+            .map(request => ({ request, cards: permissionCards(request) }))
+            .filter(({ cards }) => cards.some(matchesPermission));
+        const requests = decisions.map(({ request }) => request);
+        if (!requests.length) return false;
+
+        const after = requests.at(-1);
+        const match = pairs.get(row);
+        if (row.previousElementSibling === after && match?.requests.length === requests.length
+            && requests.every((request, index) => request === match.requests[index])) return true;
+
+        const stick = nearBottom(log);
+        const reopened = new Set();
+        if (row.previousElementSibling !== after) {
+            for (const group of new Set([anchor, after].map(item => item.closest('.chat-pair-group')).filter(Boolean))) {
+                const items = pairItems(group);
+                if (group.open) items.forEach(item => reopened.add(item));
+                group.replaceWith(...items);
+            }
+            after.after(row);
+            if (anchor !== row) {
+                const items = anchor.lastElementChild.children;
+                if (items.length === 1) anchor.replaceWith(items[0]);
+                else updateToolGroup(anchor);
+            }
+        }
+        row.classList.add('chat-dependent-action');
+        delete row.dataset.group;
+
+        // A permission row shared by multiple calls cannot belong to one whole pair.
+        if (decisions.every(({ cards }) => cards.every(matchesPermission))) {
+            const { title, toolName } = records.get(row);
+            const requestTitle = request => request.dataset.groupTitle ?? records.get(request).title;
+            const requestIcon = after.dataset.icon;
+            const useActionTint = (requestIcon === 'fileEdit' && toolName === 'apply_patch')
+                || (requestIcon === 'fileTree' && row.dataset.icon === 'search')
+                || (requestIcon === 'shell' && row.dataset.kind === 'shell');
+            const kind = useActionTint ? row.dataset.kind : after.dataset.kind;
+            const key = JSON.stringify([kind, row.dataset.kind, row.dataset.icon, title, rowTone(row),
+                requests.map(request => [request.dataset.icon, requestTitle(request), rowTone(request)])]);
+            pairs.set(row, {
+                key, requests, kind,
+                request: { icon: requestIcon, title: after.firstElementChild.querySelector('.chat-tool-title').textContent },
+                action: { icon: row.dataset.icon, title }
+            });
+            requests.forEach(request => delete request.dataset.group);
+        } else {
+            pairs.delete(row);
+        }
+        groupAdjacentPairs(stack, reopened);
+        if (stick) log.scrollTop = log.scrollHeight;
+        return true;
+    }
+
+    function renderMessage(type, data, transcript) {
+        const target = transcript.log;
+        switch (type) {
+            case 'user.message':
+                userMessage(data, transcript);
+                break;
+            case 'assistant.message_delta': {
+                const node = assistantMessage(data, transcript);
+                node.dataset.text += data.delta;
+                markdown(node, node.dataset.text, target);
+                break;
+            }
+            case 'assistant.message':
+                if (data.reasoningText) {
+                    const block = reasoningBlock(`message:${data.messageId}`, data.apiCallId, transcript);
+                    block.dataset.text = data.reasoningText;
+                    markdown(block.lastChild, block.dataset.text, target);
+                }
+                if (data.content) {
+                    const node = assistantMessage(data, transcript);
+                    node.dataset.text = data.content;
+                    markdown(node, data.content, target);
+                }
+                break;
+            case 'assistant.reasoning_delta':
+            case 'assistant.reasoning': {
+                const block = reasoningBlock(data.reasoningId, data.apiCallId, transcript);
+                block.dataset.text = type === 'assistant.reasoning_delta' ? block.dataset.text + data.delta : data.content;
+                markdown(block.lastChild, block.dataset.text, target);
+                break;
+            }
+        }
+    }
+
+    return { append, markdown, nearBottom, stackSummary, createTranscript, appendPreviousStepDivider,
+        appendMessageAttachments, appendResumed, groupFinishedSummaries, updateToolGroup, renderMessage, makeToolRow, finishToolRow,
+        linkDependentAction, describeRow, showProgress, clearProgress };
+}

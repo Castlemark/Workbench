@@ -1,17 +1,31 @@
-import { createProjectPicker, createProjectStatus } from './project-picker.mjs';
+import { createProjectPicker, createProjectStatus, projectOption } from './project-picker.mjs';
+import { createRequest } from './renderer-request.mjs';
 
 const $ = selector => document.querySelector(selector);
 const token = $('meta[name="workbench-token"]').content;
+const request = createRequest(token);
 const projectPanel = $('#welcome-project');
 const open = $('#welcome-open');
 const list = $('#welcome-projects');
 const projectStatus = $('#welcome-project-status');
 const showProjectStatus = createProjectStatus(projectStatus);
+const setupHeading = $('#welcome-setup-heading');
+const setupDescription = $('#welcome-setup-description');
+const setupInstructions = setupDescription.textContent;
 const signIn = $('#welcome-sign-in');
 const installSkills = $('#welcome-install-skills');
 const cliDownload = $('#welcome-cli-download');
 const copilotStatus = $('#welcome-copilot-status');
+const vscodeStatus = $('#welcome-vscode-status');
+const vscodeDownload = $('#welcome-vscode-download');
+const bridgeStep = $('#welcome-bridge-step');
+const bridgeStatus = $('#welcome-bridge-status');
+const bridgeInstall = $('#welcome-bridge-install');
+const vscodeError = $('#welcome-vscode-error');
+const bridgeMarketplace = $('#welcome-bridge-marketplace');
 const editor = $('#welcome-editor');
+const editorSummary = $('#welcome-editor .welcome-status');
+const editorEntry = $('#welcome-editor-entry');
 const editorCode = $('#welcome-editor-code');
 const editorPair = $('#welcome-editor-pair');
 const editorDisconnect = $('#welcome-editor-disconnect');
@@ -24,24 +38,8 @@ let checkingSetup = false;
 let setupAction;
 let setupVersion = 0;
 let signInPoll;
+let checkingVSCode = false;
 const picker = createProjectPicker(request, { openProject, onProjectsChanged: renderProjects });
-
-async function request(route, input) {
-    let response;
-    try {
-        response = await fetch(`/api/${route}`, {
-            headers: { 'X-Workbench-Token': token, ...(input ? { 'Content-Type': 'application/json' } : {}) },
-            ...(input ? { method: 'POST', body: JSON.stringify(input) } : {})
-        });
-    } catch (error) {
-        throw Object.assign(new Error(error.message, { cause: error }), { code: 'NETWORK_ERROR' });
-    }
-    const result = await response.json();
-    if (!response.ok) {
-        throw Object.assign(new Error(result.error), { code: result.code });
-    }
-    return result;
-}
 
 async function updateEditor(action) {
     if (editorPair.disabled) return;
@@ -54,6 +52,9 @@ async function updateEditor(action) {
     }
     try {
         const { paired, project } = await request(`editor/${action}`, body);
+        editorSummary.dataset.status = paired ? 'complete' : 'incomplete';
+        editorSummary.textContent = paired ? 'VS Code paired' : 'Pair VS Code';
+        editorEntry.hidden = editorPair.hidden = paired;
         editorStatus.textContent = paired ? `Paired. Open this folder in Workbench: ${project}` : 'Not paired.';
         editorDisconnect.disabled = !paired;
     } catch (error) {
@@ -67,6 +68,11 @@ async function updateEditor(action) {
 }
 
 function updateProjectButtons() {
+    const heading = ready ? 'Workbench is ready' : 'Set up Workbench';
+    if (setupHeading.textContent !== heading) {
+        setupHeading.textContent = heading;
+        setupDescription.textContent = ready ? 'You can now open a project and start a workflow.' : setupInstructions;
+    }
     projectPanel.toggleAttribute('data-setup-locked', !ready);
     open.disabled = !ready || opening || changingEditorPairing;
     picker.setAvailability(ready, opening || changingEditorPairing);
@@ -111,19 +117,7 @@ function renderProjects({ projects, lastOpened }) {
     notice.hidden = !missing;
     list.replaceChildren(...projects.map(project => {
         const item = document.createElement('li');
-        const button = document.createElement('button');
-        button.type = 'button';
-        button.className = 'project-option';
-        button.dataset.available = String(project.available);
-        const name = document.createElement('span');
-        name.className = 'project-option-name';
-        name.textContent = project.name;
-        const location = document.createElement('span');
-        location.className = 'project-option-path';
-        location.textContent = project.available ? project.path : `Missing: ${project.path}`;
-        button.append(name, location);
-        button.onclick = () => void openProject(project);
-        item.append(button);
+        item.append(projectOption(project, openProject));
         return item;
     }));
     list.hidden = !projects.length;
@@ -147,6 +141,41 @@ function pollSignIn(version) {
             }
         }
     }, 1500);
+}
+
+async function refreshVSCode(install = false) {
+    if (checkingVSCode) return;
+    checkingVSCode = true;
+    bridgeInstall.disabled = true;
+    if (install) bridgeStatus.textContent = 'Installing Workbench Editor Bridge\u2026';
+    try {
+        const { installed, bridgeInstalled } = install
+            ? await request('setup/install-editor-bridge', {})
+            : await request('setup/vscode');
+        vscodeStatus.textContent = installed ? 'VS Code installed' : 'VS Code not found (optional)';
+        vscodeStatus.dataset.status = installed ? 'complete' : 'incomplete';
+        vscodeDownload.hidden = installed;
+        bridgeStep.hidden = !installed;
+        bridgeStatus.textContent = bridgeInstalled ? 'Workbench Editor Bridge installed' : 'Workbench Editor Bridge not installed (optional)';
+        bridgeStatus.dataset.status = bridgeInstalled ? 'complete' : 'incomplete';
+        bridgeInstall.hidden = !installed || bridgeInstalled;
+        if (bridgeInstalled || !installed || bridgeMarketplace.hidden) {
+            vscodeError.hidden = bridgeMarketplace.hidden = true;
+        }
+    } catch (error) {
+        if (install) {
+            bridgeStatus.textContent = 'Workbench Editor Bridge not verified (optional)';
+            bridgeMarketplace.hidden = false;
+        } else {
+            vscodeStatus.textContent = 'Could not check VS Code (optional)';
+            vscodeStatus.dataset.status = 'incomplete';
+        }
+        vscodeError.textContent = `${install ? 'Extension installation failed' : 'VS Code check failed'}: ${error.message}`;
+        vscodeError.hidden = false;
+    } finally {
+        checkingVSCode = false;
+        bridgeInstall.disabled = false;
+    }
 }
 
 async function refreshSetup(action) {
@@ -236,13 +265,18 @@ async function refreshSetup(action) {
 open.onclick = () => void openProject();
 signIn.onclick = () => void refreshSetup('sign-in');
 installSkills.onclick = () => void refreshSetup('install-skills');
+bridgeInstall.onclick = () => void refreshVSCode(true);
 editor.addEventListener('toggle', () => { if (editor.open) void updateEditor('status'); });
 editorPair.onclick = () => void updateEditor('pair');
 editorDisconnect.onclick = () => void updateEditor('disconnect');
 editorCode.addEventListener('keydown', event => {
     if (event.key === 'Enter') void updateEditor('pair');
 });
-window.addEventListener('focus', () => void refreshSetup());
+window.addEventListener('focus', () => {
+    void refreshSetup();
+    void refreshVSCode();
+    void updateEditor('status');
+});
 void picker.load().catch(error => {
     if (!opening && !projectStatus.textContent) {
         showProjectStatus('Could not load remembered projects.', { error });
@@ -250,3 +284,5 @@ void picker.load().catch(error => {
 });
 const [navigation] = performance.getEntriesByType('navigation');
 void refreshSetup(navigation?.type === 'reload' ? 'cancel-sign-in' : undefined);
+void refreshVSCode();
+void updateEditor('status');

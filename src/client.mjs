@@ -1,26 +1,150 @@
 import { paintSessionActivity, renderGraph } from './graph.mjs';
 import { skillPrompt, transitionsFor } from './workflows.mjs';
+import { hasStepDelivery, isStepDeliveryRejected, isStepDeliveryUncertain } from './step-state.mjs';
 import { createChat } from './chat.mjs';
 import { installDocumentPreviews } from './preview.mjs';
 import { installDocumentNavigation } from './ticket.mjs';
-import { copyHandoff, referenceContext, renderContext, renderSummary } from './context.mjs';
+import { copyHandoff, persistentDetails, referenceContext, renderContext, renderSummary } from './context.mjs';
 import { workflowProgress } from './insights.mjs';
 import { installProjectPicker } from './project-picker.mjs';
+import { createDashboardRefresh } from './dashboard-refresh.mjs';
+import { positionOverlay } from './overlay-position.mjs';
+import { createRequest, loadDocument } from './renderer-request.mjs';
+import { renderMarkdown } from './markdown.mjs';
 
 const $ = selector => document.querySelector(selector);
 const token = $('meta[name="workbench-token"]').content;
-installDocumentPreviews(token);
-installDocumentNavigation(token);
+const request = createRequest(token);
+installDocumentPreviews(request);
+installDocumentNavigation(request);
 let state;
 let selected;
 let busy = false;
 let activity;
+let activitySessionId;
 const closeErrors = new Map();
 const chat = createChat({ token, request });
+const chatDialog = $('#chat-dialog');
+const chatHome = chatDialog.parentNode;
+const completionDialog = $('#complete-workflow-dialog');
 void installProjectPicker(request);
+
+const dashboardRefresh = createDashboardRefresh({
+    load: () => request('state'),
+    canRefresh: () => !busy && !completionDialog.open && (!state || !editing()),
+    apply: next => applySnapshot(next, { background: true }),
+    onError: showError
+});
 
 function finished(work) {
     return work.closed || work.currentStepId === null;
+}
+
+function confirmWorkflowCompletion(work, step) {
+    if (busy || completionDialog.open) return;
+    const form = completionDialog.querySelector('form');
+    const close = completionDialog.querySelector('.dialog-close');
+    const badge = completionDialog.querySelector('.completion-badge');
+    const description = $('#complete-workflow-description');
+    const progress = form.querySelector('.completion-progress');
+    const status = form.querySelector('.completion-status');
+    const error = form.querySelector('.completion-error');
+    const actions = form.querySelector('.dialog-actions');
+    const cancel = actions.querySelector('button[type="button"]');
+    const submit = actions.querySelector('button[type="submit"]');
+    const hasSummary = Boolean(work.project && work.sessionId);
+    $('#complete-workflow-heading').textContent = work.title;
+    description.textContent = hasSummary
+        ? 'Accept the review and ask the last agent session to save a summary alongside the tickets. Tool permissions will be allowed for this turn only.'
+        : 'Accept the review and finish without a summary. Generating one requires a linked tracker and a previous agent session.';
+    description.hidden = false;
+    badge.hidden = true;
+    progress.hidden = true;
+    error.hidden = true;
+    actions.hidden = false;
+    cancel.textContent = 'Cancel';
+    submit.hidden = false;
+    completionDialog.className = `chat-dialog completion-dialog ${$('#active').className}`;
+    cancel.onclick = close.onclick = () => {
+        if (completionDialog.getAttribute('closedby') !== 'none') completionDialog.close();
+    };
+    completionDialog.oncancel = event => {
+        if (completionDialog.getAttribute('closedby') === 'none') event.preventDefault();
+    };
+    form.onsubmit = async event => {
+        event.preventDefault();
+        if (actions.hidden) return;
+        const from = hasSummary && matchMedia('(prefers-reduced-motion: no-preference)').matches
+            ? completionDialog.getBoundingClientRect().height : 0;
+        completionDialog.setAttribute('closedby', 'none');
+        actions.hidden = true;
+        error.hidden = true;
+        let stream;
+        try {
+            const input = operation(liveWork(work), step);
+            if (hasSummary) {
+                description.hidden = true;
+                progress.hidden = false;
+                badge.textContent = 'Working';
+                badge.dataset.state = 'busy';
+                badge.hidden = false;
+                status.textContent = 'Connecting to the last agent session...';
+                status.classList.add('chat-start-progress');
+                if (from) {
+                    const to = completionDialog.getBoundingClientRect().height;
+                    if (to > from + 0.5) {
+                        completionDialog.animate([{ height: `${from}px` }, { height: `${to}px` }],
+                            { duration: 220, easing: 'ease-in-out' });
+                    }
+                }
+                status.focus();
+                stream = chat.watchCompletion(work.sessionId, progress.querySelector('.chat-log'), text => { status.textContent = text; });
+                await stream.ready;
+                status.textContent = 'Writing the workflow summary...';
+                await update('finish-workflow', input, { throwOnFailure: true });
+                stream.close();
+                badge.textContent = 'Saved';
+                badge.dataset.state = 'idle';
+                status.classList.remove('chat-start-progress');
+                status.textContent = 'Workflow summary saved.';
+                await new Promise(resolve => setTimeout(resolve, 1000));
+            } else {
+                await update('choose', { ...input, nextStepId: null }, { throwOnFailure: true });
+            }
+            completionDialog.close();
+        } catch (failure) {
+            badge.textContent = 'Failed';
+            badge.dataset.state = 'stopped';
+            badge.hidden = false;
+            status.classList.remove('chat-start-progress');
+            status.textContent = 'Workflow completion did not finish.';
+            error.textContent = failure.message;
+            error.hidden = false;
+            cancel.textContent = 'Close';
+            submit.hidden = true;
+            actions.hidden = false;
+            cancel.focus();
+        } finally {
+            stream?.close();
+            completionDialog.setAttribute('closedby', 'any');
+        }
+    };
+    completionDialog.showModal();
+}
+
+function renderCompletionSummary(work) {
+    const panel = persistentDetails(`${work.id}:completion-summary`, 'Workflow summary', 'workflow-completion-summary', true);
+    panel.hidden = true;
+    void loadDocument(request, work.completionSummary).then(doc => {
+        if (!panel.isConnected) return;
+        const body = element('div', undefined, 'markdown-body');
+        body.innerHTML = renderMarkdown(doc.contents, doc.source);
+        panel.append(body);
+        panel.hidden = false;
+    }, error => {
+        if (panel.isConnected) showError(error);
+    });
+    return panel;
 }
 
 function confirmClose(work, explanation) {
@@ -82,55 +206,47 @@ function element(tag, text, className) {
     return node;
 }
 
-async function request(route, input) {
-    const response = await fetch(`/api/${route}`, {
-        method: input === undefined ? 'GET' : 'POST',
-        headers: { 'X-Workbench-Token': token, ...(input === undefined ? {} : { 'Content-Type': 'application/json' }) },
-        ...(input === undefined ? {} : { body: JSON.stringify(input) })
-    }).catch(cause => {
-        throw Object.assign(new Error(cause.message, { cause }), { code: 'NETWORK_ERROR' });
-    });
-    const result = await response.json();
-    if (!response.ok) {
-        throw Object.assign(new Error(result.error || `Request failed (${response.status}).`), { code: result.code });
-    }
-    return result;
-}
-
 function showError(error) {
     $('#error').hidden = false;
     $('#error').textContent = error.message;
 }
 
-async function update(route, input) {
+async function update(route, input, { throwOnFailure = false } = {}) {
     if (busy) {
+        if (throwOnFailure) throw Object.assign(new Error('Another workflow action is in progress. Try again shortly.'), { notSent: true });
         return false;
     }
     busy = true;
+    dashboardRefresh.invalidate();
     $('#error').hidden = true;
     try {
-        state = await request(route, input);
+        const next = await request(route, input);
         if (route === 'close') {
             closeErrors.delete(input.workId);
-            $('#completed-work').open = true;
         }
         if (route === 'create') {
-            selected = state.createdId;
+            selected = next.createdId;
         }
-        render();
+        applySnapshot(next);
+        if (route === 'close' || route === 'finish-workflow' || (route === 'choose' && input.nextStepId === null)) {
+            $('#completed-work').open = true;
+        }
         return true;
-    } catch (error) {
+    } catch (failure) {
+        const error = route === 'finish-workflow' && failure.status === 404 && failure.message === 'Endpoint not found.'
+            ? new Error('The running Workbench server does not support this completion request. Restart Workbench, reopen the side tab, and try again.', { cause: failure })
+            : failure;
         if (route === 'close') {
             closeErrors.set(input.workId, error.message);
             render();
         }
         showError(error);
         try {
-            state = await request('state');
-            render();
+            applySnapshot(await request('state'));
         } catch (refreshError) {
             showError(new Error(`${error.message}\nRefresh also failed: ${refreshError.message}`));
         }
+        if (throwOnFailure) throw error;
         return false;
     } finally {
         busy = false;
@@ -146,7 +262,7 @@ function finishFor(work, step, workflow) {
     return {
         status: work.status,
         choosesPath: transitionsFor(workflow, step.id).length > 1,
-        complete: ({ notes, evidence }) => update('complete', { ...operation(work, step), confirmed: true, notes, evidence }),
+        complete: ({ notes, evidence }) => update('complete', { ...operation(work, step), confirmed: true, notes, evidence }, { throwOnFailure: true }),
         retry: () => update('retry', { ...operation(work, step), confirmed: true })
     };
 }
@@ -160,22 +276,35 @@ function openStepChat(work, step, workflow, beforeStart) {
         work, step, workflow, prompt: skillPrompt(work, step, state.artifact),
         finish: finishFor(work, step, workflow),
         start: async choice => {
-            if (beforeStart && !await beforeStart()) {
-                chat.showError($('#error').textContent);
-                return null;
+            const current = liveWork(work);
+            if (beforeStart && !(current?.currentStepId === step.id && current.status === 'ready') && !await beforeStart()) {
+                throw Object.assign(new Error($('#error').textContent || 'Could not select the workflow step. Try again.'), { notSent: true });
             }
-            const started = await update('start', { ...operation(liveWork(work), step), ...choice });
-            if (!started) {
-                chat.showError($('#error').textContent);
-                return null;
+            try {
+                await update('start', { ...operation(liveWork(work), step), ...choice }, { throwOnFailure: true });
+                const sessionId = liveWork(work)?.sessionId;
+                if (!sessionId) throw new Error('The server did not return a session for this skill request.');
+                return sessionId;
+            } catch (error) {
+                const latest = liveWork(work);
+                error.notSent ||= isStepDeliveryRejected(error.code) && latest?.currentStepId === step.id && latest.status === 'ready';
+                throw error;
             }
-            return liveWork(work)?.sessionId ?? null;
+        },
+        checkSession: async () => {
+            applySnapshot(await request('state'));
+            const latest = liveWork(work);
+            if (latest?.currentStepId !== step.id || !latest.sessionId
+                || !hasStepDelivery(latest.status)) {
+                throw new Error('There is no session to check yet. Refresh and check the workflow before trying again.');
+            }
+            return { sessionId: latest.sessionId, finish: finishFor(latest, step, workflow) };
         }
     });
 }
 
 function openLiveChat(work, step, workflow, readOnly = false) {
-    void chat.openLive({ work, step, workflow, readOnly, finish: work.status === 'ready' || work.status === 'choosing' ? undefined : finishFor(work, step, workflow) });
+    void chat.openLive({ work, step, workflow, readOnly, finish: hasStepDelivery(work.status) ? finishFor(work, step, workflow) : undefined });
 }
 
 const itemPreview = element('div', undefined, 'item-preview');
@@ -212,19 +341,7 @@ function showItemPreview(row) {
         renderSummary(work, workflow, (prompt, button) => { void copyHandoff(prompt, button); }));
     itemPreview.replaceChildren(body);
     itemPreview.hidden = false;
-    const gap = 8;
-    const offset = 15;
-    const target = row.getBoundingClientRect();
-    const width = itemPreview.offsetWidth;
-    const height = itemPreview.offsetHeight;
-    const beside = target.right + offset + width <= innerWidth - gap;
-    const left = beside ? target.right + offset : Math.max(gap, Math.min(target.left, innerWidth - width - gap));
-    const top = Math.max(gap, Math.min(beside ? target.top : target.bottom + offset, innerHeight - height - gap));
-    itemPreview.style.left = `${left}px`;
-    itemPreview.style.top = `${top}px`;
-    itemPreview.dataset.wedge = beside ? 'left' : 'top';
-    const at = beside ? target.top + target.height / 2 - top : target.left + target.width / 2 - left;
-    itemPreview.style.setProperty('--wedge-at', `${Math.max(24, Math.min(at, (beside ? height : width) - 24))}px`);
+    positionOverlay(itemPreview, row, { sides: ['right', 'below', 'above'], offset: 15 });
 }
 
 function scheduleItemPreviewHide(related) {
@@ -257,8 +374,13 @@ for (const list of document.querySelectorAll('.item-list')) {
 }
 itemPreview.addEventListener('pointerenter', () => clearTimeout(itemPreviewCloseTimer));
 itemPreview.addEventListener('pointerleave', event => scheduleItemPreviewHide(event.relatedTarget));
+document.addEventListener('pointerdown', event => {
+    if (!itemPreview.contains(event.target) && !itemPreviewRow?.contains(event.target)
+        && !$('#document-preview')?.contains(event.target)) hideItemPreview();
+});
 document.addEventListener('keydown', event => {
-    if (event.key === 'Escape' && !itemPreview.hidden) {
+    if (event.key === 'Escape' && !event.defaultPrevented && !itemPreview.hidden && !document.querySelector(':modal, :popover-open')) {
+        event.preventDefault();
         hideItemPreview();
     }
 });
@@ -268,6 +390,7 @@ function render() {
     hideItemPreview();
     const cards = $('#workflows');
     cards.replaceChildren();
+    $('#new-work-button').disabled = Boolean(state.skillSetup);
     const select = $('#workflow');
     const previous = select.value;
     select.replaceChildren();
@@ -277,6 +400,7 @@ function render() {
         select.append(option);
         const card = element('button', undefined, `workflow-card ${workflow.accent}`);
         card.type = 'button';
+        card.disabled = Boolean(state.skillSetup);
         card.append(element('span', `0${index + 1} / ${workflow.steps.length} SKILL NODES`, 'number'),
             element('h3', workflow.title), element('p', workflow.description),
             element('span', 'Start a work item \u2192', 'choose'));
@@ -323,8 +447,67 @@ function render() {
     $('#status').textContent = `Saved locally in repository artifact: ${state.artifact} / revision ${state.revision}. Scanned ${state.projectWorkflows.length} local project workflows.`;
 }
 
+function showProjectSetup(active) {
+    if (chatDialog.parentNode === active) return;
+    if (chat.isOpen()) chat.close();
+    active.replaceChildren(chatDialog);
+    active.className = 'project-skill-setup';
+    const { skill, sessionId } = state.skillSetup;
+    const work = { id: 'project-skill-setup', title: 'Set up repository skills', sessionId };
+    const step = { title: 'Setup', skill };
+    const workflow = { title: 'Repository', accent: 'orange', steps: [step] };
+    const finish = {
+        status: 'awaiting-confirmation',
+        complete: async () => {
+            busy = true;
+            dashboardRefresh.invalidate();
+            try {
+                const next = await request('project-skill-setup/finish', {});
+                active.dataset.setupComplete = '';
+                await Promise.allSettled(chatDialog.getAnimations().map(animation => animation.finished));
+                applySnapshot(next);
+                active.classList.add('project-setup-reveal');
+                $('#new-work-button').focus({ preventScroll: true });
+            } finally {
+                busy = false;
+            }
+        }
+    };
+    const opening = { work, step, workflow, finish, setup: true };
+    if (sessionId) {
+        void chat.openLive(opening);
+    } else {
+        void chat.openStart({
+            ...opening,
+            prompt: 'Run the setup skill to configure this repository’s issue tracker and domain documentation.',
+            start: async ({ settings, note, attachments }) => {
+                try {
+                    return (await request('project-skill-setup/start', { settings, note, attachments })).sessionId;
+                } catch (error) {
+                    error.notSent = !['DELIVERY_FAILED', 'NETWORK_ERROR', 'SESSION_BUSY'].includes(error.code);
+                    throw error;
+                }
+            },
+            checkSession: async () => {
+                const setup = (await request('state')).skillSetup;
+                if (!setup?.sessionId) throw new Error('No setup session was found. Reload Workbench to retry.');
+                return { sessionId: setup.sessionId, finish };
+            }
+        });
+    }
+}
+
 function renderActive() {
     const active = $('#active');
+    if (state.skillSetup) {
+        showProjectSetup(active);
+        return;
+    }
+    if (chatDialog.parentNode === active) {
+        chat.close();
+        chatHome.append(chatDialog);
+        delete active.dataset.setupComplete;
+    }
     active.replaceChildren();
     active.className = '';
     const work = state.items.find(item => item.id === selected);
@@ -342,24 +525,22 @@ function renderActive() {
     const heading = element('div', undefined, 'active-heading');
     heading.append(element('h2', work.title, 'active-title'), closeControl(work));
     active.append(heading, renderSummary(work, workflow, (prompt, button) => { void copyHandoff(prompt, button); }));
+    if (!work.closed && work.currentStepId === null && work.completionSummary) active.append(renderCompletionSummary(work));
     const current = workflow.steps.find(step => step.id === work.currentStepId);
     const flow = renderGraph(workflow, work, {
-        activity,
+        activity: activitySessionId === work.sessionId ? activity : undefined,
         onStart: step => openStepChat(work, step, workflow),
         onResume: step => openLiveChat(work, step, workflow),
         onChoose: step => {
-            const choose = () => update('choose', { ...operation(liveWork(work), current), nextStepId: step?.id ?? null });
             if (!step) {
-                if (window.confirm('Accept the review and finish this workflow?')) {
-                    void choose();
-                }
+                confirmWorkflowCompletion(work, current);
                 return;
             }
-            openStepChat(work, step, workflow, choose);
+            openStepChat(work, step, workflow, () => update('choose', { ...operation(liveWork(work), current), nextStepId: step.id }));
         }
     });
     active.append(flow);
-    active.append(element('p', 'Follow the colored arrows to see each path. Thicker green arrows mark confirmed transitions. Scroll the chart to see every branch and loop.', 'hint'));
+    active.append(element('p', 'Thicker green arrows mark confirmed transitions. Dotted grey arrows lead to or from steps that were not chosen. Scroll the chart to see every branch and loop.', 'hint'));
     if (work.inferredHistory?.length) {
         active.append(element('p', '“From artifacts” marks progress inferred from the tracker, not confirmed skill runs. New steps use the same invocation and confirmation controls.', 'hint'));
     }
@@ -394,9 +575,9 @@ function renderActive() {
                 detail.append(openChat('View last chat'));
             }
         } else {
-            detail.append(element('p', work.status === 'awaiting-confirmation'
-                ? 'The agent session for this step is open. Work with the agent in the chat, then complete the step there.'
-                : 'Delivery may be in progress or interrupted. Check the chat, then complete the step or allow a retry there.', 'hint'));
+            detail.append(element('p', isStepDeliveryUncertain(work.status)
+                ? 'Delivery may be in progress or interrupted. Check the chat, then complete the step or allow a retry there.'
+                : 'The agent session for this step is open. Work with the agent in the chat, then complete the step there.', 'hint'));
             if (work.sessionId) {
                 detail.append(openChat('Open chat', 'primary'));
             } else {
@@ -436,6 +617,7 @@ function syncCreateAccent(animate = false) {
 }
 
 function openNewWork() {
+    if (!state || state.skillSetup) return;
     hideItemPreview();
     $('#create-error').hidden = true;
     syncCreateAccent();
@@ -457,6 +639,7 @@ $('#new-work-dialog').addEventListener('keydown', event => {
 
 $('#create-form').onsubmit = async event => {
     event.preventDefault();
+    if (!state || state.skillSetup) return;
     $('#create-error').hidden = true;
     const created = await update('create', {
         revision: state.revision, workflow: $('#workflow').value,
@@ -476,88 +659,37 @@ function editing() {
     return [...document.querySelectorAll('#active textarea')].some(input => input.value !== input.defaultValue);
 }
 
-async function refresh() {
-    if (busy || (state && editing())) {
-        return;
-    }
-    try {
-        const next = await request('state');
-        if (!state || next.revision !== state.revision
-            || JSON.stringify(next.items) !== JSON.stringify(state.items)
-            || JSON.stringify(next.projectWorkflows) !== JSON.stringify(state.projectWorkflows)) {
-            state = next;
-            render();
-        }
-    } catch (error) {
-        showError(error);
-    }
+function applySnapshot(next, { background = false } = {}) {
+    if (state && next.revision < state.revision) return;
+    if (!background) dashboardRefresh.invalidate();
+    if (background && state && next.revision === state.revision
+        && JSON.stringify(next.skillSetup) === JSON.stringify(state.skillSetup)
+        && JSON.stringify(next.items) === JSON.stringify(state.items)
+        && JSON.stringify(next.projectWorkflows) === JSON.stringify(state.projectWorkflows)) return;
+    state = next;
+    render();
 }
 
-// The work lists share the sidebar's height through flex layout, so folding one resizes the other.
-// Measure every list before and after the toggle and animate both between those heights.
-const foldDuration = 220;
-let settleFold = null;
-for (const group of document.querySelectorAll('aside details')) {
-    group.querySelector('summary').addEventListener('click', event => {
-        if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
-            return;
-        }
-        event.preventDefault();
-        settleFold?.();
-        const lists = [...document.querySelectorAll('aside .item-list')];
-        const opening = !group.open;
-        const heightOf = list => (list.closest('details').open ? list.getBoundingClientRect().height : 0);
-        const before = lists.map(heightOf);
-        group.open = opening;
-        const after = lists.map(heightOf);
-        group.open = true;
-        const toggled = group.querySelector('.item-list');
-        const margin = getComputedStyle(toggled).marginTop;
-        const animations = lists.map((list, index) => {
-            list.style.flex = 'none';
-            list.style.minHeight = '0';
-            list.style.overflow = 'hidden';
-            const keyframes = [{ height: `${before[index]}px` }, { height: `${after[index]}px` }];
-            if (list === toggled) {
-                keyframes[opening ? 0 : 1].marginTop = '0px';
-                keyframes[opening ? 1 : 0].marginTop = margin;
-                keyframes[opening ? 0 : 1].opacity = 0;
-            }
-            return list.animate(keyframes, { duration: foldDuration, easing: 'ease-in-out' });
-        });
-        // Settles the fold at its end state; also called synchronously when another fold interrupts this one.
-        const settle = () => {
-            if (settleFold !== settle) {
-                return;
-            }
-            settleFold = null;
-            animations.forEach(animation => animation.cancel());
-            group.open = opening;
-            for (const list of lists) {
-                list.style.flex = list.style.minHeight = list.style.overflow = '';
-            }
-        };
-        settleFold = settle;
-        animations[0].onfinish = settle;
-    });
-}
-
-$('#refresh').onclick = () => { void refresh(); };
+$('#refresh').onclick = () => { void dashboardRefresh.refresh(); };
 $('#workflow').onchange = () => { syncCreateAccent(true); };
 $('#create-submit').addEventListener('animationend', event => { event.currentTarget.classList.remove('wipe'); });
-await refresh();
-setInterval(() => { if (!document.hidden) { void refresh(); } }, 3000);
+await dashboardRefresh.refresh();
+setInterval(() => { if (!document.hidden) { void dashboardRefresh.refresh(); } }, 3000);
 
 async function pollActivity() {
     const work = state?.items.find(item => item.id === selected);
-    if (!work?.sessionId || !['sending', 'awaiting-confirmation', 'delivery-uncertain'].includes(work.status)) {
+    if (!work?.sessionId || !hasStepDelivery(work.status)) {
         return;
     }
     try {
-        activity = await request('agent/activity');
+        const nextActivity = await request(`agent/activity?${new URLSearchParams({ sessionId: work.sessionId })}`);
+        if (selected !== work.id || state?.items.find(item => item.id === selected)?.sessionId !== work.sessionId) return;
+        activity = nextActivity;
+        activitySessionId = work.sessionId;
         paintSessionActivity($('#active'), activity);
     } catch {
         // State polling reports connection problems; activity is best-effort decoration.
     }
 }
+void pollActivity();
 setInterval(() => { if (!document.hidden) { void pollActivity(); } }, 1500);

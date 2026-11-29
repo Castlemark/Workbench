@@ -1,0 +1,1223 @@
+import assert from 'node:assert/strict';
+import { app, BrowserWindow } from 'electron';
+import { setTimeout as delay } from 'node:timers/promises';
+import { validateSettings } from '../src/agent-hub.mjs';
+import { serveWorkbench } from '../src/server.mjs';
+import { workflows } from '../src/workflows.mjs';
+
+const workflow = workflows[0];
+const work = {
+    id: 'fixture', title: 'Renderer fixture', workflow: workflow.id, context: '',
+    status: 'awaiting-confirmation', currentStepId: workflow.start, sessionId: 'fixture-session',
+    history: [], updatedAt: new Date(0).toISOString(),
+    project: {
+        source: '.scratch/fixture/spec.md', status: 'ready',
+        tickets: Array.from({ length: 10 }, (_, index) => ({
+            source: `.scratch/fixture/issues/${index + 1}.md`, title: `Ticket ${index + 1}`, status: 'ready'
+        }))
+    }
+};
+const queue = [work, ...[false, true].flatMap(completed => Array.from({ length: 24 }, (_, index) => ({
+    ...work, id: `${completed}-${index}`, title: `${completed ? 'Completed' : 'Open'} fixture ${index + 1}`,
+    status: completed ? 'completed' : 'ready',
+    currentStepId: completed ? null : index === 0 ? 'implement-spec' : work.currentStepId,
+    history: !completed && index === 0 ? [{ stepId: 'tickets', nextStepId: 'implement-spec' }] : [],
+    sessionId: index === 0 ? work.sessionId : null
+})))];
+const catalog = { agents: [{ name: 'reviewer', displayName: 'Reviewer' }],
+    models: [{ id: 'large', name: 'A very long example model label', efforts: ['medium'] }],
+    defaults: { model: 'large' }, auth: { authenticated: true } };
+const getState = async () => ({ revision: 1, items: queue, workflows, projectWorkflows: [], references: {}, artifact: 'fixture' });
+const stepStarts = [];
+const completionSource = '.scratch/fixture/issues/workflow-completion-summary.md';
+const completionPrompt = `Write a short Markdown completion summary for the Workbench workflow "Open fixture 3".\nWrite it to "${completionSource}".`;
+const completionGate = Promise.withResolvers();
+let rejectCompletion = true;
+const setupSkill = 'mattpocock-skills:setup-matt-pocock-skills';
+let setup = { skill: setupSkill, sessionId: null };
+const setupId = 'repository-setup';
+const board = {
+    getState,
+    skillSetup: {
+        status: async () => setup,
+        requireReady: async () => assert.equal(setup, null),
+        ownsSession: id => setup?.sessionId === id,
+        async start() {
+            setup = { skill: setupSkill, sessionId: setupId };
+            return { sessionId: setupId };
+        },
+        async finish() { setup = null; }
+    },
+    async startStep({ workId, session, settings }) {
+        const { agent } = validateSettings(settings, catalog);
+        stepStarts.push({ session, agent });
+        Object.assign(queue.find(item => item.id === workId), { status: 'awaiting-confirmation', sessionId: work.sessionId });
+        return getState();
+    },
+    async finishWorkflow({ workId, stepId }) {
+        assert.deepEqual({ workId, stepId }, { workId: 'false-2', stepId: 'review' });
+        if (rejectCompletion) {
+            rejectCompletion = false;
+            throw Object.assign(new Error('Endpoint not found.'), { code: 'NOT_FOUND' });
+        }
+        publish(event('user.message', { content: completionPrompt }));
+        publish(event('assistant.message', { messageId: 'completion-progress', content: 'Checking the verified changes.' }));
+        await completionGate.promise;
+        Object.assign(queue.find(item => item.id === workId), { status: 'ready', currentStepId: null, completionSummary: completionSource });
+        return getState();
+    },
+    ownsSession: async id => id === work.sessionId,
+    getDocument: async ({ source }) => ({ source, title: 'Preview fixture', status: 'ready',
+        contents: source === completionSource
+            ? '# Open fixture 3\n\n## Delivered\n\nThe change is ready.\n\n- **Verified** the change.'
+            : 'Preview contents' })
+};
+Object.assign(queue.find(item => item.id === 'false-2'), {
+    currentStepId: 'review', status: 'choosing', sessionId: work.sessionId,
+    history: [{ stepId: 'review', nextStepId: 'fix' }, { stepId: 'fix', nextStepId: 'review' }]
+});
+const event = (type, data) => ({ type, data });
+const rows = [
+    event('user.message', { content: 'A plain message.' }),
+    event('user.message', { content: 'The user clicked "Shape the idea" in Workbench, which invoked the "grilling" skill.' })
+].concat(['one', 'two'].flatMap(toolCallId => [
+    event('tool.execution_start', { toolCallId, toolName: 'view', title: 'Read path', summary: `${toolCallId}.md` }),
+    event('tool.execution_complete', { toolCallId, success: true, result: 'Read completed' })
+]));
+rows.push(
+    event('tool.execution_start', { toolCallId: 'search', toolName: 'powershell', title: 'Search files', summary: 'needle' }),
+    event('tool.execution_complete', { toolCallId: 'search', success: true, result: 'One match' })
+);
+rows.push(event('assistant.message', { messageId: 'answer', content: 'Finished checking the files.' }));
+const readPair = (id, late = false) => {
+    const requestId = `${id}-access`;
+    const permission = event('permission.completed', { requestId, toolCallId: id, result: 'approve-once' });
+    const action = event('tool.execution_complete', { toolCallId: id, success: true, result: `Read ${id}.md` });
+    return [
+        event('tool.execution_start', { toolCallId: id, toolName: 'view', title: 'Reading file', summary: `${id}.md` }),
+        event('permission.requested', { requestId, kind: 'read', title: 'Read path', detail: `${id}.md` }),
+        ...(late ? [action, permission] : [permission, action])
+    ];
+};
+const patchPair = (toolCallId, files) => [
+    event('tool.execution_start', { toolCallId, toolName: 'apply_patch', title: 'Applying patch' }),
+    ...files.flatMap(file => [
+        event('permission.requested', { requestId: file, toolCallId, kind: 'write', title: `Edit ${file}`, detail: file }),
+        event('permission.completed', { requestId: file, toolCallId, result: 'approve-once' })
+    ]),
+    event('tool.execution_complete', { toolCallId, success: true, result: 'Updated files' })
+];
+rows.push(
+    event('tool.execution_start', { toolCallId: 'shell', toolName: 'powershell', title: 'Running command', summary: 'npm test' }),
+    event('permission.requested', { requestId: 'shell-access', toolCallId: 'shell', kind: 'shell', title: 'Run shell command', detail: 'npm test' }),
+    event('permission.completed', { requestId: 'shell-access', result: 'approve-once' }),
+    event('tool.execution_complete', { toolCallId: 'shell', success: true, result: 'Tests passed' }),
+    ...patchPair('patch', ['a.md', 'b.md']),
+    ...patchPair('patch-other', ['c.md', 'd.md']),
+    event('tool.execution_start', { toolCallId: 'read-first', toolName: 'view', title: 'Reading file', summary: 'first.md' }),
+    event('tool.execution_complete', { toolCallId: 'read-first', success: true, result: 'Read first file' }),
+    event('tool.execution_start', { toolCallId: 'read-late', toolName: 'grep', title: 'Searching files', summary: 'needle' }),
+    event('permission.requested', { requestId: 'read-access', kind: 'read', title: 'Read requested file', detail: 'requested.md' }),
+    event('tool.execution_complete', { toolCallId: 'read-late', success: true, result: 'Read second file' }),
+    event('permission.completed', { requestId: 'read-access', toolCallId: 'read-late', result: 'approve-once' }),
+    event('tool.execution_start', { toolCallId: 'shell-other', toolName: 'powershell', title: 'Running command', summary: 'npm test' }),
+    event('permission.requested', { requestId: 'unlinked-access', kind: 'shell', title: 'Run shell command', detail: 'npm test' }),
+    event('permission.completed', { requestId: 'unlinked-access', result: 'approve-once' }),
+    event('tool.execution_complete', { toolCallId: 'shell-other', success: true, result: 'Tests passed' }),
+    ...readPair('alpha'),
+    ...readPair('beta', true),
+    ...readPair('gamma'),
+    event('tool.execution_start', { toolCallId: 'separator', toolName: 'view', title: 'Reading file', summary: 'separator.md' }),
+    event('tool.execution_complete', { toolCallId: 'separator', success: true, result: 'Not linked' }),
+    ...readPair('delta')
+);
+rows.push(event('abort', {}));
+let attached = false;
+let live;
+let window;
+let publish;
+let sessionStatus = 'stopped';
+const sent = [];
+const responses = [];
+const resumeAck = Promise.withResolvers();
+const hub = {
+    catalog: async () => catalog,
+    listSkills: async () => [],
+    listCommands: async () => [],
+    respond: async (_id, answer) => { responses.push(answer); return {}; },
+    async send(id, input) {
+        sent.push({ id, ...input });
+        const message = event('user.message', { content: input.prompt, clientTurnId: input.clientTurnId });
+        const resumed = event('assistant.turn_start', { resumed: true });
+        rows.push(message, resumed);
+        sessionStatus = 'busy';
+        publish(resumed);
+        publish(message);
+        await resumeAck.promise;
+        return { messageId: 'resumed' };
+    },
+    sessionInfo: async () => ({}),
+    activityFor: async () => ({ status: 'stopped' }),
+    async subscribe(id, write) {
+        if (id === setupId) {
+            write(event('workbench.snapshot', { events: [
+                event('user.message', { content: `The user clicked "Set up repository skills" in Workbench, which invoked the "${setupSkill}" skill.` }),
+                event('assistant.message', { messageId: 'setup-reply', content: 'Repository configuration is ready.' })
+            ], pending: [], status: 'idle' }));
+            return () => {};
+        }
+        publish = write;
+        write(event('workbench.snapshot', { events: attached ? rows : [], pending: [], status: sessionStatus }));
+        if (!attached) {
+            rows.forEach(write);
+            write(event('permission.requested', {
+                requestId: 'delegated', title: 'Update file', delegated: true, canOfferSessionApproval: true,
+                detail: '--- a/docs/example.md\n+++ b/docs/example.md\n@@ -1 +1 @@\n-Status: ready\n+Status: done\n First context line\n Second context line\n Third context line'
+            }));
+        }
+        attached = true;
+        return () => {};
+    }
+};
+
+async function until(expression) {
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+        const result = await window.webContents.executeJavaScript(expression);
+        if (result) return result;
+        await delay(30);
+    }
+    throw new Error(`Timed out: ${expression}`);
+}
+
+async function checkBubbleTails(contents) {
+    for (const expanded of [false, true]) {
+        await contents.executeJavaScript(`(() => {
+            const user = [...document.querySelectorAll('#chat-log .chat-message.user')];
+            const last = document.querySelector('#chat-log .chat-summary-stack').lastElementChild;
+            last.open = ${expanded};
+            document.querySelector('#chat-log .chat-request-details').open = ${expanded};
+            for (const bubble of user) bubble.style.setProperty('--line', 'white');
+            last.style.setProperty('--chat-stack-edge', 'white');
+        })()`);
+        for (const selector of ['.user:not(.chat-request-bubble)', '.chat-request-bubble', '.chat-summary-stack > :last-child']) {
+            const { edge, bottom, direction, scale } = await contents.executeJavaScript(`(async () => {
+                const bubble = document.querySelector(${JSON.stringify(`#chat-log ${selector}`)});
+                bubble.scrollIntoView({ block: 'center', behavior: 'instant' });
+                await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+                const { left, right, bottom } = bubble.getBoundingClientRect();
+                const user = bubble.matches('.user');
+                return { edge: user ? right : left, bottom, direction: user ? 1 : -1, scale: devicePixelRatio };
+            })()`);
+            let rows;
+            for (let attempt = 0; attempt < 5; attempt += 1) {
+                const image = await contents.capturePage();
+                const { width } = image.getSize();
+                const bitmap = image.toBitmap();
+                rows = Array.from({ length: 11 }, (_, i) => {
+                    const x = Math.floor((edge + direction * (i - 5)) * scale);
+                    const y = Math.round(bottom * scale);
+                    return [-3, -2, -1, 0, 1, 2].filter(offset => bitmap[4 * ((y + offset) * width + x)] > 120);
+                });
+                if (rows[0].length) break;
+                await delay(30);
+            }
+            // Fractional zoom can spread the edge over two pixels; compare its bottommost pixel.
+            assert.ok(rows[0].length && rows.every(row => row.at(-1) === rows[0].at(-1)),
+                `Tail bottom for ${selector} should line up (${expanded ? 'expanded' : 'collapsed'}, scale ${scale}): ${JSON.stringify(rows)}`);
+        }
+    }
+    await contents.executeJavaScript(`(() => {
+        const last = document.querySelector('#chat-log .chat-summary-stack').lastElementChild;
+        last.open = document.querySelector('#chat-log .chat-request-details').open = false;
+        last.style.removeProperty('--chat-stack-edge');
+        for (const element of document.querySelectorAll('#chat-log .chat-message.user')) element.style.removeProperty('--line');
+    })()`);
+}
+
+async function run() {
+    const project = { path: 'fixture', name: 'Renderer project', available: true };
+    let active = false;
+    live = await serveWorkbench(null, error => { throw error; }, null, {
+        list: async () => ({ current: active ? project.path : null, lastOpened: project.path, busy: 0, projects: [project] }),
+        open: async ({ path }) => {
+            assert.equal(path, project.path);
+            live.setProject(board, hub);
+            active = true;
+            return { changed: true, name: project.name };
+        }
+    }, {
+        checkSetup: async () => ({ ready: true, authenticated: true, missingSkills: [] }),
+        vscodeSetup: { check: async () => ({ installed: false }) }
+    });
+    window = new BrowserWindow({ show: false, width: 750, height: 760,
+        webPreferences: { partition: 'workbench-renderer-test', backgroundThrottling: false } });
+    const contents = window.webContents;
+    await window.loadURL(live.url);
+    contents.setZoomFactor(1.25);
+    contents.debugger.attach();
+    await contents.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true });
+    await contents.debugger.sendCommand('Emulation.setEmulatedMedia', {
+        features: [{ name: 'prefers-reduced-motion', value: 'reduce' }]
+    });
+    await until(`document.querySelector('#welcome-projects button:not(:disabled)')?.textContent.includes('Renderer project')`);
+    await contents.executeJavaScript(`document.querySelector('#welcome-projects button').click()`);
+    await until(`document.querySelector('#active > #chat-dialog[open]') && !document.querySelector('#chat-send').disabled`);
+    assert.ok(await contents.executeJavaScript(`(() => {
+        const chat = document.querySelector('#active > #chat-dialog');
+        return !chat.matches(':modal') && document.querySelector('#new-work-button').disabled
+            && [...document.querySelectorAll('.workflow-card')].every(button => button.disabled)
+            && chat.querySelector('#chat-eyebrow').textContent.includes('/${setupSkill}');
+    })()`), 'Unconfigured repositories show an inline skill chat and disable workflow creation');
+    await contents.executeJavaScript(`document.querySelector('#chat-send').click()`);
+    await until(`document.querySelector('#chat-log').textContent.includes('Repository configuration is ready.')
+        && !document.querySelector('#chat-finish-complete').disabled`);
+    await contents.debugger.sendCommand('Emulation.setEmulatedMedia', {
+        features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }]
+    });
+    await contents.executeJavaScript(`document.querySelector('#chat-finish-complete').click()`);
+    await until(`document.querySelector('#active > #chat-dialog').getAnimations()
+        .some(animation => animation.animationName === 'project-setup-exit')`);
+    assert.ok(await contents.executeJavaScript(`document.querySelector('#new-work-button').disabled`),
+        'Workflow creation stays disabled while setup exits');
+    await until(`document.querySelector('.workflow-graph .step.current')`);
+    assert.ok(await contents.executeJavaScript(`!document.querySelector('#new-work-button').disabled
+        && !document.querySelector('#chat-dialog').open && !document.querySelector('#active #chat-dialog')`),
+    'Finishing setup restores the normal dashboard and unlocks workflow creation');
+    await contents.debugger.sendCommand('Emulation.setEmulatedMedia', {
+        features: [{ name: 'prefers-reduced-motion', value: 'reduce' }]
+    });
+    await contents.debugger.sendCommand('Emulation.setDeviceMetricsOverride', {
+        width: 2400, height: 760, deviceScaleFactor: 0, mobile: false
+    });
+    await until(`document.documentElement.clientWidth > 1540`);
+    const wideLayout = await contents.executeJavaScript(`(() => {
+        const viewport = document.documentElement.clientWidth;
+        const edges = selector => {
+            const {left, right} = document.querySelector(selector).getBoundingClientRect();
+            return [Math.round(left), Math.round(viewport - right)];
+        };
+        return [edges('body > header'), edges('#dashboard'), edges('#dashboard > .workspace')];
+    })()`);
+    assert.deepEqual(wideLayout, [[0, 0], [0, 0], [38, 38]]);
+    assert.ok(await contents.executeJavaScript(`(() => {
+        const title = document.querySelector('.active-heading .active-title').getBoundingClientRect();
+        const close = document.querySelector('.active-heading .close-toggle').getBoundingClientRect();
+        const centerY = rect => rect.top + rect.height / 2;
+        return Math.abs(centerY(title) - centerY(close)) <= 1 && close.left >= title.right;
+    })()`), 'Close is vertically centered beside the active title');
+    await until(`document.querySelector('#project-list .project-option[aria-current="true"]')`);
+    assert.ok(await contents.executeJavaScript(`(() => {
+        const name = document.querySelector('#project-list .project-option[aria-current="true"] .project-option-name');
+        return name.textContent === 'Renderer project' && ['none', 'normal'].includes(getComputedStyle(name, '::after').content);
+    })()`), 'The current project retains its selected state without a checkmark');
+    await contents.debugger.sendCommand('Emulation.clearDeviceMetricsOverride');
+    await until(`document.documentElement.clientWidth < 700`);
+    assert.equal(await contents.executeJavaScript(`(() => {
+        const node = document.querySelector('.workflow-graph .step.current');
+        const graph = node.closest('.workflow-graph');
+        const edges = graph.querySelector('.graph-edges');
+        const tickets = graph.querySelector('.node-tickets');
+        return node.getBoundingClientRect().width > 0 && edges.clientWidth === graph.clientWidth
+            && edges.querySelectorAll('[data-from="tickets"] path').length === 2
+            && edges.querySelector('[data-from="implement"][data-to="implement"] path').getTotalLength() > 0
+            && tickets.clientHeight > 0 && tickets.scrollHeight > tickets.clientHeight;
+    })()`), true);
+    await contents.executeJavaScript(`document.querySelector('[data-work-id="false-0"] .item-select').click()`);
+    await until(`document.querySelector('.workflow-graph .step.skipped[data-step-id="implement"]')`);
+    const readyBackground = await contents.executeJavaScript(`getComputedStyle(document.querySelector('.step.current')).backgroundColor`);
+    assert.ok(await contents.executeJavaScript(`(() => {
+        const svg = document.querySelector('.workflow-graph .graph-edges');
+        const dotted = svg.querySelectorAll('.graph-edge:is([data-from="implement"], [data-to="implement"]) > path');
+        const grey = getComputedStyle(document.querySelector('.step[data-step-id="implement"]')).getPropertyValue('--muted').trim();
+        const color = rgb => rgb.match(/\\d+/g).map(channel => Number(channel).toString(16).padStart(2, '0')).join('');
+        const confirmed = svg.querySelector('[data-from="tickets"][data-to="implement-spec"] > path');
+        const future = svg.querySelector('[data-from="implement-spec"][data-to="review"] > path');
+        return dotted.length === 3 && Array.from(dotted).every(path => {
+            const markerId = path.getAttribute('marker-end').slice(5, -1);
+            const stroke = getComputedStyle(path).stroke;
+            return getComputedStyle(path).strokeDasharray !== 'none' && '#' + color(stroke) === grey
+                && getComputedStyle(path).strokeWidth === getComputedStyle(future).strokeWidth
+                && getComputedStyle(document.getElementById(markerId).firstElementChild).fill === stroke;
+        }) && confirmed.parentElement.matches('.taken')
+            && getComputedStyle(confirmed).strokeDasharray === 'none' && getComputedStyle(future).strokeDasharray === 'none';
+    })()`), 'Incoming, outgoing, and loop arrows at the skipped step are dotted grey; other paths are unchanged');
+    await contents.executeJavaScript(`document.querySelector('[data-work-id="fixture"] .item-select').click()`);
+    await contents.executeJavaScript(`document.querySelector('#open-work summary').click()`);
+    assert.equal(await contents.executeJavaScript(`document.querySelector('#open-work').open`), false);
+    await contents.executeJavaScript(`document.querySelector('#open-work summary').click()`);
+    assert.equal(await contents.executeJavaScript(`(() => {
+        const [open, completed] = document.querySelectorAll('aside details .item-list');
+        open.scrollTop = open.scrollHeight;
+        const independent = open.scrollTop > 0 && completed.scrollTop === 0;
+        completed.scrollTop = completed.scrollHeight;
+        return independent && completed.scrollTop > 0;
+    })()`), true);
+    await contents.executeJavaScript(`document.querySelector('.workflow-graph .spec-link').focus()`);
+    const previewText = await until(`(() => {
+        const body = document.querySelector('#document-preview:not([hidden]) article');
+        return body?.textContent !== 'Loading preview...' && body?.textContent;
+    })()`);
+    assert.equal(previewText.trim(), 'Preview contents');
+    assert.equal(await contents.executeJavaScript(`(() => {
+        const panel = document.querySelector('#document-preview');
+        const {left, top, right, bottom} = panel.getBoundingClientRect();
+        return left >= 0 && top >= 0 && right <= innerWidth && bottom <= innerHeight;
+    })()`), true);
+    await contents.executeJavaScript(`document.querySelector('#document-preview .preview-fullscreen').focus()`);
+    assert.ok(await contents.executeJavaScript(`document.activeElement.matches('#document-preview .preview-fullscreen')`));
+    await contents.debugger.sendCommand('Input.dispatchKeyEvent', {
+        type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27
+    });
+    assert.deepEqual(await contents.executeJavaScript(`[
+        document.querySelector('#document-preview').hidden, document.activeElement.className
+    ]`), [true, 'spec-link']);
+    const pointer = (type, x, y, options = {}) => contents.debugger.sendCommand('Input.dispatchMouseEvent', { type, x, y, ...options });
+    const clickAt = async (x, y) => {
+        await pointer('mousePressed', x, y, { button: 'left', clickCount: 1 });
+        await pointer('mouseReleased', x, y, { button: 'left', clickCount: 1 });
+    };
+    const escape = async () => {
+        for (const type of ['keyDown', 'keyUp']) {
+            await contents.debugger.sendCommand('Input.dispatchKeyEvent', {
+                type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27
+            });
+        }
+    };
+    await contents.executeJavaScript(`(() => {
+        const link = document.querySelector('.workflow-graph .spec-link');
+        link.blur();
+        link.focus();
+    })()`);
+    await until(`!document.querySelector('#document-preview').hidden`);
+    await clickAt(4, 4);
+    await until(`document.querySelector('#document-preview').hidden`);
+    for (const dismiss of [() => clickAt(4, 4), escape]) {
+        await contents.executeJavaScript(`document.querySelector('#new-work-button').click()`);
+        await until(`document.querySelector('#new-work-dialog').matches(':modal')`);
+        await dismiss();
+        await until(`!document.querySelector('#new-work-dialog').open`);
+    }
+    const open = async () => {
+        await until(`Array.from(document.querySelectorAll('button')).find(button => button.textContent === 'Open chat')?.outerHTML`);
+        await contents.executeJavaScript(`Array.from(document.querySelectorAll('button')).find(button => button.textContent === 'Open chat').click()`);
+        await until(`document.querySelector('#chat-log .chat-group-count')?.textContent === '\\u00d72'
+            && document.querySelector('#chat-log .chat-message.assistant')?.textContent.includes('Finished checking the files.')`);
+    };
+    const transcript = () => contents.executeJavaScript(`Array.from(document.querySelector('#chat-log').children, row => row.textContent)`);
+    await open();
+    await until(`document.querySelector('#chat-pending-requests .permission h3')?.textContent === 'Update file'`);
+    assert.ok(await contents.executeJavaScript(`(() => {
+        const row = document.querySelector('#chat-pending-requests .permission .permission-row');
+        const preview = row.querySelector('pre').getBoundingClientRect();
+        const controls = [...row.querySelectorAll('button')].map(button => button.getBoundingClientRect());
+        return controls.length === 3 && row.querySelector('button.primary').textContent === 'Allow for this session'
+            && controls.every((button, index) =>
+            button.left >= preview.right && button.width < preview.width
+            && Math.abs(button.height - controls[0].height) < 0.5
+            && (index === 0 || button.top >= controls[index - 1].bottom));
+    })()`), 'Permission buttons stack at equal heights and highlight session approval when offered');
+    await contents.executeJavaScript(`document.querySelector('#chat-pending-requests .permission button.primary').click()`);
+    await until(`document.querySelector('#chat-pending-reveal').inert && !document.querySelector('#chat-pending-requests').firstElementChild`);
+    assert.equal(responses.at(-1)?.decision, 'session');
+    const streamed = await transcript();
+    assert.match(streamed.join(' '), /Read paths/);
+    assert.match(streamed.join(' '), /Finished checking the files/);
+    const requestOrder = await contents.executeJavaScript(`Array.from(
+        [...document.querySelectorAll('#chat-log .chat-summary-stack')].at(-1).querySelectorAll(':scope > details > summary'),
+        summary => [Array.from(summary.querySelectorAll('.chat-tool-title'), title => title.textContent).join(' + '),
+            summary.querySelector('.chat-tool-summary:not([hidden])')?.textContent ?? null])`);
+    assert.deepEqual(requestOrder, [
+        ['Run shell command + Running command', 'npm test'],
+        ['Edit files + Applying patch', null],
+        ['Reading file', 'first.md'], ['Read requested file + Searching files', 'needle'],
+        ['Running command', 'npm test'], ['Run shell command', 'npm test'],
+        ['Read path + Reading file', 'alpha.md \u00b7 beta.md \u00b7 gamma.md'], ['Reading file', 'separator.md'],
+        ['Read path + Reading file', 'delta.md']
+    ]);
+    const checkDependentActions = () => contents.executeJavaScript(`(() => {
+        const titles = [...document.querySelectorAll('#chat-log .chat-pair-group > summary')];
+        const groups = titles.map(summary => {
+            const group = summary.parentElement;
+            const closed = !group.open;
+            summary.click();
+            const items = [...group.lastElementChild.children];
+            const rows = items.map(row => [
+                row.firstElementChild.querySelector('.chat-tool-title').textContent,
+                row.firstElementChild.querySelector('.chat-tool-summary')?.textContent ?? null
+            ]);
+            const heading = [...summary.children].filter(element => !element.matches('.chat-group-count, .chat-tool-summary'))
+                .map(element => element.dataset.icon ?? element.textContent.trim());
+            const [requestTint, actionTint, groupTint] = [items[0], items[1], group]
+                .map(element => getComputedStyle(element).getPropertyValue('--tool-tint'));
+            const tint = groupTint === requestTint ? 'request' : groupTint === actionTint ? 'action' : 'other';
+            const count = summary.querySelector('.chat-group-count:not([hidden])')?.textContent ?? null;
+            return { closed, count, heading, tint, rows };
+        });
+        const rows = [...document.querySelectorAll('#chat-log .chat-dependent-action')];
+        const branches = rows.map(row => {
+            const request = row.previousElementSibling;
+            const summary = row.firstElementChild;
+            const title = element => element.querySelector('.chat-tool-title').getBoundingClientRect().left;
+            const branch = getComputedStyle(summary, '::after');
+            const parentSummary = request.firstElementChild;
+            const chevron = getComputedStyle(parentSummary, '::before');
+            const chevronCenter = parseFloat(getComputedStyle(parentSummary).paddingInlineStart)
+                + parseFloat(chevron.marginInlineStart) + parseFloat(chevron.width) / 2;
+            const branchCenter = parseFloat(branch.insetInlineStart) + parseFloat(branch.borderInlineStartWidth) / 2;
+            const branchMidline = parseFloat(branch.insetBlockStart) + parseFloat(branch.blockSize)
+                + parseFloat(branch.borderBlockEndWidth) / 2;
+            const centered = Math.abs(branchMidline - summary.getBoundingClientRect().height / 2) < 0.4;
+            summary.click();
+            const opensIndependently = row.open && !request.open;
+            summary.click();
+            return [summary.querySelector('.chat-tool-title').textContent,
+                request.matches('details.chat-request') && Math.abs(title(summary) - title(parentSummary) - 21) < 1,
+                centered && Math.abs(branchCenter - chevronCenter) < 1 && branch.borderInlineStartStyle === 'solid'
+                    && branch.borderBlockEndStyle === 'solid' && branch.borderInlineStartWidth === chevron.borderRightWidth
+                    && branch.borderBlockEndWidth === chevron.borderBottomWidth,
+                opensIndependently];
+        });
+        titles.forEach(summary => summary.click());
+        return { groups, branches };
+    })()`);
+    const dependentActions = {
+        groups: [
+            { closed: true, count: null, heading: ['shell', 'Run shell command', '+', 'shell', 'Running command'],
+                tint: 'action', rows: [['Run shell command', 'npm test'], ['Running command', 'npm test']] },
+            { closed: true, count: '\u00d72', heading: ['fileEdit', 'Edit files', '+', 'edit', 'Applying patch'],
+                tint: 'action', rows: [
+                    ['Edit files', 'a.md \u00b7 b.md'], ['Applying patch', null],
+                    ['Edit files', 'c.md \u00b7 d.md'], ['Applying patch', null]
+                ] },
+            { closed: true, count: null, heading: ['fileTree', 'Read requested file', '+', 'search', 'Searching files'],
+                tint: 'action', rows: [['Read requested file', 'requested.md'], ['Searching files', 'needle']] },
+            { closed: true, count: '\u00d73', heading: ['fileTree', 'Read path', '+', 'read', 'Reading file'],
+                tint: 'request', rows: ['alpha.md', 'beta.md', 'gamma.md']
+                    .flatMap(file => [['Read path', file], ['Reading file', file]]) },
+            { closed: true, count: null, heading: ['fileTree', 'Read path', '+', 'read', 'Reading file'],
+                tint: 'request', rows: [['Read path', 'delta.md'], ['Reading file', 'delta.md']] }
+        ],
+        branches: [
+            ['Running command', true, true, true],
+            ['Applying patch', true, true, true],
+            ['Applying patch', true, true, true],
+            ['Searching files', true, true, true],
+            ...Array.from({ length: 4 }, () => ['Reading file', true, true, true])
+        ]
+    };
+    assert.deepEqual(await checkDependentActions(), dependentActions);
+    assert.ok(await contents.executeJavaScript(`(() => {
+        const selectors = ['.chat-group-items', '.chat-pair-items', '.chat-tool-result',
+            '.chat-request > .chat-summary-detail', '.chat-request-details > pre'];
+        return selectors.every(selector => Array.from(document.querySelectorAll('#chat-log ' + selector)).some(body => {
+            const disclosure = body.parentElement;
+            const wasOpen = disclosure.open;
+            disclosure.open = true;
+            const { marginBlockStart, marginBlockEnd } = getComputedStyle(body);
+            disclosure.open = wasOpen;
+            return marginBlockStart === marginBlockEnd && parseFloat(marginBlockEnd) > 0;
+        }));
+    })()`), 'Expanded transcript summaries have matching top and bottom spacing');
+    const [readEdge, searchEdge] = await contents.executeJavaScript(`Array.from(
+        document.querySelectorAll('#chat-log .chat-summary-stack > details'), row => getComputedStyle(row).borderInlineStartColor
+    )`);
+    assert.ok(readEdge && searchEdge);
+    assert.notEqual(readEdge, searchEdge);
+    assert.ok(await contents.executeJavaScript(`(() => {
+        const log = document.querySelector('#chat-log');
+        const limit = log.querySelector('.chat-summary-stack').getBoundingClientRect().width;
+        const users = [...log.querySelectorAll('.chat-message.user')];
+        return users.some(bubble => bubble.textContent === 'Session stopped')
+            && users.every(bubble => bubble.getBoundingClientRect().width < limit);
+    })()`), 'Plain messages, stop markers, and folded skill requests size to their content');
+    await checkBubbleTails(contents);
+    await contents.executeJavaScript(`document.querySelector('#chat-log .chat-group > summary').click()`);
+    await until(`(() => {
+        const group = document.querySelector('#chat-log .chat-group');
+        return group.open && parseFloat(getComputedStyle(group).borderInlineStartWidth) > 0
+            && group.querySelector('.chat-group-items').getBoundingClientRect().height > 0;
+    })()`);
+    await contents.executeJavaScript(`document.querySelector('#chat-close').click()`);
+    await open();
+    assert.deepEqual(await transcript(), streamed);
+    assert.deepEqual(await checkDependentActions(), dependentActions);
+    const [chatX, chatY, logY, outsideY] = await contents.executeJavaScript(`(() => {
+        document.body.style.minHeight = '200vh';
+        window.scrollTo(0, 0);
+        const { left, width, top } = document.querySelector('#chat-dialog').getBoundingClientRect();
+        const log = document.querySelector('#chat-log');
+        log.scrollTop = 0;
+        return [Math.floor(left + width / 2), Math.ceil(top + 12), Math.ceil(log.getBoundingClientRect().top + 20), Math.floor(top / 2)];
+    })()`);
+    await pointer('mouseWheel', chatX, logY, { deltaX: 0, deltaY: 400 });
+    await until(`document.querySelector('#chat-log').scrollTop > 0`);
+    await contents.executeJavaScript(`document.querySelector('#chat-log').scrollTop = document.querySelector('#chat-log').scrollHeight`);
+    await pointer('mouseWheel', chatX, logY, { deltaX: 0, deltaY: 400 });
+    await pointer('mouseWheel', chatX, chatY, { deltaX: 0, deltaY: 400 });
+    await delay(200);
+    assert.equal(await contents.executeJavaScript('window.scrollY'), 0, 'Wheel input inside chat never scrolls the dashboard');
+    await clickAt(chatX, outsideY);
+    await until(`!document.querySelector('#chat-dialog').open`);
+    await pointer('mouseWheel', chatX, chatY, { deltaX: 0, deltaY: 400 });
+    await until('window.scrollY > 0');
+    await contents.executeJavaScript(`document.body.style.removeProperty('min-height'); window.scrollTo(0, 0)`);
+    await open();
+    await escape();
+    await until(`!document.querySelector('#chat-dialog').open`);
+    await open();
+    assert.ok(await contents.executeJavaScript(`(() => {
+        const attach = document.querySelector('#chat-attach');
+        const wasDisabled = attach.disabled;
+        attach.disabled = false;
+        const enabledOpacity = Number(getComputedStyle(attach).opacity);
+        attach.disabled = true;
+        const disabledOpacity = Number(getComputedStyle(attach).opacity);
+        attach.disabled = wasDisabled;
+        return disabledOpacity < enabledOpacity;
+    })()`), 'The disabled attachment button is visibly dimmed');
+    await contents.debugger.sendCommand('Emulation.setEmulatedMedia', {
+        features: [{ name: 'prefers-reduced-motion', value: 'reduce' }, { name: 'forced-colors', value: 'active' }]
+    });
+    await until(`matchMedia('(forced-colors: active)').matches`);
+    assert.ok(await contents.executeJavaScript(`parseFloat(getComputedStyle(document.querySelector('#chat-log .chat-group')).borderInlineStartWidth) > 0`));
+    assert.deepEqual(await contents.executeJavaScript(`[
+        getComputedStyle(document.querySelector('.chat-header .pickaxe-tool')).animationName,
+        getComputedStyle(document.querySelector('.chat-header .pickaxe-stop')).opacity
+    ]`), ['none', '1']);
+    await until(`!document.querySelector('#chat-continue-controls').hidden && !document.querySelector('#chat-continue').disabled`);
+    assert.ok(await contents.executeJavaScript(`(() => {
+        const row = document.querySelector('#chat-continue-controls');
+        row.style.width = '310px';
+        const [hint, button] = row.children;
+        const bounds = row.getBoundingClientRect();
+        const text = hint.getBoundingClientRect();
+        const action = button.getBoundingClientRect();
+        row.style.removeProperty('width');
+        return text.right <= action.left && action.right <= bounds.right + 1
+            && text.top >= action.top && text.bottom <= action.bottom
+            && text.height <= parseFloat(getComputedStyle(hint).lineHeight) + 1;
+    })()`), 'The hint and button fit on one line at 310px');
+    assert.deepEqual(await contents.executeJavaScript(`['input', 'dictate', 'send'].map(name =>
+        document.querySelector('#chat-' + name).disabled)`), [true, true, true]);
+    await contents.executeJavaScript(`(() => {
+        document.querySelector('#chat-input').value = 'Keep this draft';
+        document.querySelector('#chat-composer').requestSubmit();
+        const resume = document.querySelector('#chat-continue');
+        resume.click();
+        resume.click();
+    })()`);
+    await until(`document.querySelector('#chat-status').textContent === 'Working'`);
+    assert.deepEqual(await contents.executeJavaScript(`['input', 'dictate', 'send'].map(name =>
+        document.querySelector('#chat-' + name).disabled)`), [true, true, true]);
+    assert.equal(sent.length, 1);
+    const { clientTurnId, ...request } = sent[0];
+    assert.ok(clientTurnId);
+    assert.deepEqual(request, {
+        id: work.sessionId,
+        prompt: 'Continue where you left off. If applicable, restart cancelled subagents so they may continue their work',
+        attachments: []
+    });
+    const checkResumeDisclosure = async () => {
+        await until(`document.querySelector('#chat-log [data-resume="request"] details')`);
+        assert.deepEqual(await contents.executeJavaScript(`(() => {
+            const bubbles = [...document.querySelectorAll('#chat-log [data-resume]')];
+            const details = bubbles[0].querySelector('details');
+            const preview = details.querySelector('pre');
+            const hidden = !details.open && getComputedStyle(details, '::details-content').contentVisibility === 'hidden';
+            const limit = document.querySelector('#chat-log .chat-summary-stack').getBoundingClientRect().width;
+            const foldedWidth = bubbles[0].getBoundingClientRect().width;
+            details.querySelector('summary').click();
+            const expandedWidth = bubbles[0].getBoundingClientRect().width;
+            return [bubbles.length, details.querySelector('summary').textContent, hidden, details.open, preview.textContent,
+                foldedWidth < limit && expandedWidth <= limit + 1];
+        })()`), [1, 'Session resumed', true, true, request.prompt, true]);
+    };
+    await checkResumeDisclosure();
+    resumeAck.resolve();
+    await until(`!document.querySelector('#chat-input').disabled`);
+    assert.equal(await contents.executeJavaScript(`document.querySelector('#chat-input').value`), 'Keep this draft');
+    await contents.executeJavaScript(`document.querySelector('#chat-input').value = ''`);
+    await contents.executeJavaScript(`document.querySelector('#chat-input').focus()`);
+    await contents.insertText('/complet');
+    await until(`!document.querySelector('#chat-skill-menu').hidden`);
+    contents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
+    contents.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' });
+    await until(`document.querySelector('#chat-skill-menu').hidden && document.querySelector('#chat-dialog').open`);
+    assert.equal(await contents.executeJavaScript(`document.activeElement.id`), 'chat-input');
+    assert.equal(await contents.executeJavaScript(`getComputedStyle(document.querySelector('#chat-effort').closest('label')).display`), 'none');
+    await contents.executeJavaScript(`document.querySelector('#chat-model').focus()`);
+    contents.sendInputEvent({ type: 'keyDown', keyCode: 'Enter' });
+    contents.sendInputEvent({ type: 'keyUp', keyCode: 'Enter' });
+    await until(`document.querySelector('.chat-picker-menu:popover-open')?.textContent.includes('Reasoning effort')`);
+    await contents.executeJavaScript(`document.querySelector('#chat-close').click()`);
+    await open();
+    await checkResumeDisclosure();
+    await contents.debugger.sendCommand('Emulation.setEmulatedMedia', {
+        features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }]
+    });
+    await contents.executeJavaScript(`document.querySelector('#chat-log [data-resume="request"] details').open = false`);
+    await until(`!document.querySelector('#chat-log [data-resume="request"]').getAnimations({ subtree: true }).length`);
+    await contents.executeJavaScript(`document.querySelector('#chat-log .chat-request-details pre').textContent +=
+        ' Read the project context and clarify the constraints before writing the specification.'.repeat(4)`);
+    const horizontal = await contents.executeJavaScript(`Array.from(
+        document.querySelectorAll('#chat-log .chat-request-bubble'), bubble => {
+        const summary = bubble.querySelector('summary');
+        const collapsed = bubble.getBoundingClientRect();
+        const transition = () => bubble.getAnimations().find(animation => ['inline-size', 'width'].includes(animation.transitionProperty));
+        summary.click();
+        const opening = transition();
+        if (!opening) return 'No opening width transition';
+        const openingAnimations = bubble.getAnimations({ subtree: true });
+        const seek = fraction => openingAnimations.forEach(animation => {
+            animation.currentTime = animation.effect.getTiming().duration * fraction;
+        });
+        seek(0.05);
+        const openingStart = bubble.getBoundingClientRect();
+        seek(0.5);
+        const middle = bubble.getBoundingClientRect();
+        opening.finish();
+        const expanded = bubble.getBoundingClientRect();
+        summary.click();
+        const closing = transition();
+        if (!closing) return 'No closing width transition';
+        closing.currentTime = closing.effect.getTiming().duration / 2;
+        const closingMiddle = bubble.getBoundingClientRect();
+        closing.finish();
+        const foldedAgain = bubble.getBoundingClientRect();
+        return { widths: [collapsed, openingStart, middle, expanded, closingMiddle, foldedAgain].map(rect => rect.width),
+            fixedRight: [middle, closingMiddle].every(rect => Math.abs(rect.right - collapsed.right) < 1) };
+    })`);
+    assert.equal(horizontal.length, 2);
+    for (const result of horizontal) {
+        assert.equal(typeof result, 'object', String(result));
+        const [collapsed, openingStart, opening, expanded, closing, foldedAgain] = result.widths;
+        assert.ok(openingStart >= collapsed - 1 && openingStart < collapsed + (expanded - collapsed) * 0.1
+            && Math.abs(opening - (collapsed + expanded) / 2) < 1
+            && closing > collapsed && closing < expanded && Math.abs(foldedAgain - collapsed) < 1
+            && result.fixedRight, JSON.stringify(result));
+    }
+    const emit = (type, data) => {
+        const next = event(type, data);
+        rows.push(next);
+        publish(next);
+    };
+    const delegate = id => emit('subagent.started', { toolCallId: id, displayName: id });
+    const activeDelegates = (count, names) => until(`(() => {
+        const list = document.querySelector('#chat-subagents');
+        const labels = [...list.querySelectorAll('.chat-subagent-name')].map(button => button.textContent);
+        return list.hidden === ${count === 0} && JSON.stringify(labels) === ${JSON.stringify(JSON.stringify(names))}
+            && (${count} === 0 || document.querySelector('#chat-delegated-count').textContent ===
+                ${JSON.stringify(`${count} delegated ${count === 1 ? 'task' : 'tasks'} running`)});
+    })()`);
+    const openDelegatePreview = async (label, state) => {
+        await until(`(() => {
+            const summary = [...document.querySelectorAll('#chat-log [data-launch-state="${state}"] > summary')]
+                .find(item => item.querySelector('.chat-tool-summary')?.textContent === ${JSON.stringify(label)});
+            if (!summary) return false;
+            const group = summary.closest('.chat-group-items')?.parentElement;
+            if (group) group.open = true;
+            if (!summary.checkVisibility()) return false;
+            summary.dispatchEvent(new PointerEvent('pointerenter', { pointerType: 'mouse' }));
+            return true;
+        })()`);
+        await until(`document.querySelector('#subagent-preview:popover-open .subagent-preview-body')?.textContent.includes('Partial result to retain')`);
+    };
+    delegate('Finished assignment');
+    delegate('Cancelled assignment');
+    delegate('Failed assignment');
+    delegate('Interrupted assignment');
+    emit('assistant.message', { parentToolCallId: 'Interrupted assignment', messageId: 'partial', content: 'Partial result to retain' });
+    await activeDelegates(4, ['Finished assignment', 'Cancelled assignment', 'Failed assignment', 'Interrupted assignment']);
+    emit('subagent.completed', { toolCallId: 'Finished assignment' });
+    emit('subagent.completed', { toolCallId: 'Cancelled assignment', cancelled: true });
+    emit('subagent.failed', { toolCallId: 'Failed assignment', error: 'Fixture failure' });
+    await activeDelegates(1, ['Interrupted assignment']);
+    assert.deepEqual(await contents.executeJavaScript(`Array.from(
+        document.querySelectorAll('#chat-log [data-launch-state]'), row =>
+            [row.firstElementChild.querySelector('.chat-tool-summary').textContent, row.dataset.launchState])`), [
+        ['Finished assignment', 'done'], ['Cancelled assignment', 'cancelled'],
+        ['Failed assignment', 'failed'], ['Interrupted assignment', 'running']
+    ]);
+    await contents.executeJavaScript(`document.querySelector('#chat-subagents').open = true`);
+    await until(`document.querySelector('.chat-subagent-name').checkVisibility()`);
+    await contents.executeJavaScript(`document.querySelector('.chat-subagent-name').click()`);
+    await until(`document.querySelector('#subagent-preview:popover-open')`);
+    sessionStatus = 'stopped';
+    emit('abort', {});
+    await activeDelegates(0, []);
+    await until(`!document.querySelector('#subagent-preview:popover-open')`);
+    await openDelegatePreview('Interrupted assignment', 'cancelled');
+    await escape();
+    await until(`!document.querySelector('#subagent-preview:popover-open') && document.querySelector('#chat-dialog').open`);
+    await openDelegatePreview('Interrupted assignment', 'cancelled');
+    await clickAt(chatX, chatY);
+    await until(`!document.querySelector('#subagent-preview:popover-open') && document.querySelector('#chat-dialog').open`);
+    await openDelegatePreview('Interrupted assignment', 'cancelled');
+    sessionStatus = 'busy';
+    emit('assistant.turn_start', {});
+    await until(`document.querySelector('#chat-status').textContent === 'Working'`);
+    await activeDelegates(0, []);
+    delegate('Interrupted assignment');
+    await activeDelegates(1, ['Interrupted assignment']);
+    await until(`document.querySelectorAll('#chat-log [data-launch-state="running"]').length === 1`);
+    sessionStatus = 'idle';
+    emit('session.idle', {});
+    await activeDelegates(0, []);
+    await contents.executeJavaScript(`document.querySelector('#chat-close').click()`);
+    await open();
+    await activeDelegates(0, []);
+    await openDelegatePreview('Interrupted assignment', 'cancelled');
+
+    emit('permission.requested', { requestId: 'pager-permission', kind: 'read', title: 'Read paged file', detail: 'example.md' });
+    emit('assistant.message', { messageId: 'pager-marker', content: 'Pager transcript marker' });
+    emit('workbench.input', { requestId: 'pager-question', question: 'Which option should we use?', choices: [], allowFreeform: true });
+    const pendingPage = (type, position) => until(`(() => {
+        const cards = [...document.querySelectorAll('#chat-pending-reveal:not([inert]) #chat-pending-requests > .chat-card')];
+        const pagers = document.querySelectorAll('#chat-pending-requests .chat-request-pager');
+        return cards.length === 1 && cards[0].classList.contains(${JSON.stringify(type)})
+            && pagers.length === ${position ? 1 : 0}
+            && (pagers[0]?.querySelector('[role="status"]').textContent ?? '') === ${JSON.stringify(position)};
+    })()`);
+    const turnPage = direction => contents.executeJavaScript(
+        `document.querySelector('.chat-request-pager button[aria-label="${direction} request"]').click()`);
+    const requestSlide = () => contents.executeJavaScript(`(() => {
+        const reveal = document.querySelector('#chat-pending-reveal');
+        const slide = reveal.getAnimations().find(animation => animation.transitionProperty === 'grid-template-rows');
+        if (!slide) return null;
+        const top = fraction => {
+            slide.currentTime = slide.effect.getTiming().duration * fraction;
+            return reveal.getBoundingClientRect().top;
+        };
+        const early = top(0.25);
+        const panel = document.querySelector('#chat-pending-requests');
+        const scrollbarVisible = panel.offsetWidth - panel.clientWidth > 2;
+        const delta = top(0.75) - early;
+        slide.finish();
+        return { delta, scrollbarVisible };
+    })()`);
+    await pendingPage('permission', '1/2');
+    const openingRequest = await requestSlide();
+    assert.ok(openingRequest.delta < -1, 'The first request slides up out of the composer');
+    assert.equal(openingRequest.scrollbarVisible, false, 'No scrollbar flashes as the permission panel opens');
+    assert.ok(await contents.executeJavaScript(`(() => {
+        const pager = document.querySelector('.chat-request-pager');
+        const nav = pager.getBoundingClientRect();
+        const heading = pager.parentElement.getBoundingClientRect();
+        const primary = document.querySelector('#chat-pending-requests button.primary');
+        const [deny, allow] = primary.parentElement.children;
+        return primary.textContent === 'Allow once' && pager.firstElementChild.disabled
+            && Math.abs(deny.getBoundingClientRect().top - allow.getBoundingClientRect().top) < 0.5
+            && Math.abs(heading.right - nav.right) < 1 && Math.abs(heading.top - nav.top) < 1
+            && [...document.querySelectorAll('#chat-pending-requests button')].every(button =>
+                Math.abs(button.getBoundingClientRect().height - primary.getBoundingClientRect().height) < 0.5);
+    })()`), 'The pager stays in the top-right, short previews use a horizontal row, and Allow once is the fallback');
+    await turnPage('Next');
+    await pendingPage('question', '2/2');
+    await until(`!document.querySelector('#chat-finish-reveal').getAnimations().length`);
+    const requestLayout = await contents.executeJavaScript(`(() => {
+        const panel = document.querySelector('#chat-pending-requests');
+        const log = document.querySelector('#chat-log');
+        const composer = document.querySelector('#chat-composer');
+        log.scrollTop = 0;
+        const top = panel.getBoundingClientRect().top;
+        log.scrollTop = log.scrollHeight;
+        const bounds = panel.getBoundingClientRect();
+        const box = composer.getBoundingClientRect();
+        return { pinned: log.scrollTop > 0 && !log.contains(panel) && bounds.top === top
+            && bounds.top >= log.getBoundingClientRect().bottom,
+            attached: Math.abs(box.top - bounds.bottom) < 0.5
+                && Math.abs(box.left - bounds.left) < 0.5 && Math.abs(box.right - bounds.right) < 0.5 };
+    })()`);
+    assert.ok(requestLayout.pinned, 'The request stays pinned while the transcript scrolls');
+    assert.ok(requestLayout.attached, 'The request panel touches the composer and matches its width');
+    await contents.executeJavaScript(`document.querySelector('.chat-card.question textarea').value = 'Keep this answer'`);
+    emit('workbench.plan', { requestId: 'pager-plan', summary: 'Plan for the pager fixture.\n\nFirst phase.\n\nSecond phase.\n\nThird phase.', actions: [] });
+    await pendingPage('question', '2/3');
+    await turnPage('Next');
+    await pendingPage('plan', '3/3');
+    assert.ok(await contents.executeJavaScript(`document.querySelector('button[aria-label="Next request"]').disabled`));
+    await turnPage('Previous');
+    await pendingPage('question', '2/3');
+    assert.equal(await contents.executeJavaScript(`document.querySelector('.chat-card.question textarea').value`), 'Keep this answer');
+    emit('permission.completed', { requestId: 'pager-permission', result: 'approve-once' });
+    await pendingPage('question', '1/2');
+    await contents.executeJavaScript(`document.querySelector('.chat-card.question button[type="submit"]').click()`);
+    await pendingPage('plan', '');
+    const resizedRequest = await contents.executeJavaScript(`(() => {
+        const reveal = document.querySelector('#chat-pending-reveal');
+        const [resize, ...other] = reveal.getAnimations({ subtree: true });
+        if (!resize || other.length || !resize.effect.getKeyframes().every(frame => frame.blockSize)) return false;
+        const height = fraction => {
+            resize.currentTime = resize.effect.getTiming().duration * fraction;
+            return reveal.getBoundingClientRect().height;
+        };
+        const early = height(0.25);
+        const panel = document.querySelector('#chat-pending-requests');
+        const scrollArea = [panel.clientWidth, panel.clientHeight];
+        const grows = height(0.75) > early + 1;
+        resize.finish();
+        return { grows, scrollArea, settledScrollArea: [panel.clientWidth, panel.clientHeight] };
+    })()`);
+    assert.ok(resizedRequest.grows, 'Answering an intermediate question animates only the panel height');
+    assert.deepEqual(resizedRequest.scrollArea, resizedRequest.settledScrollArea, 'Growing clips the request without resizing its scroll area');
+    assert.equal(responses.at(-1)?.requestId, 'pager-question');
+    assert.equal(responses.at(-1)?.answer, 'Keep this answer');
+    const planScrollbarVisible = await contents.executeJavaScript(`(() => {
+        const panel = document.querySelector('#chat-pending-requests');
+        return panel.offsetWidth - panel.clientWidth > 2;
+    })()`);
+    emit('workbench.resolved', { requestId: 'pager-plan', kind: 'plan', approved: true });
+    await until(`document.querySelector('#chat-pending-reveal').inert`);
+    const closingRequest = await requestSlide();
+    assert.ok(closingRequest.delta > 1, 'The final request slides down into the composer');
+    assert.equal(closingRequest.scrollbarVisible, planScrollbarVisible, 'No scrollbar flashes as the request panel closes');
+    await until(`(() => {
+        const transcript = document.querySelector('#chat-log').textContent;
+        const permission = transcript.indexOf('Read paged file');
+        const marker = transcript.indexOf('Pager transcript marker');
+        const answer = transcript.indexOf('Keep this answer');
+        return !document.querySelector('#chat-pending-requests').firstElementChild && permission >= 0 && permission < marker && marker < answer;
+    })()`);
+    emit('workbench.plan', { requestId: 'long-plan', summary: 'Plan detail.\n\n'.repeat(30), actions: [] });
+    await pendingPage('plan', '');
+    await requestSlide();
+    assert.ok(await contents.executeJavaScript(`(() => {
+        const panel = document.querySelector('#chat-pending-requests');
+        const dialog = panel.closest('dialog');
+        panel.scrollTop = panel.scrollHeight;
+        return panel.scrollTop > 0 && panel.offsetWidth - panel.clientWidth > 2
+            && Math.abs(panel.offsetHeight - Math.min(dialog.clientHeight * 0.4, 320)) < 2;
+    })()`), 'Oversized requests still scroll at the existing height cap');
+    emit('workbench.resolved', { requestId: 'long-plan', kind: 'plan', approved: true });
+    await until(`!document.querySelector('#chat-pending-requests').firstElementChild`);
+
+    sessionStatus = 'busy';
+    emit('assistant.turn_start', {});
+    emit('assistant.intent', { intent: 'Checking the setup' });
+    await until(`document.querySelector('#chat-log > .chat-message.assistant.chat-progress:last-child')?.textContent === 'Checking the setup'`);
+    emit('assistant.intent', { intent: 'Verifying the result' });
+    emit('assistant.reasoning', { reasoningId: 'progress-reasoning', content: 'Readable reasoning fixture.' });
+    emit('permission.requested', { requestId: 'stack-anchor', kind: 'read', title: 'Delegated stack fixture', delegated: true });
+    for (const [index, title] of ['Reading the setup', 'Verifying the setup'].entries()) {
+        const toolCallId = `activity-tool-${index}`;
+        emit('tool.execution_start', { toolCallId, toolName: 'view', title });
+        emit('tool.execution_complete', { toolCallId, success: true, result: `Result ${index}` });
+        if (index === 0) {
+            await until(`Array.from(document.querySelectorAll('#chat-log > .chat-summary-stack')).some(stack =>
+                stack.querySelector('.chat-reasoning')?.textContent.includes('Readable reasoning fixture.')
+                && stack.textContent.includes('Reading the setup'))`);
+            emit('permission.completed', { requestId: 'stack-anchor', result: 'approve-once' });
+            emit('assistant.message_delta', { messageId: 'saved-commentary', delta: 'Checking the next file.' });
+            emit('assistant.message', { messageId: 'saved-commentary', phase: 'commentary', content: 'Checking the next file.' });
+        }
+    }
+    emit('assistant.message', { messageId: 'progress-reply', content: 'Here is the result.' });
+    await until(`document.querySelector('#chat-log > .chat-progress:last-child')?.textContent === 'Verifying the result'
+        && Array.from(document.querySelectorAll('#chat-log > .chat-message.assistant.markdown-body')).some(row => row.textContent.trim() === 'Checking the next file.')
+        && document.querySelector('#chat-log > .chat-progress').previousElementSibling?.textContent.trim() === 'Here is the result.'`);
+    sessionStatus = 'idle';
+    emit('assistant.turn_end', {});
+    const finishedProgress = `!document.querySelector('#chat-log .chat-progress')
+        && Array.from(document.querySelectorAll('#chat-log > .chat-message.assistant')).some(row => row.textContent.trim() === 'Here is the result.')`;
+    const verifyNarration = async () => {
+        await until(finishedProgress);
+        assert.deepEqual(await contents.executeJavaScript(`(() => {
+            const narration = Array.from(document.querySelectorAll('#chat-log > .chat-message.assistant.markdown-body'))
+                .find(row => row.textContent.trim() === 'Checking the next file.');
+            return [narration?.previousElementSibling?.textContent.includes('Reading the setup'),
+                narration?.checkVisibility(), narration?.nextElementSibling?.textContent.includes('Verifying the setup')];
+        })()`), [true, true, true]);
+    };
+    await verifyNarration();
+    await contents.executeJavaScript(`document.querySelector('#chat-close').click()`);
+    await open();
+    await verifyNarration();
+    emit('assistant.turn_start', {});
+    emit('assistant.intent', { intent: 'About to stop' });
+    await until(`document.querySelector('#chat-log > .chat-progress')?.textContent === 'About to stop'`);
+    emit('abort', {});
+    await until(`!document.querySelector('#chat-log .chat-progress')`);
+    const closedChat = `document.querySelector('#chat-dialog[open][data-read-only="true"]')
+        && document.querySelector('#chat-status').textContent === 'Closed'
+        && document.querySelector('.chat-header .pickaxe').dataset.motion === 'released'
+        && document.querySelector('#chat-info-button').hidden
+        && document.querySelector('#chat-stop').hidden
+        && document.querySelector('#chat-attach').disabled
+        && document.querySelector('#chat-input').readOnly`;
+    const closedIcon = `Array.from(document.querySelectorAll('.chat-header :is(.pickaxe-pause, .pickaxe-lock)'), icon =>
+        [getComputedStyle(icon).animationName, Number(getComputedStyle(icon).opacity)])`;
+    publish(event('workbench.released', {}));
+    await until(closedChat);
+    assert.deepEqual(await contents.executeJavaScript(`${closedIcon}.map(([animation]) => animation)`), ['none', 'pickaxe-lock-in']);
+    await contents.executeJavaScript(`document.querySelector('#chat-close').click()`);
+    sessionStatus = 'stopped';
+    await contents.executeJavaScript(`document.querySelector('[data-work-id="true-0"] .item-select').click()`);
+    await until(`document.querySelector('.open-chat')?.textContent === 'View last chat'`);
+    await contents.executeJavaScript(`document.querySelector('.open-chat').click()`);
+    await until(`(${closedChat}) && document.querySelector('#chat-log').textContent.includes('Here is the result.')`);
+    emit('assistant.turn_start', {});
+    emit('assistant.intent', { intent: 'Background work fixture' });
+    emit('permission.requested', { requestId: 'archive-test', kind: 'read', title: 'Archived request', detail: 'fixture.md' });
+    await until(`document.querySelector('#chat-pending-requests').textContent.includes('Archived request')`);
+    assert.ok(await contents.executeJavaScript(`(${closedChat}) && !document.querySelector('#chat-log .chat-progress')
+        && !document.querySelector('#chat-pending-reveal').checkVisibility()`));
+    await contents.debugger.sendCommand('Emulation.setEmulatedMedia', {
+        features: [{ name: 'prefers-reduced-motion', value: 'reduce' }]
+    });
+    assert.deepEqual(await contents.executeJavaScript(closedIcon), [['none', 0], ['none', 1]]);
+    emit('subagent.selected', { agent: 'unavailable-reviewer' });
+    emit('assistant.message', { messageId: 'old-profile', content: 'Previous profile selected.' });
+    await until(`document.querySelector('#chat-log').textContent.includes('Previous profile selected.')`);
+    await contents.executeJavaScript(`(() => {
+        document.querySelector('#chat-close').click();
+        document.querySelector('[data-work-id="false-0"] .item-select').click();
+        document.querySelector('.workflow-graph .step.current').click();
+    })()`);
+    await until(`document.querySelector('#chat-dialog').open && !document.querySelector('#chat-send').disabled`);
+    const profileNotice = await contents.executeJavaScript(`document.querySelector('#chat-error').textContent`);
+    await contents.executeJavaScript(`document.querySelector('#chat-send').click()`);
+    const startOutcome = await until(`document.querySelector('#chat-log .chat-start-feedback .chat-error')?.textContent
+        || (document.querySelector('#chat-start').hidden && 'started')`);
+    assert.equal(startOutcome, 'started', 'A previous unavailable agent profile must not block starting the next step');
+    assert.match(profileNotice, /Agent profile "unavailable-reviewer" is unavailable/);
+    await until(`document.querySelector('#chat-log').getAttribute('aria-busy') === 'false'`);
+    await contents.executeJavaScript(`(() => {
+        document.querySelector('#chat-close').click();
+        document.querySelector('[data-work-id="false-1"] .item-select').click();
+        document.querySelector('.workflow-graph .step.current').click();
+    })()`);
+    await until(`document.querySelector('#chat-dialog').open && !document.querySelector('#chat-send').disabled`);
+    await contents.executeJavaScript(`(() => {
+        const picker = document.querySelector('#chat-agent');
+        picker.value = 'reviewer';
+        picker.dispatchEvent(new Event('change'));
+        document.querySelector('#chat-send').click();
+    })()`);
+    await until(`document.querySelector('#chat-start').hidden`);
+    assert.deepEqual(stepStarts, [{ session: 'continue', agent: null }, { session: 'new', agent: 'reviewer' }]);
+    await contents.executeJavaScript(`(() => {
+        document.querySelector('#chat-close').click();
+        document.querySelector('[data-work-id="false-2"] .item-select').click();
+    })()`);
+    const choiceBackgrounds = await contents.executeJavaScript(`Array.from(
+        document.querySelectorAll('.workflow-graph :is(.step, .graph-end).candidate'), node => getComputedStyle(node).backgroundColor
+    )`);
+    assert.deepEqual(choiceBackgrounds, [readyBackground, readyBackground], 'Both branch choices match the ready step background');
+    const choiceColors = await contents.executeJavaScript(`(() => {
+        const context = document.createElement('canvas').getContext('2d');
+        const luminance = color => {
+            context.fillStyle = color;
+            context.fillRect(0, 0, 1, 1);
+            const [r, g, b] = Array.from(context.getImageData(0, 0, 1, 1).data).slice(0, 3)
+                .map(channel => channel / 255)
+                .map(channel => channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4);
+            return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        };
+        return Array.from(document.querySelectorAll('.graph-choice-flow'), dash => {
+            const color = getComputedStyle(dash).stroke;
+            const base = luminance(getComputedStyle(dash.previousElementSibling).stroke);
+            const overlay = luminance(color);
+            return { color, contrast: (base + 0.05) / (overlay + 0.05) };
+        });
+    })()`);
+    assert.equal(new Set(choiceColors.map(({ color }) => color)).size, 2, 'The dash colors adapt to each arrow');
+    assert.ok(choiceColors.every(({ contrast }) => contrast >= 3), `Moving dashes are darker and contrast with their arrows: ${JSON.stringify(choiceColors)}`);
+    const choiceArrows = () => contents.executeJavaScript(`Array.from(
+        document.querySelectorAll('.graph-edge > .graph-choice-flow'), path => {
+            const edge = path.parentElement;
+            const animation = path.getAnimations()[0];
+            let moves = false;
+            if (animation) {
+                animation.currentTime = 0;
+                const start = parseFloat(getComputedStyle(path).strokeDashoffset);
+                animation.currentTime = 500;
+                moves = parseFloat(getComputedStyle(path).strokeDashoffset) < start;
+            }
+            return [edge.dataset.from, edge.dataset.to, edge.classList.contains('taken'), moves];
+        })`);
+    assert.deepEqual(await choiceArrows(), [['review', '$complete', false, false], ['review', 'fix', true, false]]);
+    await contents.debugger.sendCommand('Emulation.setEmulatedMedia', {
+        features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }]
+    });
+    assert.deepEqual(await choiceArrows(), [['review', '$complete', false, true], ['review', 'fix', true, true]]);
+    await contents.executeJavaScript(`document.querySelector('button.graph-end').click()`);
+    const completionDialog = '#complete-workflow-dialog';
+    await until(`document.querySelector('${completionDialog}').open`);
+    assert.ok(await contents.executeJavaScript(`(() => {
+        const dialog = document.querySelector('${completionDialog}');
+        const chat = document.querySelector('#chat-dialog');
+        return dialog.querySelector('.chat-header .chat-heading h2')?.textContent === 'Open fixture 3'
+            && getComputedStyle(dialog).borderTopWidth === getComputedStyle(chat).borderTopWidth
+            && getComputedStyle(dialog, '::backdrop').backgroundColor === getComputedStyle(chat, '::backdrop').backgroundColor
+            && dialog.querySelector('.chat-header .dialog-close').checkVisibility();
+    })()`), 'Completion confirmation uses the chat frame, header, and close control');
+    const confirmationSize = await contents.executeJavaScript(`(() => {
+        const dialog = document.querySelector('${completionDialog}');
+        const actions = dialog.querySelector('.dialog-actions');
+        return {
+            height: dialog.getBoundingClientRect().height,
+            spaceBelowActions: dialog.getBoundingClientRect().bottom - actions.getBoundingClientRect().bottom
+        };
+    })()`);
+    assert.ok(confirmationSize.height > 100 && confirmationSize.height < 250
+        && confirmationSize.spaceBelowActions >= 0 && confirmationSize.spaceBelowActions <= 2,
+    `Completion confirmation fits its content: ${JSON.stringify(confirmationSize)}`);
+    await escape();
+    await until(`!document.querySelector('${completionDialog}').open`);
+    const setCompletionMotion = value => contents.debugger.sendCommand('Emulation.setEmulatedMedia', {
+        features: [{ name: 'prefers-reduced-motion', value }]
+    });
+    await setCompletionMotion('reduce');
+    await contents.executeJavaScript(`document.querySelector('button.graph-end').click()`);
+    assert.ok(await contents.executeJavaScript(`(() => {
+        const dialog = document.querySelector('${completionDialog}');
+        dialog.querySelector('button[type="submit"]').click();
+        return dialog.getAnimations().length === 0
+            && Math.abs(dialog.getBoundingClientRect().height - Math.min(540, innerHeight - 24)) <= 1;
+    })()`), 'Reduced motion shows the expanded transcript immediately');
+    await until(`document.querySelector('${completionDialog} .completion-error:not([hidden])')?.textContent`);
+    assert.match(await contents.executeJavaScript(`document.querySelector('${completionDialog} .completion-error').textContent`),
+        /restart Workbench/i, 'A server missing the completion endpoint explains that a restart is required');
+    assert.ok(await contents.executeJavaScript(`(() => {
+        const dialog = document.querySelector('${completionDialog}');
+        return dialog.querySelector('.chat-status').dataset.state === 'stopped'
+            && dialog.querySelector('.dialog-close').checkVisibility()
+            && document.activeElement.textContent === 'Close';
+    })()`), 'A failed summary shows an error and restores dismissal');
+    await contents.executeJavaScript(`document.querySelector('${completionDialog} .dialog-close').click()`);
+    await until(`!document.querySelector('${completionDialog}').open`);
+    await setCompletionMotion('no-preference');
+    await contents.executeJavaScript(`document.querySelector('button.graph-end').click()`);
+    assert.ok(await contents.executeJavaScript(`(() => {
+        const dialog = document.querySelector('${completionDialog}');
+        const compact = dialog.getBoundingClientRect().height;
+        dialog.querySelector('button[type="submit"]').click();
+        const expansion = dialog.getAnimations().find(animation =>
+            animation.effect.getKeyframes().some(frame => 'height' in frame));
+        if (!expansion) return false;
+        expansion.currentTime = 0;
+        const start = dialog.getBoundingClientRect().height;
+        expansion.currentTime = expansion.effect.getComputedTiming().duration / 2;
+        const middle = dialog.getBoundingClientRect().height;
+        expansion.finish();
+        const expanded = dialog.getBoundingClientRect().height;
+        return Math.abs(start - compact) <= 1 && start + 1 < middle && middle + 1 < expanded;
+    })()`), 'The popup expands smoothly from the compact confirmation height');
+    await until(`document.querySelector('${completionDialog} .chat-log').textContent.includes('Checking the verified changes.')`);
+    assert.deepEqual(await contents.executeJavaScript(`(() => {
+        const request = document.querySelector('${completionDialog} .chat-request-bubble > details');
+        if (!request) return null;
+        const summary = request.querySelector('summary');
+        const prompt = request.querySelector('pre');
+        const collapsed = !request.open && !prompt.checkVisibility();
+        summary.click();
+        return [summary.textContent, collapsed, request.open, prompt.textContent];
+    })()`), ['Workflow summary request', true, true, completionPrompt],
+    'The summary request uses a collapsed request bubble that reveals the full prompt');
+    assert.ok(await contents.executeJavaScript(`!document.querySelector('${completionDialog} .chat-log').textContent.includes('A plain message.')`),
+        'The completion popup shows the summary turn, not the previous conversation');
+    await escape();
+    await clickAt(5, 5);
+    assert.ok(await contents.executeJavaScript(`document.querySelector('${completionDialog}').open
+        && !document.querySelector('.workflow-completion-summary')`));
+    assert.ok(await contents.executeJavaScript(`(() => {
+        const dialog = document.querySelector('${completionDialog}');
+        return !dialog.querySelector('.dialog-close').checkVisibility()
+            && !dialog.querySelector('.dialog-actions').checkVisibility()
+            && dialog.querySelector('.completion-progress .chat-log').checkVisibility()
+            && Math.abs(dialog.getBoundingClientRect().height - Math.min(540, innerHeight - 24)) <= 1;
+    })()`), 'The progress view keeps the chat visible and removes both dismissal controls');
+    await contents.executeJavaScript(`(() => {
+        const dialog = document.querySelector('${completionDialog}');
+        const status = dialog.querySelector('.completion-status');
+        let savedAt;
+        const observer = new MutationObserver(() => {
+            if (status.textContent === 'Workflow summary saved.' && savedAt === undefined) savedAt = performance.now();
+            if (!dialog.open) {
+                dialog.dataset.completionDelay = String(performance.now() - savedAt);
+                observer.disconnect();
+            }
+        });
+        observer.observe(status, { childList: true });
+        observer.observe(dialog, { attributes: true, attributeFilter: ['open'] });
+    })()`);
+    completionGate.resolve();
+    await until(`document.querySelector('.work-summary + .workflow-completion-summary + .graph-viewport')`);
+    assert.deepEqual(await contents.executeJavaScript(`(() => {
+        const panel = document.querySelector('.workflow-completion-summary');
+        return [panel.querySelector('li strong')?.textContent, getComputedStyle(panel).animationName,
+            document.querySelector('${completionDialog}').open];
+    })()`), ['Verified', 'completion-pop-in', true]);
+    assert.ok(await contents.executeJavaScript(`(() => {
+        const body = document.querySelector('.workflow-completion-summary .markdown-body');
+        const heading = body.querySelector('h2');
+        const counts = getComputedStyle(document.querySelector('.summary-counts span'));
+        const paragraph = getComputedStyle(body.querySelector('p'));
+        return !body.querySelector('h1').checkVisibility()
+            && heading.checkVisibility() && parseFloat(getComputedStyle(heading).fontSize) <= parseFloat(counts.fontSize) + 1
+            && paragraph.fontSize === counts.fontSize && paragraph.lineHeight === counts.lineHeight;
+    })()`), 'The dashboard hides the duplicate title and sizes the summary to match the workflow facts');
+    assert.ok(await contents.executeJavaScript(`(() => {
+        const body = document.querySelector('.workflow-completion-summary .markdown-body');
+        const markdown = getComputedStyle(body);
+        const workSummary = getComputedStyle(document.querySelector('.work-summary'));
+        const workFacts = getComputedStyle(document.querySelector('.summary-counts'));
+        const bullets = getComputedStyle(body.querySelector('ul'));
+        return markdown.backgroundColor === workSummary.backgroundColor
+            && markdown.padding === workSummary.padding
+            && bullets.marginBlockStart === workFacts.marginBlockStart;
+    })()`), 'The completion summary matches the work summary surface and compact spacing');
+    const closeDelay = await until(`Number(document.querySelector('${completionDialog}').dataset.completionDelay)`);
+    assert.ok(closeDelay >= 990, `The popup stayed open for ${closeDelay} ms after the agent finished`);
+    const summaryPanel = '.workflow-completion-summary';
+    const checkChevron = async open => {
+        const chevrons = await contents.executeJavaScript(`(async () => {
+            const toggle = document.querySelector('${summaryPanel} > summary');
+            await Promise.all(toggle.getAnimations({ subtree: true }).map(animation => animation.finished));
+            const reference = document.createElement('details');
+            reference.className = 'chat-subagents';
+            reference.style.cssText = 'position: fixed; visibility: hidden';
+            reference.open = ${open};
+            reference.append(document.createElement('summary'));
+            document.body.append(reference);
+            const motion = summary => {
+                const style = getComputedStyle(summary, '::before');
+                return [style.transform, style.transitionDuration, style.transitionTimingFunction];
+            };
+            const expected = motion(reference.firstElementChild);
+            reference.remove();
+            return { actual: motion(toggle), expected };
+        })()`);
+        assert.deepEqual(chevrons.actual, chevrons.expected,
+            `The ${open ? 'expanded' : 'collapsed'} summary chevron matches the trailing subagent chevron`);
+    };
+    const expandedHeight = await until(`(() => {
+        const panel = document.querySelector('${summaryPanel}');
+        if (!panel?.open || panel.hidden) return 0;
+        const toggle = panel.querySelector('summary');
+        const title = document.querySelector('.active-title');
+        if (Math.abs(toggle.getBoundingClientRect().left - title.getBoundingClientRect().left) > 1) return 0;
+        const height = panel.getBoundingClientRect().height;
+        toggle.click();
+        return height;
+    })()`);
+    assert.ok(expandedHeight, 'The summary starts expanded and its label aligns with the active title');
+    await until(`(() => {
+        const panel = document.querySelector('${summaryPanel}');
+        return !panel.open && panel.getBoundingClientRect().height <= panel.querySelector('summary').offsetHeight + 1;
+    })()`);
+    await checkChevron(false);
+    await contents.executeJavaScript(`document.querySelector('${summaryPanel} > summary').click()`);
+    await until(`document.querySelector('${summaryPanel}').getBoundingClientRect().height >= ${expandedHeight - 1}`);
+    await checkChevron(true);
+    console.log('Renderer regressions passed: graph bounds, branches, loops, ticket and queue scrolling, live/replayed groups, request paging, delegated task lifecycle, direct resume, step start with an unavailable profile, workflow completion, narrow layout, preview placement and focus, forced colors, reduced motion.');
+}
+
+app.whenReady().then(run).catch(error => {
+    console.error(error);
+    process.exitCode = 1;
+}).finally(async () => {
+    window?.destroy();
+    await live?.close();
+    app.exit(process.exitCode ?? 0);
+});

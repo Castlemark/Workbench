@@ -73,7 +73,10 @@ function fakeClient() {
             { id: 'auto', name: 'Auto', capabilities: { supports: {} } },
             { id: 'smart', name: 'Smart', capabilities: { supports: { reasoningEffort: true } }, supportedReasoningEfforts: ['low', 'high'] }
         ],
-        rpc: { agents: { discover: async () => ({ agents: [{ name: 'planner', displayName: 'Planner', description: 'Plans' }, { name: 'hidden', userInvocable: false }] }) } },
+        rpc: {
+            models: { list: async () => ({ models: await client.listModels() }) },
+            agents: { discover: async () => ({ agents: [{ name: 'planner', displayName: 'Planner', description: 'Plans' }, { name: 'hidden', userInvocable: false }] }) }
+        },
         async createSession(config) {
             const calls = [];
             const session = {
@@ -110,7 +113,11 @@ function fakeClient() {
                     agent: { select: async options => calls.push(['agent', options]), deselect: async () => calls.push(['deselect']), getCurrent: async () => ({ agent: null }) },
                     permissions: {
                         setMode: async options => calls.push(['permissions', options]),
-                        handlePendingPermissionRequest: async options => calls.push(['permission', options])
+                        pendingRequests: async () => ({ items: [] }),
+                        handlePendingPermissionRequest: async options => {
+                            calls.push(['permission', options]);
+                            return { success: true };
+                        }
                     }
                 }
             };
@@ -122,20 +129,52 @@ function fakeClient() {
     return client;
 }
 
-async function hubFixture(t) {
+async function hubFixture(t, options) {
     const attachmentDirectory = await mkdtemp(path.join(os.tmpdir(), 'workbench-attachments-'));
     t.after(() => rm(attachmentDirectory, { recursive: true, force: true }));
     const client = fakeClient();
     const saved = [];
     const hub = createAgentHub({
         repo: '/repo', attachmentDirectory, createClient: async () => client,
-        preferences: { load: async () => ({ model: 'smart', effort: 'high' }), save: async settings => saved.push(settings) }
+        preferences: { load: async () => ({ model: 'smart', effort: 'high' }), save: async settings => saved.push(settings) },
+        ...options
     });
     t.after(() => hub.stop());
     return { hub, client, saved, attachmentDirectory };
 }
 
 const settings = { agent: 'planner', mode: 'plan', permissionMode: 'manual', model: 'smart', effort: 'high' };
+
+test('a summary turn isolates Allow all and restores the session mode on success and failure', async t => {
+    const { hub, client, saved } = await hubFixture(t);
+    const { sessionId } = await hub.start({ settings: { ...settings, permissionMode: 'assisted' }, prompt: 'Review' });
+    const session = client.sessions.get(sessionId);
+    const permissions = session.rpc.permissions;
+    let mode = 'assisted';
+    const modes = [];
+    permissions.getMode = async () => ({ mode });
+    permissions.setMode = async options => { modes.push(mode = options.mode); };
+    const started = Promise.withResolvers();
+    const done = Promise.withResolvers();
+    session.sendAndWait = async ({ prompt, agentMode }) => {
+        assert.deepEqual({ prompt, agentMode, mode }, { prompt: 'Summarize', agentMode: 'interactive', mode: 'allow-all' });
+        started.resolve();
+        await done.promise;
+    };
+    const run = hub.summarize(sessionId, 'Summarize');
+    await started.promise;
+    assert.equal(hub.busyCount(), 1);
+    await assert.rejects(hub.send(sessionId, { prompt: 'Another turn' }), { code: 'SESSION_BUSY' });
+    await assert.rejects(hub.configure(sessionId, { permissionMode: 'manual' }), { code: 'SESSION_BUSY' });
+    done.resolve();
+    await run;
+    session.sendAndWait = async () => { throw new Error('Fixture timeout'); };
+    await assert.rejects(hub.summarize(sessionId, 'Summarize'), /Fixture timeout/);
+    assert.deepEqual(modes, ['allow-all', 'assisted', 'allow-all', 'assisted']);
+    assert.deepEqual(session.calls.at(-1), ['abort']);
+    assert.equal(hub.busyCount(), 0);
+    assert.deepEqual(saved.map(item => item.permissionMode), ['assisted']);
+});
 
 test('MCP inventory reports effective server state and the offered tool names without returning configuration', async t => {
     const { hub, client } = await hubFixture(t);
@@ -173,7 +212,93 @@ test('catalog lists invocable agents, model efforts, and remembered defaults', a
     const catalog = await hub.catalog();
     assert.deepEqual(catalog.agents.map(agent => agent.name), ['planner']);
     assert.deepEqual(catalog.models.find(model => model.id === 'smart').efforts, ['low', 'high']);
-    assert.deepEqual(catalog.defaults, { agent: null, mode: 'interactive', permissionMode: 'manual', model: 'smart', effort: 'high' });
+    assert.deepEqual(catalog.defaults, { agent: null, mode: 'interactive', permissionMode: 'manual', model: 'smart', effort: 'high', contextTier: null });
+});
+
+test('catalog reports only known token rates in credits per billing batch', async t => {
+    const { hub, client } = await hubFixture(t);
+    client.listModels = async () => [
+        { id: 'credits', billing: { tokenPrices: { batchSize: 1_000_000, inputPrice: 200, outputPrice: 1000, cachePrice: 10, cacheWritePrice: 0 } } },
+        { id: 'nano', billing: { tokenPrices: { batchSize: 1_000, inputPrice: 250_000_000, cacheReadPrice: 5_000_000, cachePrice: 100_000_000 } } },
+        { id: 'unknown', billing: { tokenPrices: { batchSize: 1_000_000, inputPrice: 200 } } }
+    ];
+    client.rpc.models.listTokenPriceUnits = async () => ({ units: [
+        { modelId: 'credits', unit: 'ai_credits' }, { modelId: 'nano', unit: 'nano_aiu' }
+    ] });
+    const { models } = await hub.catalog();
+    assert.deepEqual(models.map(model => model.pricing), [
+        { batchSize: 1_000_000, credits: { input: 200, output: 1000, cacheRead: 10, cacheWrite: 0 } },
+        { batchSize: 1_000, credits: { input: 0.25, cacheRead: 0.005 } },
+        null
+    ]);
+});
+
+test('model list exposes current promotions and only explicit retirement notices', async t => {
+    const { hub, client } = await hubFixture(t);
+    client.listModels = async () => [
+        { id: 'promoted', billing: { promo: { discountPercent: 50, message: 'Save on this model.' } } },
+        { id: 'retiring', infoMessages: [{ code: 'model_pending_deprecation', message: 'Retires next month.' }] },
+        { id: 'ordinary', billing: { promo: { discountPercent: 50, endsAt: '2000-01-01T00:00:00Z' } },
+            infoMessages: [{ code: 'recommendation', message: 'Try another model.' }] }
+    ];
+    const { models } = await hub.catalog();
+    assert.deepEqual(models.map(({ promotion, retirement }) => ({ promotion, retirement })), [
+        { promotion: { discount: 50, endsAt: null, message: 'Save on this model.' }, retirement: null },
+        { promotion: null, retirement: 'Retires next month.' },
+        { promotion: null, retirement: null }
+    ]);
+});
+
+test('Fusion leads the model list and selects the account-offered routing tier', async t => {
+    const { hub, client } = await hubFixture(t);
+    client.rpc.models.list = async () => ({
+        models: await client.listModels(),
+        auto: { tiers: [
+            { id: 'strong-route', fusionTier: 'high', status: { enabled: true, pickerVisible: true } },
+            { id: 'everyday-route', fusionTier: 'standard', status: { enabled: true, pickerVisible: true },
+                billing: { promo: { discountPercent: 30 } } }
+        ] }
+    });
+    const { models } = await hub.catalog();
+    assert.deepEqual(models.map(model => model.id), ['fusion', 'auto', 'smart']);
+    assert.equal(models[0].promotion.discount, 30);
+    const { sessionId } = await hub.start({ settings: { ...settings, model: 'fusion', effort: null }, prompt: 'Go' });
+    const session = client.sessions.get(sessionId);
+    assert.equal(session.config.model, 'fusion');
+    assert.deepEqual(session.config.capi, { fusionTier: 'standard' });
+    await hub.configure(sessionId, { model: 'auto' });
+    assert.deepEqual(session.calls.at(-1), ['setModel', 'auto', { reasoningSummary: 'detailed', autoTier: null }]);
+    await hub.configure(sessionId, { model: 'fusion' });
+    assert.deepEqual(session.calls.at(-1), ['setModel', 'fusion', { reasoningSummary: 'detailed', fusionTier: 'standard' }]);
+    client.resumeSession = async (sessionId, config) => {
+        const resumed = await client.createSession({ ...config, sessionId });
+        resumed.rpc.model = { getCurrent: async () => ({ modelId: 'auto', pendingAutoTier: 'everyday-route' }) };
+        return resumed;
+    };
+    const received = [];
+    t.after(await hub.subscribe('resumed-fusion', event => received.push(event)));
+    assert.equal(received[0].data.settings.model, 'fusion');
+});
+
+test('Fusion is not offered when its routing tiers are unavailable', async t => {
+    const { hub, client } = await hubFixture(t);
+    client.rpc.models.list = async () => ({
+        models: await client.listModels(),
+        auto: { tiers: [
+            { id: 'everyday-route', fusionTier: 'standard', status: { enabled: false, pickerVisible: true } },
+            { id: 'strong-route', fusionTier: 'high', status: { enabled: true, pickerVisible: false } }
+        ] }
+    });
+    assert.deepEqual((await hub.catalog()).models.map(model => model.id), ['auto', 'smart']);
+});
+
+test('catalog remains usable when the runtime cannot report price units', async t => {
+    const { hub, client } = await hubFixture(t);
+    client.listModels = async () => [{ id: 'smart', billing: { tokenPrices: { batchSize: 1_000_000, inputPrice: 200 } } }];
+    client.rpc.models.listTokenPriceUnits = async () => { throw new Error('RPC unavailable'); };
+    const { models } = await hub.catalog();
+    assert.equal(models[0].id, 'smart');
+    assert.equal(models[0].pricing, null);
 });
 
 test('start creates a configured session, sends attachments, and replacing it deletes the previous one', async t => {
@@ -197,7 +322,7 @@ test('start creates a configured session, sends attachments, and replacing it de
     assert.equal(sent.attachments[1].type, 'file');
     assert.equal(path.basename(sent.attachments[1].path).endsWith('-notes.txt'), true);
     assert.equal(await readFile(sent.attachments[1].path, 'utf8'), 'hello');
-    assert.deepEqual(saved.at(-1), settings);
+    assert.deepEqual(saved.at(-1), { ...settings, contextTier: null });
 
     const continued = await hub.start({ previousSessionId: first.sessionId, reuse: true, settings, prompt: 'Next step' });
     assert.equal(continued.sessionId, first.sessionId);
@@ -221,6 +346,125 @@ test('a step skill is invoked as a user slash command and shows the workbench re
         await assert.rejects(hub.start({ previousSessionId: started.sessionId, reuse: true, settings, prompt: 'x', skill }), { code: 'SKILL_UNAVAILABLE' });
     }
     assert.equal(session.calls.filter(([kind]) => kind === 'send').length, 1, 'Unavailable skills must not send a prompt');
+});
+
+test('a step skill acknowledged before turn start is busy, but a turn already finished stays idle', async t => {
+    const { hub, client } = await hubFixture(t);
+    const input = { settings, prompt: 'Shape the idea', skill: 'grill-with-docs' };
+    const { sessionId } = await hub.start(input);
+    const session = client.sessions.get(sessionId);
+    const snapshotStatus = async () => {
+        let status;
+        const unsubscribe = await hub.subscribe(sessionId, event => { status = event.data.status; });
+        unsubscribe();
+        return status;
+    };
+    assert.equal(await snapshotStatus(), 'busy', 'Do not expose Complete step between the send acknowledgment and turn start');
+    session.emit('assistant.turn_start');
+    session.emit('session.idle');
+    assert.equal(await snapshotStatus(), 'idle');
+
+    const send = session.send;
+    session.send = async options => {
+        session.emit('assistant.turn_start');
+        session.emit('session.idle');
+        return send(options);
+    };
+    await hub.start({ ...input, previousSessionId: sessionId, reuse: true });
+    assert.equal(await snapshotStatus(), 'idle', 'A quick turn may finish before the send acknowledgment');
+
+    session.send = send;
+    session.emit('abort');
+    await hub.start({ ...input, previousSessionId: sessionId, reuse: true });
+    assert.equal(await snapshotStatus(), 'busy');
+    const events = [];
+    const unsubscribe = await hub.subscribe(sessionId, event => events.push(event));
+    session.emit('assistant.turn_start');
+    assert.equal(events.at(-1).data.resumed, true, 'An accepted skill can still resume a stopped session');
+    unsubscribe();
+});
+
+test('slash completion lists enabled user skills and invokes the chosen command with its arguments', async t => {
+    const { hub, client } = await hubFixture(t);
+    client.rpc.skills = { discover: async () => ({ skills: [
+        { name: 'project-skill', description: 'Project skill', enabled: true, userInvocable: true },
+        { name: 'internal-skill', enabled: true, userInvocable: false }
+    ] }) };
+    assert.deepEqual(await hub.listSkills(), [{ name: 'project-skill', description: 'Project skill' }]);
+    assert.equal(client.sessions.size, 0);
+
+    const { sessionId } = await hub.start({ settings, prompt: 'Start' });
+    const session = client.sessions.get(sessionId);
+    const skill = 'mattpocock-skills:grill-with-docs';
+    assert.deepEqual(await hub.listSkills(sessionId), [{ name: skill, description: '' }]);
+    await assert.rejects(hub.send(sessionId, { prompt: '/different', skill }), { code: 'INVALID_INPUT' });
+    const prompt = `/${skill} discuss scope`;
+    await hub.send(sessionId, { prompt, skill });
+    assert.deepEqual(session.calls.find(([kind]) => kind === 'command')[1], { name: skill, input: 'discuss scope' });
+    assert.equal(session.calls.at(-1)[1].displayPrompt, prompt);
+});
+
+test('slash commands expose only supported built-ins and return text without sending a message', async t => {
+    const { hub, client } = await hubFixture(t);
+    const { sessionId } = await hub.start({ settings, prompt: 'Start' });
+    const session = client.sessions.get(sessionId);
+    session.rpc.commands.list = async filters => {
+        assert.deepEqual(filters, { includeBuiltins: true, includeSkills: false, includeClientCommands: false });
+        return { commands: [
+            { name: 'usage', kind: 'builtin', description: 'Show usage', allowDuringAgentExecution: true },
+            { name: 'allow-all', kind: 'builtin' },
+            { name: 'context', kind: 'client' }
+        ] };
+    };
+    assert.deepEqual(await hub.listCommands(sessionId), [
+        { name: 'usage', description: 'Show usage', allowDuringAgentExecution: true, sendsMessage: false }
+    ]);
+    session.rpc.commands.invoke = async options => {
+        session.calls.push(['command', options]);
+        return { kind: 'text', text: '\u001b[1mSession usage\u001b[0m' };
+    };
+    for (const [command, prompt] of [['allow-all', '/allow-all'], ['usage', '/context'], ['usage', '/usage extra'], ['rename', '/rename']]) {
+        await assert.rejects(hub.send(sessionId, { command, prompt }), { code: 'INVALID_INPUT' });
+    }
+    assert.deepEqual(await hub.send(sessionId, { command: 'usage', prompt: '/usage' }), { commandOutput: 'Session usage' });
+    assert.deepEqual(session.calls.filter(([kind]) => kind === 'command'), [['command', { name: 'usage', input: '' }]]);
+    assert.equal(session.calls.filter(([kind]) => kind === 'send').length, 1);
+});
+
+test('research submits the expanded prompt with its original slash text and turn ID', async t => {
+    const { hub, client } = await hubFixture(t);
+    const { sessionId } = await hub.start({ settings, prompt: 'Start' });
+    const session = client.sessions.get(sessionId);
+    session.rpc.commands.invoke = async options => {
+        assert.deepEqual(options, { name: 'research', input: 'Markdown headings\nCompare styles.' });
+        return { kind: 'agent-prompt', prompt: 'Run the research agent.' };
+    };
+    const prompt = '/research Markdown headings\nCompare styles.';
+    await hub.send(sessionId, { command: 'research', prompt, clientTurnId: 'research-turn' });
+    const [, sent] = session.calls.at(-1);
+    assert.equal(sent.prompt, 'Run the research agent.');
+    assert.equal(sent.displayPrompt, prompt);
+    assert.equal(sent.clientTurnId, 'research-turn');
+    session.rpc.commands.invoke = async () => ({ kind: 'show-dialog' });
+    await assert.rejects(hub.send(sessionId, { command: 'research', prompt }), { code: 'COMMAND_UNAVAILABLE' });
+    assert.equal(session.calls.filter(([kind]) => kind === 'send').length, 2);
+});
+
+test('a follow-up send carries its client turn ID through to the transcript', async t => {
+    const { hub, client } = await hubFixture(t);
+    const { sessionId } = await hub.start({ settings, prompt: 'Start' });
+    const session = client.sessions.get(sessionId);
+    const events = [];
+    const unsubscribe = await hub.subscribe(sessionId, event => events.push(event));
+    t.after(unsubscribe);
+    session.send = ({ prompt, clientTurnId }) => {
+        assert.equal(clientTurnId, 'turn-123');
+        session.emit('user.message', { content: prompt, clientTurnId });
+        return 'message-123';
+    };
+    assert.deepEqual(await hub.send(sessionId, { prompt: 'Follow up', clientTurnId: 'turn-123' }), { messageId: 'message-123' });
+    assert.equal(events.at(-1).type, 'user.message');
+    assert.equal(events.at(-1).data.clientTurnId, 'turn-123');
 });
 
 test('invalid settings and attachments are rejected before any session is touched', async t => {
@@ -382,7 +626,7 @@ test('manual compaction rejects active or overlapping work and reports the SDK o
     await assert.rejects(hub.compact(sessionId), { code: 'COMPACTION_FAILED' });
 });
 
-test('Thinking summaries from delegated agents stream and replay without their chat messages', async t => {
+test('delegated thinking and messages stream with attribution and replay as finalized entries', async t => {
     const { hub, client } = await hubFixture(t);
     const { sessionId } = await hub.start({ settings, prompt: 'Go' });
     const session = client.sessions.get(sessionId);
@@ -394,15 +638,42 @@ test('Thinking summaries from delegated agents stream and replay without their c
     const agent = { agentId: 'reviewer' };
     session.emit('assistant.reasoning_delta', { reasoningId: 'r1', deltaContent: 'Checking' }, agent);
     session.emit('assistant.reasoning', { reasoningId: 'r1', content: 'Checking coverage for edits.' }, agent);
-    session.emit('assistant.message_delta', { messageId: 'm1', deltaContent: 'Extra message' }, agent);
+    session.emit('assistant.message_delta', { messageId: 'm1', deltaContent: 'Review' }, agent);
+    session.emit('assistant.message', { messageId: 'm1', content: 'Review complete.' }, agent);
     assert.deepEqual(live.slice(1).map(event => [event.type, event.agentId]), [
-        ['assistant.reasoning_delta', 'reviewer'], ['assistant.reasoning', 'reviewer']
+        ['assistant.reasoning_delta', 'reviewer'], ['assistant.reasoning', 'reviewer'],
+        ['assistant.message_delta', 'reviewer'], ['assistant.message', 'reviewer']
     ]);
 
     const replay = [];
     t.after(await hub.subscribe(sessionId, event => replay.push(event)));
     assert.deepEqual(replay[0].data.events.map(event => [event.agentId, event.data.content]), [
-        ['reviewer', 'Checking coverage for edits.']
+        ['reviewer', 'Checking coverage for edits.'], ['reviewer', 'Review complete.']
+    ]);
+});
+
+test('commentary and turn endings replay, but temporary status only streams live', async t => {
+    const { hub, client } = await hubFixture(t);
+    const { sessionId } = await hub.start({ settings, prompt: 'Go' });
+    const session = client.sessions.get(sessionId);
+    const live = [];
+    t.after(await hub.subscribe(sessionId, event => live.push(event)));
+    session.emit('assistant.turn_start', {});
+    session.emit('assistant.intent', { intent: 'Checking' });
+    session.emit('assistant.message_delta', { messageId: 'narration', deltaContent: 'Found', phase: 'commentary' });
+    session.emit('assistant.message', { messageId: 'narration', content: 'Found the file.', phase: 'commentary' });
+    session.emit('assistant.message', { messageId: 'reply', content: 'Done.', phase: 'final' });
+    session.emit('assistant.turn_end', {});
+
+    assert.equal(live.find(event => event.type === 'assistant.intent')?.data.intent, 'Checking');
+    assert.equal(live.find(event => event.type === 'assistant.message_delta')?.data.delta, 'Found');
+    const replay = [];
+    t.after(await hub.subscribe(sessionId, event => replay.push(event)));
+    assert.deepEqual(replay[0].data.events.map(event => [event.type, event.data.content]), [
+        ['assistant.turn_start', undefined],
+        ['assistant.message', 'Found the file.'],
+        ['assistant.message', 'Done.'],
+        ['assistant.turn_end', undefined]
     ]);
 });
 
@@ -443,6 +714,151 @@ test('subscribers get a replayable snapshot and answer permissions, questions, a
     await hub.respond(sessionId, { kind: 'plan', requestId: 'x1', approved: true, selectedAction: 'autopilot', feedback: 'Go' });
     assert.deepEqual(await plan, { approved: true, selectedAction: 'autopilot', feedback: 'Go' });
     assert.deepEqual(received.at(-1).data, { requestId: 'x1', kind: 'plan', approved: true, selectedAction: 'autopilot' });
+});
+
+test('delegated requests are routed to the owning chat without replaying permission history', async t => {
+    const { hub, client } = await hubFixture(t);
+    const { sessionId } = await hub.start({ settings, prompt: 'Go' });
+    const session = client.sessions.get(sessionId);
+    const received = [];
+    t.after(await hub.subscribe(sessionId, event => received.push(event)));
+    session.emit('permission.requested', { requestId: 'delegated-read', permissionRequest: { kind: 'read', path: 'example.md' } }, { agentId: 'worker' });
+    assert.equal(received.at(-1).type, 'permission.requested');
+    assert.equal(received.at(-1).data.delegated, true);
+    assert.equal(hub.activity()[sessionId].status, 'waiting');
+    await hub.respond(sessionId, { kind: 'permission', requestId: 'delegated-read', decision: 'once' });
+    assert.equal(session.calls.at(-1)[1].requestId, 'delegated-read');
+    session.emit('permission.completed', { requestId: 'delegated-read', result: { kind: 'approved' } }, { agentId: 'worker' });
+    assert.equal(received.at(-1).type, 'permission.completed');
+    assert.equal(hub.activity()[sessionId].status, 'idle');
+    session.emit('user_input.requested', { requestId: 'delegated-question', toolCallId: 'ask-call' }, { agentId: 'worker' });
+    assert.equal(received.at(-1).type, 'user_input.requested');
+    assert.equal(received.at(-1).data.delegated, true);
+    const reopened = [];
+    t.after(await hub.subscribe(sessionId, event => reopened.push(event)));
+    assert.ok(!reopened[0].data.events.some(event => event.type === 'permission.requested'));
+});
+
+test('a stopped turn survives the trailing idle event and clears when another turn starts', async t => {
+    const { hub, client } = await hubFixture(t);
+    const { sessionId } = await hub.start({ settings, prompt: 'Go' });
+    const session = client.sessions.get(sessionId);
+    const received = [];
+    t.after(await hub.subscribe(sessionId, event => received.push(event)));
+    session.emit('assistant.turn_start');
+    assert.equal(hub.activity()[sessionId].status, 'busy');
+    assert.equal(received.at(-1).data.resumed, undefined);
+    await hub.abort(sessionId);
+    assert.deepEqual(session.calls.at(-1), ['abort']);
+    session.emit('abort');
+    assert.equal(hub.activity()[sessionId].status, 'stopped');
+    session.emit('session.idle');
+    assert.equal(hub.activity()[sessionId].status, 'stopped');
+    assert.equal(hub.busyCount(), 0);
+    session.emit('assistant.turn_start');
+    assert.equal(hub.activity()[sessionId].status, 'busy');
+    assert.equal(received.at(-1).data.resumed, true);
+    session.emit('session.idle');
+    assert.equal(hub.activity()[sessionId].status, 'idle');
+    session.emit('assistant.turn_start');
+    assert.equal(received.at(-1).data.resumed, undefined);
+});
+
+test('reconnect restores a recorded stop, not an interrupted or subsequent turn', async t => {
+    const { hub, client } = await hubFixture(t);
+    const histories = {
+        stopped: ['assistant.turn_start', 'abort', 'assistant.turn_end', 'session.idle'],
+        continued: ['assistant.turn_start', 'abort', 'assistant.turn_start', 'assistant.turn_end'],
+        interrupted: ['assistant.turn_start']
+    };
+    client.resumeSession = async (sessionId, config) => {
+        const session = await client.createSession({ ...config, sessionId });
+        session.getEvents = async () => histories[sessionId].map(type => ({ type, data: {} }));
+        return session;
+    };
+    for (const [id, status] of Object.entries({ stopped: 'stopped', continued: 'idle', interrupted: 'idle' })) {
+        const events = [];
+        t.after(await hub.subscribe(id, event => events.push(event)));
+        assert.equal(events[0].data.status, status);
+        assert.equal(hub.activity()[id].status, status);
+        assert.deepEqual(events[0].data.events.filter(event => event.data.resumed).map(event => event.type),
+            id === 'continued' ? ['assistant.turn_start'] : []);
+    }
+});
+
+test('resuming a session restores only permission prompts the SDK reports as pending', async t => {
+    const { hub, client } = await hubFixture(t);
+    client.resumeSession = async (sessionId, config) => {
+        const session = await client.createSession({ ...config, sessionId });
+        session.getEvents = async () => ['still-pending', 'historical'].map(requestId => ({
+            type: 'permission.requested', agentId: 'worker',
+            data: { requestId, permissionRequest: { kind: 'read', path: `${requestId}.md` } }
+        }));
+        session.rpc.permissions.pendingRequests = async () => ({ items: [{ requestId: 'still-pending' }] });
+        return session;
+    };
+    const received = [];
+    t.after(await hub.subscribe('historical-session', event => received.push(event)));
+    const { events, pending } = received[0].data;
+    assert.deepEqual(events, []);
+    assert.deepEqual(pending.map(item => item.requestId), ['still-pending']);
+    assert.equal(pending[0].delegated, true);
+    await assert.rejects(hub.respond('historical-session', { kind: 'permission', requestId: 'historical', decision: 'once' }), { code: 'NOT_FOUND' });
+    const session = client.sessions.get('historical-session');
+    session.rpc.permissions.handlePendingPermissionRequest = async () => ({ success: false });
+    await assert.rejects(hub.respond('historical-session', { kind: 'permission', requestId: 'still-pending', decision: 'once' }), { code: 'NOT_FOUND' });
+});
+
+test('reconnect distinguishes delegated work cancelled at shutdown from a completed turn', async t => {
+    const { hub, client } = await hubFixture(t);
+    const event = (type, data = {}, agentId) => ({ type, data, agentId });
+    const start = event('assistant.turn_start');
+    const end = event('assistant.turn_end');
+    const cancelled = event('subagent.completed', { toolCallId: 'delegated-work', cancelled: true }, 'worker');
+    const shutdown = event('session.shutdown', { shutdownType: 'routine' });
+    const histories = {
+        stopped: [start, end, cancelled, shutdown],
+        completed: [start, cancelled, end, shutdown],
+        continued: [start, end, cancelled, shutdown, start, end],
+        withoutShutdown: [start, end, cancelled],
+        idle: [start, end, shutdown]
+    };
+    client.resumeSession = async (sessionId, config) => {
+        const session = await client.createSession({ ...config, sessionId });
+        session.getEvents = async () => histories[sessionId];
+        return session;
+    };
+    for (const id of Object.keys(histories)) {
+        const received = [];
+        t.after(await hub.subscribe(id, event => received.push(event)));
+        assert.equal(received[0].data.status, id === 'stopped' ? 'stopped' : 'idle', id);
+        const resumedTurns = received[0].data.events.filter(event => event.data.resumed);
+        assert.equal(resumedTurns.length, id === 'continued' ? 1 : 0, id);
+    }
+});
+
+test('dashboard reads stopped history without attaching and switches to live status after reopening', async t => {
+    const history = (...types) => types.map(type => ({ type, data: {} }));
+    const stopped = history('assistant.turn_start', 'abort', 'session.idle');
+    const cancelled = [
+        ...history('assistant.turn_start', 'assistant.turn_end'),
+        { type: 'subagent.completed', agentId: 'worker', data: { cancelled: true } },
+        ...history('session.shutdown')
+    ];
+    const histories = { stopped, cancelled, completed: [...stopped, ...history('assistant.turn_start', 'assistant.turn_end')] };
+    const { hub, client } = await hubFixture(t, { readSavedHistory: async id => histories[id] });
+    client.resumeSession = async (id, config) => {
+        const session = await client.createSession({ ...config, sessionId: id });
+        session.getEvents = async () => histories[id];
+        return session;
+    };
+    assert.deepEqual(await hub.activityFor('stopped'), { status: 'stopped', summary: null });
+    assert.deepEqual(await hub.activityFor('cancelled'), { status: 'stopped', summary: null });
+    assert.equal(await hub.activityFor('completed'), null);
+    assert.equal(client.sessions.size, 0);
+    t.after(await hub.subscribe('stopped', () => {}));
+    client.sessions.get('stopped').emit('assistant.turn_start');
+    assert.equal((await hub.activityFor('stopped')).status, 'busy');
 });
 
 test('resumed history restores an answered question from its own tool call', async t => {
@@ -507,8 +923,50 @@ test('configure applies only changed settings to the live session', async t => {
     const session = client.sessions.get(sessionId);
     session.calls.length = 0;
     const result = await hub.configure(sessionId, { permissionMode: 'allow-all', model: 'auto', effort: null, agent: null });
-    assert.deepEqual(session.calls, [['deselect'], ['permissions', { mode: 'allow-all' }], ['setModel', 'auto', { reasoningSummary: 'detailed' }]]);
-    assert.deepEqual(result.settings, { agent: null, mode: 'plan', permissionMode: 'allow-all', model: 'auto', effort: null });
+    assert.deepEqual(session.calls, [['deselect'], ['permissions', { mode: 'allow-all' }], ['setModel', 'auto', { reasoningSummary: 'detailed', reasoningEffort: null }]]);
+    assert.deepEqual(result.settings, { agent: null, mode: 'plan', permissionMode: 'allow-all', model: 'auto', effort: null, contextTier: null });
+});
+
+test('switching back to Standard clears an existing effort override on the same model', async t => {
+    const { hub, client } = await hubFixture(t);
+    const { sessionId } = await hub.start({ settings: { ...settings, effort: 'low' }, prompt: 'Go' });
+    const session = client.sessions.get(sessionId);
+    let runtimeEffort = session.config.reasoningEffort;
+    session.setModel = async (_model, options) => {
+        if (options.reasoningEffort !== undefined) runtimeEffort = options.reasoningEffort;
+    };
+
+    const result = await hub.configure(sessionId, { effort: null });
+    assert.equal(result.settings.effort, null);
+    assert.equal(runtimeEffort, null, 'Omitting the field keeps the old override in Copilot');
+});
+
+test('context sizes and prices follow the model tier for new and existing sessions', async t => {
+    const { hub, client, saved } = await hubFixture(t);
+    const listModels = client.listModels;
+    client.listModels = async () => (await listModels()).map(model => model.id !== 'smart' ? model : {
+        ...model, billing: { tokenPrices: { batchSize: 1_000_000, maxPromptTokens: 272_000, inputPrice: 200,
+            longContext: { maxPromptTokens: 1_050_000, inputPrice: 400 } } }
+    });
+    client.rpc.models.listTokenPriceUnits = async () => ({ units: [{ modelId: 'smart', unit: 'ai_credits' }] });
+    const model = (await hub.catalog()).models.find(model => model.id === 'smart');
+    assert.deepEqual(model.contextSizes, { default: 272_000, long_context: 1_050_000 });
+    assert.deepEqual(model.longContextPricing, { batchSize: 1_000_000, credits: { input: 400 } });
+    const { sessionId } = await hub.start({ settings: { ...settings, contextTier: 'long_context' }, prompt: 'Go' });
+    const session = client.sessions.get(sessionId);
+    assert.equal(session.config.contextTier, 'long_context');
+    let response = { status: 'confirmation_required' };
+    session.rpc.model = { switchTo: async options => { session.calls.push(['switchTo', options]); return response; } };
+    await assert.rejects(hub.configure(sessionId, { contextTier: 'default' }), /Compact the conversation/);
+    assert.equal(saved.at(-1).contextTier, 'long_context');
+    response = { modelId: 'smart' };
+    const updated = await hub.configure(sessionId, { contextTier: 'default' });
+    assert.deepEqual(session.calls.at(-1), ['switchTo', { modelId: 'smart', reasoningSummary: 'detailed',
+        reasoningEffort: 'high', contextTier: 'default', runCompactionPreflight: true }]);
+    assert.equal(updated.settings.contextTier, 'default');
+    assert.equal(saved.at(-1).contextTier, 'default');
+    await assert.rejects(hub.configure(sessionId, { model: 'auto', effort: null, contextTier: 'long_context' }), /does not support that context size/);
+    assert.equal((await hub.configure(sessionId, { model: 'auto', effort: null })).settings.contextTier, null);
 });
 
 test('activity reports what the main agent last did and whether it waits on the user', async t => {
@@ -536,12 +994,64 @@ test('activity reports what the main agent last did and whether it waits on the 
 
 test('event normalization keeps chat-relevant events and bounds tool output', () => {
     assert.equal(normalizeEvent({ type: 'model.call_start', data: {} }), null);
-    assert.equal(normalizeEvent({ type: 'assistant.message', agentId: 'sub', data: { content: 'inner' } }), null);
     const tool = normalizeEvent({ type: 'tool.execution_complete', data: { toolCallId: 't', success: true, result: { content: 'x'.repeat(9000) } } });
     assert.ok(tool.data.result.length <= 4001);
     const started = normalizeEvent({ type: 'tool.execution_start', data: { toolCallId: 't', toolName: 'bash', arguments: { command: 'ls' } } });
     assert.equal(started.data.summary, 'ls');
     assert.equal(normalizeEvent({ type: 'subagent.started', agentId: 'a', data: { toolCallId: 't', agentName: 'explore', agentDisplayName: 'Explore' } }).data.displayName, 'Explore');
+});
+
+test('permission events retain explicit tool-call links for transcript placement', () => {
+    const request = permissionRequest => normalizeEvent({
+        type: 'permission.requested', data: { requestId: 'p', permissionRequest }
+    }).data;
+    const completion = data => normalizeEvent({
+        type: 'permission.completed', data: { requestId: 'p', result: { kind: 'approved' }, ...data }
+    }).data;
+    assert.equal(request({ kind: 'write', fileName: 'example.md', toolCallId: 'patch' }).toolCallId, 'patch');
+    assert.equal(completion({ toolCallId: 'patch' }).toolCallId, 'patch');
+    assert.equal('toolCallId' in request({ kind: 'write', fileName: 'example.md' }), false);
+    assert.equal('toolCallId' in completion({}), false);
+});
+
+test('subagent communication summaries retain the target and distinguish reads from writes', () => {
+    const normalize = (toolName, args) => normalizeEvent({
+        type: 'tool.execution_start',
+        data: { toolCallId: 'message-call', toolName, arguments: args }
+    }).data;
+    const read = normalize('read_agent', { agent_id: 'target', since_turn: 1 });
+    assert.equal(read.title, 'Reading from subagent');
+    assert.equal(read.targetAgentId, 'target');
+    assert.equal(read.summary, '');
+    const write = normalize('write_agent', { agent_id: 'target', message: 'Please continue.' });
+    assert.equal(write.title, 'Writing to subagent');
+    assert.equal(write.targetAgentId, 'target');
+    assert.equal(write.summary, 'Please continue.');
+});
+
+test('subagent chat retains scoped prompts, summaries, bounded replies, and tool results', () => {
+    const prompt = normalizeEvent({ type: 'user.message', agentId: 'sub', data: { content: 'Check the patch' } });
+    assert.equal(prompt.agentId, 'sub');
+    assert.equal(prompt.data.content, 'Check the patch');
+    const delta = normalizeEvent({ type: 'assistant.message_delta', data: {
+        parentToolCallId: 'task', messageId: 'reply', deltaContent: 'Reviewing'
+    } });
+    assert.deepEqual(delta.data, { parentToolCallId: 'task', messageId: 'reply', delta: 'Reviewing' });
+    const reply = normalizeEvent({ type: 'assistant.message', agentId: 'sub', data: {
+        messageId: 'reply', content: 'x'.repeat(9000), reasoningText: 'Reviewing the tests', apiCallId: 'call'
+    } });
+    assert.equal(reply.agentId, 'sub');
+    assert.equal(reply.data.messageId, 'reply');
+    assert.ok(reply.data.content.length <= 4001);
+    assert.equal(reply.data.reasoningText, 'Reviewing the tests');
+    assert.equal(reply.data.apiCallId, 'call');
+    const tool = normalizeEvent({ type: 'tool.execution_complete', agentId: 'sub', data: {
+        parentToolCallId: 'task', toolCallId: 'read', success: true, result: { content: 'file contents' }
+    } });
+    assert.equal(tool.agentId, 'sub');
+    assert.equal(tool.data.parentToolCallId, 'task');
+    assert.equal(tool.data.toolCallId, 'read');
+    assert.equal(tool.data.result, 'file contents');
 });
 
 async function boardFixture(t, send) {
