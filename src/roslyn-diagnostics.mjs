@@ -3,7 +3,7 @@ import { access, copyFile, mkdir, mkdtemp, readdir, readFile, rm } from 'node:fs
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { dotnet, savedSource } from './language-discovery.mjs';
+import { discoverLanguages, dotnet, savedSource } from './language-discovery.mjs';
 
 const exec = promisify(execFile);
 const helper = fileURLToPath(new URL('./roslyn/Diagnostics.cs', import.meta.url));
@@ -74,18 +74,29 @@ async function analyzeWithRoslyn(tooling, directory, root, candidate, target) {
     }
 }
 
-export async function diagnoseDotnet(discovery, file, directory, result) {
-    const { root, candidates, sources, omittedFiles: undiscovered } = discovery;
-    const target = file === undefined ? null : await savedSource(root, file);
-    if (file !== undefined && !target) {
-        return result('unavailable', { reason: 'No saved C# source file at that path in the active project.' });
+export async function diagnoseDotnet(discovery, file, directory, result, { loadScope, saveScope, chooseScope, signal }) {
+    const { root, candidates } = discovery;
+    const noSource = () => result('unavailable', { reason: 'No saved C# source file at that path in the active project.' });
+    const unavailable = reason => result('unavailable', {
+        omittedProjects: candidates.slice(0, 100), truncated: candidates.length > 100, reason
+    });
+    let target = file === undefined ? null : await savedSource(root, file);
+    if (file !== undefined && !target) return noSource();
+    if (!candidates.length) return unavailable('No .NET solution or C# project was found.');
+    let candidate = candidates.length === 1 ? candidates[0] : await loadScope();
+    if (!candidates.includes(candidate)) {
+        candidate = await chooseScope(candidates);
+        if (!candidates.includes(candidate) || signal?.aborted) return unavailable('No .NET analysis scope was selected.');
+        discovery = await discoverLanguages(root);
+        if (!discovery.candidates.includes(candidate)) {
+            return unavailable('The selected .NET analysis scope changed while chat was waiting. Run analysis again.');
+        }
+        if (file !== undefined && !(target = await savedSource(root, file))) return noSource();
+        if (signal?.aborted) return unavailable('No .NET analysis scope was selected.');
+        await saveScope(candidate);
     }
-    if (candidates.length !== 1) {
-        return result('unavailable', { omittedProjects: candidates.slice(0, 100), truncated: candidates.length > 100,
-            reason: candidates.length ? 'Multiple .NET solutions or projects were found; analysis did not choose one.'
-                : 'No .NET solution or C# project was found.' });
-    }
-    const [candidate] = candidates;
+    if (signal?.aborted) return unavailable('.NET analysis was cancelled.');
+    const { sources, omittedFiles: undiscovered } = discovery;
     const tooling = await discoverRoslynSdk(path.dirname(path.join(root, candidate)));
     if (!tooling || !directory) {
         return result('unavailable', { omittedProjects: [candidate], reason: 'A compatible local .NET SDK with Roslyn is required.' });

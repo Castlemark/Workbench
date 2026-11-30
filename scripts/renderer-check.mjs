@@ -1559,6 +1559,29 @@ async function checkChat(contents) {
         const answer = transcript.indexOf('Keep this answer');
         return !document.querySelector('#chat-pending-requests').firstElementChild && permission >= 0 && permission < marker && marker < answer;
     })()`);
+    const scopeChoice = requestId => emit('workbench.input', {
+        requestId, question: 'Choose a .NET solution or project to analyze.',
+        choices: ['app/App.slnx', 'test/Test.slnx'], allowFreeform: false, dotnetScope: true
+    });
+    const clickScopeButton = label => contents.executeJavaScript(`(() => {
+        const card = document.querySelector('#chat-pending-requests .question');
+        const button = [...card.querySelectorAll('button')].find(item => item.textContent === ${JSON.stringify(label)});
+        button?.click();
+        return Boolean(button);
+    })()`);
+    scopeChoice('dotnet-scope-select');
+    await pendingPage('question', '');
+    assert.equal(await contents.executeJavaScript(`!!document.querySelector('#chat-pending-requests textarea')`), false);
+    assert.ok(await clickScopeButton('app/App.slnx'));
+    await until(`document.querySelector('#chat-pending-reveal').inert`);
+    assert.deepEqual(responses.at(-1), { requestId: 'dotnet-scope-select', kind: 'input', answer: 'app/App.slnx' });
+    scopeChoice('dotnet-scope-dismiss');
+    await pendingPage('question', '');
+    assert.ok(await clickScopeButton('Dismiss'), 'A scope choice can be dismissed from the attached card');
+    await until(`document.querySelector('#chat-pending-reveal').inert &&
+        [...document.querySelectorAll('#chat-log .chat-request-outcome')].some(item => item.textContent === 'Dismissed')`);
+    assert.deepEqual(responses.at(-1), { requestId: 'dotnet-scope-dismiss', kind: 'input', dismissed: true });
+
     emit('workbench.plan', { requestId: 'long-plan', summary: 'Plan detail.\n\n'.repeat(30), actions: [] });
     await pendingPage('plan', '');
     await requestSlide();

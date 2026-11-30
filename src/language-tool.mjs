@@ -1,4 +1,7 @@
+import { randomUUID } from 'node:crypto';
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
+import path from 'node:path';
 import { analyzeJavaScriptTypeScript, jsTsFile, javascriptTypescript } from './typescript-diagnostics.mjs';
 import { csharpFile, discoverLanguages, dotnet } from './language-discovery.mjs';
 import { diagnoseDotnet } from './roslyn-diagnostics.mjs';
@@ -11,7 +14,29 @@ export function languageResult(outcome, { scope = null, diagnostics = [], omitte
     return { outcome, scope, diagnostics, omittedFiles, omittedProjects, truncated, ...(reason ? { reason } : {}), ...navigation };
 }
 
-export function createLanguageTool({ repo, languageAdapters = async () => ({}), loadTypeScript = () => require('typescript'), roslynDirectory }) {
+async function loadDotnetScope(file) {
+    if (!file) return null;
+    try {
+        return JSON.parse(await readFile(file, 'utf8'));
+    } catch (error) {
+        if (error.code === 'ENOENT' || error instanceof SyntaxError) return null;
+        throw error;
+    }
+}
+
+async function saveDotnetScope(file, choice) {
+    if (!file) return;
+    const temporary = `${file}.${randomUUID()}.tmp`;
+    await mkdir(path.dirname(file), { recursive: true });
+    try {
+        await writeFile(temporary, `${JSON.stringify(choice)}\n`);
+        await rename(temporary, file);
+    } finally {
+        await rm(temporary, { force: true });
+    }
+}
+
+export function createLanguageTool({ repo, languageAdapters = async () => ({}), loadTypeScript = () => require('typescript'), roslynDirectory, dotnetScopeFile, chooseDotnetScope }) {
     return {
         name: 'workbench_language',
         skipPermission: false,
@@ -26,13 +51,13 @@ export function createLanguageTool({ repo, languageAdapters = async () => ({}), 
                 column: { type: 'integer', minimum: 1, description: 'One-based UTF-16 column for position-based operations.' }
             }
         },
-        async handler(args) {
-            const result = await analyze(args);
+        async handler(args, invocation) {
+            const result = await analyze(args, invocation);
             return JSON.stringify(result);
         }
     };
 
-    async function analyze({ operation, file, language, line, column } = {}) {
+    async function analyze({ operation, file, language, line, column } = {}, invocation) {
         const fileLanguage = typeof file === 'string' && (csharpFile.test(file) ? dotnet : jsTsFile.test(file) ? javascriptTypescript : null);
         if ((operation !== 'diagnostics' && operation !== 'file-symbols' && !positionOperations.has(operation)) ||
             (language !== undefined && ![dotnet, javascriptTypescript].includes(language)) ||
@@ -59,7 +84,12 @@ export function createLanguageTool({ repo, languageAdapters = async () => ({}), 
             const settings = await languageAdapters();
             if (selected === dotnet) {
                 if (settings.dotnet !== true) return languageResult('unavailable', { reason: 'Enable the .NET adapter in Settings.' });
-                return await diagnoseDotnet(discovery ?? await discoverLanguages(repo), file, roslynDirectory, languageResult);
+                return await diagnoseDotnet(discovery ?? await discoverLanguages(repo), file, roslynDirectory, languageResult, {
+                    loadScope: () => loadDotnetScope(dotnetScopeFile),
+                    saveScope: choice => saveDotnetScope(dotnetScopeFile, choice),
+                    chooseScope: choices => chooseDotnetScope?.(choices, invocation),
+                    signal: invocation?.signal
+                });
             }
             if (settings.javascriptTypescript !== true) {
                 return languageResult('unavailable', { reason: 'Enable the JavaScript/TypeScript adapter in Settings.' });

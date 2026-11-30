@@ -1397,12 +1397,15 @@ export function createChat({ token, request }) {
     function inputCard(data) {
         const card = element('div', undefined, 'chat-card question');
         const heading = element('div', undefined, 'chat-request-heading');
-        heading.append(element('p', 'QUESTION / WAITING FOR ANSWER', 'eyebrow'));
+        heading.append(element('p', data.dotnetScope ? '.NET ANALYSIS SCOPE' : 'QUESTION / WAITING FOR ANSWER', 'eyebrow'));
         card.append(heading, element('div', undefined, 'markdown-body'));
         markdown(card.lastChild, data.question);
         const actions = element('div', undefined, 'chat-choices');
         for (const choice of data.choices) {
             actions.append(button(choice, 'quiet', () => respond(card, { kind: 'input', requestId: data.requestId, answer: choice })));
+        }
+        if (data.dotnetScope) {
+            actions.append(button('Dismiss', 'quiet', () => respond(card, { kind: 'input', requestId: data.requestId, dismissed: true })));
         }
         card.append(actions);
         if (data.allowFreeform) {
@@ -1472,7 +1475,8 @@ export function createChat({ token, request }) {
 
     function answerOutcome(answer) {
         return answer.kind === 'permission' ? permissionOutcomes[answer.decision]
-            : answer.kind === 'input' ? { label: answer.answer, answer: answer.answer, tone: 'succeeded' }
+            : answer.kind === 'input' ? answer.dismissed ? { label: 'Dismissed', tone: 'neutral' }
+                : { label: answer.answer, answer: answer.answer, tone: 'succeeded' }
                 : answer.approved ? { label: answer.selectedAction ? actionLabel(answer.selectedAction) : 'Approved', tone: 'succeeded' }
                     : { label: 'Sent back for more planning', tone: 'neutral' };
     }
@@ -1481,7 +1485,8 @@ export function createChat({ token, request }) {
     function compactCard(card, outcome) {
         const { kind, data } = card.request;
         const [title, summary] = kind === 'permission' ? [data.title, firstSummaryLine(data.detail) || data.intention]
-            : kind === 'input' ? ['Question', firstSummaryLine(data.question)] : ['Plan', firstSummaryLine(data.summary)];
+            : kind === 'input' ? [data.dotnetScope ? '.NET analysis scope' : 'Question', firstSummaryLine(data.question)]
+                : ['Plan', firstSummaryLine(data.summary)];
         const row = element('details', undefined, `chat-tool chat-request ${outcome?.tone ?? 'neutral'}`);
         describeRow(row, { title, preview: summary, outcome: outcome?.label });
         row.dataset.kind = kind === 'permission' ? 'permission' : 'ask';
@@ -1500,7 +1505,7 @@ export function createChat({ token, request }) {
         card.querySelectorAll('.dialog-actions, .chat-choices, .chat-freeform, textarea').forEach(node => node.remove());
         card.querySelector('.permission-row:empty')?.remove();
         if (kind === 'input') {
-            card.querySelector('.eyebrow').textContent = 'QUESTION';
+            if (!data.dotnetScope) card.querySelector('.eyebrow').textContent = 'QUESTION';
             const body = card.querySelector('.markdown-body');
             if (data.choices.length) {
                 const disclosure = element('details', undefined, 'chat-question-choices');
@@ -1511,7 +1516,7 @@ export function createChat({ token, request }) {
                 disclosure.append(summary, choices);
                 body.append(disclosure);
             }
-            if (outcome) {
+            if (outcome?.answer !== undefined) {
                 const answer = element('p');
                 answer.append(element('strong', 'Answer:'), ' ', element('span', outcome.answer, 'chat-question-answer'));
                 body.append(answer);

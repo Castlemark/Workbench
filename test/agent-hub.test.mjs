@@ -207,7 +207,7 @@ test('mixed projects route file requests and never choose a language based on ad
     assert.equal((await analyze({ file: 'Example.ts' })).outcome, 'complete');
 });
 
-test('Roslyn chooses a sole solution, flags omissions and truncation, and does not guess among solutions', async t => {
+test('Roslyn chooses a sole solution and flags omissions and truncation', async t => {
     if (Number(dotnetSdk) < 7 || !dotnetSdk) return t.skip('Requires an installed .NET SDK (7 or newer)');
     const root = await mkdtemp(path.join(import.meta.dirname, '.language-fixture-'));
     t.after(() => rm(root, { recursive: true, force: true }));
@@ -242,14 +242,142 @@ test('Roslyn chooses a sole solution, flags omissions and truncation, and does n
     assert.equal(excluded.truncated, false);
     assert.deepEqual(excluded.diagnostics, []);
     assert.deepEqual(excluded.omittedFiles, ['Excluded.cs']);
-    await writeFile(path.join(repo, 'Other.slnx'), '<Solution/>');
-    const ambiguous = await analyze({ language: 'dotnet' });
-    assert.equal(ambiguous.outcome, 'unavailable');
-    assert.deepEqual(ambiguous.omittedProjects, ['Example.slnx', 'Other.slnx']);
-    await rm(path.join(repo, 'Example.slnx'));
+    await writeFile(path.join(repo, 'Example.slnx'), '<Solution/>');
     const unloadable = await analyze({ language: 'dotnet' });
     assert.equal(unloadable.outcome, 'unavailable');
     assert.equal(unloadable.scope, null);
+});
+
+async function requestDotnetScope(hub, sessionId, analyze) {
+    let show;
+    const shown = new Promise(resolve => { show = resolve; });
+    const unsubscribe = await hub.subscribe(sessionId, event => {
+        if (event.type === 'workbench.input' && event.data.dotnetScope) show(event.data);
+    });
+    const result = analyze();
+    try {
+        const request = await Promise.race([shown, result.then(value => assert.fail(`Expected a scope request before ${JSON.stringify(value)}`))]);
+        assert.equal(hub.activity()[sessionId].status, 'waiting');
+        assert.equal(request.allowFreeform, false);
+        return { result, request };
+    } finally {
+        unsubscribe();
+    }
+}
+
+test('ambiguous .NET diagnostics wait in the initiating chat and remember the selected scope per project', async t => {
+    if (Number(dotnetSdk) < 7 || !dotnetSdk) return t.skip('Requires an installed .NET SDK (7 or newer)');
+    const root = await mkdtemp(path.join(import.meta.dirname, '.language-fixture-'));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const repo = path.join(root, 'project');
+    await mkdir(repo);
+    for (const name of ['First', 'Second']) {
+        await writeFile(path.join(repo, `${name}.csproj`), `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup>
+          <TargetFramework>net${dotnetSdk}.0</TargetFramework><EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+          </PropertyGroup><ItemGroup><Compile Include="${name}.cs"/></ItemGroup></Project>`);
+        await writeFile(path.join(repo, `${name}.cs`), `class ${name} { int Value => "invalid"; }`);
+    }
+    const options = { repo, roslynDirectory: path.join(root, 'tooling'),
+        dotnetScopeFile: path.join(root, 'scopes', 'project.json'), languageAdapters: async () => ({ dotnet: true }) };
+    const { hub, client } = await hubFixture(t, options);
+    const { sessionId } = await hub.start({ settings, prompt: 'Check the project' });
+    const { sessionId: otherSession } = await hub.start({ settings, prompt: 'Unrelated chat' });
+    const tool = client.sessions.get(sessionId).config.tools.find(tool => tool.name === 'workbench_language');
+    const analyze = async () => JSON.parse(await tool.handler({ operation: 'diagnostics' }, { sessionId }));
+    const { result, request } = await requestDotnetScope(hub, sessionId, analyze);
+    assert.deepEqual(request.choices, ['First.csproj', 'Second.csproj']);
+    const answer = { kind: 'input', requestId: request.requestId, answer: 'Second.csproj' };
+    await assert.rejects(hub.respond(otherSession, answer), { code: 'NOT_FOUND' });
+    await assert.rejects(hub.respond(sessionId, { ...answer, answer: 'Unknown.csproj' }));
+    await hub.respond(sessionId, answer);
+    const diagnostics = await result;
+    assert.equal(diagnostics.outcome, 'partial', JSON.stringify(diagnostics));
+    assert.deepEqual(diagnostics.scope.projects, ['Second.csproj']);
+    assert.deepEqual(diagnostics.diagnostics.map(({ file, code }) => ({ file, code })), [{ file: 'Second.cs', code: 'CS0029' }]);
+
+    await hub.stop();
+    const reopened = await hubFixture(t, options);
+    const { sessionId: reopenedId } = await reopened.hub.start({ settings, prompt: 'Check the project again' });
+    const reopenedTool = reopened.client.sessions.get(reopenedId).config.tools.find(tool => tool.name === 'workbench_language');
+    const reuse = async () => {
+        const result = await reopenedTool.handler({ operation: 'diagnostics' }, { sessionId: reopenedId });
+        return JSON.parse(result);
+    };
+    let rejectPrompt;
+    const unexpectedPrompt = new Promise((_, reject) => { rejectPrompt = reject; });
+    const unsubscribe = await reopened.hub.subscribe(reopenedId, event => {
+        if (event.type === 'workbench.input') rejectPrompt(new Error('The saved scope should be reused without prompting'));
+    });
+    try {
+        assert.deepEqual((await Promise.race([reuse(), unexpectedPrompt])).scope.projects, ['Second.csproj']);
+    } finally {
+        unsubscribe();
+    }
+    await rm(path.join(repo, 'Second.csproj'));
+    await writeFile(path.join(repo, 'Third.csproj'), '<Project/>');
+    const changed = await requestDotnetScope(reopened.hub, reopenedId, reuse);
+    assert.deepEqual(changed.request.choices, ['First.csproj', 'Third.csproj']);
+    await reopened.hub.release(reopenedId);
+    assert.equal((await changed.result).outcome, 'unavailable');
+
+    const anotherRepo = path.join(root, 'another-project');
+    await mkdir(anotherRepo);
+    await writeFile(path.join(anotherRepo, 'First.csproj'), '<Project/>');
+    await writeFile(path.join(anotherRepo, 'Second.csproj'), '<Project/>');
+    const another = await hubFixture(t, { ...options, repo: anotherRepo, dotnetScopeFile: path.join(root, 'scopes', 'another.json') });
+    const { sessionId: anotherId } = await another.hub.start({ settings, prompt: 'Check another project' });
+    const anotherTool = another.client.sessions.get(anotherId).config.tools.find(tool => tool.name === 'workbench_language');
+    const isolation = await requestDotnetScope(another.hub, anotherId,
+        async () => JSON.parse(await anotherTool.handler({ operation: 'diagnostics' }, { sessionId: anotherId })));
+    assert.deepEqual(isolation.request.choices, ['First.csproj', 'Second.csproj']);
+    await another.hub.release(anotherId);
+    assert.equal((await isolation.result).outcome, 'unavailable');
+});
+
+test('dismissing a .NET scope request leaves no choice and stale replies cannot answer a later request', async t => {
+    const repo = await mkdtemp(path.join(import.meta.dirname, '.language-fixture-'));
+    t.after(() => rm(repo, { recursive: true, force: true }));
+    for (const name of ['First.slnx', 'Second.slnx']) await writeFile(path.join(repo, name), '<Solution/>');
+    const { hub, client } = await hubFixture(t, {
+        repo, dotnetScopeFile: path.join(repo, 'scope.json'), languageAdapters: async () => ({ dotnet: true })
+    });
+    const { sessionId } = await hub.start({ settings, prompt: 'Check the project' });
+    const tool = client.sessions.get(sessionId).config.tools.find(tool => tool.name === 'workbench_language');
+    const analyze = async () => JSON.parse(await tool.handler({ operation: 'diagnostics' }, { sessionId }));
+    const first = await requestDotnetScope(hub, sessionId, analyze);
+    await hub.respond(sessionId, { kind: 'input', requestId: first.request.requestId, dismissed: true });
+    assert.equal((await first.result).outcome, 'unavailable');
+
+    const next = await requestDotnetScope(hub, sessionId, analyze);
+    await assert.rejects(hub.respond(sessionId, { kind: 'input', requestId: first.request.requestId, answer: 'First.slnx' }), { code: 'NOT_FOUND' });
+    await hub.respond(sessionId, { kind: 'input', requestId: next.request.requestId, dismissed: true });
+    assert.equal((await next.result).outcome, 'unavailable');
+});
+
+test('a .NET scope removed while chat is waiting cannot be selected or remembered', async t => {
+    const repo = await mkdtemp(path.join(import.meta.dirname, '.language-fixture-'));
+    t.after(() => rm(repo, { recursive: true, force: true }));
+    for (const name of ['First.slnx', 'Second.slnx']) await writeFile(path.join(repo, name), '<Solution/>');
+    const { hub, client } = await hubFixture(t, {
+        repo, dotnetScopeFile: path.join(repo, 'scope.json'), languageAdapters: async () => ({ dotnet: true })
+    });
+    const { sessionId } = await hub.start({ settings, prompt: 'Check the solutions' });
+    const tool = client.sessions.get(sessionId).config.tools.find(tool => tool.name === 'workbench_language');
+    const analyze = async () => JSON.parse(await tool.handler({ operation: 'diagnostics' }, { sessionId }));
+    const first = await requestDotnetScope(hub, sessionId, analyze);
+    await rm(path.join(repo, 'Second.slnx'));
+    await hub.respond(sessionId, { kind: 'input', requestId: first.request.requestId, answer: 'Second.slnx' });
+    const stale = await first.result;
+    assert.equal(stale.outcome, 'unavailable');
+    assert.match(stale.reason, /scope.*changed/i);
+    await writeFile(path.join(repo, 'Second.slnx'), '<Solution/>');
+
+    const controller = new AbortController();
+    const cancelled = await requestDotnetScope(hub, sessionId,
+        async () => JSON.parse(await tool.handler({ operation: 'diagnostics' }, { sessionId, signal: controller.signal })));
+    controller.abort();
+    assert.equal((await cancelled.result).outcome, 'unavailable');
+    await assert.rejects(hub.respond(sessionId, { kind: 'input', requestId: cancelled.request.requestId, answer: 'First.slnx' }), { code: 'NOT_FOUND' });
 });
 
 test('language analysis is opt-in and reports diagnostics from saved TypeScript on the next request', async t => {

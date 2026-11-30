@@ -213,6 +213,7 @@ async function prepareProject(repository, server) {
         repo: repository, attachmentDirectory,
         languageAdapters: languageAdapters.load,
         roslynDirectory: path.join(app.getPath('userData'), 'roslyn'),
+        dotnetScopeFile: path.join(app.getPath('userData'), 'dotnet-scopes', `${repositoryKey}.json`),
         agentBrowser: createAgentBrowser({
             BrowserWindow, desktopCapturer, dialog, session, parent: () => window,
             desktopAccessibility: process.platform === 'win32' ? windowsAccessibility : undefined,
