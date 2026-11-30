@@ -528,10 +528,24 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
             }
         }
         const commands = new Map();
+        const performanceSkills = [];
         for (const skill of skills) {
             const name = skill.commandName ?? skill.name;
             if (skill.enabled && skill.userInvocable && /^[\w.:-]{1,120}$/.test(name) && !commands.has(name)) {
-                commands.set(name, { name, description: clip(skill.description ?? '', 300) });
+                const entry = { name, description: clip(skill.description ?? '', 300) };
+                commands.set(name, entry);
+                if (sessionId && [name, skill.name, skill.declaredName].includes('analyzing-dotnet-performance')) {
+                    performanceSkills.push(entry);
+                }
+            }
+        }
+        if (performanceSkills.length) {
+            try {
+                if ((await languageAdapters?.())?.dotnet === true) {
+                    for (const entry of performanceSkills) entry.recommended = true;
+                }
+            } catch (error) {
+                log(`Cannot read language adapter settings for skill recommendations: ${error.message}`);
             }
         }
         return [...commands.values()].sort((a, b) => a.name.localeCompare(b.name));

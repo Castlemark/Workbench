@@ -351,10 +351,11 @@ dialog.completion-dialog:has(.completion-progress:not([hidden])) { height: min(5
 }
 .chat-skill-menu p { margin: 0; padding: 4px 8px; color: var(--muted); }
 .chat-skill-menu ul { margin: 0; padding: 0; list-style: none; }
-.chat-skill-menu li { display: grid; grid-template-columns: 14px minmax(0, 1fr) minmax(0, 1.4fr); align-items: center; gap: 6px; padding: 3px 8px; cursor: pointer; line-height: 18px; background: var(--slash-bg); }
+.chat-skill-menu .chat-skill-group-label { font-weight: 600; }
+.chat-skill-menu [role="option"] { display: grid; grid-template-columns: 14px minmax(0, 1fr) minmax(0, 1.4fr); align-items: center; gap: 6px; padding: 3px 8px; cursor: pointer; line-height: 18px; background: var(--slash-bg); }
 .chat-skill-menu li[data-category="file"] { grid-template-columns: 14px minmax(0, 1fr); }
-.chat-skill-menu li:is(:hover, [aria-selected="true"]) { background: var(--slash-active); outline: 1px solid var(--slash-ink); outline-offset: -1px; }
-.chat-skill-menu li > * { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.chat-skill-menu [role="option"]:is(:hover, [aria-selected="true"]) { background: var(--slash-active); outline: 1px solid var(--slash-ink); outline-offset: -1px; }
+.chat-skill-menu [role="option"] > * { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .chat-skill-menu li strong { color: var(--slash-ink); font-weight: 600; }
 .chat-skill-menu li span { color: #dedbe6; text-align: right; }
 .chat-slash-icon { width: 14px; height: 14px; fill: none; stroke: var(--slash-ink); stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
