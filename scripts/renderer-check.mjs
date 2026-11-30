@@ -29,8 +29,11 @@ const queue = [work, ...[false, true].flatMap(completed => Array.from({ length: 
 const catalog = { agents: [{ name: 'reviewer', displayName: 'Reviewer' }],
     models: [{ id: 'large', name: 'A very long example model label', efforts: ['medium'] }],
     defaults: { model: 'large' }, auth: { authenticated: true } };
-const getState = async () => ({ revision: 1, items: queue, workflows, projectWorkflows: [], references: {}, artifact: 'fixture' });
+let fixtureBranch;
+const getState = async () => ({ revision: 1, items: queue, workflows, projectWorkflows: [], references: {}, artifact: 'fixture',
+    ...(fixtureBranch !== undefined ? { currentBranch: fixtureBranch } : {}) });
 const stepStarts = [];
+let workflowDeliveryCalls = 0;
 const completionSource = '.scratch/fixture/issues/workflow-completion-summary.md';
 const completionPrompt = `Summarize the delivered workflow in "${completionSource}".`;
 const completionGate = Promise.withResolvers();
@@ -64,10 +67,16 @@ const board = {
         },
         async finish() { setup = null; }
     },
-    async startStep({ workId, session, settings, note }) {
+    async startStep({ workId, session, settings, note, workflowBranch }) {
+        const item = queue.find(item => item.id === workId);
+        if (workflowBranch) {
+            if (workflowBranch === 'main') throw new WorkbenchError('INVALID_INPUT', 'That branch name is already in use locally.');
+            fixtureBranch = workflowBranch;
+            Object.assign(item, { workflowBranch, targetBranch: 'main' });
+        }
         const { agent } = validateSettings(settings, catalog);
-        stepStarts.push({ session, agent, note });
-        Object.assign(queue.find(item => item.id === workId), { status: 'awaiting-confirmation', sessionId: work.sessionId });
+        stepStarts.push({ session, agent, note, workflowBranch });
+        Object.assign(item, { status: 'awaiting-confirmation', sessionId: work.sessionId });
         return getState();
     },
     async completeStep({ workId, stepId, notes }) {
@@ -90,8 +99,17 @@ const board = {
         publish(event('user.message', { content: completionPrompt, request: { kind: 'summary', label: 'Workflow summary request' } }));
         publish(event('assistant.message', { messageId: 'completion-progress', content: 'Checking the verified changes.' }));
         await completionGate.promise;
-        Object.assign(queue.find(item => item.id === workId), { status: 'ready', currentStepId: null, completionSummary: completionSource });
+        fixtureBranch = 'workflow/fixture';
+        Object.assign(queue.find(item => item.id === workId), { status: 'ready', currentStepId: null, completionSummary: completionSource,
+            workflowBranch: 'workflow/fixture', targetBranch: 'main' });
         return getState();
+    },
+    workflowDeliveryMode: async () => journey === 'completion' ? 'merge' : undefined,
+    async workflowDelivery(input) {
+        assert.deepEqual(input, { revision: 1, workId: 'false-2', action: 'merge', confirmed: true });
+        workflowDeliveryCalls += 1;
+        fixtureBranch = 'main';
+        return { merged: true };
     },
     ownsSession: async id => id === work.sessionId,
     async getDocument({ source }) {
@@ -177,6 +195,7 @@ const firstHistoryPage = Promise.withResolvers();
 const olderHistoryPage = Promise.withResolvers();
 const historyRequests = [];
 const hub = {
+    busyCount: () => 0,
     catalog: async ({ includePricing }) => {
         if (journey === 'chat') await chatCatalog.promise;
         if (includePricing) {
@@ -2103,6 +2122,10 @@ async function checkChat(contents) {
     assert.equal(previousAgent.label, 'unavailable-reviewer (unavailable)');
     assert.equal(previousAgent.value, 'unavailable-reviewer');
     assert.deepEqual(previousAgent.unavailable, ['unavailable-reviewer'], 'The old profile is displayed but not offered as a choice');
+    fixtureBranch = 'main';
+    await contents.executeJavaScript(`document.querySelector('#refresh').click()`);
+    await until(`document.querySelector('#refresh-status').textContent === 'Dashboard refreshed.'`);
+    await until(`document.querySelector('#project-branch:not([hidden]) #project-branch-name')?.textContent === 'main'`);
     await contents.executeJavaScript(`(() => {
         document.querySelector('#chat-close').click();
         document.querySelector('[data-work-id="false-0"] .item-select').click();
@@ -2133,6 +2156,20 @@ async function checkChat(contents) {
         'Other step skills still start without text or voice input');
     const profileNotice = await contents.executeJavaScript(`document.querySelector('#chat-error').textContent`);
     await contents.executeJavaScript(`document.querySelector('#chat-send').click()`);
+    const branchAnswer = async name => {
+        await until(`Boolean(document.querySelector('.workflow-branch-question textarea'))`);
+        await contents.executeJavaScript(`(() => {
+            const card = document.querySelector('.workflow-branch-question');
+            card.querySelector('textarea').value = ${JSON.stringify(name)};
+            card.querySelector('form').requestSubmit();
+        })()`);
+    };
+    assert.equal(stepStarts.length, 0, 'Workbench asks before sending the first skill');
+    await branchAnswer('main');
+    await until(`document.querySelector('.workflow-branch-question [role="alert"]')?.textContent.includes('already in use')`);
+    assert.equal(stepStarts.length, 0, 'A rejected branch does not send the skill');
+    assert.equal(await contents.executeJavaScript(`document.querySelector('.workflow-branch-question textarea').value`), 'main');
+    await branchAnswer('workflow/first');
     const startOutcome = await until(`document.querySelector('#chat-log .chat-start-feedback .chat-error')?.textContent
         || (document.querySelector('#chat-start').hidden && 'started')`);
     assert.equal(startOutcome, 'started', 'A previous unavailable agent profile must not block starting the next step');
@@ -2166,13 +2203,14 @@ async function checkChat(contents) {
     rows.push({ ...event('user.message', { content: 'Earlier attempt at the same step', request: skillRequest }),
         timestamp: '2020-01-01T00:00:00.000Z' });
     await contents.executeJavaScript(`document.querySelector('#chat-send').click()`);
+    await branchAnswer('workflow/second');
     await until(`document.querySelector('#chat-start').hidden`);
     await until(`document.querySelector('#chat-log').getAttribute('aria-busy') === 'false'`);
     assert.ok(await contents.executeJavaScript(`document.querySelector('#chat-log .chat-start-feedback .chat-start-progress')?.checkVisibility()`),
         'The temporary skill request stays visible after the snapshot while its transcript entry is still pending');
     assert.deepEqual(stepStarts, [
-        { session: 'continue', agent: null, note: undefined },
-        { session: 'new', agent: 'reviewer', note: '/stop and compare the two approaches' }
+        { session: 'continue', agent: null, note: undefined, workflowBranch: 'workflow/first' },
+        { session: 'new', agent: 'reviewer', note: '/stop and compare the two approaches', workflowBranch: 'workflow/second' }
     ]);
     emit('user.message', { content: 'Another workflow request', request: { kind: 'step', workId: work.id, stepId: work.currentStepId } });
     await until(`document.querySelector('#chat-log').textContent.includes('Another workflow request')`);
@@ -2499,6 +2537,36 @@ async function checkCompletion(contents) {
     await contents.executeJavaScript(`document.querySelector('${summaryPanel} > summary').click()`);
     await until(`document.querySelector('${summaryPanel}').getBoundingClientRect().height >= ${expandedHeight - 1}`);
     await checkChevron(true);
+    await until(`document.querySelector('#project-branch:not([hidden]) #project-branch-name')?.textContent === 'workflow/fixture'`);
+    await until(`document.querySelector('#active .workflow-delivery button')?.textContent === 'Merge directly (local only)'`);
+    await contents.executeJavaScript(`(() => {
+        const original = window.confirm;
+        try {
+            window.confirm = () => false;
+            document.querySelector('#active .workflow-delivery button').click();
+        } finally {
+            window.confirm = original;
+        }
+    })()`);
+    assert.equal(workflowDeliveryCalls, 0, 'Declining confirmation does not merge');
+    await contents.executeJavaScript(`(() => {
+        const original = window.confirm;
+        try {
+            window.confirm = text => text.includes('workflow/fixture into main') && text.includes('Nothing will be pushed');
+            document.querySelector('#active .workflow-delivery button').click();
+        } finally {
+            window.confirm = original;
+        }
+    })()`);
+    await until(`document.querySelector('#active').textContent.includes('Merged locally into main. Nothing was pushed.')`);
+    assert.equal(workflowDeliveryCalls, 1);
+    await contents.executeJavaScript(`document.querySelector('#refresh-status').textContent = ''; document.querySelector('#refresh').click()`);
+    await until(`document.querySelector('#refresh-status').textContent === 'Dashboard refreshed.'`);
+    await until(`document.querySelector('#project-branch:not([hidden]) #project-branch-name')?.textContent === 'main'`);
+    assert.ok(await contents.executeJavaScript(`document.querySelector('#active').textContent.includes('Merged locally into main. Nothing was pushed.')`));
+    fixtureBranch = null;
+    await contents.executeJavaScript(`document.querySelector('#refresh').click()`);
+    await until(`document.querySelector('#project-branch-name').textContent === 'Detached HEAD'`);
 }
 
 app.whenReady().then(async () => {

@@ -2,7 +2,7 @@ import { lstat, mkdir, open, readdir, readFile, writeFile, rename, unlink } from
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { inferWorkflowProgress, workflowFor } from './workflows.mjs';
-import { parseBlockers, ticketNumber } from './insights.mjs';
+import { isDoneStatus, parseBlockers, ticketNumber } from './insights.mjs';
 
 async function entries(directory, optional = false) {
     try {
@@ -39,7 +39,7 @@ export function projectWorkItem(project) {
     const workflow = workflowFor(project.workflow);
     const route = workflow.legacySteps.includes('tickets') ? workflow.legacySteps
         : [...workflow.legacySteps.slice(0, 2), 'spec', 'tickets', 'implement', 'review'];
-    const allTicketsDone = project.tickets.length > 0 && project.tickets.every(ticket => ticket.status === 'done');
+    const allTicketsDone = project.tickets.length > 0 && project.tickets.every(ticket => isDoneStatus(ticket.status));
     const completedSteps = project.completed ? route : allTicketsDone ? route.slice(0, -1)
         : project.tickets.length ? route.slice(0, route.indexOf('tickets') + 1)
             : project.source.endsWith('/spec.md') ? route.slice(0, route.indexOf('spec') + 1) : [];
@@ -88,7 +88,7 @@ export async function scanProjectWorkflows(root) {
         return {
             id: source, ...summary, workflow, source, tickets,
             closed: summary.status === "won't do" && tickets.every(ticket => ticket.status === "won't do"),
-            completed: summary.status === 'done' && tickets.length > 0 && tickets.every(ticket => ticket.status === 'done')
+            completed: isDoneStatus(summary.status) && tickets.length > 0 && tickets.every(ticket => isDoneStatus(ticket.status))
         };
     }
     const workflows = [];

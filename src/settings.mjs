@@ -6,6 +6,8 @@ const panel = document.querySelector('#settings-menu');
 const status = document.querySelector('#settings-status');
 const zoom = document.querySelector('#settings-zoom');
 const zoomValue = document.querySelector('#settings-zoom-value');
+const delivery = document.querySelector('#settings-workflow-delivery');
+const deliveryMode = delivery.querySelector('select');
 const setupPanel = document.querySelector('#setup-panel');
 const setupHome = setupPanel.parentElement;
 const settingsSetup = document.querySelector('#settings-setup');
@@ -30,11 +32,27 @@ panel.addEventListener('toggle', async event => {
         document.querySelector('#settings-dictation').textContent = settings.dictation ? 'Available' : 'Unavailable on this platform';
         zoom.hidden = settings.zoom === undefined;
         if (!zoom.hidden) renderZoom(settings.zoom);
+        if (settings.workflowDelivery) {
+            deliveryMode.value = settings.workflowDelivery;
+            delivery.hidden = false;
+        }
         status.textContent = '';
     } catch (error) {
         status.textContent = `Could not load settings. ${error.message}`;
     }
 });
+
+deliveryMode.onchange = async () => {
+    deliveryMode.disabled = true;
+    try {
+        await request('settings/workflow-delivery', { mode: deliveryMode.value });
+        status.textContent = 'Workflow delivery preference saved.';
+    } catch (error) {
+        status.textContent = `Could not save workflow delivery preference. ${error.message}`;
+    } finally {
+        deliveryMode.disabled = false;
+    }
+};
 
 zoom.addEventListener('click', async event => {
     const button = event.target.closest('button[data-zoom]');

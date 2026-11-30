@@ -5,12 +5,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { createWorkbench } from '../src/store.mjs';
 import { serveWorkbench } from '../src/server.mjs';
-import { inferWorkflowProgress, workflows } from '../src/workflows.mjs';
+import { inferWorkflowProgress, skillPrompt, workflows } from '../src/workflows.mjs';
 import { closeProjectWorkflow } from '../src/project-workflows.mjs';
 import { implementationStepFor, projectGraph, ticketStepFor } from '../src/graph.mjs';
 import { readHandoffDraft, renderMarkdown, renderNotes } from '../src/markdown.mjs';
 import { handoffPrompt, parseBlockers, ticketGroups, workTimeline, workflowProgress } from '../src/insights.mjs';
-import { gitActivity, referencedPaths, repositoryJiraUrl, webUrl } from '../src/git.mjs';
+import { deliverWorkflowBranch, gitActivity, referencedPaths, repositoryJiraUrl, webUrl } from '../src/git.mjs';
 import { createNavigation } from '../src/navigation.mjs';
 import { canEditLiveChat, canStartChat, chatActions, permissionIconKind, toolGroupTitle } from '../src/chat.mjs';
 import { sessionFinishPanel } from '../src/session-status.mjs';
@@ -18,6 +18,7 @@ import { createDashboardRefresh } from '../src/dashboard-refresh.mjs';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { promisify } from 'node:util';
+import { pathToFileURL } from 'node:url';
 
 test('combined chat titles pluralize counted objects without changing singular or already plural titles', () => {
     for (const [singular, plural] of [
@@ -471,7 +472,7 @@ test('project workflows are rescanned without changing saved progress; completio
     const spec = path.join(folder, 'spec.md');
     const ticket = path.join(folder, 'issues', '01-first-ticket.md');
     await writeFile(spec, '# Existing feature\n\nStatus: ready-for-agent\n\n## Notes\nStatus: done\n');
-    await writeFile(ticket, '# First ticket\n\n**Status:** done\n');
+    await writeFile(ticket, '# First ticket\n\n**Status:** resolved\n');
     const board = createWorkbench(file, () => assert.fail('Scanning must not dispatch skills'), { projectRoot: root });
     await add(board);
     const before = await readFile(file, 'utf8');
@@ -482,7 +483,7 @@ test('project workflows are rescanned without changing saved progress; completio
     assert.equal(state.projectWorkflows.length, 1);
     assert.equal(state.projectWorkflows[0].completed, false);
     assert.equal(state.projectWorkflows[0].status, 'ready-for-agent');
-    assert.equal(state.projectWorkflows[0].tickets[0].status, 'done');
+    assert.equal(state.projectWorkflows[0].tickets[0].status, 'resolved');
     await writeFile(spec, '# Existing feature\n\nStatus: done\n');
     state = await board.getState();
     assert.equal(state.projectWorkflows[0].completed, true);
@@ -1417,6 +1418,88 @@ test('git file references normalize Windows separators before validating and ded
     const notes = 'See Assets\\Code\\A.cs:12:3, Assets/Code/A.cs and Docs\\adr/0001.md. '
         + 'Skip ..\\Assets\\A.cs, Assets\\..\\secret and Assets/sub\\./file.';
     assert.deepEqual(referencedPaths(notes), ['Assets/Code/A.cs', 'Docs/adr/0001.md']);
+});
+
+test('the first skill creates a checked-out workflow branch and records its destination before sending', async t => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'workbench-branch-'));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const git = (...args) => promisify(execFile)('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', ...args], { cwd: root });
+    await git('init', '-q', '-b', 'main');
+    await git('commit', '-q', '--allow-empty', '-m', 'Base');
+    await git('update-ref', 'refs/remotes/origin/used', 'HEAD');
+    const file = path.join(root, 'state.json');
+    const messages = [];
+    const board = createWorkbench(file, async input => {
+        messages.push(input);
+        assert.equal((await git('branch', '--show-current')).stdout.trim(), 'feature/widget');
+        assert.equal(JSON.parse(await readFile(file, 'utf8')).items[0].workflowBranch, 'feature/widget');
+        return { sessionId: 'session', messageId: 'message' };
+    }, { projectRoot: root, manageWorkflowBranches: true });
+    const state = await add(board);
+    const work = state.items[0];
+    const input = { revision: state.revision, workId: work.id, stepId: work.currentStepId };
+    for (const name of [undefined, 'not valid', '@{-1}', 'main', 'used']) {
+        await assert.rejects(board.startStep({ ...input, workflowBranch: name }), { code: 'INVALID_INPUT' });
+    }
+    await writeFile(path.join(root, 'unrelated.txt'), 'Keep me');
+    await assert.rejects(board.startStep({ ...input, workflowBranch: 'feature/widget' }), /Commit or set aside local changes/);
+    assert.equal(messages.length, 0);
+    await rm(path.join(root, 'unrelated.txt'));
+    const started = await board.startStep({ ...input, workflowBranch: 'feature/widget' });
+    assert.equal(started.currentBranch, 'feature/widget');
+    assert.equal(started.items[0].targetBranch, 'main');
+    const implement = workflows.find(workflow => workflow.id === work.workflow).steps.find(step => step.id === 'implement');
+    assert.match(skillPrompt(started.items[0], implement, file), /"feature\/widget".*Status: to claimed.*"feature\/widget".*Status: to resolved/);
+    await assert.rejects(board.workflowDelivery({ revision: started.revision, workId: work.id, action: 'merge', confirmed: true }),
+        /Only a completed workflow/);
+    await git('switch', 'main');
+    await assert.rejects(board.completeStep({ ...operation(started), confirmed: true }), /Check out feature\/widget/);
+    const pending = await board.getState();
+    assert.equal(pending.revision, started.revision);
+    assert.equal(pending.items[0].status, 'awaiting-confirmation');
+});
+
+test('local delivery refuses dirty or diverged history and fast-forwards without a remote', async t => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'workbench-delivery-'));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const git = (...args) => promisify(execFile)('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', ...args], { cwd: root });
+    await git('init', '-q', '-b', 'main');
+    await git('commit', '-q', '--allow-empty', '-m', 'Base');
+    await git('switch', '-c', 'workflow');
+    await writeFile(path.join(root, 'work.txt'), 'Delivered');
+    await assert.rejects(deliverWorkflowBranch(root, 'workflow', 'main', 'merge'), /Commit or set aside/);
+    await git('add', 'work.txt');
+    await git('commit', '-q', '-m', 'Implementation');
+    await git('switch', 'main');
+    await git('switch', '-c', 'diverged');
+    await git('commit', '-q', '--allow-empty', '-m', 'Different history');
+    await git('switch', 'workflow');
+    await assert.rejects(deliverWorkflowBranch(root, 'workflow', 'diverged', 'merge'), /fast-forward is not possible/);
+    assert.equal((await git('branch', '--show-current')).stdout.trim(), 'workflow');
+    assert.deepEqual(await deliverWorkflowBranch(root, 'workflow', 'main', 'merge'), { merged: true });
+    assert.equal((await git('branch', '--show-current')).stdout.trim(), 'main');
+    assert.equal((await git('rev-parse', 'main')).stdout, (await git('rev-parse', 'workflow')).stdout);
+});
+
+test('PR delivery opens the correct compare form only for a published workflow tip', async t => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'workbench-pr-'));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const git = (...args) => promisify(execFile)('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', ...args], { cwd: root });
+    await git('init', '-q', '-b', 'main');
+    await git('init', '-q', '--bare', 'remote.git');
+    const github = 'https://github.com/example/project.git';
+    await git('remote', 'add', 'origin', github);
+    await git('config', `url.${pathToFileURL(path.join(root, 'remote.git')).href}.insteadOf`, github);
+    await git('commit', '-q', '--allow-empty', '-m', 'Base');
+    await git('push', '-q', 'origin', 'main');
+    await git('switch', '-c', 'workflow/widget');
+    await git('commit', '-q', '--allow-empty', '-m', 'Implementation');
+    await assert.rejects(deliverWorkflowBranch(root, 'workflow/widget', 'main', 'pr'), /Push the latest commits/);
+    await git('push', '-q', 'origin', 'workflow/widget');
+    assert.deepEqual(await deliverWorkflowBranch(root, 'workflow/widget', 'main', 'pr'), {
+        url: 'https://github.com/example/project/compare/main...workflow%2Fwidget?expand=1'
+    });
+    assert.equal((await git('branch', '--show-current')).stdout.trim(), 'workflow/widget');
 });
 
 test('git activity reports branch, commits, and uncommitted changes for referenced paths only', async t => {

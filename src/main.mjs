@@ -223,6 +223,11 @@ async function prepareProject(repository, server) {
         {
             projectRoot: repository,
             jiraBase,
+            manageWorkflowBranches: true,
+            loadDeliveryMode: async () => (await readPrefs()).workflowDelivery?.[repositoryKey] ?? 'pr',
+            saveDeliveryMode: mode => updatePrefs(prefs => ({
+                ...prefs, workflowDelivery: { ...prefs.workflowDelivery, [repositoryKey]: mode }
+            })),
             release: sessionId => hub.release(sessionId),
             summarize: (sessionId, prompt) => hub.summarize(sessionId, prompt)
         }

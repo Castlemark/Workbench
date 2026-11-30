@@ -92,7 +92,10 @@ body:has(> #dashboard:not([hidden])) #refresh { display: grid; }
 #refresh-status:empty { animation: none; }
 #refresh-status:not(:empty) { padding: 6px 10px; background: var(--popover-surface); border: 1px solid var(--line); border-radius: 7px; }
 :is(#refresh, #settings-button):is(:hover, [aria-busy="true"]), #settings-button:has(+ #settings-menu:popover-open) { color: var(--pink); border-color: var(--pink); }
-:is(#refresh, #settings-button) svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+:is(#refresh, #settings-button, #project-branch) svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+#project-branch:not([hidden]) { display: flex; align-items: center; gap: 4px; min-width: 0; max-width: 24vw; color: var(--muted); font-size: 13px; }
+#project-branch svg { flex: none; }
+#project-branch-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #settings-button { anchor-name: --settings-button; }
 #project-picker[hidden] + #settings-button { margin-inline-start: auto; }
 @media (prefers-reduced-motion: no-preference) {

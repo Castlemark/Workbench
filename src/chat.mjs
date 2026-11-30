@@ -307,7 +307,7 @@ export function createChat({ token, request }) {
             submitting: session.submitting, attaching: projectFileAttachment !== undefined && projectFileAttachment === context,
             deliveryUncertain: session.deliveryUncertain, compacting: info?.compacting,
             status: view?.status, sessionId: context?.sessionId, hasSnapshot: session.hasSnapshot,
-            waiting: view?.pending.size > 0, finishStatus: finish?.status, resuming: session.resuming
+            waiting: view?.pending.size > 0 || Boolean(context?.branchQuestion), finishStatus: finish?.status, resuming: session.resuming
         });
     }
 
@@ -1460,7 +1460,7 @@ export function createChat({ token, request }) {
         return card;
     }
 
-    function inputCard(data) {
+    function inputCard(data, answer = (card, value) => respond(card, { kind: 'input', requestId: data.requestId, answer: value })) {
         const card = element('div', undefined, 'chat-card question');
         const heading = element('div', undefined, 'chat-request-heading');
         heading.append(element('p', 'QUESTION / WAITING FOR ANSWER', 'eyebrow'));
@@ -1468,7 +1468,7 @@ export function createChat({ token, request }) {
         markdown(card.lastChild, data.question);
         const actions = element('div', undefined, 'chat-choices');
         for (const choice of data.choices) {
-            actions.append(button(choice, 'quiet', () => respond(card, { kind: 'input', requestId: data.requestId, answer: choice })));
+            actions.append(button(choice, 'quiet', () => answer(card, choice)));
         }
         card.append(actions);
         if (data.allowFreeform) {
@@ -1484,7 +1484,7 @@ export function createChat({ token, request }) {
             form.onsubmit = event => {
                 event.preventDefault();
                 if (field.value.trim()) {
-                    respond(card, { kind: 'input', requestId: data.requestId, answer: field.value.trim() });
+                    answer(card, field.value.trim());
                 }
             };
             card.append(form);
@@ -2077,6 +2077,7 @@ export function createChat({ token, request }) {
         showError(null);
         resetView();
         clearSessionInfo();
+        $('#chat-start .workflow-branch-question')?.remove();
         renderSessionInfo();
         resetFinish();
     }
@@ -2149,13 +2150,13 @@ export function createChat({ token, request }) {
         }
     };
 
-    async function openStart({ work, step, workflow, prompt, start, checkSession, finish: onFinish, setup = false }) {
+    async function openStart({ work, step, workflow, prompt, start, checkSession, finish: onFinish, setup = false, needsBranch = false }) {
         const previousStepId = work.status === 'choosing' ? work.currentStepId : work.history?.at(-1)?.stepId;
         context = {
             workId: work.id, stepId: step.id, sessionId: null, previousSessionId: work.sessionId ?? null,
             previousStepTitle: workflow.steps.find(candidate => candidate.id === previousStepId)?.title,
             sessionChoice: work.sessionId ? 'continue' : 'new', start, checkSession, skill: step.skill,
-            starting: true, setup, readOnly: !setup && !canStartChat(work, step, workflow)
+            starting: true, setup, needsBranch, readOnly: !setup && !canStartChat(work, step, workflow)
         };
         finish = !context.readOnly && onFinish ? { ...onFinish, status: 'awaiting-confirmation' } : null;
         prepare(work, step, workflow);
@@ -2269,7 +2270,30 @@ export function createChat({ token, request }) {
         pending.bubble.append(check);
     }
 
-    async function submit({ resume = false } = {}) {
+    function askWorkflowBranch(opening, error, previousAnswer = '') {
+        const card = inputCard({ question: 'What should the new workflow branch be called?', choices: [], allowFreeform: true }, (_, value) => {
+            card.remove();
+            opening.branchQuestion = false;
+            syncInteractionControls();
+            void submit({ workflowBranch: value });
+        });
+        card.classList.add('workflow-branch-question');
+        const field = card.querySelector('textarea');
+        field.maxLength = 200;
+        field.value = previousAnswer;
+        field.setAttribute('aria-label', 'Workflow branch name');
+        if (error) {
+            const message = element('p', error, 'chat-error');
+            message.setAttribute('role', 'alert');
+            card.append(message);
+        }
+        opening.branchQuestion = true;
+        $('#chat-start').append(card);
+        syncInteractionControls();
+        field.focus();
+    }
+
+    async function submit({ resume = false, workflowBranch } = {}) {
         if (!allowInteraction()) {
             return;
         }
@@ -2295,6 +2319,10 @@ export function createChat({ token, request }) {
             return;
         }
         if (!resume && !currentActions().send) return;
+        if (opening.starting && opening.needsBranch && !workflowBranch) {
+            askWorkflowBranch(opening);
+            return;
+        }
         if (opening.sessionId && leadingSlash(draft) && skillLookup?.sessionId === opening.sessionId && !skillLookup.entries) {
             showError('Wait for slash suggestions to finish loading, then try again.');
             return;
@@ -2324,7 +2352,7 @@ export function createChat({ token, request }) {
         try {
             if (pendingSkill) {
                 const sessionId = await opening.start({ session: opening.sessionChoice, settings, note: message || undefined,
-                    attachments: payload });
+                    attachments: payload, workflowBranch });
                 if (context !== opening || !dialog.open) return;
                 pendingSkill.status.textContent = 'Loading session\u2026';
                 connectStartedSession(sessionId, pendingSkill);
@@ -2361,13 +2389,19 @@ export function createChat({ token, request }) {
         } catch (error) {
             if (context !== opening || !dialog.open) return;
             if (pendingSkill) {
+                if (error.workflowBranchSaved) opening.needsBranch = false;
+                if (workflowBranch && error.notSent && !error.workflowBranchSaved) {
+                    pendingSkill.bubble.remove();
+                    askWorkflowBranch(opening, error.message, workflowBranch);
+                    return;
+                }
                 showSkillStartError(opening, pendingSkill, error, clearSubmittedDraft);
             } else {
                 showError(error.message);
             }
         } finally {
             session.endSubmission(submission);
-            if (context === opening && dialog.open && !session.deliveryUncertain && !input.disabled) input.focus();
+            if (context === opening && dialog.open && !opening.branchQuestion && !session.deliveryUncertain && !input.disabled) input.focus();
         }
     }
 

@@ -89,6 +89,9 @@ Switching while an agent is busy asks for confirmation, because live sessions ar
 released (their chat history is kept). **File › Reveal Project** opens the current
 checkout.
 
+The Git branch label in the header shows the current checkout and updates with
+the dashboard. It shows **Detached HEAD** when no branch is checked out.
+
 The workflow and chat dropdowns support keyboard navigation. Foldable sections
 animate by default and switch instantly when reduced motion is enabled.
 
@@ -510,6 +513,17 @@ and symbolic links are refused when updating files.
 | Simplify code | `codebase-design` (identify leverage) → `grilling` (scope) → small change: `tdd` (behavior-preserving refactor), OR larger change: `to-spec` → `to-tickets` → implementation choice. Both merge into code review. |
 | Improve architecture | `improve-codebase-architecture` → `grill-with-docs` → `to-spec` → `to-tickets` → implementation choice → `mattpocock-skills:code-review` |
 
+When you first send a workflow skill, Workbench asks for a new branch name.
+It creates and checks out that branch from your current branch, which becomes
+the delivery destination. Names already in use locally or in known
+remote-tracking branches are rejected. Commit or set aside unrelated changes beforehand.
+Branch creation can carry over Workbench's unstaged dashboard state, but it
+won't carry over other uncommitted changes. Keep the workflow branch checked
+out while running skills and confirming steps. The dashboard reads tickets
+from the current checkout, so another branch may show older statuses. On
+the workflow branch, mark tickets `claimed` before work starts and `resolved`
+after the implementation is integrated and verified there.
+
 Every **implementation choice** branches to either:
 
 - `implement`: exactly one unblocked ticket per invocation. Confirm **More tickets**
@@ -528,6 +542,12 @@ the agent write
 are set to Allow all only for this turn. After the file is saved, the workflow
 is marked complete and shows the Markdown summary above the chart. If summary
 generation fails, the workflow stays open so you can retry.
+For workflows with a saved branch, the completed view offers a separate
+delivery action. Set the repository's default in **Settings > Workflow
+delivery**. **Open pull request** opens GitHub's form after you push the branch
+yourself; it does not create or merge a PR. **Merge directly** requires a
+clean checkout and fast-forwards the local destination without pushing.
+Commit any workflow summary and dashboard changes you want to deliver first.
 If the completion endpoint is missing after an update, restart Workbench
 itself; reloading the side tab does not restart its server.
 

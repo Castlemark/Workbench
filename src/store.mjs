@@ -9,7 +9,7 @@ import { closeProjectWorkflow, completionSummaryTarget, readCompletionSummary, r
 import { dashboardItems, linkProjects } from './dashboard-projection.mjs';
 import { createDashboardStorage } from './dashboard-storage.mjs';
 import { evidenceFields } from './insights.mjs';
-import { gitActivity, referencedPaths, repositoryWebUrl, workingTreeFiles } from './git.mjs';
+import { createWorkflowBranch, currentWorkflowBranch, deliverWorkflowBranch, gitActivity, referencedPaths, repositoryWebUrl, workingTreeFiles } from './git.mjs';
 
 const maxProjectAttachmentBytes = 10 * 1024 * 1024;
 const attachmentImageTypes = new Map([
@@ -64,6 +64,8 @@ function validate(state) {
             || !text(work.updatedAt, 100) || !Number.isFinite(Date.parse(work.updatedAt))
             || !(work.messageId === null || text(work.messageId, 500))
             || !(work.sessionId === undefined || work.sessionId === null || /^[\w.-]{1,200}$/.test(work.sessionId))
+            || !((work.workflowBranch === undefined && work.targetBranch === undefined)
+                || (text(work.workflowBranch, 200) && text(work.targetBranch, 200) && work.workflowBranch !== work.targetBranch))
             || !(work.completionSummary === undefined || (work.currentStepId === null
                 && isProjectFilePath(work.completionSummary) && /^\.scratch\/[^/]+\/issues\/workflow-completion-summary\.md$/.test(work.completionSummary)))
             || !(work.closed === undefined || typeof work.closed === 'boolean')
@@ -124,7 +126,8 @@ function migrate(state) {
     });
 }
 
-export function createWorkbench(file, send, { projectRoot, jiraBase = null, lockWaitMs = 2000, release = async () => {}, summarize } = {}) {
+export function createWorkbench(file, send, { projectRoot, jiraBase = null, lockWaitMs = 2000, release = async () => {}, summarize,
+    manageWorkflowBranches = false, loadDeliveryMode, saveDeliveryMode } = {}) {
     const storage = createDashboardStorage(file, { format: stateFormat, validate, migrate, lockWaitMs });
     const { read, locked, commit } = storage;
 
@@ -187,7 +190,8 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
         const state = await read();
         const projectWorkflows = await scan();
         const items = dashboardItems(state.items, projectWorkflows);
-        return { ...state, items, workflows, artifact: file, projectWorkflows, references: await references() };
+        const branch = manageWorkflowBranches ? { currentBranch: await currentWorkflowBranch(projectRoot) } : {};
+        return { ...state, items, workflows, artifact: file, projectWorkflows, references: await references(), ...branch };
     }
 
     let repositoryUrl;
@@ -227,11 +231,34 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
             requireValue(input.session !== 'continue' || work.sessionId, 'There is no earlier session to continue.');
             const step = workflowFor(work.workflow).steps.find(item => item.id === work.currentStepId);
             requireValue(!input.note?.trim() || acceptsStepSkillInput(step.skill), `/${step.skill} does not accept a message before starting.`);
+            let createdBranch = false;
+            if (manageWorkflowBranches) {
+                if (!work.workflowBranch) {
+                    requireValue(text(input.workflowBranch, 200), 'Choose a new workflow branch before sending the skill.');
+                    work.targetBranch = await createWorkflowBranch(projectRoot, input.workflowBranch, file);
+                    work.workflowBranch = input.workflowBranch;
+                    createdBranch = true;
+                } else {
+                    await requireWorkflowCheckout(work);
+                }
+            }
             work.status = 'sending';
             work.updatedAt = new Date().toISOString();
-            await commit(state);
+            try {
+                await commit(state);
+            } catch (error) {
+                if (!createdBranch) throw error;
+                throw new WorkbenchError('STORAGE_ERROR', `Git switched to ${work.workflowBranch}, but the dashboard could not save the branch. No skill was sent. Check the checkout and dashboard before retrying. ${error.message}`);
+            }
             return { work, step };
         });
+    }
+
+    async function requireWorkflowCheckout(work) {
+        if (manageWorkflowBranches && work.workflowBranch) {
+            requireValue(await currentWorkflowBranch(projectRoot) === work.workflowBranch,
+                `Check out ${work.workflowBranch} before continuing. Ticket statuses on other branches may be out of date.`);
+        }
     }
 
     async function deliver(work, step, input) {
@@ -281,7 +308,7 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
     }
 
     async function startStep(input) {
-        object(input, ['revision', 'workId', 'stepId', 'session', 'settings', 'note', 'attachments']);
+        object(input, ['revision', 'workId', 'stepId', 'session', 'settings', 'note', 'attachments', 'workflowBranch']);
         requireValue(['new', 'continue'].includes(input.session ?? 'new'), 'Choose a new or continued session.');
         requireValue(input.note === undefined || text(input.note, 12000, true), 'The message must be text of at most 12000 characters.');
         requireValue(text(input.workId, 100), 'Work item not found.', 'NOT_FOUND');
@@ -345,9 +372,10 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
 
     async function finishStep(input, outcome, { nextStepId, deferChoice = false }) {
         let sessionId;
-        await mutate(input, state => {
+        await mutate(input, async state => {
             const work = currentWork(state, input);
             requireInvoked(work, outcome);
+            await requireWorkflowCheckout(work);
             sessionId = work.sessionId;
             const transitions = transitionsFor(workflowFor(work.workflow), work.currentStepId);
             if (!deferChoice || transitions.length === 1) {
@@ -370,9 +398,10 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
     async function choosePath(input) {
         object(input, ['revision', 'workId', 'stepId', 'nextStepId']);
         requireValue(input.nextStepId === null || text(input.nextStepId, 100), 'Choose a next step.');
-        await mutate(input, state => {
+        await mutate(input, async state => {
             const work = currentWork(state, input);
             requireValue(work.status === 'choosing', 'Complete the step before choosing its next path.', 'INVALID_STEP');
+            await requireWorkflowCheckout(work);
             advance(work, transitionsFor(workflowFor(work.workflow), work.currentStepId), input.nextStepId, work.pendingOutcome);
         });
         return getState();
@@ -391,6 +420,7 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
             const { sessionId, project, title } = await locked(async () => {
                 const state = await mutationState(input, { delivering: true });
                 const work = finishingWork(state);
+                await requireWorkflowCheckout(work);
                 return { sessionId: work.sessionId, title: work.title,
                     project: linkProjects(state.items, await scan()).projectByWork.get(work.id) };
             });
@@ -418,12 +448,33 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
                 // Other workflows may have changed while the agent was running.
                 const state = await read();
                 const work = finishingWork(state);
+                await requireWorkflowCheckout(work);
                 advance(work, transitionsFor(workflowFor(work.workflow), work.currentStepId), null, work.pendingOutcome);
                 work.completionSummary = source;
                 await commit(state);
             });
             return getState();
         });
+    }
+
+    async function workflowDelivery(input) {
+        object(input, ['revision', 'workId', 'action', 'confirmed']);
+        requireValue(manageWorkflowBranches && ['pr', 'merge'].includes(input.action) && input.confirmed === true,
+            'Confirm a workflow delivery action.');
+        return locked(async () => {
+            const state = await mutationState(input);
+            const work = state.items.find(item => item.id === input.workId);
+            requireValue(work && !work.closed && work.currentStepId === null && work.workflowBranch && work.targetBranch,
+                'Only a completed workflow with a branch can be delivered.');
+            return deliverWorkflowBranch(projectRoot, work.workflowBranch, work.targetBranch, input.action);
+        });
+    }
+
+    async function setWorkflowDeliveryMode(input) {
+        object(input, ['mode']);
+        requireValue(saveDeliveryMode && ['pr', 'merge', 'manual'].includes(input.mode), 'Choose a workflow delivery preference.');
+        await saveDeliveryMode(input.mode);
+        return { mode: input.mode };
     }
 
     async function allowRetry(input) {
@@ -606,5 +657,7 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
         return (await read()).items.some(work => work.sessionId === sessionId && !work.closed);
     }
 
-    return { initialize, ownsSession, getState, createWork, startStep, confirmStep, completeStep, choosePath, finishWorkflow, allowRetry, closeWork, getDocument, updateContext, updateOutcomeNotes, getGitActivity, listProjectFiles, getProjectAttachment };
+    return { initialize, ownsSession, getState, createWork, startStep, confirmStep, completeStep, choosePath, finishWorkflow,
+        workflowDelivery, workflowDeliveryMode: loadDeliveryMode, setWorkflowDeliveryMode, allowRetry, closeWork, getDocument,
+        updateContext, updateOutcomeNotes, getGitActivity, listProjectFiles, getProjectAttachment };
 }
