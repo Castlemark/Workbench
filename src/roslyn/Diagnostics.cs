@@ -36,11 +36,11 @@ static class Program
     static void Analyze(string[] args)
     {
         using var analysis = new Analysis(args[1], args[2], args[3]);
-        analysis.Run(args[4], args[5]);
+        analysis.Run(args[4], args[5], args[6], long.Parse(args[7]), long.Parse(args[8]));
     }
 }
 
-sealed class Analysis : IDisposable
+sealed partial class Analysis : IDisposable
 {
     static readonly StringComparer Paths = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
     const int Limit = 100;
@@ -104,9 +104,16 @@ sealed class Analysis : IDisposable
         return new[] { full };
     }
 
-    public void Run(string candidate, string target)
+    public void Run(string candidate, string target, string operation, long line, long column)
     {
         foreach (var file in Projects(candidate)) Load(Path.GetFullPath(file));
+        if (operation != "diagnostics")
+        {
+            var (navigation, truncated) = Navigate(target, operation, line, column);
+            Program.Write(new { projects = loaded.Keys.Select(Relative).OrderBy(x => x).ToArray(), files,
+                navigation, truncated, omittedFiles, omittedProjects, reason = failures.FirstOrDefault() });
+            return;
+        }
         var diagnostics = new List<object>();
         var unique = new HashSet<string>();
         foreach (var project in workspace.CurrentSolution.Projects)

@@ -8,6 +8,7 @@ import { resolveDotnetPrerequisite } from './dotnet-prerequisite.mjs';
 
 const exec = promisify(execFile);
 const helper = fileURLToPath(new URL('./roslyn/Diagnostics.cs', import.meta.url));
+const navigationHelper = fileURLToPath(new URL('./roslyn/SymbolNavigation.cs', import.meta.url));
 const env = { ...process.env, DOTNET_CLI_TELEMETRY_OPTOUT: '1', DOTNET_NOLOGO: '1',
     MSBuildEnableWorkloadResolver: 'false' };
 for (const key of Object.keys(env)) {
@@ -45,7 +46,7 @@ export async function discoverRoslynSdk(directory, executable, signal) {
     }
 }
 
-async function analyzeWithRoslyn(tooling, directory, root, candidate, target) {
+async function analyzeWithRoslyn(tooling, directory, root, candidate, target, { operation, line, column }) {
     const { sdk, format, csc, config, packs, references, executable } = tooling;
     await mkdir(directory, { recursive: true });
     const output = await mkdtemp(path.join(directory, 'request-'));
@@ -59,10 +60,11 @@ async function analyzeWithRoslyn(tooling, directory, root, candidate, target) {
         await run([csc, '-nologo', '-noconfig', '-nostdlib+', `-out:${dll}`,
             ...(await readdir(references)).filter(name => name.endsWith('.dll')).map(name => reference(path.join(references, name))),
             ...sdkDependencies.map(name => reference(path.join(sdk, `${name}.dll`))),
-            ...roslynDependencies.map(name => reference(path.join(format, `${name}.dll`))), helper], output, undefined, executable);
+            ...roslynDependencies.map(name => reference(path.join(format, `${name}.dll`))), helper, navigationHelper], output, undefined, executable);
         // Evaluation needs NuGet's framework parser but must not load the SDK's NuGet resolver.
         await copyFile(path.join(sdk, 'NuGet.Frameworks.dll'), path.join(output, 'NuGet.Frameworks.dll'));
-        const { stdout } = await run(['exec', '--runtimeconfig', config, dll, format, sdk, packs, root, candidate, target ?? ''], output, {
+        const { stdout } = await run(['exec', '--runtimeconfig', config, dll, format, sdk, packs, root, candidate,
+            target ?? '', operation, String(line ?? 0), String(column ?? 0)], output, {
             MSBUILD_EXE_PATH: dll,
             MSBuildExtensionsPath: sdk,
             MSBuildSDKsPath: path.join(sdk, 'Sdks'),
@@ -76,7 +78,8 @@ async function analyzeWithRoslyn(tooling, directory, root, candidate, target) {
     }
 }
 
-export async function diagnoseDotnet(discovery, file, directory, result, { loadScope, saveScope, chooseScope, signal, host, download }) {
+export async function analyzeDotnet(discovery, { operation, file, line, column }, directory, result,
+    { loadScope, saveScope, chooseScope, signal, host, download }) {
     const { root, candidates } = discovery;
     const noSource = () => result('unavailable', { reason: 'No saved C# source file at that path in the active project.' });
     const unavailable = reason => result('unavailable', {
@@ -110,7 +113,7 @@ export async function diagnoseDotnet(discovery, file, directory, result, { loadS
     if (!tooling || !directory) {
         return result('unavailable', { omittedProjects: [candidate], reason: 'A compatible local .NET SDK with Roslyn is required.' });
     }
-    const analysis = await analyzeWithRoslyn(tooling, directory, root, candidate, target);
+    const analysis = await analyzeWithRoslyn(tooling, directory, root, candidate, target, { operation, line, column });
     if (!analysis.projects?.length) {
         return result('unavailable', { omittedProjects: (analysis.omittedProjects?.length ? analysis.omittedProjects : [candidate]).slice(0, 100),
             truncated: analysis.omittedProjects?.length > 100,
@@ -120,12 +123,13 @@ export async function diagnoseDotnet(discovery, file, directory, result, { loadS
     const requested = target ? [target] : sources;
     const omittedFiles = [...new Set(requested.filter(name => !covered.has(name))
         .concat(analysis.omittedFiles, target ? [] : undiscovered))].sort();
-    const { diagnostics, omittedProjects } = analysis;
+    const { diagnostics = [], omittedProjects, navigation } = analysis;
     const truncated = analysis.truncated || [diagnostics, omittedFiles, omittedProjects].some(list => list.length > 100);
-    return result(truncated || omittedFiles.length || omittedProjects.length ? 'partial' : 'complete', {
+    return result(navigation?.reason ? 'unavailable'
+        : truncated || omittedFiles.length || omittedProjects.length ? 'partial' : 'complete', {
         scope: { language: dotnet, kind: 'configured', file: target, projects: analysis.projects,
-            fileCount: requested.filter(name => covered.has(name)).length },
+            fileCount: operation === 'diagnostics' ? requested.filter(name => covered.has(name)).length : covered.size },
         diagnostics: diagnostics.slice(0, 100), omittedFiles: omittedFiles.slice(0, 100),
-        omittedProjects: omittedProjects.slice(0, 100), truncated, reason: analysis.reason
+        omittedProjects: omittedProjects.slice(0, 100), truncated, reason: analysis.reason, ...navigation
     });
 }

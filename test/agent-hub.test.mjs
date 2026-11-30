@@ -363,6 +363,140 @@ test('Roslyn reports saved C# diagnostics without building or restoring the acti
     await assert.rejects(readFile(path.join(repo, 'obj', 'project.assets.json')), { code: 'ENOENT' });
 });
 
+async function csharpNavigationFixture(t, files) {
+    const root = await mkdtemp(path.join(import.meta.dirname, '.language-fixture-'));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const repo = path.join(root, 'project');
+    await mkdir(repo);
+    const save = (file, text) => writeFile(path.join(repo, file), text);
+    await Promise.all(Object.entries({
+        'Example.csproj': `<Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup><TargetFramework>net${dotnetSdk}.0</TargetFramework></PropertyGroup>
+            <Target Name="DoNotRun" BeforeTargets="Build;Restore;Compile;ResolveReferences;CoreCompile">
+                <Error Text="Navigation must not execute targets." />
+            </Target>
+        </Project>`,
+        ...files
+    }).map(([file, text]) => save(file, text)));
+    const { hub, client } = await hubFixture(t, {
+        repo, roslynDirectory: path.join(root, 'tooling'), languageAdapters: async () => ({ dotnet: true })
+    });
+    const { sessionId } = await hub.start({ settings, prompt: 'Navigate saved C# source' });
+    const tool = client.sessions.get(sessionId).config.tools.find(tool => tool.name === 'workbench_language');
+    return { repo, save, navigate: async args => JSON.parse(await tool.handler(args, { sessionId })) };
+}
+
+test('C# navigation finds a saved cross-file definition without building or restoring', async t => {
+    if (!(Number(dotnetSdk) >= 7)) return t.skip('Requires an installed .NET SDK (7 or newer)');
+    const { repo, navigate } = await csharpNavigationFixture(t, {
+        'Greeter.cs': 'class Greeter { public string Greet(int id) => "hello"; }\n',
+        'Use.cs': 'class Use { string Run() => new Greeter().Greet(1); }\n'
+    });
+    const result = await navigate({ operation: 'definition', file: 'Use.cs', line: 1, column: 43 });
+    assert.equal(result.outcome, 'complete', JSON.stringify(result));
+    assert.deepEqual(result.scope, {
+        language: 'dotnet', kind: 'configured', file: 'Use.cs', projects: ['Example.csproj'], fileCount: 2
+    });
+    assert.deepEqual(result.definitions, [{ file: 'Greeter.cs', line: 1, column: 31 }]);
+    await assert.rejects(readFile(path.join(repo, 'obj', 'project.assets.json')), { code: 'ENOENT' });
+});
+
+test('C# semantic references span loaded projects, exclude same-name calls, and reflect saved edits', async t => {
+    if (!(Number(dotnetSdk) >= 7)) return t.skip('Requires an installed .NET SDK (7 or newer)');
+    const project = (file, extra = '') => `<Project Sdk="Microsoft.NET.Sdk">
+        <PropertyGroup><TargetFramework>net${dotnetSdk}.0</TargetFramework>
+            <EnableDefaultCompileItems>false</EnableDefaultCompileItems></PropertyGroup>
+        <ItemGroup><Compile Include="${file}"/>${extra}</ItemGroup>
+    </Project>`;
+    const { navigate, save } = await csharpNavigationFixture(t, {
+        'Example.slnx': '<Solution><Project Path="Example.csproj"/><Project Path="App.csproj"/></Solution>',
+        'Example.csproj': project('Library.cs'),
+        'App.csproj': project('App.cs', '<ProjectReference Include="Example.csproj"/>'),
+        'Library.cs': 'public class Library { public int Read() => 1; }\n',
+        'App.cs': 'class App {\n  int First() => new Library().Read();\n  int Second() => Read();\n  int Read() => 2;\n}\n'
+    });
+    const request = { operation: 'references', file: 'Library.cs', line: 1, column: 35 };
+    const result = await navigate(request);
+    assert.equal(result.outcome, 'complete', JSON.stringify(result));
+    assert.deepEqual(result.scope.projects, ['App.csproj', 'Example.csproj']);
+    assert.deepEqual(result.references, [{ file: 'App.cs', line: 2, column: 32 }]);
+    await save('App.cs', 'class App { int Read() => 2; }\n');
+    const empty = await navigate(request);
+    assert.equal(empty.outcome, 'complete', JSON.stringify(empty));
+    assert.deepEqual(empty.references, []);
+});
+
+test('C# inspection reports a documented signature at a one-based UTF-16 position', async t => {
+    if (!(Number(dotnetSdk) >= 7)) return t.skip('Requires an installed .NET SDK (7 or newer)');
+    const { navigate } = await csharpNavigationFixture(t, {
+        'Greeter.cs': [
+            'class Greeter {',
+            '  /// <summary>Returns a greeting.</summary>',
+            '  string Greet(int id) => "hello";',
+            '  string Run() {',
+            '    var label = "😀"; return Greet(1);',
+            '  }',
+            '}'
+        ].join('\r\n')
+    });
+    const request = { operation: 'inspect', file: 'Greeter.cs', line: 5, column: 30 };
+    const result = await navigate(request);
+    assert.equal(result.outcome, 'complete', JSON.stringify(result));
+    assert.deepEqual(result.symbol, {
+        file: 'Greeter.cs', line: 5, column: 30, kind: 'method',
+        display: 'string Greeter.Greet(int id)', documentation: 'Returns a greeting.'
+    });
+    const invalid = await navigate({ ...request, column: 999 });
+    assert.equal(invalid.outcome, 'unavailable', JSON.stringify(invalid));
+    assert.match(invalid.reason, /position.*outside/i);
+});
+
+test('C# file symbols locate declarations and members, not method-local variables', async t => {
+    if (!(Number(dotnetSdk) >= 7)) return t.skip('Requires an installed .NET SDK (7 or newer)');
+    const { navigate } = await csharpNavigationFixture(t, {
+        'Point.cs': 'namespace Shapes;\nclass Point {\n  int x, y;\n  int Size { get { int local = 1; return local; } }\n}\n',
+        'Other.cs': 'class Other {}'
+    });
+    const result = await navigate({ operation: 'file-symbols', file: 'Point.cs' });
+    assert.equal(result.outcome, 'complete', JSON.stringify(result));
+    assert.deepEqual(result.symbols, [
+        { name: 'Shapes', kind: 'namespace', file: 'Point.cs', line: 1, column: 11 },
+        { name: 'Point', kind: 'class', file: 'Point.cs', line: 2, column: 7 },
+        { name: 'x', kind: 'field', file: 'Point.cs', line: 3, column: 7 },
+        { name: 'y', kind: 'field', file: 'Point.cs', line: 3, column: 10 },
+        { name: 'Size', kind: 'property', file: 'Point.cs', line: 4, column: 7 }
+    ]);
+});
+
+test('C# navigation distinguishes capped references and empty searches in an incomplete scope', async t => {
+    if (!(Number(dotnetSdk) >= 7)) return t.skip('Requires an installed .NET SDK (7 or newer)');
+    const { navigate } = await csharpNavigationFixture(t, {
+        'Example.slnx': '<Solution><Project Path="Example.csproj"/><Project Path="Missing.csproj"/></Solution>',
+        'Example.csproj': `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net${dotnetSdk}.0</TargetFramework></PropertyGroup>
+            <ItemGroup><Compile Remove="Excluded.cs"/></ItemGroup></Project>`,
+        'Example.cs': 'class Example {\n  void Call() {}\n  void Unused() {}\n  void Run() {\n' +
+            '    Call();\n'.repeat(101) + '  }\n}\n',
+        'Excluded.cs': 'class Excluded {}'
+    });
+    const request = { operation: 'references', file: 'Example.cs', line: 2, column: 8 };
+    const capped = await navigate(request);
+    assert.equal(capped.outcome, 'partial', JSON.stringify(capped));
+    assert.equal(capped.truncated, true);
+    assert.equal(capped.references.length, 100);
+    assert.deepEqual(capped.references[0], { file: 'Example.cs', line: 5, column: 5 });
+    assert.deepEqual(capped.references.at(-1), { file: 'Example.cs', line: 104, column: 5 });
+    assert.deepEqual(capped.omittedProjects, ['Missing.csproj']);
+    const empty = await navigate({ ...request, line: 3 });
+    assert.equal(empty.outcome, 'partial', JSON.stringify(empty));
+    assert.equal(empty.truncated, false);
+    assert.deepEqual(empty.references, []);
+    assert.deepEqual(empty.omittedProjects, ['Missing.csproj']);
+    const excluded = await navigate({ operation: 'file-symbols', file: 'Excluded.cs' });
+    assert.equal(excluded.outcome, 'partial', JSON.stringify(excluded));
+    assert.deepEqual(excluded.omittedFiles, ['Excluded.cs']);
+    assert.deepEqual(excluded.symbols, []);
+});
+
 test('mixed projects route file requests and never choose a language based on adapter opt-ins', async t => {
     const repo = await mkdtemp(path.join(import.meta.dirname, '.language-fixture-'));
     t.after(() => rm(repo, { recursive: true, force: true }));
@@ -441,7 +575,7 @@ async function requestDotnetScope(hub, sessionId, analyze) {
     }
 }
 
-test('ambiguous .NET diagnostics wait in the initiating chat and remember the selected scope per project', async t => {
+test('ambiguous .NET navigation waits in the initiating chat and shares the selected scope with diagnostics', async t => {
     if (Number(dotnetSdk) < 7 || !dotnetSdk) return t.skip('Requires an installed .NET SDK (7 or newer)');
     const root = await mkdtemp(path.join(import.meta.dirname, '.language-fixture-'));
     t.after(() => rm(root, { recursive: true, force: true }));
@@ -460,13 +594,21 @@ test('ambiguous .NET diagnostics wait in the initiating chat and remember the se
     const { sessionId: otherSession } = await hub.start({ settings, prompt: 'Unrelated chat' });
     const tool = client.sessions.get(sessionId).config.tools.find(tool => tool.name === 'workbench_language');
     const analyze = async () => JSON.parse(await tool.handler({ operation: 'diagnostics' }, { sessionId }));
-    const { result, request } = await requestDotnetScope(hub, sessionId, analyze);
+    const { result, request } = await requestDotnetScope(hub, sessionId, async () =>
+        JSON.parse(await tool.handler({ operation: 'file-symbols', file: 'Second.cs' }, { sessionId })));
     assert.deepEqual(request.choices, ['First.csproj', 'Second.csproj']);
     const answer = { kind: 'input', requestId: request.requestId, answer: 'Second.csproj' };
     await assert.rejects(hub.respond(otherSession, answer), { code: 'NOT_FOUND' });
     await assert.rejects(hub.respond(sessionId, { ...answer, answer: 'Unknown.csproj' }));
     await hub.respond(sessionId, answer);
-    const diagnostics = await result;
+    const navigation = await result;
+    assert.equal(navigation.outcome, 'complete', JSON.stringify(navigation));
+    assert.deepEqual(navigation.scope.projects, ['Second.csproj']);
+    assert.deepEqual(navigation.symbols, [
+        { name: 'Second', kind: 'class', file: 'Second.cs', line: 1, column: 7 },
+        { name: 'Value', kind: 'property', file: 'Second.cs', line: 1, column: 20 }
+    ]);
+    const diagnostics = await analyze();
     assert.equal(diagnostics.outcome, 'partial', JSON.stringify(diagnostics));
     assert.deepEqual(diagnostics.scope.projects, ['Second.csproj']);
     assert.deepEqual(diagnostics.diagnostics.map(({ file, code }) => ({ file, code })), [{ file: 'Second.cs', code: 'CS0029' }]);
@@ -737,7 +879,9 @@ test('unavailable bundled tooling does not request installation and leaves unsup
     assert.notEqual(tool.skipPermission, true);
     assert.equal((await analyze({ operation: 'diagnostics', file: 'example.rb' })).outcome, 'unsupported');
     assert.equal((await analyze({ operation: 'rename', file: 'example.ts' })).outcome, 'unsupported');
-    assert.equal((await analyze({ operation: 'references', file: 'example.cs', line: 1, column: 1 })).outcome, 'unsupported');
+    const disabled = await analyze({ operation: 'references', file: 'example.cs', line: 1, column: 1 });
+    assert.equal(disabled.outcome, 'unavailable');
+    assert.match(disabled.reason, /Enable the .NET adapter/);
     assert.equal(toolingAttempts, 0);
     const unavailable = await analyze({ operation: 'diagnostics', file: 'example.ts' });
     assert.equal(unavailable.outcome, 'unavailable');

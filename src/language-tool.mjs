@@ -4,7 +4,7 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { analyzeJavaScriptTypeScript, jsTsFile, javascriptTypescript } from './typescript-diagnostics.mjs';
 import { csharpFile, discoverLanguages, dotnet } from './language-discovery.mjs';
-import { diagnoseDotnet } from './roslyn-diagnostics.mjs';
+import { analyzeDotnet } from './roslyn-diagnostics.mjs';
 
 const require = createRequire(import.meta.url);
 const positionOperations = new Set(['definition', 'references', 'inspect']);
@@ -62,8 +62,7 @@ export function createLanguageTool({ repo, languageAdapters = async () => ({}), 
         const fileLanguage = typeof file === 'string' && (csharpFile.test(file) ? dotnet : jsTsFile.test(file) ? javascriptTypescript : null);
         if ((operation !== 'diagnostics' && operation !== 'file-symbols' && !positionOperations.has(operation)) ||
             (language !== undefined && ![dotnet, javascriptTypescript].includes(language)) ||
-            (file !== undefined && (!fileLanguage || (language !== undefined && language !== fileLanguage))) ||
-            (operation !== 'diagnostics' && (fileLanguage === dotnet || language === dotnet))) {
+            (file !== undefined && (!fileLanguage || (language !== undefined && language !== fileLanguage)))) {
             return languageResult('unsupported', { reason: 'Unsupported language or operation.' });
         }
         if (operation === 'file-symbols' && !file) {
@@ -85,14 +84,16 @@ export function createLanguageTool({ repo, languageAdapters = async () => ({}), 
             const settings = await languageAdapters();
             if (selected === dotnet) {
                 if (settings.dotnet !== true) return languageResult('unavailable', { reason: 'Enable the .NET adapter in Settings.' });
-                return await diagnoseDotnet(discovery ?? await discoverLanguages(repo), file, roslynDirectory, languageResult, {
-                    loadScope: () => loadDotnetScope(dotnetScopeFile),
-                    saveScope: choice => saveDotnetScope(dotnetScopeFile, choice),
-                    chooseScope: choices => chooseDotnetScope?.(choices, invocation),
-                    signal: invocation?.signal,
-                    host: dotnetHost,
-                    download: runDownload && ((description, perform) => runDownload(invocation, description, perform))
-                });
+                const position = positionOperations.has(operation) ? { line, column } : {};
+                return await analyzeDotnet(discovery ?? await discoverLanguages(repo),
+                    { operation, file, ...position }, roslynDirectory, languageResult, {
+                        loadScope: () => loadDotnetScope(dotnetScopeFile),
+                        saveScope: choice => saveDotnetScope(dotnetScopeFile, choice),
+                        chooseScope: choices => chooseDotnetScope?.(choices, invocation),
+                        signal: invocation?.signal,
+                        host: dotnetHost,
+                        download: runDownload && ((description, perform) => runDownload(invocation, description, perform))
+                    });
             }
             if (settings.javascriptTypescript !== true) {
                 return languageResult('unavailable', { reason: 'Enable the JavaScript/TypeScript adapter in Settings.' });
