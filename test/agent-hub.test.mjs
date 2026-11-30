@@ -903,6 +903,38 @@ test('slash completion lists enabled user skills and invokes the chosen command 
     assert.equal(session.calls.at(-1)[1].displayPrompt, prompt);
 });
 
+test('slash discovery recommends only eligible session skills for opted-in language adapters', async t => {
+    const adapters = { javascriptTypescript: true };
+    const { hub, client } = await hubFixture(t, { languageAdapters: async () => ({ ...adapters }) });
+    const name = 'analyzing-dotnet-performance';
+    const eligible = { name, enabled: true, userInvocable: true };
+    client.rpc.skills = { discover: async () => ({ skills: [eligible] }) };
+    const { sessionId } = await hub.start({ settings, prompt: 'Start' });
+    const session = client.sessions.get(sessionId);
+    const previousCalls = [...session.calls];
+    let skills = [eligible, { ...eligible, name: 'another-skill' }];
+    session.rpc.skills.list = async () => ({ skills });
+    const normal = { name, description: '' };
+    const other = { name: 'another-skill', description: '' };
+    assert.deepEqual(await hub.listSkills(sessionId), [normal, other]);
+
+    adapters.dotnet = true;
+    assert.deepEqual(await hub.listSkills(), [normal], 'Project discovery is not a session catalog');
+    assert.deepEqual(await hub.listSkills(sessionId), [{ ...normal, recommended: true }, other]);
+    const qualified = `dotnet-tools:${name}`;
+    skills = [{ ...eligible, name: qualified, commandName: qualified, declaredName: name }];
+    assert.deepEqual(await hub.listSkills(sessionId), [{ name: qualified, description: '', recommended: true }]);
+    for (const unavailable of [[], [{ ...eligible, enabled: false }], [{ ...eligible, userInvocable: false }]]) {
+        skills = [...unavailable, { ...eligible, name: 'another-skill' }];
+        assert.deepEqual(await hub.listSkills(sessionId), [other]);
+    }
+
+    skills = [eligible];
+    adapters.dotnet = false;
+    assert.deepEqual(await hub.listSkills(sessionId), [normal], 'Disabling the adapter preserves normal discovery');
+    assert.deepEqual(session.calls, previousCalls, 'Listing never invokes a skill or sends a turn');
+});
+
 test('slash commands expose only supported built-ins and return text without sending a message', async t => {
     const { hub, client } = await hubFixture(t);
     const { sessionId } = await hub.start({ settings, prompt: 'Start' });
