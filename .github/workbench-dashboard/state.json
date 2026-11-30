@@ -1,0 +1,19 @@
+{
+  "format": "workbench-dashboard",
+  "version": 2,
+  "revision": 1,
+  "items": [
+    {
+      "id": "6507286d-4dbe-4813-af45-c872ca1dee2e",
+      "workflow": "feature",
+      "title": "Add support for github issues",
+      "context": "",
+      "currentStepId": "shape",
+      "history": [],
+      "status": "ready",
+      "messageId": null,
+      "error": null,
+      "updatedAt": "2026-11-29T03:36:06.791Z"
+    }
+  ]
+}
