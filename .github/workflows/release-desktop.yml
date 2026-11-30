@@ -1,4 +1,5 @@
 name: Release Workbench Desktop
+run-name: Release Workbench Desktop v${{ inputs.version }}${{ inputs.release_name && format(' - {0}', inputs.release_name) || '' }}
 
 on:
   workflow_dispatch:
@@ -6,6 +7,9 @@ on:
       version:
         description: Stable desktop version (for example 0.2.0, without the v)
         required: true
+        type: string
+      release_name:
+        description: Optional name for this release (for example, Spring Update)
         type: string
 
 permissions:
@@ -21,10 +25,10 @@ jobs:
     env:
       VERSION: ${{ inputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: 24
       - name: Validate release version
@@ -53,10 +57,6 @@ jobs:
             platform: win
             arch: x64
             extension: zip
-          - runner: macos-15-intel
-            platform: mac
-            arch: x64
-            extension: dmg
           - runner: macos-15
             platform: mac
             arch: arm64
@@ -64,15 +64,16 @@ jobs:
           - runner: ubuntu-24.04
             platform: linux
             arch: x64
+            artifact_arch: x86_64
             extension: AppImage
     runs-on: ${{ matrix.runner }}
     env:
       VERSION: ${{ inputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: 24
           cache: npm
@@ -82,12 +83,12 @@ jobs:
         run: npm version "$VERSION" --no-git-tag-version --ignore-scripts
       - name: Package desktop app
         run: npm run package -- --${{ matrix.platform }} --${{ matrix.arch }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: desktop-${{ matrix.platform }}-${{ matrix.arch }}
-          path: dist/Workbench-${{ inputs.version }}-*-${{ matrix.arch }}.${{ matrix.extension }}
+          path: dist/Workbench-${{ inputs.version }}-*-${{ matrix.artifact_arch || matrix.arch }}.${{ matrix.extension }}
           if-no-files-found: error
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: matrix.platform == 'win'
         with:
           name: desktop-win-${{ matrix.arch }}-installer
@@ -102,17 +103,30 @@ jobs:
     env:
       VERSION: ${{ inputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 0
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: 24
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           pattern: desktop-*
           path: release-assets
           merge-multiple: true
+      - name: Write changelog from commit history
+        shell: bash
+        run: |
+          previous_tag=$(git tag --merged HEAD --sort=-version:refname |
+            awk '/^v[0-9]+\.[0-9]+\.[0-9]+$/ && !found { print; found=1 }')
+          range=HEAD
+          if [[ -n "$previous_tag" ]]; then
+            range="$previous_tag..HEAD"
+          fi
+          {
+            printf '## Changelog\n\n'
+            git log --no-merges --format='- %s (`%h`)' "$range"
+          } > "$RUNNER_TEMP/workbench-release-notes.md"
       - name: Commit and tag the release
         run: |
           git config user.name "github-actions[bot]"
@@ -125,6 +139,12 @@ jobs:
       - name: Publish GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_NAME: ${{ inputs.release_name }}
         run: |
-          gh release create "v$VERSION" release-assets/* --verify-tag --draft --title "Workbench v$VERSION" --generate-notes
+          title="Workbench v$VERSION"
+          if [[ -n "$RELEASE_NAME" ]]; then
+            title="$title - $RELEASE_NAME"
+          fi
+          gh release create "v$VERSION" release-assets/* --verify-tag --draft \
+            --title "$title" --notes-file "$RUNNER_TEMP/workbench-release-notes.md"
           gh release edit "v$VERSION" --draft=false

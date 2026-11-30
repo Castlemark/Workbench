@@ -129,6 +129,14 @@ async function startServer() {
     const server = await serveWorkbench(null, reportError, null, projects, {
         ...setup, editorSetup, vscodeSetup: createVSCodeSetup(),
         desktopWindow: !sideTab,
+        desktopZoom: sideTab ? undefined : action => {
+            const contents = window.webContents;
+            if (action) {
+                const zoom = Math.round(contents.getZoomFactor() * 100);
+                contents.setZoomFactor(action === 'reset' ? 1 : Math.max(50, Math.min(300, zoom + (action === 'in' ? 10 : -10))) / 100);
+            }
+            return contents.getZoomFactor();
+        },
         port: restartSideTab ? 47631 : 0,
         onLastTabClosed: sideTab ? () => app.quit() : undefined
     });

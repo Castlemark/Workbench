@@ -4,6 +4,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { validateSettings } from '../src/agent-hub.mjs';
 import { serveWorkbench } from '../src/server.mjs';
 import { workflows } from '../src/workflows.mjs';
+import manifest from '../package.json' with { type: 'json' };
 
 const workflow = workflows[0];
 const work = {
@@ -32,6 +33,7 @@ const stepStarts = [];
 const completionSource = '.scratch/fixture/issues/workflow-completion-summary.md';
 const completionPrompt = `Summarize the delivered workflow in "${completionSource}".`;
 const completionGate = Promise.withResolvers();
+const completionDocumentGate = Promise.withResolvers();
 let rejectCompletion = true;
 const setupSkill = 'mattpocock-skills:setup-matt-pocock-skills';
 const journey = process.argv[2];
@@ -73,10 +75,10 @@ const board = {
         return getState();
     },
     ownsSession: async id => id === work.sessionId,
-    getDocument: async ({ source }) => ({ source, title: 'Preview fixture', status: 'ready',
-        contents: source === completionSource
-            ? '# Open fixture 3\n\n## Delivered\n\nThe change is ready.\n\n- **Verified** the change.'
-            : 'Preview contents' })
+    async getDocument({ source }) {
+        const contents = source === completionSource ? await completionDocumentGate.promise : 'Preview contents';
+        return { source, title: 'Preview fixture', status: 'ready', contents };
+    }
 };
 Object.assign(queue.find(item => item.id === 'false-2'), {
     currentStepId: 'review', status: 'choosing', sessionId: work.sessionId,
@@ -260,6 +262,10 @@ async function openDashboard() {
         }
     }, {
         desktopWindow,
+        desktopZoom: desktopWindow ? action => {
+            if (action) window.webContents.setZoomFactor(action === 'reset' ? 1 : 1.3);
+            return window.webContents.getZoomFactor();
+        } : undefined,
         ...(journey === 'chat' ? { dictation: { status: async () => ({ installed: true }) } } : {}),
         checkSetup: async () => ({ ready: true, authenticated: true, missingSkills: [] }),
         vscodeSetup: { check: async () => ({ installed: false }) }
@@ -281,8 +287,35 @@ async function openDashboard() {
     await until(`document.querySelector('#welcome-projects button:not(:disabled)')?.textContent.includes('Renderer project')`);
     assert.equal(await contents.executeJavaScript(`document.querySelector('body > header').classList.contains('desktop-titlebar')`),
         desktopWindow, 'Only the desktop view opts into the custom title bar');
+    if (journey === 'setup') await checkHeaderSettings(contents, false, false);
     await contents.executeJavaScript(`document.querySelector('#welcome-projects button').click()`);
     return contents;
+}
+
+async function checkHeaderSettings(contents, desktop, inProject) {
+    const originalZoom = contents.getZoomFactor();
+    await contents.executeJavaScript(`(() => {
+        const button = document.querySelector('#settings-button');
+        button.focus();
+        button.click();
+    })()`);
+    await until(`document.querySelector('#settings-menu:popover-open')
+        && document.querySelector('#settings-version').textContent === ${JSON.stringify(manifest.version)}`);
+    assert.deepEqual(await contents.executeJavaScript(`[
+        document.querySelector('#settings-runtime').textContent,
+        document.querySelector('#settings-zoom').hidden,
+        document.querySelector('#settings-setup').hidden
+    ]`), [desktop ? 'Desktop app' : 'Browser / VS Code side tab', !desktop, !inProject]);
+    if (desktop) {
+        await contents.executeJavaScript(`document.querySelector('#settings-zoom [data-zoom="in"]').click()`);
+        await until(`document.querySelector('#settings-zoom-value').value === '130%'`);
+        assert.ok(Math.abs(contents.getZoomFactor() - 1.3) < 0.001);
+        await contents.executeJavaScript(`document.querySelector('#settings-zoom [data-zoom="reset"]').click()`);
+        await until(`document.querySelector('#settings-zoom-value').value === '100%'`);
+        contents.setZoomFactor(originalZoom);
+    }
+    await contents.executeJavaScript(`document.querySelector('#settings-menu [popovertargetaction="hide"]').click()`);
+    await until(`!document.querySelector('#settings-menu').matches(':popover-open')`);
 }
 
 async function checkDashboardFit(contents) {
@@ -602,6 +635,7 @@ async function checkDashboard(contents) {
     assert.equal(await thumbPosition(), null, 'The scrollbar hides after release and pointer exit');
     await contents.executeJavaScript(`document.querySelector('#dashboard').scrollTop = 0`);
     await checkWorkflowListScrollbar(contents);
+    await checkHeaderSettings(contents, true, true);
     window.setContentSize(...originalContentSize);
     contents.setZoomFactor(1.25);
     await contents.debugger.sendCommand('Emulation.setDeviceMetricsOverride', {
@@ -1678,7 +1712,9 @@ async function checkCompletion(contents) {
         observer.observe(dialog, { attributes: true, attributeFilter: ['open'] });
     })()`);
     completionGate.resolve();
-    await until(`document.querySelector('.work-summary + .workflow-completion-summary + .graph-viewport')`);
+    await until(`document.querySelector('.work-summary + .workflow-completion-summary[hidden] + .graph-viewport')`);
+    completionDocumentGate.resolve('# Open fixture 3\n\n## Delivered\n\nThe change is ready.\n\n- **Verified** the change.');
+    await until(`document.querySelector('.work-summary + .workflow-completion-summary:not([hidden]) + .graph-viewport')`);
     assert.deepEqual(await contents.executeJavaScript(`(() => {
         const panel = document.querySelector('.workflow-completion-summary');
         return [panel.querySelector('li strong')?.textContent, getComputedStyle(panel).animationName,

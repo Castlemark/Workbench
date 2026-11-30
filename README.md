@@ -15,7 +15,7 @@ and decide when to move on.
 
 ## Quick start
 
-You need macOS or Windows (x64 or ARM64), Node.js 22.12 or newer, Git on your
+You need macOS on Apple Silicon or Windows (x64 or ARM64), Node.js 22.12 or newer, Git on your
 `PATH`, and a GitHub account with Copilot access.
 
 From your Workbench clone:

@@ -34,15 +34,20 @@ when updating the PNG.
 
 In GitHub, go to **Actions > Release Workbench Desktop > Run workflow**.
 Select `main` and enter a stable version higher than the current one, such as
-`0.2.0` (without the `v`). When verification and all four builds pass, the
+`0.2.0` (without the `v`). The version appears in the Actions run name and
+release title. If you enter an optional release name, it appears alongside the
+version in both places. When verification and all three builds pass, the
 [release workflow](.github/workflows/release-desktop.yml) commits the version
 in the desktop manifest and lockfile, pushes that commit and its `v` tag
 together, then publishes a GitHub Release with:
 
 - Windows x64 setup `.exe` (installs for the current user without administrator access).
 - Windows x64 portable ZIP (extract before launching `Workbench.exe`).
-- macOS DMGs for Apple Silicon and Intel.
+- macOS DMG for Apple Silicon (ARM64).
 - Linux x64 AppImage (make it executable before launching).
+
+The changelog lists non-merge commits since the previous desktop version tag,
+including direct pushes to `main`. The first release lists all non-merge commits.
 
 Windows packages are unsigned and macOS packages are ad-hoc signed, not
 Developer ID signed or notarized. OS trust warnings may apply.

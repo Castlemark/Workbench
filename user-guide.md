@@ -25,8 +25,10 @@ The desktop header stays above the scrollable page. Drag its empty space to move
 the window.
 The window controls are native; on Windows and Linux, press Alt to show the
 application menu.
-The desktop app starts at 120% zoom. Use **View** → **Zoom In** or **Zoom Out**
-to adjust it without changing VS Code.
+The desktop app starts at 120% zoom. Use **Settings** in the header or
+**View** → **Zoom In** or **Zoom Out** to adjust it without changing VS Code.
+The Settings panel also shows the Workbench version and dictation availability,
+and links back to Copilot and VS Code setup on the home screen.
 
 In the VS Code **Agents** window for the Workbench source folder, choose
 **Launch Workbench desktop** from the top-bar Run menu. This runs `npm start`

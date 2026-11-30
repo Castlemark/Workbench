@@ -81,14 +81,17 @@ header.desktop-titlebar {
     padding-right: max(38px, calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw) + 12px));
     -webkit-app-region: drag;
 }
-.desktop-titlebar :is(.home-link, .project-picker) { -webkit-app-region: no-drag; }
+.desktop-titlebar :is(.home-link, .project-picker, #settings-button, #settings-menu) { -webkit-app-region: no-drag; }
 .home-link { display: flex; align-items: center; gap: 18px; color: inherit; text-decoration: none; }
 .project-picker { margin-inline-start: auto; }
 .project-picker:not([hidden]) { display: flex; align-items: center; gap: 8px; }
-#refresh { display: none; flex: none; place-items: center; width: 36px; height: 36px; padding: 0; }
+:is(#refresh, #settings-button) { display: grid; flex: none; place-items: center; width: 36px; height: 36px; padding: 0; }
+#refresh { display: none; }
 body:has(> #dashboard:not([hidden])) #refresh { display: grid; }
-#refresh:is(:hover, [aria-busy="true"]) { color: var(--pink); border-color: var(--pink); }
-#refresh svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+:is(#refresh, #settings-button):is(:hover, [aria-busy="true"]), #settings-button:has(+ #settings-menu:popover-open) { color: var(--pink); border-color: var(--pink); }
+:is(#refresh, #settings-button) svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+#settings-button { anchor-name: --settings-button; }
+#project-picker[hidden] + #settings-button { margin-inline-start: auto; }
 @media (prefers-reduced-motion: no-preference) {
     #refresh[aria-busy="true"] svg { animation: spin .9s linear infinite; }
 }
@@ -100,7 +103,22 @@ body:has(> #dashboard:not([hidden])) #refresh { display: grid; }
 .project-name { grid-column: 1; font-weight: 650; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .project-chevron { grid-column: 2; grid-row: 1 / span 2; width: 12px; height: 8px; background: var(--muted); clip-path: polygon(0 0, 50% 65%, 100% 0, 100% 35%, 50% 100%, 0 35%); rotate: 180deg; }
 #project-button:has(~ #project-menu:popover-open) .project-chevron { rotate: 0deg; }
-#project-menu { --picker-popover-offset: -4px; position-anchor: --project-button; position-area: bottom span-left; position-try-fallbacks: flip-inline; inset: auto; margin: 8px 0 0; width: min(420px, calc(100vw - 32px)); padding: 14px; color: inherit; background: var(--popover-surface); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 18px 40px #0009; }
+:is(#project-menu, #settings-menu) { --picker-popover-offset: -4px; position-area: bottom span-left; position-try-fallbacks: flip-inline; inset: auto; margin: 8px 0 0; width: min(420px, calc(100vw - 32px)); padding: 14px; color: inherit; background: var(--popover-surface); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 18px 40px #0009; }
+#project-menu { position-anchor: --project-button; }
+#settings-menu { position-anchor: --settings-button; max-height: calc(100dvh - 76px); }
+.settings-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+#settings-menu h2 { margin: 0; font-size: 16px; }
+.settings-details { display: grid; grid-template-columns: max-content 1fr; gap: 8px 16px; margin: 12px 0; font-size: 13px; }
+.settings-details dt { color: var(--muted); }
+.settings-details dd { margin: 0; }
+.settings-zoom:not([hidden]) { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 13px; }
+.settings-zoom span { margin-inline-end: auto; }
+#settings-menu .hint { margin: 12px 0 0; font-size: 12px; }
+#settings-menu :is(#settings-status, #settings-setup-status):empty { display: none; }
+@media (max-width: 500px) {
+    header, .home-link { gap: 8px; }
+    .project-picker, #project-button { min-width: 0; }
+}
 #project-list { list-style: none; margin: 10px 0; padding: 0; display: grid; gap: 4px; }
 #project-list li { display: flex; align-items: center; gap: 6px; }
 .project-option { flex: 1; min-width: 0; display: grid; padding: 8px 10px; text-align: left; background: transparent; border: 1px solid transparent; border-radius: 8px; }

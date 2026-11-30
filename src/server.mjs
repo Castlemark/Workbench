@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { WorkbenchError, requireValue } from './errors.mjs';
 import { createNemotronDictation, maxDictationBytes } from './nemotron-dictation.mjs';
+import manifest from '../package.json' with { type: 'json' };
 
 const assets = {
     '/': ['index.html', 'text/html; charset=utf-8'],
@@ -15,6 +16,7 @@ const assets = {
     '/vendor/markdown-it.mjs': ['vendor/markdown-it.mjs', 'text/javascript; charset=utf-8'],
     '/client.mjs': ['client.mjs', 'text/javascript; charset=utf-8'],
     '/renderer-request.mjs': ['renderer-request.mjs', 'text/javascript; charset=utf-8'],
+    '/settings.mjs': ['settings.mjs', 'text/javascript; charset=utf-8'],
     '/dashboard-refresh.mjs': ['dashboard-refresh.mjs', 'text/javascript; charset=utf-8'],
     '/chat.mjs': ['chat.mjs', 'text/javascript; charset=utf-8'],
     '/chat-session.mjs': ['chat-session.mjs', 'text/javascript; charset=utf-8'],
@@ -65,7 +67,7 @@ function authorized(supplied, token) {
 
 export async function serveWorkbench(initialBoard, reportError, initialHub, projects, {
     checkSetup, signIn, signInStatus, cancelSignIn, installSkills, editorSetup, vscodeSetup, onLastTabClosed, port = 0, desktopWindow = false,
-    dictation = createNemotronDictation()
+    dictation = createNemotronDictation(), desktopZoom
 } = {}) {
     let active = { board: initialBoard, hub: initialHub, token: randomBytes(32).toString('hex') };
     const streams = new Set();
@@ -77,6 +79,7 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
         '/home.mjs': ['home.mjs', 'text/javascript; charset=utf-8'],
         '/project-picker.mjs': assets['/project-picker.mjs'],
         '/renderer-request.mjs': assets['/renderer-request.mjs'],
+        '/settings.mjs': assets['/settings.mjs'],
         '/desktop-scrollbar.mjs': assets['/desktop-scrollbar.mjs'],
         '/side-tab.mjs': assets['/side-tab.mjs'],
         '/tooltip.mjs': assets['/tooltip.mjs'],
@@ -105,6 +108,12 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
             '/api/editor/disconnect': jsonRoute(editorSetup.disconnect)
         } : {})
     };
+    const settingsRoutes = desktopZoom ? {
+        '/api/settings/zoom': jsonRoute(input => {
+            requireValue(['in', 'out', 'reset'].includes(input?.action), 'Choose Zoom in, Zoom out, or Reset.');
+            return { zoom: desktopZoom(input.action) };
+        })
+    } : {};
     let origin;
     const server = http.createServer(async (request, response) => {
         const context = active;
@@ -256,6 +265,7 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
             const readSession = () => ownedSession(url.searchParams.get('sessionId'));
             const readDocument = () => board.getDocument({ source: parameter('source', 'Provide exactly one document source.') });
             const exactReads = {
+                '/api/settings': () => ({ version: manifest.version, desktop: desktopWindow, dictation: Boolean(dictation), zoom: desktopZoom?.() }),
                 ...(projects ? { '/api/projects': projects.list } : {}),
                 ...(board ? { '/api/state': dashboardState } : {
                     ...(checkSetup ? { '/api/setup': checkSetup } : {}),
@@ -296,6 +306,7 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
                 }
             }
             const writes = board ? {
+                ...settingsRoutes,
                 '/api/create': jsonRoute(async input => {
                     await board.skillSetup?.requireReady();
                     assertActive();
@@ -332,7 +343,7 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
                     await projects.goHome();
                     return {};
                 }) } : {})
-            } : homeRoutes;
+            } : { ...homeRoutes, ...settingsRoutes };
             if (request.method !== 'POST' || !Object.hasOwn(writes, request.url)) {
                 json(404, { error: 'Endpoint not found.' });
                 return;
