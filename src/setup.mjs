@@ -1,6 +1,4 @@
 import { execFile } from 'node:child_process';
-import { access } from 'node:fs/promises';
-import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { WorkbenchError } from './store.mjs';
@@ -15,67 +13,6 @@ const marketplaceSource = 'mattpocock/skills';
 const pluginName = 'mattpocock-skills';
 const pluginSpec = `${pluginName}@${marketplaceName}`;
 const runFile = promisify(execFile);
-const bridgeExtension = 'castlemark.workbench-editor-bridge';
-
-async function findVSCode() {
-    const windows = process.platform === 'win32';
-    const cli = windows ? 'code.cmd' : 'code';
-    const windowsBins = [process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'Programs'),
-        process.env.ProgramFiles, process.env['ProgramFiles(x86)']]
-        .filter(Boolean).map(root => path.join(root, 'Microsoft VS Code', 'bin'));
-    const macBins = ['/Applications', path.join(os.homedir(), 'Applications')]
-        .map(root => path.join(root, 'Visual Studio Code.app', 'Contents', 'Resources', 'app', 'bin'));
-    const bins = windows ? windowsBins : process.platform === 'darwin' ? macBins : [];
-    for (const dir of new Set([...bins, ...(process.env.PATH ?? '').split(path.delimiter)].filter(dir => path.isAbsolute(dir)))) {
-        const executable = path.join(dir, cli);
-        try {
-            await access(executable);
-        } catch (error) {
-            if (error.code === 'ENOENT' || error.code === 'ENOTDIR') continue;
-            throw error;
-        }
-        return (args, timeout) => runFile(
-            windows ? process.env.ComSpec || 'cmd.exe' : executable,
-            windows ? ['/d', '/c', '.\\code.cmd', ...args] : args,
-            { cwd: dir, timeout, windowsHide: true }
-        );
-    }
-    return null;
-}
-
-export function createVSCodeSetup(find = findVSCode) {
-    let installing = false;
-
-    async function inspect(run) {
-        if (!run) return { installed: false, bridgeInstalled: false };
-        const { stdout } = await run(['--list-extensions'], 10000);
-        return { installed: true, bridgeInstalled: stdout.toLowerCase().split(/\s+/).includes(bridgeExtension) };
-    }
-
-    return {
-        async check() {
-            return inspect(await find());
-        },
-        async install() {
-            if (installing) throw new WorkbenchError('SETUP_ACTION_FAILED', 'Workbench Editor Bridge installation is already in progress.');
-            installing = true;
-            try {
-                const run = await find();
-                if (!run) throw new WorkbenchError('SETUP_ACTION_FAILED', 'VS Code was not found. Install VS Code first.');
-                const status = await inspect(run);
-                if (status.bridgeInstalled) return status;
-                await run(['--install-extension', bridgeExtension], 120000);
-                const updated = await inspect(run);
-                if (!updated.bridgeInstalled) {
-                    throw new WorkbenchError('SETUP_ACTION_FAILED', 'VS Code did not report the extension as installed.');
-                }
-                return updated;
-            } finally {
-                installing = false;
-            }
-        }
-    };
-}
 
 export async function inspectSetup(client) {
     const [auth, { skills }] = await Promise.all([

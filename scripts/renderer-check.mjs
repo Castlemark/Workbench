@@ -38,10 +38,12 @@ let rejectCompletion = true;
 const setupSkill = 'mattpocock-skills:setup-matt-pocock-skills';
 const journey = process.argv[2];
 let dashboardRefreshGate;
+let dashboardRefreshStarted;
 let setup = journey === 'setup' ? { skill: setupSkill, sessionId: null } : null;
 const setupId = 'repository-setup';
 const board = {
     async getState() {
+        dashboardRefreshStarted?.resolve();
         await dashboardRefreshGate?.promise;
         return getState();
     },
@@ -60,6 +62,13 @@ const board = {
         const { agent } = validateSettings(settings, catalog);
         stepStarts.push({ session, agent, note });
         Object.assign(queue.find(item => item.id === workId), { status: 'awaiting-confirmation', sessionId: work.sessionId });
+        return getState();
+    },
+    async completeStep({ workId, stepId, notes }) {
+        const item = queue.find(item => item.id === workId);
+        assert.equal(stepId, item.currentStepId);
+        item.history.push({ stepId, nextStepId: 'spec', notes });
+        Object.assign(item, { status: 'ready', currentStepId: 'spec' });
         return getState();
     },
     async finishWorkflow({ workId, stepId }) {
@@ -267,8 +276,7 @@ async function openDashboard() {
             return window.webContents.getZoomFactor();
         } : undefined,
         ...(journey === 'chat' ? { dictation: { status: async () => ({ installed: true }) } } : {}),
-        checkSetup: async () => ({ ready: true, authenticated: true, missingSkills: [] }),
-        vscodeSetup: { check: async () => ({ installed: false }) }
+        checkSetup: async () => ({ ready: true, authenticated: true, missingSkills: [] })
     });
     window = new BrowserWindow({ show: false, width: 750, height: 760,
         ...(desktopWindow ? {
@@ -294,6 +302,26 @@ async function openDashboard() {
 
 async function checkHeaderSettings(contents, desktop, inProject) {
     const originalZoom = contents.getZoomFactor();
+    const gaps = await contents.executeJavaScript(`(() => {
+        const buttons = ['#project-button', '#refresh', '#settings-button']
+            .map(selector => document.querySelector(selector))
+            .filter(button => button.checkVisibility())
+            .map(button => button.getBoundingClientRect());
+        return buttons.slice(1).map((button, index) => Math.round(button.left - buttons[index].right));
+    })()`);
+    assert.deepEqual(gaps, inProject ? [8, 8] : [8], 'Visible header controls are spaced 8px apart');
+    const popupGaps = await contents.executeJavaScript(`(() => {
+        const header = document.querySelector('body > header').getBoundingClientRect();
+        const gear = document.querySelector('#settings-button').getBoundingClientRect();
+        return ['#project-button', '#settings-button'].map(selector => {
+            const button = document.querySelector(selector);
+            button.click();
+            const popup = document.getElementById(button.getAttribute('popovertarget')).getBoundingClientRect();
+            button.click();
+            return [Math.round(popup.top - header.bottom), Math.round(popup.right - gear.right)];
+        });
+    })()`);
+    assert.deepEqual(popupGaps, [[8, 0], [8, 0]], 'Both popovers align to the same header edges');
     await contents.executeJavaScript(`(() => {
         const button = document.querySelector('#settings-button');
         button.focus();
@@ -304,8 +332,12 @@ async function checkHeaderSettings(contents, desktop, inProject) {
     assert.deepEqual(await contents.executeJavaScript(`[
         document.querySelector('#settings-runtime').textContent,
         document.querySelector('#settings-zoom').hidden,
-        document.querySelector('#settings-setup').hidden
-    ]`), [desktop ? 'Desktop app' : 'Browser / VS Code side tab', !desktop, !inProject]);
+        document.querySelectorAll('#setup-panel').length
+    ]`), [desktop ? 'Desktop app' : 'Browser / VS Code side tab', !desktop, 1]);
+    await until(`document.querySelector('#settings-setup #setup-panel #welcome-copilot-status')?.textContent === 'Copilot signed in'
+        && document.querySelector('#welcome-skills-status').textContent === 'Matt Pocock skills ready'`);
+    if (inProject) assert.ok(await contents.executeJavaScript(`document.querySelector('#dashboard')
+        && document.querySelector('#settings-menu:popover-open')`));
     if (desktop) {
         await contents.executeJavaScript(`document.querySelector('#settings-zoom [data-zoom="in"]').click()`);
         await until(`document.querySelector('#settings-zoom-value').value === '130%'`);
@@ -314,8 +346,9 @@ async function checkHeaderSettings(contents, desktop, inProject) {
         await until(`document.querySelector('#settings-zoom-value').value === '100%'`);
         contents.setZoomFactor(originalZoom);
     }
-    await contents.executeJavaScript(`document.querySelector('#settings-menu [popovertargetaction="hide"]').click()`);
+    await contents.executeJavaScript(`document.querySelector('#settings-button').click()`);
     await until(`!document.querySelector('#settings-menu').matches(':popover-open')`);
+    if (!inProject) await until(`document.querySelector('.welcome-grid > #setup-panel')`);
 }
 
 async function checkDashboardFit(contents) {
@@ -712,6 +745,8 @@ async function checkDashboard(contents) {
     try {
         await contents.executeJavaScript(`document.querySelector('#refresh').click()`);
         await until(`document.querySelector('#refresh[aria-busy="true"] svg')?.getAnimations().length`);
+        await until(`document.querySelector('#refresh[aria-busy="true"] svg')
+            ?.getAnimations()[0]?.effect.getComputedTiming().currentIteration >= 1`);
         assert.ok(await contents.executeJavaScript(`(() => {
             const button = document.querySelector('header #project-button + #refresh');
             const { width, height } = button.getBoundingClientRect();
@@ -722,7 +757,35 @@ async function checkDashboard(contents) {
         dashboardRefreshGate = undefined;
     }
     await until(`document.querySelector('[data-work-id="false-4"] .item-select').textContent === 'Changed outside the active view'`);
-    assert.equal(await contents.executeJavaScript(`document.querySelector('#refresh svg').getAnimations().length`), 0);
+    await until(`!document.querySelector('#refresh svg').getAnimations().length`);
+    await contents.executeJavaScript(`(() => {
+        const button = document.querySelector('#refresh');
+        button.dataset.turns = '0';
+        button.querySelector('svg').addEventListener('animationiteration', () => {
+            button.dataset.turns = String(Number(button.dataset.turns) + 1);
+        });
+        document.querySelector('#refresh-status').textContent = '';
+        button.click();
+    })()`);
+    await until(`document.querySelector('#refresh-status').textContent === 'Dashboard refreshed.'`);
+    await until(`!document.querySelector('#refresh svg').getAnimations().length`);
+    assert.equal(await contents.executeJavaScript(`document.querySelector('#refresh').dataset.turns`), '1',
+        'A fast manual refresh makes exactly one turn');
+    dashboardRefreshGate = Promise.withResolvers();
+    dashboardRefreshStarted = Promise.withResolvers();
+    try {
+        await Promise.race([
+            dashboardRefreshStarted.promise,
+            delay(4500, undefined, { ref: false }).then(() => assert.fail('Background refresh did not start'))
+        ]);
+        assert.ok(await contents.executeJavaScript(`(() => {
+            const button = document.querySelector('#refresh');
+            return !button.hasAttribute('aria-busy') && !button.querySelector('svg').getAnimations().length;
+        })()`), 'A background refresh does not animate the button');
+    } finally {
+        dashboardRefreshGate.resolve();
+        dashboardRefreshGate = dashboardRefreshStarted = undefined;
+    }
     await contents.debugger.sendCommand('Emulation.setEmulatedMedia', {
         features: [{ name: 'prefers-reduced-motion', value: 'reduce' }]
     });
@@ -750,6 +813,40 @@ async function checkDashboard(contents) {
         const viewport = document.querySelector('.graph-viewport');
         return [viewport.scrollLeft, document.activeElement === viewport];
     })()`), [graphScroll, true], 'A same-work redraw restores graph scroll and focus');
+    const refreshCenter = await contents.executeJavaScript(`(() => {
+        document.querySelector('#refresh-status').textContent = '';
+        const { left, top, width, height } = document.querySelector('#refresh').getBoundingClientRect();
+        return { x: left + width / 2, y: top + height / 2 };
+    })()`);
+    await contents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', ...refreshCenter });
+    await until(`(() => {
+        const tip = document.querySelector('#workbench-tooltip[role="tooltip"]:not([hidden])');
+        return tip?.textContent.includes('workflow and ticket updates')
+            && tip.textContent.includes('after editing a spec or ticket outside Workbench')
+            && document.querySelector('#refresh').getAttribute('aria-describedby') === tip.id;
+    })()`);
+    for (const [type, buttons] of [['mousePressed', 1], ['mouseReleased', 0]]) {
+        await contents.debugger.sendCommand('Input.dispatchMouseEvent', { type, ...refreshCenter, button: 'left', buttons, clickCount: 1 });
+    }
+    await until(`document.querySelector('#refresh-status')?.checkVisibility()
+        && document.querySelector('#refresh-status').textContent === 'Dashboard refreshed.'`);
+    assert.ok(await contents.executeJavaScript(`document.querySelector('#workbench-tooltip').hidden`),
+        'The tooltip clears when refresh feedback appears');
+    assert.equal(await contents.executeJavaScript(`document.querySelector('#refresh svg').getAnimations().length`), 0,
+        'Reduced motion leaves only the refresh status');
+    await contents.executeJavaScript(`(() => {
+        const context = document.querySelector('#active .work-context');
+        context.open = true;
+        context.querySelector('.context-heading button').click();
+        const draft = context.querySelector('#context-editor');
+        draft.value = 'Unsaved context';
+        draft.dispatchEvent(new Event('input'));
+        document.querySelector('#refresh').click();
+    })()`);
+    await until(`document.querySelector('#refresh-status').textContent === 'Finish your current action or edits before refreshing.'`);
+    assert.equal(await contents.executeJavaScript(`document.querySelector('#context-editor').value`), 'Unsaved context');
+    await contents.executeJavaScript(`document.querySelector('#context-editor').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+        document.querySelector('#active .work-context').open = false`);
     assert.equal(await contents.executeJavaScript(`(() => {
         const node = document.querySelector('.workflow-graph .step.current');
         const graph = node.closest('.workflow-graph');
@@ -1483,6 +1580,22 @@ async function checkChat(contents) {
     await contents.executeJavaScript(`document.querySelector('#chat-close').click()`);
     await open();
     await verifyNarration();
+    emit('tool.execution_start', { toolCallId: 'diff-fixture', toolName: 'apply_patch', title: 'Update fixture' });
+    emit('tool.execution_complete', {
+        toolCallId: 'diff-fixture', success: true, modifiedFiles: ['fixture.md'],
+        diffStats: { added: 1, removed: 1, patches: [{ name: 'fixture.md', text: '@@ -1 +1 @@\n-before\n+after', added: 1, removed: 1 }] }
+    });
+    await until(`document.querySelector('#chat-log .chat-diff-button')`);
+    await contents.executeJavaScript(`document.querySelector('#chat-log .chat-diff-button').click()`);
+    await until(`document.querySelector('#diff-preview:popover-open .file-change')`);
+    assert.deepEqual(await contents.executeJavaScript(`(() => {
+        const change = document.querySelector('#diff-preview .file-change');
+        return ['h4', '.diff-removed', '.diff-added'].map(selector => change.querySelector(selector).textContent);
+    })()`), ['fixture.md', '-before', '+after']);
+    assert.equal(await contents.executeJavaScript(`document.querySelector('#diff-preview .file-change button') === null`), true,
+        'Captured diffs are previewed in Workbench only');
+    await escape();
+    await until(`!document.querySelector('#diff-preview:popover-open') && document.querySelector('#chat-dialog').open`);
     emit('assistant.turn_start', {});
     emit('assistant.intent', { intent: 'About to stop' });
     await until(`document.querySelector('#chat-log > .chat-progress')?.textContent === 'About to stop'`);
@@ -1560,6 +1673,34 @@ async function checkChat(contents) {
         { session: 'continue', agent: null, note: undefined },
         { session: 'new', agent: 'reviewer', note: '/stop and compare the two approaches' }
     ]);
+    emit('user.message', { content: 'Another workflow request', request: { kind: 'step', workId: work.id, stepId: work.currentStepId } });
+    const draft = note => `\`\`\`workbench-handoff\n${note}\n\`\`\``;
+    emit('assistant.message', { messageId: 'older-handoff', content: draft('A different work item.') });
+    await until(`document.querySelector('#chat-log').textContent.includes('A different work item.')`);
+    assert.equal(await contents.executeJavaScript(`document.querySelector('#chat-finish-notes').value`), '');
+    emit('user.message', { content: 'Shape the idea', request: { kind: 'step', workId: 'false-1', stepId: work.currentStepId } });
+    emit('assistant.turn_start', {});
+    const field = `document.querySelector('#chat-finish-notes')`;
+    const note = '- Keep **saved files only**.';
+    emit('assistant.message', { messageId: 'legitimate-handoff', content: draft(note) });
+    sessionStatus = 'idle';
+    emit('session.idle', {});
+    await until(`${field}.value === ${JSON.stringify(note)} && ${field}.checkVisibility()`);
+    const edited = `${note}\n- Verify references.`;
+    await contents.executeJavaScript(`${field}.value = ${JSON.stringify(edited)}; ${field}.dispatchEvent(new Event('input'))`);
+    emit('assistant.message', { messageId: 'newer-handoff', content: draft('Do not overwrite the edit.') });
+    await until(`document.querySelector('#chat-log').textContent.includes('Do not overwrite the edit.')`);
+    assert.equal(await contents.executeJavaScript(`${field}.value`), edited);
+    await contents.executeJavaScript(`document.querySelector('#chat-finish-complete').click()`);
+    const disclosure = `document.querySelector('.timeline details')`;
+    await until(`${disclosure}?.querySelector('.timeline-notes').textContent.includes('Verify references.')`);
+    assert.deepEqual(await contents.executeJavaScript(`(() => {
+        const detail = ${disclosure};
+        const note = detail.querySelector('.timeline-notes');
+        const before = !detail.open && !note.checkVisibility();
+        detail.querySelector('summary').click();
+        return [before, detail.open, note.querySelector('strong').textContent];
+    })()`), [true, true, 'saved files only']);
 }
 
 async function checkCompletion(contents) {

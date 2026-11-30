@@ -75,12 +75,3 @@ when it improves one of those answers.
   [architecture.md](architecture.md).
 
 Link to the owning document instead of duplicating its instructions.
-
-## Release the VS Code extension
-
-The [publish workflow](.github/workflows/publish-extension.yml) runs on pushes
-to `main` that change `vscode-extension/`. Changes outside that folder alone
-do not trigger it. Bump the version in the
-[extension manifest](vscode-extension/package.json) to release an update;
-versions already on the Marketplace are skipped. The workflow can also be run
-manually from `main`.

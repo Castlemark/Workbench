@@ -8,7 +8,7 @@ import { runInNewContext } from 'node:vm';
 import { createProjects, projectPaths } from '../src/projects.mjs';
 import { activateProject } from '../src/project-activation.mjs';
 import { serveWorkbench } from '../src/server.mjs';
-import { createSetupActions, createVSCodeSetup, inspectSetup, installMattPocockSkills, requireSetup } from '../src/setup.mjs';
+import { createSetupActions, inspectSetup, installMattPocockSkills, requireSetup } from '../src/setup.mjs';
 import { createProjectSkillSetup, projectSetupSkill } from '../src/project-skill-setup.mjs';
 
 const [a, b, chosenPath, missing] = ['a', 'b', 'c with spaces', 'missing'].map(name => path.resolve('test projects', name));
@@ -461,15 +461,7 @@ test('home stays locked until Copilot is signed in and every required plugin ski
 test('setup actions require a request token and return the refreshed status', async t => {
     const calls = [];
     const { projects } = fixture({ active: null });
-    const vscodeSetup = {
-        check: async () => ({ installed: true, bridgeInstalled: false }),
-        install: async () => {
-            calls.push('editor-bridge');
-            return { installed: true, bridgeInstalled: true };
-        }
-    };
     const live = await serveWorkbench(null, assert.fail, null, projects, {
-        vscodeSetup,
         signIn: async () => {
             calls.push('sign-in');
             return { authenticated: true, missingSkills: ['tdd'], ready: false };
@@ -485,40 +477,12 @@ test('setup actions require a request token and return the refreshed status', as
     const post = (route, headers) => fetch(new URL(`api/setup/${route}`, live.url), {
         method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: '{}'
     });
-    const getVSCode = headers => fetch(new URL('api/setup/vscode', live.url), { headers });
-    assert.match(html, /href="https:\/\/code\.visualstudio\.com\/Download"[^>]+hidden/);
-    assert.equal((await getVSCode()).status, 403);
-    assert.deepEqual(await (await getVSCode({ 'X-Workbench-Token': token })).json(), { installed: true, bridgeInstalled: false });
     assert.equal((await post('sign-in')).status, 403);
-    assert.equal((await post('install-editor-bridge')).status, 403);
     assert.equal((await post('install-skills', { 'X-Workbench-Token': token, Origin: 'https://example.com' })).status, 403);
     assert.deepEqual(calls, []);
     assert.equal((await (await post('sign-in', { 'X-Workbench-Token': token })).json()).ready, false);
     assert.equal((await (await post('install-skills', { 'X-Workbench-Token': token })).json()).ready, true);
-    assert.deepEqual(await (await post('install-editor-bridge', { 'X-Workbench-Token': token })).json(), { installed: true, bridgeInstalled: true });
-    assert.deepEqual(calls, ['sign-in', 'install', 'editor-bridge']);
-});
-
-test('optional VS Code setup distinguishes missing VS Code from a missing bridge and verifies installation', async () => {
-    const missing = createVSCodeSetup(async () => null);
-    assert.deepEqual(await missing.check(), { installed: false, bridgeInstalled: false });
-    await assert.rejects(missing.install(), /Install VS Code first/);
-
-    let stdout = 'castlemark.workbench-editor-bridge-other\r\n';
-    let installSucceeds = false;
-    const commands = [];
-    const setup = createVSCodeSetup(async () => async args => {
-        if (args[0] === '--list-extensions') return { stdout };
-        commands.push(args);
-        if (installSucceeds) stdout += 'Castlemark.workbench-editor-bridge\r\n';
-    });
-    assert.deepEqual(await setup.check(), { installed: true, bridgeInstalled: false });
-    await assert.rejects(setup.install(), /did not report the extension as installed/);
-    assert.deepEqual(commands, [['--install-extension', 'castlemark.workbench-editor-bridge']]);
-    installSucceeds = true;
-    assert.deepEqual(await setup.install(), { installed: true, bridgeInstalled: true });
-    assert.deepEqual(await setup.install(), { installed: true, bridgeInstalled: true });
-    assert.equal(commands.length, 2);
+    assert.deepEqual(calls, ['sign-in', 'install']);
 });
 
 test('skills setup installs the official plugin and refuses a mismatched marketplace', async () => {

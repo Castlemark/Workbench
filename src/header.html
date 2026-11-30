@@ -17,9 +17,10 @@
                 <span id="project-name" class="project-name">No project</span>
                 <span class="project-chevron" aria-hidden="true"></span>
             </button>
-            <button id="refresh" type="button" class="quiet" aria-label="Refresh dashboard" title="Refresh dashboard">
+            <button id="refresh" type="button" class="quiet" aria-label="Refresh dashboard" data-tip="Checks the current project for workflow and ticket updates. Use it after editing a spec or ticket outside Workbench to see changes without waiting for the automatic refresh.">
                 <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M13.5 6a5.8 5.8 0 1 0 .1 4M13.5 2.5V6H10"/></svg>
             </button>
+            <p id="refresh-status" class="surface-reveal" role="status"></p>
             <div id="project-menu" class="picker-popover" popover aria-labelledby="project-menu-heading">
                 <p id="project-menu-heading" class="eyebrow">PROJECTS</p>
                 <button id="project-home" class="project-option" type="button" hidden>Home screen</button>
@@ -32,12 +33,7 @@
             <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M6.5 2h3l.4 1.7 1.2.7 1.7-.5 1.5 2.6L13 7.7v.6l1.3 1.2-1.5 2.6-1.7-.5-1.2.7L9.5 14h-3l-.4-1.7-1.2-.7-1.7.5-1.5-2.6L3 8.3v-.6L1.7 6.5l1.5-2.6 1.7.5 1.2-.7z"/><circle cx="8" cy="8" r="2"/></svg>
         </button>
         <section id="settings-menu" class="picker-popover" popover aria-labelledby="settings-heading">
-            <div class="settings-heading">
-                <h2 id="settings-heading">Settings</h2>
-                <button class="quiet" type="button" popovertarget="settings-menu" popovertargetaction="hide" aria-label="Close settings">
-                    <span class="icon-plus icon-close" aria-hidden="true"></span>
-                </button>
-            </div>
+            <h2 id="settings-heading">Settings</h2>
             <dl class="settings-details">
                 <dt>Workbench</dt><dd id="settings-version"></dd>
                 <dt>Running in</dt><dd id="settings-runtime"></dd>
@@ -49,9 +45,7 @@
                 <button class="quiet" type="button" data-zoom="reset">Reset</button>
                 <button class="quiet" type="button" data-zoom="in" aria-label="Zoom in">+</button>
             </div>
-            <p class="hint">Set the agent, model, reasoning effort, and permissions in each chat.</p>
-            <button id="settings-setup" class="quiet" type="button" hidden>Open Copilot and VS Code setup</button>
             <p id="settings-status" class="hint" role="status"></p>
-            <p id="settings-setup-status" class="hint" role="status"></p>
+            <div id="settings-setup"><!-- WORKBENCH_SETUP --></div>
         </section>
     </header>

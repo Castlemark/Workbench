@@ -1,5 +1,9 @@
 # Architecture
 
+## Decisions
+
+- [Editor-independent language analysis](docs/adr/0001-editor-independent-language-analysis.md)
+
 ## Reuse
 
 Similar behavior should share one implementation when its callers need the

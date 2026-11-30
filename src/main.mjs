@@ -10,18 +10,16 @@ import { createWorkbench, WorkbenchError } from './store.mjs';
 import { serveWorkbench } from './server.mjs';
 import { createAgentHub } from './agent-hub.mjs';
 import { createAgentBrowser } from './agent-browser.mjs';
-import { createEditorPairingSetup } from './editor-bridge.mjs';
 import { windowsAccessibility } from './windows-accessibility.mjs';
 import { createProjects } from './projects.mjs';
 import { activateProject } from './project-activation.mjs';
 import { createProjectSkillSetup } from './project-skill-setup.mjs';
 import { repositoryJiraUrl } from './git.mjs';
-import { createSetupActions, createVSCodeSetup, inspectSetup, installMattPocockSkills, requireSetup, signInToCopilot } from './setup.mjs';
+import { createSetupActions, inspectSetup, installMattPocockSkills, requireSetup, signInToCopilot } from './setup.mjs';
 
 const prefsFile = () => path.join(app.getPath('userData'), 'prefs.json');
 const restartSideTab = process.argv.includes('--restart-side-tab');
 const sideTab = restartSideTab || process.argv.includes('--side-tab');
-const editorSetup = createEditorPairingSetup();
 let window;
 let running;
 let quitPending = false;
@@ -127,7 +125,7 @@ async function startServer() {
         checkSetup, signIn: signInToCopilot, installSkills: () => withSetupClient(installMattPocockSkills), reportError
     });
     const server = await serveWorkbench(null, reportError, null, projects, {
-        ...setup, editorSetup, vscodeSetup: createVSCodeSetup(),
+        ...setup,
         desktopWindow: !sideTab,
         desktopZoom: sideTab ? undefined : action => {
             const contents = window.webContents;
@@ -176,8 +174,8 @@ async function openProject(repository) {
             await projects.remember(repository);
             if (running !== previous) throw new Error('Workbench is shutting down.');
         },
-        commit: ({ board, hub, editorBridge, dispose }) => {
-            server.setProject(board, hub, editorBridge);
+        commit: ({ board, hub, dispose }) => {
+            server.setProject(board, hub);
             running = { hub, server, repository, cancelSignIn, dispose };
         },
         reportError
@@ -195,9 +193,8 @@ async function prepareProject(repository, server) {
     const attemptFile = path.join(app.getPath('userData'), 'repository-setup', repositoryKey);
     const jiraBase = await repositoryJiraUrl(repository);
     const attachmentDirectory = path.join(app.getPath('userData'), 'attachments', randomUUID());
-    const editorBridge = await editorSetup.forProject(repository);
     const hub = createAgentHub({
-        repo: repository, attachmentDirectory, editorBridge,
+        repo: repository, attachmentDirectory,
         agentBrowser: createAgentBrowser({
             BrowserWindow, desktopCapturer, dialog, session, parent: () => window,
             desktopAccessibility: process.platform === 'win32' ? windowsAccessibility : undefined,
@@ -236,7 +233,7 @@ async function prepareProject(repository, server) {
         await dispose().catch(reportError);
         throw error;
     }
-    return { board, hub, editorBridge, dispose };
+    return { board, hub, dispose };
 }
 
 async function addProject() {

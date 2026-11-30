@@ -4,7 +4,7 @@ New to Workbench? Start with the [quick start](README.md#quick-start).
 
 - [Setup and troubleshooting](#setup)
 - [Projects](#projects)
-- [Agent chat and VS Code pairing](#agent-chat)
+- [Agent chat](#agent-chat)
 - [Dashboard](#dashboard)
 - [Workflows](#workflows)
 - [Progress and persistence](#progress-and-persistence)
@@ -28,7 +28,7 @@ application menu.
 The desktop app starts at 120% zoom. Use **Settings** in the header or
 **View** → **Zoom In** or **Zoom Out** to adjust it without changing VS Code.
 The Settings panel also shows the Workbench version and dictation availability,
-and links back to Copilot and VS Code setup on the home screen.
+and lets you manage Copilot setup without leaving your project.
 
 In the VS Code **Agents** window for the Workbench source folder, choose
 **Launch Workbench desktop** from the top-bar Run menu. This runs `npm start`
@@ -115,8 +115,7 @@ trying the app without touching a real project. It contains `TEST NN` workflows
 covering every workflow type and stage (fresh, mid-spec, tickets in progress,
 review, fix loop, completed, closed, delivery uncertain). Its specs and tickets
 contain `### Step: <id>` test scripts, and its `AGENTS.md` tells agents to output
-exactly what each script asks for instead of running the real skill. Fixtures 12
-and 13 cover editor context, captured diffs, and revoking VS Code pairing. Run
+exactly what each script asks for instead of running the real skill. Run
 `npm run reset-fixtures` there to restore the fixtures after a test run.
 
 ## Agent chat
@@ -225,11 +224,6 @@ the draft. The chat supports:
   session. Workbench's bundled runtime discovers supported configuration;
   tool calls use the chat's permission mode. Workbench does not install
   MCP servers, provide an MCP sign-in screen, or import VS Code extensions.
-- **VS Code**: pair a local VS Code window to let the agent read Problems
-  diagnostics, find references at a file position, read the active file path and
-  selection, or open a file at a line. Each file with captured changes in the
-  chat diff preview also has **Open in VS Code**, which opens a read-only
-  comparison of the captured hunks, not the current working tree.
 - **Subagents**: a live widget lists delegated agents with status animations and
   elapsed time.
 
@@ -312,39 +306,6 @@ report it rather than substitute another workflow. Verify `grill-with-docs`,
 `to-spec`, `to-tickets`, `implement`, `implement-spec`, and
 `improve-codebase-architecture` are available.
 
-### Pair a VS Code window
-
-On the Workbench home screen, **Set up Workbench** checks for VS Code and the
-Workbench Editor Bridge in VS Code's default profile. Use **Download VS Code**
-or **Install extension** if needed. Workbench rechecks when you return to its
-window. These steps are optional and do not block opening a project.
-
-You can also install [Workbench Editor Bridge](https://marketplace.visualstudio.com/items?itemName=castlemark.workbench-editor-bridge)
-from the VS Code Marketplace, or run:
-
-```sh
-code --install-extension castlemark.workbench-editor-bridge
-```
-
-Open your project in a trusted local VS Code window and run **Workbench: Copy Pairing Code** from
-the Command Palette and approve the folder. On the Workbench home screen,
-select **Set up Workbench → Pair VS Code**, paste the code, then open the
-same folder as a project. This step is optional. If the project is already
-open, use **Session Info → VS Code → Pair VS Code** instead. Never paste
-the code into the chat.
-The agent can then use `control_vscode`. The bridge never returns an entire
-file: the active-editor action returns its project-relative path and up to
-4,000 characters of selected text. The diff action opens the hunk excerpts
-shown in chat, including the truncation label when applicable.
-
-Pairing stays in memory. Use **Disconnect** in Workbench or **Workbench:
-Revoke Pairing** in VS Code to stop access. Closing the paired VS Code
-window, changing its workspace folders, or changing Workbench projects
-also disconnects it. Remote and untrusted VS Code workspaces are not supported.
-The extension runs in your local VS Code installation with the profile,
-settings, and enabled extensions of the paired window. Loading it in a new
-window does not create an isolated VS Code profile.
-
 ## Dashboard
 
 The dashboard and its header use the full window width, with responsive padding.
@@ -364,7 +325,10 @@ when reduced motion is enabled.
 
 Opening the app, clicking **Refresh dashboard** beside the project picker, and the visible-page refresh loop scan
 `.scratch/<effort>/spec.md` (or `map.md` when there is no spec) and numbered
-`issues/NN-*.md` tickets. All work appears together under **Open workflows** and
+`issues/NN-*.md` tickets. On a manual refresh, the icon makes at least one turn
+and keeps spinning until the check finishes. Background checks do not animate
+the icon. With reduced motion, only the status message is shown, including
+if an unfinished action or edit blocks the check. All work appears together under **Open workflows** and
 **Completed & closed workflows**,
 with the same charts, skill buttons, and confirmation controls regardless of
 where it started. Tracker statuses and tickets are available under the work item's
@@ -577,12 +541,16 @@ waiting for input, a bar attached above the message box offers **Complete step**
 The bar keeps the latest reply visible if you're already at the bottom of the chat.
 **Complete step** shows a spinner while saving. Once confirmed, the bar becomes
 a **Read-only** badge and the transcript stays open.
-Its **More** toggle adds outcome notes, spec/ticket/test references, and optional verification
-evidence: tests run, test run IDs or build links, and screenshots. Each
-confirmed transition stores its own notes, evidence, and `confirmedAt` time.
-Later skill prompts and the handoff prompt include them, so subsequent steps or
-new sessions can recover the decisions. Early feature planning should stay in the
-same session through ticket creation.
+Each workflow skill is asked to draft handoff notes with anything a fresh
+session needs: decisions, constraints, open questions, testing approach, and
+links to existing artifacts. Workbench prefills **More → Outcome notes** when
+the skill supplies a draft. Review, edit, or add missing details before
+confirming; use the other fields for optional verification evidence.
+Each confirmed step saves its own note and evidence. Later skill prompts
+receive the accumulated record, not just the previous note. The outcome
+timeline and copied handoff show the details in collapsed sections. If an
+important decision is still only in chat, add it to the notes or continue the
+same session rather than starting a fresh one.
 
 Only the current node is invokable; completed, artifact-inferred, future, and unchosen nodes are disabled.
 Completed and artifact-inferred nodes are gray with checkmarks and distinct status labels.

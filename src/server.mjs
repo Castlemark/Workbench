@@ -17,6 +17,7 @@ const assets = {
     '/client.mjs': ['client.mjs', 'text/javascript; charset=utf-8'],
     '/renderer-request.mjs': ['renderer-request.mjs', 'text/javascript; charset=utf-8'],
     '/settings.mjs': ['settings.mjs', 'text/javascript; charset=utf-8'],
+    '/setup-panel.mjs': ['setup-panel.mjs', 'text/javascript; charset=utf-8'],
     '/dashboard-refresh.mjs': ['dashboard-refresh.mjs', 'text/javascript; charset=utf-8'],
     '/chat.mjs': ['chat.mjs', 'text/javascript; charset=utf-8'],
     '/chat-session.mjs': ['chat-session.mjs', 'text/javascript; charset=utf-8'],
@@ -66,7 +67,7 @@ function authorized(supplied, token) {
 }
 
 export async function serveWorkbench(initialBoard, reportError, initialHub, projects, {
-    checkSetup, signIn, signInStatus, cancelSignIn, installSkills, editorSetup, vscodeSetup, onLastTabClosed, port = 0, desktopWindow = false,
+    checkSetup, signIn, signInStatus, cancelSignIn, installSkills, onLastTabClosed, port = 0, desktopWindow = false,
     dictation = createNemotronDictation(), desktopZoom
 } = {}) {
     let active = { board: initialBoard, hub: initialHub, token: randomBytes(32).toString('hex') };
@@ -80,6 +81,7 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
         '/project-picker.mjs': assets['/project-picker.mjs'],
         '/renderer-request.mjs': assets['/renderer-request.mjs'],
         '/settings.mjs': assets['/settings.mjs'],
+        '/setup-panel.mjs': assets['/setup-panel.mjs'],
         '/desktop-scrollbar.mjs': assets['/desktop-scrollbar.mjs'],
         '/side-tab.mjs': assets['/side-tab.mjs'],
         '/tooltip.mjs': assets['/tooltip.mjs'],
@@ -92,20 +94,17 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
         '/api/projects/open': jsonRoute(input => projects.open(input)),
         '/api/projects/remove': jsonRoute(input => projects.remove(input))
     } : {};
+    const setupRoutes = {
+        ...(signIn ? { '/api/setup/sign-in': jsonRoute(() => signIn()) } : {}),
+        ...(installSkills ? { '/api/setup/install-skills': jsonRoute(() => installSkills()) } : {})
+    };
     const homeRoutes = {
         ...projectRoutes,
-        ...(signIn ? { '/api/setup/sign-in': jsonRoute(() => signIn()) } : {}),
         ...(cancelSignIn ? {
             '/api/setup/cancel-sign-in': jsonRoute(async () => {
                 await cancelSignIn();
                 return checkSetup();
             })
-        } : {}),
-        ...(installSkills ? { '/api/setup/install-skills': jsonRoute(() => installSkills()) } : {}),
-        ...(vscodeSetup ? { '/api/setup/install-editor-bridge': jsonRoute(() => vscodeSetup.install()) } : {}),
-        ...(editorSetup ? {
-            '/api/editor/pair': jsonRoute(editorSetup.pair),
-            '/api/editor/disconnect': jsonRoute(editorSetup.disconnect)
         } : {})
     };
     const settingsRoutes = desktopZoom ? {
@@ -117,7 +116,7 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
     let origin;
     const server = http.createServer(async (request, response) => {
         const context = active;
-        const { board, hub, editorBridge, token } = context;
+        const { board, hub, token } = context;
         const pageAssets = board ? assets : homeAssets;
         response.setHeader('Cache-Control', 'no-store');
         response.setHeader('X-Content-Type-Options', 'nosniff');
@@ -160,7 +159,11 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
                 let contents;
                 if (request.url === '/' || request.url === '/ticket.html') {
                     contents = await readFile(asset, 'utf8');
-                    const header = await readFile(new URL('header.html', import.meta.url), 'utf8');
+                    const [headerTemplate, setupPanel] = await Promise.all(['header.html', 'setup-panel.html']
+                        .map(file => readFile(new URL(file, import.meta.url), 'utf8')));
+                    const setupMarker = '<!-- WORKBENCH_SETUP -->';
+                    const header = headerTemplate.replace(setupMarker, () => board ? setupPanel.trimEnd() : '');
+                    contents = contents.replace(setupMarker, () => setupPanel.trimEnd());
                     contents = contents.replace('<!-- WORKBENCH_HEADER -->', () => desktopWindow
                         ? header.trimEnd().replace('<header>', '<header class="desktop-titlebar">')
                         : header.trimEnd());
@@ -267,12 +270,9 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
             const exactReads = {
                 '/api/settings': () => ({ version: manifest.version, desktop: desktopWindow, dictation: Boolean(dictation), zoom: desktopZoom?.() }),
                 ...(projects ? { '/api/projects': projects.list } : {}),
-                ...(board ? { '/api/state': dashboardState } : {
-                    ...(checkSetup ? { '/api/setup': checkSetup } : {}),
-                    ...(signInStatus ? { '/api/setup/sign-in': signInStatus } : {}),
-                    ...(vscodeSetup ? { '/api/setup/vscode': vscodeSetup.check } : {}),
-                    ...(editorSetup ? { '/api/editor/status': editorSetup.status } : {})
-                })
+                ...(checkSetup ? { '/api/setup': checkSetup } : {}),
+                ...(signInStatus ? { '/api/setup/sign-in': signInStatus } : {}),
+                ...(board ? { '/api/state': dashboardState } : {})
             };
             const queryReads = board ? {
                 '/api/agent/catalog': () => hub.catalog(),
@@ -290,7 +290,6 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
                     const owned = await Promise.all(entries.map(([sessionId]) => board.ownsSession(sessionId)));
                     return Object.fromEntries(entries.filter((_, index) => owned[index]));
                 },
-                ...(editorBridge ? { '/api/editor/status': editorBridge.status } : {}),
                 '/api/project-files': () => board.listProjectFiles(),
                 '/api/ticket': readDocument, '/api/document': readDocument,
                 '/api/git': () => board.getGitActivity({ workId: parameter('workId', 'Provide exactly one work item.') })
@@ -307,6 +306,7 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
             }
             const writes = board ? {
                 ...settingsRoutes,
+                ...setupRoutes,
                 '/api/create': jsonRoute(async input => {
                     await board.skillSetup?.requireReady();
                     assertActive();
@@ -333,17 +333,12 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
                 '/api/agent/respond': jsonRoute(async ({ sessionId, ...answer }) => hub.respond(await ownedSession(sessionId), answer)),
                 '/api/agent/compact': jsonRoute(async ({ sessionId }) => hub.compact(await ownedSession(sessionId))),
                 '/api/agent/abort': jsonRoute(async ({ sessionId }) => hub.abort(await ownedSession(sessionId))),
-                ...(editorBridge ? {
-                    '/api/editor/pair': jsonRoute(editorBridge.pair),
-                    '/api/editor/disconnect': jsonRoute(editorBridge.disconnect),
-                    '/api/editor/diff': jsonRoute(editorBridge.openDiff)
-                } : {}),
                 ...projectRoutes,
                 ...(projects ? { '/api/projects/home': jsonRoute(async () => {
                     await projects.goHome();
                     return {};
                 }) } : {})
-            } : { ...homeRoutes, ...settingsRoutes };
+            } : { ...homeRoutes, ...settingsRoutes, ...setupRoutes };
             if (request.method !== 'POST' || !Object.hasOwn(writes, request.url)) {
                 json(404, { error: 'Endpoint not found.' });
                 return;
@@ -383,18 +378,14 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
     server.on('error', error => { void reportError(error); });
     return {
         url: `${origin}/`,
-        setProject(board, hub, editorBridge) {
-            active.editorBridge?.disconnect();
-            editorSetup?.disconnect();
-            active = { board, hub, editorBridge, token: randomBytes(32).toString('hex') };
+        setProject(board, hub) {
+            active = { board, hub, token: randomBytes(32).toString('hex') };
             for (const stream of streams) {
                 stream.end();
             }
         },
         close: () => new Promise((resolve, reject) => {
             closing = true;
-            active.editorBridge?.disconnect();
-            editorSetup?.disconnect();
             clearTimeout(tabCloseTimer);
             server.close(error => error ? reject(error) : resolve());
             server.closeAllConnections();

@@ -8,7 +8,7 @@ import { serveWorkbench } from '../src/server.mjs';
 import { inferWorkflowProgress, workflows } from '../src/workflows.mjs';
 import { closeProjectWorkflow } from '../src/project-workflows.mjs';
 import { implementationStepFor, projectGraph, ticketStepFor } from '../src/graph.mjs';
-import { renderMarkdown, renderNotes } from '../src/markdown.mjs';
+import { readHandoffDraft, renderMarkdown, renderNotes } from '../src/markdown.mjs';
 import { handoffPrompt, parseBlockers, ticketGroups, workTimeline, workflowProgress } from '../src/insights.mjs';
 import { gitActivity, referencedPaths, repositoryJiraUrl, webUrl } from '../src/git.mjs';
 import { createNavigation } from '../src/navigation.mjs';
@@ -1243,6 +1243,7 @@ test('confirmed outcomes keep notes and evidence per step and reach the next ski
     const work = () => state.items[0];
     const step = () => ({ revision: state.revision, workId: work().id, stepId: work().currentStepId });
     state = await board.startStep(step());
+    assert.match(messages.at(-1).prompt, /fresh session with no access to this chat[\s\S]*`workbench-handoff`/);
     const before = await readFile(file, 'utf8');
     for (const evidence of [{ tests: 'x'.repeat(4001) }, { unknown: 'value' }, ['tests']]) {
         await assert.rejects(board.confirmStep({ ...step(), confirmed: true, notes: '', evidence }), { code: 'INVALID_INPUT' });
@@ -1265,9 +1266,21 @@ test('confirmed outcomes keep notes and evidence per step and reach the next ski
     const prompt = handoffPrompt(work(), workflow);
     assert.match(prompt, /Resume the Workbench work item "Example work"/);
     assert.match(prompt, /Screenshots: Docs\/perf\/load\.png/);
+    assert.match(prompt, /<details>\n<summary>[^<]+<\/summary>\n\nBaseline:[\s\S]*\n<\/details>/);
     assert.match(prompt, /Do not commit, push/);
     const reopened = createWorkbench(file, async () => assert.fail('Reopening must not dispatch'));
     assert.deepEqual((await reopened.initialize()).items, state.items);
+});
+
+test('only a complete final handoff fence yields a note, and its chat disclosure renders safe Markdown', () => {
+    const note = '- Keep **saved files only**.\n- <img src=x onerror=alert(1)>';
+    const response = `Review this decision.\n\n\`\`\`workbench-handoff\n${note}\n\`\`\``;
+    assert.equal(readHandoffDraft(response.replaceAll('\n', '\r\n') + '\r\n'), note);
+    assert.equal(readHandoffDraft(response.slice(0, -3)), null);
+    assert.equal(readHandoffDraft(`${response}\n\nThis is not the final block.`), null);
+    assert.equal(readHandoffDraft(`\`\`\`\`markdown\n${response}\n\`\`\`\``), null);
+    assert.match(renderMarkdown(response), /<details>\n<summary>Draft handoff notes<\/summary>[\s\S]*<strong>saved files only<\/strong>/);
+    assert.doesNotMatch(renderMarkdown(response), /<img/);
 });
 
 test('editing context updates saved and discovered work, rejects stale or oversized edits, and stays editable when closed', async t => {

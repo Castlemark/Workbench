@@ -4,6 +4,15 @@ const markdown = configure(new MarkdownIt({ html: false, linkify: true }));
 const notesMarkdown = configure(new MarkdownIt({ html: false, linkify: true, breaks: true }));
 notesMarkdown.core.ruler.after('linkify', 'workbench-references', linkReferences);
 
+const renderFence = markdown.renderer.rules.fence;
+markdown.renderer.rules.fence = (tokens, index, options, environment, renderer) => {
+    const token = tokens[index];
+    if (token.level !== 0 || token.info.trim() !== 'workbench-handoff') {
+        return renderFence(tokens, index, options, environment, renderer);
+    }
+    return `<details>\n<summary>Draft handoff notes</summary>\n<div>${notesMarkdown.render(token.content, {})}</div>\n</details>\n`;
+};
+
 function configure(markdown) {
     markdown.linkify.set({ fuzzyLink: true });
 
@@ -123,6 +132,17 @@ function linkTokens(state, href, inner) {
     const open = new state.Token('link_open', 'a', 1);
     open.attrs = [['href', href], ['class', 'reference-link']];
     return [open, ...inner, new state.Token('link_close', 'a', -1)];
+}
+
+export function readHandoffDraft(contents) {
+    if (!contents?.includes('workbench-handoff')) return null;
+    const token = markdown.parse(contents, {}).at(-1);
+    if (token?.type !== 'fence' || token.level !== 0 || token.info.trim() !== 'workbench-handoff') return null;
+    const lines = contents.trimEnd().split(/\r\n?|\n/);
+    const closing = /^ {0,3}(`{3,}|~{3,})$/.exec(lines.at(-1));
+    const note = token.content.trim();
+    return token.map[1] === lines.length && closing?.[1].startsWith(token.markup)
+        && note && note.length <= 12000 ? note : null;
 }
 
 export function renderNotes(contents, references) {

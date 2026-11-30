@@ -240,7 +240,8 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
         try {
             const result = await send({
                 prompt: note ? `${prompt}\n\nMessage from the user for this step:\n\n${note}` : prompt,
-                generatedRequest: { kind: 'step', title: step.title, promptLength: prompt.length, noteLength: note?.length },
+                generatedRequest: { kind: 'step', title: step.title, workId: work.id, stepId: step.id,
+                    promptLength: prompt.length, noteLength: note?.length },
                 skill: step.skill,
                 previousSessionId: work.sessionId ?? null, reuse: input.session === 'continue',
                 settings: input.settings ?? {}, attachments: input.attachments

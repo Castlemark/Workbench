@@ -327,39 +327,15 @@ export function installSubagentPreview(dialog, chatIntent) {
     return { attach, hide, place, refresh };
 }
 
-export function renderFileChanges({ patches, files, truncated }, openDiff) {
+export function renderFileChanges({ patches, files, truncated }) {
     const changes = document.createDocumentFragment();
-    for (const { name, text, truncated: patchTruncated } of patches ?? files.map(name => ({ name }))) {
+    for (const { name, text } of patches ?? files.map(name => ({ name }))) {
         const section = document.createElement('section');
         section.className = 'file-change';
         const title = document.createElement('h4');
         title.textContent = name;
         section.append(title);
         if (text) {
-            if (openDiff && /^[+-]/m.test(text)) {
-                const button = document.createElement('button');
-                button.type = 'button';
-                button.className = 'quiet';
-                button.textContent = 'Open in VS Code';
-                const status = document.createElement('span');
-                status.setAttribute('role', 'status');
-                const actions = document.createElement('div');
-                actions.className = 'file-change-actions';
-                actions.append(button, status);
-                button.onclick = async () => {
-                    button.disabled = true;
-                    status.textContent = '';
-                    try {
-                        await openDiff({ name, text, truncated: patchTruncated === true });
-                        status.textContent = 'Opened in VS Code.';
-                    } catch (error) {
-                        status.textContent = error.message;
-                    } finally {
-                        button.disabled = false;
-                    }
-                };
-                section.append(actions);
-            }
             const pre = document.createElement('pre');
             for (const line of text.split('\n')) {
                 const row = document.createElement('span');
@@ -390,7 +366,7 @@ export function renderFileChanges({ patches, files, truncated }, openDiff) {
     return changes;
 }
 
-export function installDiffPreview(dialog, log, openDiff) {
+export function installDiffPreview(dialog, log) {
     const { panel, eyebrow, title, meta, body } = previewPanel('diff-preview');
     panel.popover = 'auto';
     eyebrow.textContent = 'PREVIEW / DIFF';
@@ -431,7 +407,7 @@ export function installDiffPreview(dialog, log, openDiff) {
             trigger.getAttribute('aria-label'),
             shown.length < edits.length ? `Showing ${shown.length} of ${edits.length} diffs` : ''
         ].filter(Boolean).join(' / ');
-        body.replaceChildren(...shown.map(edit => renderFileChanges(edit, openDiff)));
+        body.replaceChildren(...shown.map(edit => renderFileChanges(edit)));
         panel.showPopover({ source: trigger });
         body.scrollTop = 0;
         place();

@@ -64,8 +64,6 @@ export function createProjectPicker(request, { openProject, onProjectsChanged } 
     const list = $('#project-list');
     const home = $('#project-home');
     home.hidden = Boolean(openProject);
-    const setup = $('#settings-setup');
-    const saySetup = createProjectStatus($('#settings-setup-status'));
     const add = $('#project-add');
     const status = $('#project-status');
     const say = createProjectStatus(status);
@@ -76,8 +74,6 @@ export function createProjectPicker(request, { openProject, onProjectsChanged } 
     function updateButtons() {
         const disabled = !ready || opening;
         button.disabled = home.disabled = add.disabled = disabled;
-        setup.hidden = !ready || home.hidden;
-        setup.disabled = disabled;
         for (const option of list.querySelectorAll('button[data-available]')) {
             option.disabled = disabled || option.dataset.available !== 'true';
         }
@@ -190,7 +186,6 @@ export function createProjectPicker(request, { openProject, onProjectsChanged } 
         }
     }
     home.onclick = () => goHome(say);
-    setup.onclick = () => goHome(saySetup);
 
     add.onclick = async () => {
         if (!allowSwitch()) {

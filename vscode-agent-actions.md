@@ -15,8 +15,8 @@ as attachments, questions, plan approval, permissions, model and agent
 selection, subagent status, session replay and compaction, and transcript diff
 previews. It is not missing ordinary file, search, shell, or Git actions
 available through its Copilot runtime. Its [session setup](src/agent-hub.mjs#L495)
-enables configuration discovery and registers built-in browser, desktop,
-and paired VS Code tools. Workbench uses the Copilot SDK's bundled
+enables configuration discovery and registers built-in browser and desktop
+tools. Workbench uses the Copilot SDK's bundled
 runtime by default, not the `copilot` executable on PATH. The runtime can
 discover supported CLI configuration and MCP tools; it does not inherit
 actions that run inside the VS Code extension host. **Session Info → MCP
@@ -78,13 +78,13 @@ describe the host surfaces; availability varies by harness and extension.
 
 | VS Code host capability | Workbench gap |
 |---|---|
-| Read Problems diagnostics and find symbol usages | Supported in a [paired local VS Code window](user-guide.md#pair-a-vs-code-window) |
-| Semantic codebase search and editor context such as active selection or symbol | The bridge reads the active file and selection and opens files at a position; it does not expose the VS Code workspace index |
+| Read Problems diagnostics and find symbol usages | No built-in semantic tools until [language adapters](docs/adr/0001-editor-independent-language-analysis.md) land |
+| Semantic codebase search and editor context such as active selection or symbol | No access to editor state or the VS Code workspace index |
 | Read the selected terminal text or last editor-terminal command | No access to VS Code terminal state; ordinary shell execution is separate |
 | Create and run editor tasks, inspect test failures, and work with editor run/debug configurations | No VS Code task, test-controller, or debug bridge |
 | Edit notebook cells, inspect cell outputs, and execute cells | No notebook kernel or editor integration |
 | Scaffold a new workspace from editor context, query project setup, invoke editor commands, look up the VS Code API, and manage extensions | No VS Code command or extensions bridge; the Workbench project picker is separate |
-| Read SCM changes, review agent edits, and [restore checkpoints](https://code.visualstudio.com/docs/agents/guides/get-agent-back-on-track) in supported sessions | Workbench opens captured chat diff hunks in the paired VS Code diff editor; it does not expose the SCM review surface or checkpoint restore |
+| Read SCM changes, review agent edits, and [restore checkpoints](https://code.visualstudio.com/docs/agents/guides/get-agent-back-on-track) in supported sessions | Workbench shows captured chat diff hunks in-app; it does not expose the SCM review surface or checkpoint restore |
 | Select available tools by harness, manage MCP servers, plugins and connectors, and use extension-provided tools | Workbench relies on runtime configuration discovery rather than offering the VS Code customization editor or the extension tool API |
 
 ## 4. Sessions and automation

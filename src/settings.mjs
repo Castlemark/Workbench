@@ -1,17 +1,27 @@
 import { createRequest } from './renderer-request.mjs';
+import { createSetupPanel } from './setup-panel.mjs';
 
 const request = createRequest(document.querySelector('meta[name="workbench-token"]').content);
 const panel = document.querySelector('#settings-menu');
 const status = document.querySelector('#settings-status');
 const zoom = document.querySelector('#settings-zoom');
 const zoomValue = document.querySelector('#settings-zoom-value');
+const setupPanel = document.querySelector('#setup-panel');
+const setupHome = setupPanel.parentElement;
+const settingsSetup = document.querySelector('#settings-setup');
+const setup = setupHome === settingsSetup ? createSetupPanel(setupPanel, request, { inProject: true }) : undefined;
+window.addEventListener('focus', () => {
+    if (panel.matches(':popover-open')) setup?.refresh();
+});
 
 function renderZoom(factor) {
     zoomValue.value = `${Math.round(factor * 100)}%`;
 }
 
 panel.addEventListener('toggle', async event => {
+    if (!setup) (event.newState === 'open' ? settingsSetup : setupHome).append(setupPanel);
     if (event.newState !== 'open') return;
+    setup?.refresh();
     status.textContent = 'Loading settings\u2026';
     try {
         const settings = await request('settings');

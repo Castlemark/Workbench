@@ -389,10 +389,9 @@ dialog:has(#chat-input:disabled) .chat-composer :is(.chat-input-wrap, #chat-dict
 #chat-info-legend[hidden] { display: none; }
 #chat-info-legend .chat-info-stripes { width: 13px; height: 8px; border-radius: 2px; }
 #chat-info-error, #chat-info-compact-status { margin: 7px 0 0; color: var(--muted); font-size: 12px; }
-#chat-info-mcp, #chat-info-editor { margin-top: 10px; padding-top: 9px; border-top: 1px solid #2c3142; overflow-wrap: anywhere; }
-#chat-info-mcp summary, #chat-info-editor summary { cursor: pointer; font-weight: 600; }
-#chat-info-mcp p, #chat-info-mcp ul, #chat-info-editor p { margin: 5px 0; color: var(--muted); }
-#chat-info-editor-code { box-sizing: border-box; width: 100%; margin: 4px 0 7px; }
+#chat-info-mcp { margin-top: 10px; padding-top: 9px; border-top: 1px solid #2c3142; overflow-wrap: anywhere; }
+#chat-info-mcp summary { cursor: pointer; font-weight: 600; }
+#chat-info-mcp p, #chat-info-mcp ul { margin: 5px 0; color: var(--muted); }
 #chat-info-mcp ul { padding-inline-start: 18px; }
 #chat-info-error, #chat-info-compact-status[data-error="true"] { color: #ff9aa5; }
 #chat-info p:empty { display: none; }

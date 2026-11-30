@@ -142,7 +142,7 @@ function modelListNotices(model) {
     };
 }
 
-export function createAgentHub({ repo, attachmentDirectory, createClient, agentBrowser, editorBridge, readSavedHistory = savedSessionHistory, preferences = { load: async () => ({}), save: async () => {} }, log = () => {} }) {
+export function createAgentHub({ repo, attachmentDirectory, createClient, agentBrowser, readSavedHistory = savedSessionHistory, preferences = { load: async () => ({}), save: async () => {} }, log = () => {} }) {
     let clientPromise;
     let catalogPromise;
     let fusionTier;
@@ -335,7 +335,7 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
         return {
             workingDirectory: repo, enableConfigDiscovery: true, streaming: true, interactiveUser: true,
             clientName: 'workbench', reasoningSummary, includeSubAgentStreamingEvents: true,
-            ...(agentBrowser || editorBridge ? { tools: [...(agentBrowser?.tools ?? []), ...(editorBridge ? [editorBridge.tool] : [])] } : {}),
+            ...(agentBrowser ? { tools: agentBrowser.tools } : {}),
             onUserInputRequest, onExitPlanModeRequest,
             // Registering a handler tells the runtime someone can approve; without it every request is denied.
             // "no-result" leaves the request pending so the chat's permission card answers it.

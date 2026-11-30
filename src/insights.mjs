@@ -137,12 +137,14 @@ function evidenceLines(evidence) {
         .map(([key, label]) => `${label}: ${evidence[key].trim().replace(/\s*\n\s*/g, '; ')}`);
 }
 
-export function outcomeLines(work, workflow) {
+export function outcomeLines(work, workflow, { collapsed = false } = {}) {
     return workTimeline(work, workflow).filter(entry => entry.kind === 'confirmed').map(entry => {
         const date = entry.confirmedAt ? ` (${entry.confirmedAt.slice(0, 10)})` : '';
         const details = [entry.notes.trim(), ...evidenceLines(entry.evidence)].filter(Boolean).join('\n');
+        const heading = `${entry.step?.title ?? 'Step'} -> ${entry.pathLabel ? `${entry.pathLabel}: ` : ''}${entry.target}${date}`;
+        if (collapsed && details) return `<details>\n<summary>${heading.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')}</summary>\n\n${details}\n\n</details>`;
         const indented = details ? `\n${details.split('\n').map(line => `  ${line}`).join('\n')}` : '';
-        return `- ${entry.step?.title ?? 'Step'} -> ${entry.pathLabel ? `${entry.pathLabel}: ` : ''}${entry.target}${date}${indented}`;
+        return `- ${heading}${indented}`;
     });
 }
 
@@ -167,9 +169,9 @@ export function handoffPrompt(work, workflow) {
             }
         }
     }
-    const outcomes = outcomeLines(work, workflow);
+    const outcomes = outcomeLines(work, workflow, { collapsed: true });
     if (outcomes.length) {
-        lines.push(`Confirmed outcomes so far:\n${outcomes.join('\n')}`);
+        lines.push(`Confirmed outcomes so far:\n\n${outcomes.join('\n\n')}`);
     }
     lines.push(`Context:\n${work.context.trim() || '(none recorded)'}`);
     lines.push('Read .github/copilot-instructions.md and the tracker files above before acting. Respect blocking dependencies and do not redo done tickets. Do not commit, push, or open a PR without explicit approval.');

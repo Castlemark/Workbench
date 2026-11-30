@@ -6,16 +6,22 @@ export function createDashboardRefresh({ load, canRefresh, apply, onError }) {
         invalidate() {
             generation += 1;
         },
-        async refresh() {
-            if (pending || !canRefresh()) return;
+        async refresh({ onStart } = {}) {
+            if (!canRefresh()) return 'blocked';
+            if (pending) return 'pending';
             pending = true;
             const requested = generation;
             const isCurrent = () => requested === generation && canRefresh();
             try {
+                onStart?.();
                 const snapshot = await load();
-                if (isCurrent()) apply(snapshot);
+                if (!isCurrent()) return 'superseded';
+                apply(snapshot);
+                return 'refreshed';
             } catch (error) {
-                if (isCurrent()) onError(error);
+                if (!isCurrent()) return 'superseded';
+                onError(error);
+                return 'failed';
             } finally {
                 pending = false;
             }

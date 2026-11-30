@@ -49,9 +49,9 @@
 .frontier-group.done a, .frontier-group.dropped a { color: var(--muted); }
 .frontier-note { color: var(--danger-text); font-size: 11px; }
 .timeline { margin: 0; padding-left: 18px; border-left: 2px solid var(--line); list-style: none; }
-.timeline li { position: relative; margin: 0 0 12px; font-size: 12px; }
-.timeline li::before { content: ''; position: absolute; left: -24px; top: 6px; width: 10px; height: 10px; border-radius: 50%; background: var(--success); }
-.timeline li.inferred::before { background: var(--muted-status); }
+.timeline > li { position: relative; margin: 0 0 12px; font-size: 12px; }
+.timeline > li::before { content: ''; position: absolute; left: -24px; top: 6px; width: 10px; height: 10px; border-radius: 50%; background: var(--success); }
+.timeline > li.inferred::before { background: var(--muted-status); }
 .timeline-heading { margin: 0; line-height: 1.5; }
 .timeline-meta { margin-left: 8px; color: var(--muted); font-size: 11px; }
 .timeline .markdown-body { margin-top: 6px; padding: 8px 12px; font-size: 12px; line-height: 1.5; }

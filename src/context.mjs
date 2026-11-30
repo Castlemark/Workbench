@@ -248,20 +248,23 @@ function timelineSection(work, workflow, references) {
         return section;
     }
     const list = element('ol', undefined, 'timeline');
-    for (const entry of entries) {
+    for (const [index, entry] of entries.entries()) {
         const item = element('li', undefined, entry.kind);
-        const heading = element('p', undefined, 'timeline-heading');
+        const evidence = evidenceFields.filter(([key]) => entry.evidence?.[key]);
+        const hasDetails = Boolean(entry.notes || evidence.length);
+        const detail = hasDetails ? persistentDetails(`${work.id}:outcome:${index}`) : item;
+        const heading = hasDetails ? detail.firstElementChild : element('p');
+        heading.className = 'timeline-heading';
         heading.append(element('strong', entry.step?.title ?? 'Step'),
             document.createTextNode(` → ${entry.pathLabel ? `${entry.pathLabel}: ` : ''}${entry.target}`),
             element('span', entry.kind === 'inferred' ? 'from artifacts'
                 : entry.confirmedAt ? new Date(entry.confirmedAt).toLocaleString() : 'confirmed', 'timeline-meta'));
-        item.append(heading);
+        if (!hasDetails) item.append(heading);
         if (entry.notes) {
             const notes = element('div', undefined, 'markdown-body markdown-card timeline-notes');
             notes.innerHTML = renderNotes(entry.notes, references);
-            item.append(notes);
+            detail.append(notes);
         }
-        const evidence = evidenceFields.filter(([key]) => entry.evidence?.[key]);
         if (evidence.length) {
             const list = element('dl', undefined, 'evidence');
             for (const [key, label] of evidence) {
@@ -269,8 +272,9 @@ function timelineSection(work, workflow, references) {
                 value.innerHTML = renderNotes(entry.evidence[key], references);
                 list.append(element('dt', label), value);
             }
-            item.append(list);
+            detail.append(list);
         }
+        if (hasDetails) item.append(detail);
         list.append(item);
     }
     section.append(list);

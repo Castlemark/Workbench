@@ -12,6 +12,7 @@ import { positionOverlay } from './overlay-position.mjs';
 import { createRequest, loadDocument } from './renderer-request.mjs';
 import { renderMarkdown } from './markdown.mjs';
 import { animateBlockSize, measureBlockSize } from './motion.mjs';
+import { attachTip, hideTip } from './tooltip.mjs';
 
 const $ = selector => document.querySelector(selector);
 const token = $('meta[name="workbench-token"]').content;
@@ -29,17 +30,14 @@ activeSection.append($('#chat-template').content.cloneNode(true));
 const chat = createChat({ token, request });
 const completionDialog = $('#complete-workflow-dialog');
 const refreshButton = $('#refresh');
+const refreshIcon = refreshButton.querySelector('svg');
+const refreshStatus = $('#refresh-status');
+let refreshStatusTimer;
+attachTip(refreshButton);
 void installProjectPicker(request);
 
 const dashboardRefresh = createDashboardRefresh({
-    async load() {
-        refreshButton.setAttribute('aria-busy', 'true');
-        try {
-            return await request('state');
-        } finally {
-            refreshButton.removeAttribute('aria-busy');
-        }
-    },
+    load: () => request('state'),
     canRefresh: () => !busy && !completionDialog.open && (!state || !editing()),
     apply: next => applySnapshot(next, { background: true }),
     onError: showError
@@ -710,7 +708,46 @@ function applySnapshot(next, { background = false } = {}) {
     render();
 }
 
-refreshButton.onclick = () => { void dashboardRefresh.refresh(); };
+function showRefreshStatus(message) {
+    clearTimeout(refreshStatusTimer);
+    refreshStatus.textContent = message;
+    refreshStatusTimer = setTimeout(() => { refreshStatus.textContent = ''; }, 2500);
+}
+
+function finishRefreshSpin() {
+    if (!refreshButton.hasAttribute('aria-busy')) {
+        delete refreshButton.dataset.spinning;
+    }
+}
+
+refreshIcon.addEventListener('animationiteration', finishRefreshSpin);
+matchMedia('(prefers-reduced-motion: reduce)').addEventListener('change', event => {
+    if (event.matches) finishRefreshSpin();
+});
+refreshButton.onclick = async () => {
+    hideTip(refreshButton);
+    let started = false;
+    const result = await dashboardRefresh.refresh({
+        onStart() {
+            started = true;
+            refreshButton.setAttribute('aria-busy', 'true');
+            refreshButton.dataset.spinning = '';
+            const [spin] = refreshIcon.getAnimations();
+            if (spin) spin.currentTime = 0;
+        }
+    });
+    if (started) {
+        refreshButton.removeAttribute('aria-busy');
+        if (!refreshIcon.getAnimations().length) finishRefreshSpin();
+    }
+    showRefreshStatus({
+        refreshed: 'Dashboard refreshed.',
+        pending: 'Refresh already in progress.',
+        blocked: 'Finish your current action or edits before refreshing.',
+        superseded: 'Dashboard changed during refresh. Try again.',
+        failed: 'Could not refresh the dashboard.'
+    }[result]);
+};
 $('#workflow').onchange = () => { syncCreateAccent(true); };
 $('#create-submit').addEventListener('animationend', event => { event.currentTarget.classList.remove('wipe'); });
 await dashboardRefresh.refresh();

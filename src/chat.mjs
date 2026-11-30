@@ -11,6 +11,7 @@ import { createChatSession, createSessionFeed } from './chat-session.mjs';
 import { createPendingRequests } from './chat-requests.mjs';
 import { createComposerAttachments } from './chat-attachments.mjs';
 import { acceptsStepSkillInput } from './workflows.mjs';
+import { readHandoffDraft } from './markdown.mjs';
 
 const $ = selector => document.querySelector(selector);
 const resumePrompt = 'Continue where you left off. If applicable, restart cancelled subagents so they may continue their work';
@@ -207,6 +208,10 @@ export function createChat({ token, request }) {
     const loading = $('#chat-loading');
     const readOnlyBadge = $('#chat-read-only');
     const completeButton = $('#chat-finish-complete');
+    const outcomeNotes = $('#chat-finish-notes');
+    let handoffStep = false;
+    let handoffEdited = false;
+    outcomeNotes.addEventListener('input', () => { handoffEdited = true; });
     const completeLabel = completeButton.textContent;
     const intent = $('#chat-intent');
     const intentLabel = intent.querySelector('span');
@@ -216,7 +221,7 @@ export function createChat({ token, request }) {
     const delegatedCount = $('#chat-delegated-count');
     const subagentList = subagents.querySelector('ul');
     const subagentPreview = installSubagentPreview(dialog, intent);
-    const showDiffPreview = installDiffPreview(dialog, log, patch => request('editor/diff', patch));
+    const showDiffPreview = installDiffPreview(dialog, log);
     const { append, markdown, nearBottom, stackSummary, createTranscript, appendPreviousStepDivider,
         appendMessageAttachments, appendResumed, groupFinishedSummaries, updateToolGroup, renderMessage, makeToolRow, finishToolRow,
         linkDependentAction, describeRow, showProgress, clearProgress } =
@@ -238,11 +243,6 @@ export function createChat({ token, request }) {
     const mcpStatus = $('#chat-info-mcp-status');
     const mcpServers = $('#chat-info-mcp-servers');
     const mcpRefresh = $('#chat-info-mcp-refresh');
-    const editorDetails = $('#chat-info-editor');
-    const editorCode = $('#chat-info-editor-code');
-    const editorStatus = $('#chat-info-editor-status');
-    const editorPair = $('#chat-info-editor-pair');
-    const editorDisconnect = $('#chat-info-editor-disconnect');
     const compactButton = $('#chat-info-compact');
     const sendButton = $('#chat-send');
     const slashActions = [
@@ -365,11 +365,12 @@ export function createChat({ token, request }) {
         $('#chat-finish-hint').textContent = interrupted
             ? 'Delivery may have been interrupted. Check the chat, note what you verified under More, then complete the step or allow a retry.'
             : context?.setup ? 'Review the configuration, then finish setup to unlock workflows.'
-                : `Review the agent's work, then complete this step${finish.choosesPath ? ' and pick the next path in the chart' : ''}.`;
+                : `Review the agent's work and any handoff notes, then complete this step${finish.choosesPath ? ' and pick the next path in the chart' : ''}.`;
     }
 
     function resetFinish() {
-        $('#chat-finish-notes').value = '';
+        outcomeNotes.value = '';
+        handoffStep = handoffEdited = false;
         evidence = evidenceInputs();
         $('#chat-finish-evidence').replaceChildren(evidence.element);
         setFoldable($('#chat-finish-more'), $('#chat-finish-details'), false);
@@ -605,36 +606,8 @@ export function createChat({ token, request }) {
         mcpServers.replaceChildren();
         mcpStatus.textContent = '';
         mcpRefresh.disabled = false;
-        editorDetails.open = false;
-        editorCode.value = '';
-        editorStatus.textContent = '';
     }
 
-    async function updateEditorPairing(action) {
-        if (!dialog.open || !editorDetails.open || editorPair.disabled) return;
-        const current = info;
-        const payload = action === 'pair' ? { code: editorCode.value } : action === 'disconnect' ? {} : undefined;
-        editorCode.value = '';
-        editorPair.disabled = editorDisconnect.disabled = true;
-        try {
-            const { paired } = await request(`editor/${action}`, payload);
-            if (current === info) editorStatus.textContent = paired ? 'Paired with VS Code.' : 'Not paired.';
-        } catch (error) {
-            if (current === info) editorStatus.textContent = error.message;
-        } finally {
-            editorPair.disabled = editorDisconnect.disabled = false;
-        }
-    }
-
-    editorDetails.addEventListener('toggle', () => void updateEditorPairing('status'));
-    editorPair.onclick = () => void updateEditorPairing('pair');
-    editorDisconnect.onclick = () => void updateEditorPairing('disconnect');
-    editorCode.addEventListener('keydown', event => {
-        if (event.key === 'Enter') {
-            event.preventDefault();
-            void updateEditorPairing('pair');
-        }
-    });
     async function refreshMcpInfo() {
         const current = info;
         if (!canRefreshInfo(current) || !mcpDetails.open || mcpRefresh.disabled) return;
@@ -1627,7 +1600,9 @@ export function createChat({ token, request }) {
         switch (event.type) {
             case 'workbench.snapshot':
                 resetView(true);
+                handoffStep = false;
                 replay(past => handle(past, true));
+                if (!handoffEdited && outcomeNotes.value) setFoldable($('#chat-finish-more'), $('#chat-finish-details'), true);
                 session.replayPending(({ bubble }) => append(bubble));
                 if (data.settings?.mode) settings = { ...settings, ...data.settings };
                 syncPickers();
@@ -1661,6 +1636,17 @@ export function createChat({ token, request }) {
                 const delegated = event.agentId || data.parentToolCallId;
                 const agent = delegated ? subagentFor(event) : null;
                 if (!delegated) {
+                    if (event.type === 'user.message' && data.request?.kind === 'step') {
+                        handoffStep = data.request.workId === context?.workId && data.request.stepId === context?.stepId;
+                        if (!handoffEdited) outcomeNotes.value = '';
+                    } else if (event.type === 'assistant.message' && handoffStep && !handoffEdited && finish
+                        && !context.starting && !context.readOnly) {
+                        const draft = readHandoffDraft(data.content);
+                        if (draft) {
+                            if (!replaying && !outcomeNotes.value) setFoldable($('#chat-finish-more'), $('#chat-finish-details'), true);
+                            outcomeNotes.value = draft;
+                        }
+                    }
                     renderTranscriptEvent(event.type, data, view);
                 } else if (agent) {
                     const follow = nearBottom(agent.transcript.log);
@@ -1941,7 +1927,7 @@ export function createChat({ token, request }) {
     async function openStart({ work, step, workflow, prompt, start, checkSession, finish: onFinish, setup = false }) {
         const previousStepId = work.status === 'choosing' ? work.currentStepId : work.history?.at(-1)?.stepId;
         context = {
-            workId: work.id, sessionId: null, previousSessionId: work.sessionId ?? null,
+            workId: work.id, stepId: step.id, sessionId: null, previousSessionId: work.sessionId ?? null,
             previousStepTitle: workflow.steps.find(candidate => candidate.id === previousStepId)?.title,
             sessionChoice: work.sessionId ? 'continue' : 'new', start, checkSession, skill: step.skill,
             starting: true, setup, readOnly: !setup && !canStartChat(work, step, workflow)
@@ -1978,7 +1964,7 @@ export function createChat({ token, request }) {
         if (context?.sessionId === work.sessionId && !context.starting && context.readOnly === readOnly && dialog.open) {
             return;
         }
-        context = { workId: work.id, sessionId: work.sessionId, starting: false, readOnly, setup };
+        context = { workId: work.id, stepId: step?.id, sessionId: work.sessionId, starting: false, readOnly, setup };
         finish = readOnly ? null : onFinish ?? null;
         prepare(work, step, workflow);
         $('#chat-start').hidden = true;
@@ -2472,7 +2458,7 @@ export function createChat({ token, request }) {
         }
         if (!currentActions().complete) return;
         const completing = context;
-        const notes = $('#chat-finish-notes').value;
+        const notes = outcomeNotes.value;
         if (needsDeliveryVerification(finish.status) && !notes.trim()) {
             setFoldable($('#chat-finish-more'), $('#chat-finish-details'), true);
             $('#chat-finish-notes').focus({ preventScroll: true });
