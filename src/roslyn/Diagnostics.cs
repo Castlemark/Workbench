@@ -6,6 +6,7 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.Loader;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using Microsoft.Build.Construction;
 using Microsoft.Build.Evaluation;
@@ -35,7 +36,7 @@ static class Program
     [MethodImpl(MethodImplOptions.NoInlining)]
     static void Analyze(string[] args)
     {
-        using var analysis = new Analysis(args[1], args[2], args[3]);
+        using var analysis = new Analysis(args[1], args[2], args[3], args[9]);
         analysis.Run(args[4], args[5], args[6], long.Parse(args[7]), long.Parse(args[8]));
     }
 }
@@ -50,11 +51,18 @@ sealed partial class Analysis : IDisposable
     readonly Dictionary<string, ProjectId> loaded = new(Paths);
     readonly HashSet<string> omittedProjects = new(Paths), omittedFiles = new(Paths), files = new(Paths);
     readonly List<string> failures = new();
+    readonly Dictionary<string, object> restorePlans = new();
+    sealed record RestoreResult(string[] References, string Reason);
+    readonly Dictionary<string, RestoreResult> restored;
 
-    public Analysis(string sdk, string packs, string root)
+    public Analysis(string sdk, string packs, string root, string restoreFile)
     {
         this.root = root;
         this.packs = packs;
+        restored = File.Exists(restoreFile)
+            ? JsonSerializer.Deserialize<Dictionary<string, RestoreResult>>(File.ReadAllText(restoreFile),
+                new JsonSerializerOptions { PropertyNameCaseInsensitive = true })
+            : new();
         workspace = new AdhocWorkspace(MefHostServices.Create(MefHostServices.DefaultAssemblies
             .Concat(new[] { typeof(CSharpCompilationOptions).Assembly, Assembly.Load("Microsoft.CodeAnalysis.CSharp.Workspaces") })
             .Distinct()));
@@ -62,7 +70,8 @@ sealed partial class Analysis : IDisposable
         // Only the toolset and SDK import paths point to the installed SDK.
         evaluation = new ProjectCollection(new Dictionary<string, string> {
             ["DesignTimeBuild"] = "true", ["BuildingInsideVisualStudio"] = "true",
-            ["BuildProjectReferences"] = "false", ["MSBuildEnableWorkloadResolver"] = "false"
+            ["BuildProjectReferences"] = "false", ["MSBuildEnableWorkloadResolver"] = "false",
+            ["ImportProjectExtensionProps"] = "false", ["ImportProjectExtensionTargets"] = "false"
         });
         evaluation.AddToolset(new Toolset("Current", sdk, evaluation, null));
     }
@@ -111,7 +120,7 @@ sealed partial class Analysis : IDisposable
         {
             var (navigation, truncated) = Navigate(target, operation, line, column);
             Program.Write(new { projects = loaded.Keys.Select(Relative).OrderBy(x => x).ToArray(), files,
-                navigation, truncated, omittedFiles, omittedProjects, reason = failures.FirstOrDefault() });
+                navigation, truncated, omittedFiles, omittedProjects, restorePlans, reason = failures.FirstOrDefault() });
             return;
         }
         var diagnostics = new List<object>();
@@ -135,7 +144,7 @@ sealed partial class Analysis : IDisposable
         }
         Program.Write(new { projects = loaded.Keys.Select(Relative).OrderBy(x => x).ToArray(), files,
             diagnostics = diagnostics.Take(Limit), truncated = diagnostics.Count > Limit, omittedFiles, omittedProjects,
-            reason = failures.FirstOrDefault() });
+            restorePlans, reason = failures.FirstOrDefault() });
     }
 
     ProjectId Load(string file)
@@ -157,9 +166,6 @@ sealed partial class Analysis : IDisposable
             if (!Version.TryParse(framework.StartsWith("net", StringComparison.Ordinal) ? framework.Substring(3) : "", out var version) ||
                 version.Major < 5 || Property("TargetFrameworks").Length != 0)
                 throw new InvalidOperationException("Only single-target .NET 5+ C# projects are supported by offline analysis.");
-            if (project.GetItems("PackageReference").Count != 0)
-                throw new InvalidOperationException("Package references cannot yet be resolved by offline analysis.");
-
             var references = project.GetItems("FrameworkReference").Select(item => item.EvaluatedInclude)
                 .Concat(new[] { "Microsoft.NETCore.App" }).Distinct()
                 .SelectMany(name => FrameworkReferences(name, framework)).ToList();
@@ -171,14 +177,19 @@ sealed partial class Analysis : IDisposable
                     throw new InvalidOperationException("An assembly reference could not be resolved locally.");
                 references.Add(MetadataReference.CreateFromFile(local));
             }
+            var packageReferences = PackageReferences(project, framework);
             var projectReferences = new List<ProjectReference>();
             foreach (var item in project.GetItems("ProjectReference"))
             {
                 if (item.GetMetadataValue("ReferenceOutputAssembly").Equals("false", StringComparison.OrdinalIgnoreCase)) continue;
                 var dependency = Load(item.GetMetadataValue("FullPath"));
                 if (dependency == null) throw new InvalidOperationException("A referenced project could not be loaded.");
+                if (evaluation.GetLoadedProjects(item.GetMetadataValue("FullPath")).Any(p => p.GetItems("PackageReference").Count != 0))
+                    throw new InvalidOperationException("Package references inherited through project references are not supported.");
                 projectReferences.Add(new ProjectReference(dependency));
             }
+            if (packageReferences == null) throw new InvalidOperationException("NuGet packages have not been restored.");
+            references.AddRange(packageReferences.Select(file => MetadataReference.CreateFromFile(file)));
 
             var symbols = Split(Property("DefineConstants")).AsEnumerable();
             if (!Enabled(Property("DisableImplicitFrameworkDefines")))
@@ -234,6 +245,44 @@ sealed partial class Analysis : IDisposable
             failures.Add($"{Label(file)}: {error.GetBaseException().Message}");
             return null;
         }
+    }
+
+    string[] PackageReferences(Microsoft.Build.Evaluation.Project project, string framework)
+    {
+        var items = project.GetItems("PackageReference");
+        if (items.Count == 0) return Array.Empty<string>();
+        if (Enabled(project.GetPropertyValue("ManagePackageVersionsCentrally")) ||
+            Enabled(project.GetPropertyValue("RestorePackagesWithLockFile")) ||
+            Enabled(project.GetPropertyValue("RestoreLockedMode")) ||
+            File.Exists(Path.Combine(Path.GetDirectoryName(project.FullPath), "packages.lock.json")) ||
+            project.GetPropertyValue("NuGetLockFilePath").Length != 0 ||
+            project.GetItems("PackageDownload").Count != 0 ||
+            project.GetPropertyValue("RuntimeIdentifier").Length != 0 ||
+            project.GetPropertyValue("RuntimeIdentifiers").Length != 0)
+            throw new InvalidOperationException("NuGet analysis restore does not support central versions, lock files, runtime identifiers or PackageDownload.");
+
+        var packages = items.Select(item =>
+        {
+            var id = item.EvaluatedInclude;
+            var version = item.GetMetadataValue("Version");
+            if (version.StartsWith("[") && version.EndsWith("]")) version = version.Substring(1, version.Length - 2);
+            if (!Regex.IsMatch(id, @"\A[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}\z") ||
+                !Regex.IsMatch(version, @"\A[0-9]+(\.[0-9]+){1,3}(-[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*)?\z") ||
+                new[] { "IncludeAssets", "ExcludeAssets", "PrivateAssets", "Aliases", "VersionOverride", "GeneratePathProperty" }
+                    .Any(name => item.GetMetadataValue(name).Length != 0))
+                throw new InvalidOperationException("NuGet analysis restore requires literal package IDs, pinned versions and default asset metadata.");
+            return new { id, version };
+        }).OrderBy(item => item.id, StringComparer.OrdinalIgnoreCase).ToArray();
+        if (packages.Select(item => item.id).Distinct(StringComparer.OrdinalIgnoreCase).Count() != packages.Length)
+            throw new InvalidOperationException("Duplicate package IDs are not supported by NuGet analysis restore.");
+        var key = framework + ":" + string.Join(";", packages.Select(item => item.id + "/" + item.version));
+        if (restored.TryGetValue(key, out var outcome))
+        {
+            if (outcome.Reason != null) throw new InvalidOperationException(outcome.Reason);
+            return outcome.References;
+        }
+        restorePlans.TryAdd(key, new { framework, packages });
+        return null;
     }
 
     static DocumentInfo Document(ProjectId id, string file, string text) => DocumentInfo.Create(DocumentId.CreateNewId(id),

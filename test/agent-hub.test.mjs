@@ -151,6 +151,113 @@ const settings = { agent: 'planner', mode: 'plan', permissionMode: 'manual', mod
 
 const dotnetSdk = spawnSync('dotnet', ['--version'], { encoding: 'utf8' }).stdout?.trim().match(/^(\d+)\./)?.[1];
 
+// ZIP containing Workbench.Fixture.nuspec (version 1.0.0) and lib/any/_._.
+const fixturePackage = Buffer.from('UEsDBBQAAAAIAJuMfl2bDHVAawAAAKUAAAAYAAAAV29ya2JlbmNoLkZpeHR1cmUubnVzcGVjTY6xDsIwDER/pV8Ql/2UkZWR2SQOtQpJ5biIzweGqIz3dHd62DitfJeIpzhndo7QHK/N1pvUtISzvn03AX0pXmJdW42nMIcZNCJ496VZP2aggZClJ9PNf8VLKQ+tMrl0n8p4/m+ADg8abh9QSwMEFAAAAAAAm4x+XQAAAAAAAAAAAAAAAAsAAABsaWIvYW55L18uX1BLAQIUABQAAAAIAJuMfl2bDHVAawAAAKUAAAAYAAAAAAAAAAAAAAAAAAAAAABXb3JrYmVuY2guRml4dHVyZS5udXNwZWNQSwECFAAUAAAAAACbjH5dAAAAAAAAAAAAAAAACwAAAAAAAAAAAAAAAAChAAAAbGliL2FueS9fLl9QSwUGAAAAAAIAAgB/AAAAygAAAAAA', 'base64');
+
+async function restoreFixture(t) {
+    const root = await mkdtemp(path.join(import.meta.dirname, '.language-fixture-'));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    if (!await discoverRoslynSdk(root)) return t.skip('Requires an installed .NET SDK with Roslyn');
+    const repo = path.join(root, 'project');
+    const localPackages = path.join(root, 'local');
+    const feed = path.join(root, 'approved-source');
+    await Promise.all([repo, localPackages, feed].map(folder => mkdir(folder)));
+    await writeFile(path.join(repo, 'Example.csproj'), `<Project Sdk="Microsoft.NET.Sdk">
+        <PropertyGroup><TargetFramework>net${dotnetSdk}.0</TargetFramework>
+        <RestoreSources>https://must-not-contact.invalid/v3/index.json</RestoreSources></PropertyGroup>
+        <ItemGroup><PackageReference Include="Workbench.Fixture" Version="1.0.0" /></ItemGroup>
+        <Target Name="Unexpected" BeforeTargets="Restore;Build">
+            <WriteLinesToFile File="executed.txt" Lines="unexpected" />
+        </Target></Project>`);
+    await writeFile(path.join(repo, 'Example.cs'), 'class Example { int Value => "saved"; }');
+    const { hub, client } = await hubFixture(t, {
+        repo, roslynDirectory: path.join(root, 'data'), languageAdapters: async () => ({ dotnet: true }),
+        dotnetHost: { localPackages, packageSource: feed }
+    });
+    const { sessionId } = await hub.start({ settings: { ...settings, permissionMode: 'allow-all' }, prompt: 'Check the project' });
+    const tool = client.sessions.get(sessionId).config.tools.find(tool => tool.name === 'workbench_language');
+    const events = [];
+    await hub.subscribe(sessionId, event => events.push(event));
+    const analyze = (args = { operation: 'diagnostics', file: 'Example.cs' }, invocation) =>
+        tool.handler(args, { sessionId, ...invocation }).then(JSON.parse);
+    return { repo, localPackages, feed, hub, sessionId, events, analyze };
+}
+
+test('.NET local-only restore resumes analysis without download consent or project targets', async t => {
+    const fixture = await restoreFixture(t);
+    if (!fixture) return;
+    await writeFile(path.join(fixture.localPackages, 'Workbench.Fixture.1.0.0.nupkg'), fixturePackage);
+    const analysis = await fixture.analyze();
+    assert.equal(analysis.outcome, 'complete', analysis.reason);
+    assert.equal(analysis.diagnostics[0]?.code, 'CS0029');
+    assert.ok(!fixture.events.some(event => event.type === 'workbench.download'));
+    assert.deepEqual((await readdir(fixture.repo)).sort(), ['Example.cs', 'Example.csproj']);
+});
+
+test('.NET package downloads require separate consent in Allow all and resume navigation after verification', async t => {
+    const fixture = await restoreFixture(t);
+    if (!fixture) return;
+    const { analyze, hub, sessionId, events, feed, repo } = fixture;
+    await writeFile(path.join(feed, 'Workbench.Fixture.1.0.0.nupkg'), fixturePackage);
+    const navigate = () => analyze({ operation: 'inspect', file: 'Example.cs', line: 1, column: 7 });
+    const offer = async (call, previous) => {
+        await Promise.race([call, waitForEvent(events, 'workbench.download', data => data.requestId !== previous, 1000)]);
+        const request = events.find(event => event.type === 'workbench.download' && event.data.requestId !== previous);
+        assert.match(request?.data.title ?? '', /NuGet packages/i);
+        assert.match(request.data.source, /nuget.org/i);
+        return request.data.requestId;
+    };
+    const declined = navigate();
+    const first = await offer(declined);
+    await hub.respond(sessionId, { kind: 'download', requestId: first, decision: 'decline' });
+    const unavailable = await declined;
+    assert.equal(unavailable.outcome, 'unavailable');
+    assert.match(unavailable.reason, /declined/i);
+    assert.deepEqual(unavailable.omittedProjects, ['Example.csproj']);
+    assert.ok(!events.some(event => event.type === 'workbench.download-progress'));
+    assert.deepEqual((await hub.listSkills(sessionId)).map(skill => skill.name), ['mattpocock-skills:grill-with-docs']);
+
+    const approved = navigate();
+    const second = await offer(approved, first);
+    await hub.respond(sessionId, { kind: 'download', requestId: second, decision: 'approve' });
+    const result = await approved;
+    assert.equal(result.outcome, 'complete', result.reason);
+    assert.equal(result.symbol?.display, 'Example');
+    assert.deepEqual(events.filter(event => event.type === 'workbench.download-progress').map(event => event.data.phase),
+        ['restoring', 'verifying']);
+    assert.ok(events.some(event => event.type === 'workbench.resolved' && event.data.requestId === second && event.data.outcome === 'ready'));
+    assert.equal((await navigate()).outcome, 'complete');
+    assert.equal(events.filter(event => event.type === 'workbench.download').length, 2);
+    assert.deepEqual((await readdir(repo)).sort(), ['Example.cs', 'Example.csproj']);
+});
+
+test('.NET cancellation and failed package restore preserve analysis of other solution projects', async t => {
+    const fixture = await restoreFixture(t);
+    if (!fixture) return;
+    const { analyze, hub, sessionId, events, repo } = fixture;
+    await mkdir(path.join(repo, 'Healthy'));
+    await writeFile(path.join(repo, 'Healthy', 'Healthy.csproj'), `<Project Sdk="Microsoft.NET.Sdk">
+        <PropertyGroup><TargetFramework>net${dotnetSdk}.0</TargetFramework></PropertyGroup></Project>`);
+    await writeFile(path.join(repo, 'Healthy', 'Healthy.cs'), 'class Healthy { int Value => "not an int"; }');
+    await writeFile(path.join(repo, 'Example.slnx'), '<Solution><Project Path="Example.csproj"/><Project Path="Healthy/Healthy.csproj"/></Solution>');
+
+    let previous;
+    for (const [decision, outcome, reason] of [['cancel', 'cancelled', /cancelled/i], ['approve', 'failed', /not found/i]]) {
+        const call = analyze({ operation: 'diagnostics', language: 'dotnet' });
+        const { data: { requestId } } = await waitForEvent(events, 'workbench.download', data => data.requestId !== previous, 1000);
+        previous = requestId;
+        await hub.respond(sessionId, { kind: 'download', requestId, decision });
+        const result = await call;
+        assert.equal(result.outcome, 'partial', result.reason);
+        assert.match(result.reason, reason);
+        assert.deepEqual(result.scope.projects, ['Healthy/Healthy.csproj']);
+        assert.deepEqual(result.omittedProjects, ['Example.csproj']);
+        assert.deepEqual(result.omittedFiles, ['Example.cs']);
+        assert.equal(result.diagnostics[0]?.code, 'CS0029');
+        assert.ok(events.some(event => event.type === 'workbench.resolved' && event.data.requestId === requestId && event.data.outcome === outcome));
+    }
+});
+
 test('choosing .NET scope does not grant SDK download consent, even in Allow all', async t => {
     const repo = await mkdtemp(path.join(import.meta.dirname, '.language-fixture-'));
     t.after(() => rm(repo, { recursive: true, force: true }));
@@ -196,8 +303,8 @@ test('choosing .NET scope does not grant SDK download consent, even in Allow all
     assert.equal(downloads, 0);
 });
 
-async function waitForEvent(events, type, predicate = () => true) {
-    for (let attempt = 0; attempt < 200; attempt++) {
+async function waitForEvent(events, type, predicate = () => true, attempts = 200) {
+    for (let attempt = 0; attempt < attempts; attempt++) {
         const event = events.find(event => event.type === type && predicate(event.data));
         if (event) return event;
         await new Promise(resolve => setTimeout(resolve, 10));

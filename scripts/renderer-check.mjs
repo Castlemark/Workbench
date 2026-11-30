@@ -1539,6 +1539,21 @@ async function checkChat(contents) {
         emit('workbench.resolved', { kind: 'download', requestId, outcome });
         await until(`[...document.querySelectorAll('#chat-log .chat-request-outcome')].some(node => node.textContent === '${label}')`);
     }
+    const packageOffer = { requestId: 'nuget-restore', title: 'NuGet packages',
+        reason: 'Packages needed to analyze Example.csproj are not available locally.', source: 'https://api.nuget.org/v3/index.json' };
+    emit('workbench.download', packageOffer);
+    await until(`document.querySelector('${sdkCard}')?.textContent.includes('api.nuget.org')`);
+    await contents.executeJavaScript(`document.querySelector('${sdkCard} button.primary').click()`);
+    await until(`document.querySelector('${sdkCard} button.primary')?.disabled`);
+    for (let attempt = 0; attempt < 100 && responses.at(-1)?.requestId !== packageOffer.requestId; attempt++) await delay(10);
+    assert.equal(responses.at(-1)?.requestId, packageOffer.requestId);
+    assert.equal(responses.at(-1)?.decision, 'approve');
+    for (const [phase, label] of [['restoring', 'Restoring'], ['verifying', 'Verifying']]) {
+        emit('workbench.download-progress', { ...packageOffer, phase });
+        await until(`document.querySelector('${sdkCard} [role=status]')?.textContent.startsWith('${label}')`);
+    }
+    emit('workbench.resolved', { kind: 'download', requestId: packageOffer.requestId, outcome: 'ready' });
+    await until(`!document.querySelector('${sdkCard}')`);
 
     emit('permission.requested', { requestId: 'pager-permission', kind: 'read', title: 'Read paged file', detail: 'example.md' });
     emit('assistant.message', { messageId: 'pager-marker', content: 'Pager transcript marker' });

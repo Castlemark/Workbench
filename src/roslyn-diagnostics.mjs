@@ -1,10 +1,11 @@
 import { execFile } from 'node:child_process';
-import { access, copyFile, mkdir, mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
+import { access, copyFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { discoverLanguages, dotnet, savedSource } from './language-discovery.mjs';
 import { resolveDotnetPrerequisite } from './dotnet-prerequisite.mjs';
+import { nugetSource, restorePackages } from './dotnet-restore.mjs';
 
 const exec = promisify(execFile);
 const helper = fileURLToPath(new URL('./roslyn/Diagnostics.cs', import.meta.url));
@@ -46,7 +47,7 @@ export async function discoverRoslynSdk(directory, executable, signal) {
     }
 }
 
-async function analyzeWithRoslyn(tooling, directory, root, candidate, target, { operation, line, column }) {
+async function analyzeWithRoslyn(tooling, directory, root, candidate, target, { operation, line, column, signal, host, download }) {
     const { sdk, format, csc, config, packs, references, executable } = tooling;
     await mkdir(directory, { recursive: true });
     const output = await mkdtemp(path.join(directory, 'request-'));
@@ -60,19 +61,80 @@ async function analyzeWithRoslyn(tooling, directory, root, candidate, target, { 
         await run([csc, '-nologo', '-noconfig', '-nostdlib+', `-out:${dll}`,
             ...(await readdir(references)).filter(name => name.endsWith('.dll')).map(name => reference(path.join(references, name))),
             ...sdkDependencies.map(name => reference(path.join(sdk, `${name}.dll`))),
-            ...roslynDependencies.map(name => reference(path.join(format, `${name}.dll`))), helper, navigationHelper], output, undefined, executable);
+            ...roslynDependencies.map(name => reference(path.join(format, `${name}.dll`))), helper, navigationHelper], output, undefined, executable, signal);
         // Evaluation needs NuGet's framework parser but must not load the SDK's NuGet resolver.
         await copyFile(path.join(sdk, 'NuGet.Frameworks.dll'), path.join(output, 'NuGet.Frameworks.dll'));
-        const { stdout } = await run(['exec', '--runtimeconfig', config, dll, format, sdk, packs, root, candidate,
-            target ?? '', operation, String(line ?? 0), String(column ?? 0)], output, {
-            MSBUILD_EXE_PATH: dll,
-            MSBuildExtensionsPath: sdk,
-            MSBuildSDKsPath: path.join(sdk, 'Sdks'),
-            RoslynTargetsPath: path.join(sdk, 'Roslyn')
-        }, executable);
-        return JSON.parse(stdout);
+        const restoreFile = path.join(output, 'restored.json');
+        const analyze = async (activeSignal = signal) => {
+            const { stdout } = await run(['exec', '--runtimeconfig', config, dll, format, sdk, packs, root, candidate,
+                target ?? '', operation, String(line ?? 0), String(column ?? 0), restoreFile], output, {
+                MSBUILD_EXE_PATH: dll,
+                MSBuildExtensionsPath: sdk,
+                MSBuildSDKsPath: path.join(sdk, 'Sdks'),
+                RoslynTargetsPath: path.join(sdk, 'Roslyn')
+            }, executable, activeSignal);
+            return JSON.parse(stdout);
+        };
+        const analysis = await analyze();
+        const plans = Object.entries(analysis.restorePlans ?? {});
+        if (!plans.length) return analysis;
+        const restored = {};
+        const missing = [];
+        const attempt = async (plan, activeSignal, approvedSource) => {
+            try {
+                const references = await restorePackages(tooling, directory, output, plan, {
+                    signal: activeSignal, localPackages: host?.localPackages, approvedSource
+                });
+                return references ? { references } : null;
+            } catch (error) {
+                activeSignal?.throwIfAborted();
+                return { reason: error.message };
+            }
+        };
+        const reload = async activeSignal => {
+            await writeFile(restoreFile, JSON.stringify(restored));
+            const ready = await analyze(activeSignal);
+            if (Object.keys(ready.restorePlans ?? {}).length)
+                ready.reason = 'NuGet package requirements changed during restore. Run .NET analysis again.';
+            return ready;
+        };
+        for (const [key, plan] of plans) {
+            const outcome = await attempt(plan, signal);
+            if (outcome) restored[key] = outcome;
+            else missing.push([key, plan]);
+        }
+        if (missing.length && download) {
+            try {
+                return await download({
+                    title: 'NuGet packages',
+                    reason: `Some packages needed to analyze ${candidate} aren’t available locally. Restore will use nuget.org, without building the project.`,
+                    source: nugetSource
+                }, async ({ signal: consentSignal, progress }) => {
+                    const activeSignal = signal ? AbortSignal.any([signal, consentSignal]) : consentSignal;
+                    progress('restoring');
+                    let failure;
+                    for (const [key, plan] of missing) {
+                        const outcome = await attempt(plan, activeSignal, host?.packageSource ?? nugetSource);
+                        restored[key] = outcome ?? { reason: 'Required packages were not found on nuget.org.' };
+                        failure ??= restored[key].reason;
+                    }
+                    if (failure) throw new Error(failure);
+                    progress('verifying');
+                    const ready = await reload(activeSignal);
+                    if (!ready.projects || Object.keys(ready.restorePlans ?? {}).length)
+                        throw new Error(ready.reason ?? 'Roslyn could not reload after NuGet restore.');
+                    return ready;
+                });
+            } catch (error) {
+                signal?.throwIfAborted();
+                for (const [key] of missing) restored[key] ??= { reason: error.message };
+            }
+        }
+        for (const [key] of missing) restored[key] ??= { reason: 'Required NuGet packages are not available locally; download consent requires an interactive chat.' };
+        return await reload(signal);
     } catch (error) {
-        return { reason: `Roslyn helper could not run: ${(error.stderr || error.stdout || error.message).trim().slice(0, 1000)}` };
+        return { reason: signal?.aborted ? '.NET analysis was cancelled.'
+            : `Roslyn helper could not run: ${(error.stderr || error.stdout || error.message).trim().slice(0, 1000)}` };
     } finally {
         await rm(output, { recursive: true, force: true });
     }
@@ -113,7 +175,7 @@ export async function analyzeDotnet(discovery, { operation, file, line, column }
     if (!tooling || !directory) {
         return result('unavailable', { omittedProjects: [candidate], reason: 'A compatible local .NET SDK with Roslyn is required.' });
     }
-    const analysis = await analyzeWithRoslyn(tooling, directory, root, candidate, target, { operation, line, column });
+    const analysis = await analyzeWithRoslyn(tooling, directory, root, candidate, target, { operation, line, column, signal, host, download });
     if (!analysis.projects?.length) {
         return result('unavailable', { omittedProjects: (analysis.omittedProjects?.length ? analysis.omittedProjects : [candidate]).slice(0, 100),
             truncated: analysis.omittedProjects?.length > 100,
@@ -130,6 +192,6 @@ export async function analyzeDotnet(discovery, { operation, file, line, column }
         scope: { language: dotnet, kind: 'configured', file: target, projects: analysis.projects,
             fileCount: operation === 'diagnostics' ? requested.filter(name => covered.has(name)).length : covered.size },
         diagnostics: diagnostics.slice(0, 100), omittedFiles: omittedFiles.slice(0, 100),
-        omittedProjects: omittedProjects.slice(0, 100), truncated, reason: analysis.reason, ...navigation
+        omittedProjects: omittedProjects.slice(0, 100), truncated, ...navigation, reason: analysis.reason ?? navigation?.reason
     });
 }

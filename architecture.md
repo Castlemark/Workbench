@@ -240,17 +240,36 @@ cancellation and finish verification and any reload before returning. Report
 The card stays in the existing request area while work is pending and folds
 into the transcript when settled. Decline, cancel, or failure rejects the
 operation so its adapter can return an appropriate analysis outcome.
-Use this seam for package-download consent in the future .NET restore flow;
-it does not handle local-only restore or ordinary tool permission checks.
+The .NET adapter uses this seam for package downloads. Local-only restore
+runs under the original language tool invocation and its session permission
+mode; it does not use a download card.
 
 The [bundled helper](src/roslyn/Diagnostics.cs) uses SDK-local Roslyn to
 populate a fresh C# workspace from evaluated MSBuild items, local reference
 packs, and saved source. Only Workbench's helper is compiled, outside the
 active project. Project evaluation does not execute MSBuild targets, run
-analyzers or source generators, restore packages, or build. This slice
-supports single-target .NET 5+ C# projects with locally resolvable references
-and no NuGet package references. Unsupported project configurations and
-missing reference packs are omitted, not reported as clean.
+analyzers or source generators, restore packages, or build. It also ignores
+generated NuGet imports. Unsupported project configurations and missing
+reference packs are omitted, not reported as clean.
+
+For single-target .NET 5+ C# projects with literal, pinned `PackageReference`
+versions and default asset metadata, evaluation returns a package plan.
+[Analysis restore](src/dotnet-restore.mjs) uses only that plan in a generated
+project outside the repository. It runs the selected SDK's Restore target on
+the generated project, never the repository's targets. The first attempt
+uses only Workbench's package cache and the default local NuGet package
+folder, with package audit disabled. If packages are missing, the request
+can explicitly approve nuget.org; repository or user NuGet feed configuration
+is not consulted. Roslyn verifies and reloads the restored compile references
+before the original call resumes. Denial, cancellation, and failure leave
+affected projects omitted.
+
+Analysis restore is not a full project restore. It does not create project
+`obj` assets or support private feeds, version ranges or floating versions,
+central versions, lock files, runtime identifiers, `PackageDownload`, package
+build/content/analyzer assets, or compile references inherited from another
+project's packages. An explicit build must not treat a successful analysis
+restore as permission to download or as project build-ready state.
 The [Roslyn navigation helper](src/roslyn/SymbolNavigation.cs) uses the same
 workspace. Definition returns only saved source locations; references can
 span the loaded projects and exclude declarations. File symbols list named
