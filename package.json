@@ -1,6 +1,6 @@
 {
   "name": "workbench",
-  "version": "0.1.0",
+  "version": "0.0.1",
   "description": "Desktop dashboard for running Matt Pocock / AI Hero workflows with Copilot agents in local Git repositories.",
   "main": "src/main.mjs",
   "scripts": {
