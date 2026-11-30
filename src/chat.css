@@ -113,6 +113,7 @@ dialog.chat-frame::backdrop { background: rgb(8 8 14 / 70%); }
 .chat-prompt-preview > summary { color: var(--muted); border-radius: 8px; }
 .chat-tool-result, :is(.chat-prompt-preview, .chat-request-details) > pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .chat-log { --chat-bubble-width: min(39.6rem, 96.8%); --chat-log-block-padding: 18px; flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: var(--chat-log-block-padding) 20px; display: flex; flex-direction: column; gap: 10px; }
+.chat-history-pager { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; min-height: 1.5em; overflow-anchor: none; }
 #chat-dialog:has(.chat-read-only:not([hidden])) > .chat-log { padding-block-end: calc(var(--chat-log-block-padding) + var(--chat-read-only-height)); }
 .chat-loading:not([hidden]) { display: flex; flex: 1; align-items: center; justify-content: center; gap: 8px; margin: 0; color: var(--muted); font-size: 13px; }
 .chat-loading:not([hidden]) + .chat-log:not(:has(.chat-start-feedback)) { flex: 0; padding-block: 0; }

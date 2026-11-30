@@ -146,6 +146,55 @@ async function hubFixture(t, options) {
 
 const settings = { agent: 'planner', mode: 'plan', permissionMode: 'manual', model: 'smart', effort: 'high' };
 
+test('project warm-up starts only the client and shares startup with the first catalog request', async t => {
+    const { hub, client } = await hubFixture(t);
+    const startup = Promise.withResolvers();
+    const starting = Promise.withResolvers();
+    let starts = 0;
+    let modelReads = 0;
+    client.start = async () => {
+        starts++;
+        starting.resolve();
+        await startup.promise;
+    };
+    client.listModels = async () => {
+        modelReads++;
+        return [];
+    };
+    const warming = hub.warmClient();
+    await starting.promise;
+    assert.equal(modelReads, 0);
+    const options = hub.catalog();
+    startup.resolve();
+    await Promise.all([warming, options]);
+    assert.equal(starts, 1);
+    assert.equal(modelReads, 1);
+    assert.equal(client.sessions.size, 0);
+});
+
+test('a failed warm-up leaves client startup available for a later request', async t => {
+    const { hub, client } = await hubFixture(t);
+    let starts = 0;
+    client.start = async () => {
+        if (++starts === 1) throw new Error('SDK unavailable');
+    };
+    await assert.rejects(hub.warmClient(), /Cannot start Copilot: SDK unavailable/);
+    assert.equal((await hub.catalog()).auth.authenticated, true);
+    assert.equal(starts, 2);
+});
+
+test('disposing a project stops its Copilot client even if warm-up is still in flight', async t => {
+    const { hub, client } = await hubFixture(t);
+    const startup = Promise.withResolvers();
+    client.start = () => startup.promise;
+    const stop = t.mock.method(client, 'stop');
+    const warming = hub.warmClient();
+    const disposing = hub.stop();
+    startup.resolve();
+    await Promise.all([warming, disposing]);
+    assert.equal(stop.mock.callCount(), 1);
+});
+
 test('a summary turn isolates Allow all and restores the session mode on success and failure', async t => {
     const { hub, client, saved } = await hubFixture(t);
     const { sessionId } = await hub.start({ settings: { ...settings, permissionMode: 'assisted' }, prompt: 'Review' });
@@ -231,15 +280,98 @@ test('catalog reports only known token rates in credits per billing batch', asyn
         { id: 'nano', billing: { tokenPrices: { batchSize: 1_000, inputPrice: 250_000_000, cacheReadPrice: 5_000_000, cachePrice: 100_000_000 } } },
         { id: 'unknown', billing: { tokenPrices: { batchSize: 1_000_000, inputPrice: 200 } } }
     ];
-    client.rpc.models.listTokenPriceUnits = async () => ({ units: [
-        { modelId: 'credits', unit: 'ai_credits' }, { modelId: 'nano', unit: 'nano_aiu' }
-    ] });
+    let priceRequests = 0;
+    client.rpc.models.listTokenPriceUnits = async () => {
+        priceRequests++;
+        return { units: [{ modelId: 'credits', unit: 'ai_credits' }, { modelId: 'nano', unit: 'nano_aiu' }] };
+    };
+    const deferred = await hub.catalog({ includePricing: false });
+    assert.equal(priceRequests, 0);
+    assert.equal(deferred.models.length, 3);
     const { models } = await hub.catalog();
     assert.deepEqual(models.map(model => model.pricing), [
         { batchSize: 1_000_000, credits: { input: 200, output: 1000, cacheRead: 10, cacheWrite: 0 } },
         { batchSize: 1_000, credits: { input: 0.25, cacheRead: 0.005 } },
         null
     ]);
+});
+
+test('message history can arrive during catalog and permission reads without exposing pending actions', { timeout: 3000 }, async t => {
+    const { hub, client } = await hubFixture(t);
+    const catalog = Promise.withResolvers();
+    const permissions = Promise.withResolvers();
+    const preview = Promise.withResolvers();
+    let settingsRead = false;
+    client.rpc.agents.discover = () => catalog.promise;
+    client.resumeSession = async (sessionId, config) => {
+        const session = await client.createSession({ ...config, sessionId });
+        session.getEvents = async () => [
+            { id: 'm', type: 'assistant.message', data: { messageId: 'm', content: 'Existing message' } },
+            { id: 'p', type: 'permission.requested', data: { requestId: 'p', kind: 'shell' } }
+        ];
+        session.rpc.permissions.pendingRequests = () => permissions.promise;
+        session.rpc.mode.get = async () => { settingsRead = true; return 'plan'; };
+        return session;
+    };
+    const events = [];
+    const subscription = hub.subscribe('resumed', event => {
+        events.push(event);
+        if (event.type === 'workbench.history') preview.resolve(event);
+    }, { earlyHistory: true });
+    try {
+        const history = await Promise.race([preview.promise, subscription.then(() => assert.fail('Expected provisional history first'))]);
+        assert.deepEqual(history.data.events.map(event => event.id), ['m']);
+        assert.deepEqual(events.map(event => event.type), ['workbench.history']);
+        assert.equal(settingsRead, true);
+    } finally {
+        catalog.resolve({ agents: [] });
+        permissions.resolve({ items: [{ requestId: 'p' }] });
+        (await subscription)();
+    }
+    assert.deepEqual(events.map(event => event.type), ['workbench.history', 'workbench.snapshot']);
+    assert.equal(events[1].data.settings.mode, 'plan');
+    assert.deepEqual(events[1].data.pending.map(request => request.requestId), ['p']);
+    assert.ok(events[1].data.timings.catalogMs >= events[1].data.timings.historyMs);
+});
+
+test('paged snapshots and older cursors cover the same history without splitting a turn', async t => {
+    const { hub, client } = await hubFixture(t);
+    const history = Array.from({ length: 60 }, (_, turn) => [
+        { id: `u${turn}`, type: 'user.message', data: { content: `Turn ${turn}` } },
+        { id: `s${turn}`, type: 'tool.execution_start', data: { toolCallId: `t${turn}`, toolName: 'view' } },
+        { id: `f${turn}`, type: 'tool.execution_complete', data: { toolCallId: `t${turn}`, success: true } },
+        { id: `m${turn}`, type: 'assistant.message', data: { messageId: `m${turn}`, content: 'Finished' } },
+        { id: `i${turn}`, type: 'assistant.turn_end', data: {} }
+    ]).flat();
+    client.resumeSession = async (sessionId, config) => {
+        const session = await client.createSession({ ...config, sessionId });
+        session.getEvents = async () => history;
+        return session;
+    };
+    async function read(paged) {
+        let snapshot;
+        const unsubscribe = await hub.subscribe('paging-fixture', event => { snapshot = event.data; }, { paged });
+        unsubscribe();
+        return snapshot;
+    }
+    const all = await read(false);
+    let page = await read(true);
+    assert.equal(page.events.length, 100);
+    const collected = [];
+    while (true) {
+        assert.equal(page.events[0].type, 'user.message');
+        assert.equal(page.events.at(-1).type, 'assistant.turn_end');
+        collected.unshift(...page.events);
+        if (!page.before) break;
+        page = hub.olderHistory('paging-fixture', page.before);
+    }
+    assert.deepEqual(collected, all.events);
+    assert.equal(all.before, undefined);
+    const cursor = (await read(true)).before;
+    assert.throws(() => hub.olderHistory('other-session', cursor), { code: 'SESSION_UNAVAILABLE' });
+    await hub.release('paging-fixture');
+    await read(true);
+    assert.throws(() => hub.olderHistory('paging-fixture', cursor), { code: 'SESSION_UNAVAILABLE' });
 });
 
 test('model list exposes current promotions and only explicit retirement notices', async t => {

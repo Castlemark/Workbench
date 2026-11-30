@@ -187,7 +187,10 @@ async function openProject(repository) {
         },
         reportError
     });
+    const activeProject = running;
     await previous.dispose?.().catch(reportError);
+    if (running !== activeProject || !activeProject) return;
+    void activeProject.hub.warmClient().catch(reportError);
     window?.setTitle(`Workbench \u2014 ${path.basename(repository)}`);
     await window?.loadURL(server.url);
 }

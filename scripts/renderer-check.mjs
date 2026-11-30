@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import { setTimeout as delay } from 'node:timers/promises';
 import { validateSettings } from '../src/agent-hub.mjs';
+import { WorkbenchError } from '../src/errors.mjs';
 import { serveWorkbench } from '../src/server.mjs';
 import { workflows } from '../src/workflows.mjs';
 import manifest from '../package.json' with { type: 'json' };
@@ -168,13 +169,52 @@ let sessionStatus = 'stopped';
 const sent = [];
 const responses = [];
 const resumeAck = Promise.withResolvers();
+const chatCatalog = Promise.withResolvers();
+const chatSnapshot = Promise.withResolvers();
+let pricingRequests = 0;
+let checkHistoryPaging = false;
+const firstHistoryPage = Promise.withResolvers();
+const olderHistoryPage = Promise.withResolvers();
+const historyRequests = [];
 const hub = {
-    catalog: async () => catalog,
+    catalog: async ({ includePricing }) => {
+        if (journey === 'chat') await chatCatalog.promise;
+        if (includePricing) {
+            pricingRequests++;
+            return { ...catalog, models: catalog.models.map(model => ({
+                ...model, pricing: { batchSize: 1000, credits: { input: 0.1 } }
+            })) };
+        }
+        return journey === 'chat' ? { ...catalog, defaults: { ...catalog.defaults, mode: 'plan' } } : catalog;
+    },
     listSkills: async () => [
         { name: 'fixture-skill', description: 'A fixture suggestion' },
         ...Array.from({ length: 12 }, (_, index) => ({ name: `example-${index}`, description: 'An example suggestion' }))
     ],
     listCommands: async () => [],
+    async olderHistory(id, before) {
+        assert.equal(id, work.sessionId);
+        historyRequests.push(before);
+        if (before === 'older-fixture') {
+            await firstHistoryPage.promise;
+            return { before: 'earlier-fixture', events: Array.from({ length: 100 }, (_, index) =>
+                event('user.message', { content: `Prefetched message ${index + 1}` })) };
+        }
+        if (before === 'earliest-fixture') {
+            if (historyRequests.filter(cursor => cursor === before).length === 1) {
+                throw new WorkbenchError('NOT_FOUND', 'Fixture history read failed');
+            }
+            return { before: null, events: [event('user.message', { content: 'Earliest fixture message' })] };
+        }
+        assert.equal(before, 'earlier-fixture');
+        await olderHistoryPage.promise;
+        return { before: 'earliest-fixture', events: [
+            event('user.message', { content: 'Earlier page fixture' }),
+            event('tool.execution_start', { toolCallId: 'earlier-tool', toolName: 'view', title: 'Read earlier file', summary: 'old.txt' }),
+            event('tool.execution_complete', { toolCallId: 'earlier-tool', success: true, result: 'Earlier result' }),
+            event('session.idle', {})
+        ] };
+    },
     respond: async (_id, answer) => { responses.push(answer); return {}; },
     async send(id, input) {
         sent.push({ id, ...input });
@@ -189,7 +229,7 @@ const hub = {
     },
     sessionInfo: async () => ({}),
     activityFor: async () => ({ status: 'stopped' }),
-    async subscribe(id, write) {
+    async subscribe(id, write, { paged } = {}) {
         if (id === setupId) {
             write(event('workbench.snapshot', { events: [
                 event('user.message', { content: `The user clicked "Set up repository skills" in Workbench, which invoked the "${setupSkill}" skill.`,
@@ -199,9 +239,22 @@ const hub = {
             return () => {};
         }
         publish = write;
-        write(event('workbench.snapshot', { events: attached || journey === 'completion' ? rows : [], pending: [], status: sessionStatus }));
+        if (checkHistoryPaging) {
+            assert.equal(paged, true);
+            write(event('workbench.snapshot', { events: rows, pending: [], status: 'idle', before: 'older-fixture' }));
+            return () => {};
+        }
+        if (!attached && journey === 'chat') {
+            write(event('workbench.history', { events: [
+                event('assistant.message', { messageId: 'provisional', content: 'Provisional fixture history' })
+            ] }));
+            await chatSnapshot.promise;
+        }
+        const replayCount = attached || journey === 'completion' ? rows.length : journey === 'chat' ? 1 : 0;
+        write(event('workbench.snapshot', { events: rows.slice(0, replayCount), pending: [], status: sessionStatus,
+            ...(journey === 'chat' ? { settings: { mode: 'interactive', model: 'large' } } : {}) }));
         if (!attached && journey !== 'completion') {
-            rows.forEach(write);
+            rows.slice(replayCount).forEach(write);
             write(event('permission.requested', {
                 requestId: 'delegated', title: 'Update file', delegated: true, canOfferSessionApproval: true,
                 detail: '--- a/docs/example.md\n+++ b/docs/example.md\n@@ -1 +1 @@\n-Status: ready\n+Status: done\n First context line\n Second context line\n Third context line'
@@ -971,11 +1024,23 @@ async function checkChat(contents) {
     const open = async () => {
         await until(`Array.from(document.querySelectorAll('button')).find(button => button.textContent === 'Open chat')?.outerHTML`);
         await contents.executeJavaScript(`Array.from(document.querySelectorAll('button')).find(button => button.textContent === 'Open chat').click()`);
+        if (!attached) {
+            await until(`document.querySelector('#chat-log').textContent.includes('Provisional fixture history')`);
+            assert.ok(await contents.executeJavaScript(`document.querySelector('#chat-input').readOnly
+                && document.querySelector('#chat-send').disabled && document.querySelector('#chat-attach').disabled
+                && [...document.querySelectorAll('#chat-dialog .chat-picker-group select')].every(select => select.disabled)`));
+            chatSnapshot.resolve();
+        }
         await until(`document.querySelector('#chat-log .chat-group-count')?.textContent === '\\u00d72'
             && document.querySelector('#chat-log .chat-message.assistant')?.textContent.includes('Finished checking the files.')`);
     };
     const transcript = () => contents.executeJavaScript(`Array.from(document.querySelector('#chat-log').children, row => row.textContent)`);
     await open();
+    assert.ok(!(await transcript()).some(text => text.includes('Provisional fixture history')));
+    assert.ok(await contents.executeJavaScript(`performance.getEntriesByName('workbench.chat.authoritative.dom').length > 0`));
+    chatCatalog.resolve();
+    await until(`document.querySelector('#chat-model').value === 'large' && !document.querySelector('#chat-model').disabled`);
+    assert.equal(await contents.executeJavaScript(`document.querySelector('#chat-dialog').dataset.mode`), 'interactive');
     await until(`getComputedStyle(document.querySelector('#chat-dialog')).transform === 'none'`);
     const popupGaps = await contents.executeJavaScript(`(() => {
         const { top, bottom } = document.querySelector('#chat-dialog').getBoundingClientRect();
@@ -1149,6 +1214,12 @@ async function checkChat(contents) {
     await contents.executeJavaScript(`document.querySelector('#chat-close').click()`);
     await open();
     assert.deepEqual(await transcript(), streamed);
+    console.log('Fixture chat timings (ms):', await contents.executeJavaScript(`({
+        firstMessageBeforeCatalog: Math.round(performance.getEntriesByName('workbench.chat.authoritative.dom')[0].duration),
+        reopenedTranscript: Math.round(performance.getEntriesByName('workbench.chat.authoritative.dom').at(-1).duration),
+        replay: Math.round(performance.getEntriesByName('workbench.chat.snapshot.replay').at(-1).duration),
+        replayEvents: performance.getEntriesByName('workbench.chat.snapshot.replay').at(-1).detail.count
+    })`));
     assert.deepEqual(await checkDependentActions(), dependentActions);
     const [chatX, chatY, logY, outsideY] = await contents.executeJavaScript(`(() => {
         document.body.style.minHeight = '200vh';
@@ -1326,6 +1397,10 @@ async function checkChat(contents) {
     contents.sendInputEvent({ type: 'keyDown', keyCode: 'Enter' });
     contents.sendInputEvent({ type: 'keyUp', keyCode: 'Enter' });
     await until(`document.querySelector('.chat-picker-menu:popover-open')?.textContent.includes('Reasoning effort')`);
+    assert.equal(pricingRequests, 0, 'Opening chat and model options does not request pricing');
+    await contents.executeJavaScript(`document.querySelector('.chat-picker-menu:popover-open .picker-pricing > summary').click()`);
+    await until(`document.querySelector('.chat-picker-menu:popover-open .picker-pricing dl')?.textContent.includes('0.1')`);
+    assert.equal(pricingRequests, 1);
     await contents.executeJavaScript(`document.querySelector('#chat-close').click()`);
     await open();
     await checkResumeDisclosure();
@@ -2171,6 +2246,37 @@ async function checkChat(contents) {
         document.querySelector('#chat-close').click();
         return [...open, dialog.open, getComputedStyle(dialog).display];
     })()`), [true, '1', false, 'none'], 'Reduced motion opens and closes immediately');
+    checkHistoryPaging = true;
+    await contents.executeJavaScript(`${showChat}.click()`);
+    await until(`document.querySelector('.chat-history-status')?.textContent.startsWith('Loading older')`);
+    assert.deepEqual(historyRequests, ['older-fixture'], 'Prefetch starts without scrolling or clicking');
+    assert.ok(await contents.executeJavaScript(`(() => {
+        const log = document.querySelector('#chat-log');
+        log.scrollTop = log.clientHeight * 2;
+        const anchor = log.querySelector('.chat-history-pager').nextElementSibling;
+        const top = anchor.getBoundingClientRect().top;
+        document.querySelector('#chat-input').value = 'Unsent paging draft';
+        window.verifyHistoryAnchor = () => anchor.isConnected && Math.abs(anchor.getBoundingClientRect().top - top) <= 1;
+        return log.scrollTop > 0 && !log.textContent.includes('Prefetched message 1');
+    })()`));
+    firstHistoryPage.resolve();
+    await until(`document.querySelector('#chat-log').textContent.includes('Prefetched message 100')`);
+    assert.ok(await contents.executeJavaScript(`window.verifyHistoryAnchor()`));
+    assert.deepEqual(historyRequests, ['older-fixture'], 'Stop prefetching once the buffer is full');
+    await contents.executeJavaScript(`(() => {
+        const log = document.querySelector('#chat-log');
+        log.scrollTop = log.clientHeight * 3;
+    })()`);
+    await until(`document.querySelector('.chat-history-status')?.textContent.startsWith('Loading older')`);
+    assert.deepEqual(historyRequests, ['older-fixture', 'earlier-fixture'], 'Fetch while the reader is still three screens from the top');
+    olderHistoryPage.resolve();
+    await until(`!document.querySelector('.chat-history-pager button').hidden`);
+    assert.deepEqual(historyRequests, ['older-fixture', 'earlier-fixture', 'earliest-fixture'], 'Keep fetching if a page leaves the buffer low');
+    await contents.executeJavaScript(`document.querySelector('.chat-history-pager button').click()`);
+    await until(`document.querySelector('.chat-history-status')?.textContent === 'No more history available'`);
+    assert.ok(await contents.executeJavaScript(`document.querySelector('#chat-log').textContent.includes('Earliest fixture message')
+        && document.querySelector('#chat-log .chat-tool-result').textContent === 'Earlier result'
+        && document.querySelector('#chat-input').value === 'Unsent paging draft'`));
 }
 
 async function checkCompletion(contents) {
@@ -2406,6 +2512,10 @@ app.whenReady().then(async () => {
     console.error(error);
     process.exitCode = 1;
 }).finally(async () => {
+    firstHistoryPage.resolve();
+    olderHistoryPage.resolve();
+    chatSnapshot.resolve();
+    chatCatalog.resolve();
     window?.destroy();
     await live?.close();
     app.exit(process.exitCode ?? 0);

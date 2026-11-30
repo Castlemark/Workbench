@@ -5,8 +5,9 @@ import { randomUUID } from 'node:crypto';
 import { stripVTControlCharacters } from 'node:util';
 import { sessionTurnStatus } from './session-status.mjs';
 import { activitySummary, clip } from './agent-presentation.mjs';
-import { eventNormalizer, pickerModelId, replayable, replayNormalizer } from './agent-events.mjs';
+import { eventNormalizer, normalizeEvent, pickerModelId, replayable, replayNormalizer } from './agent-events.mjs';
 import { generatedTurnId } from './generated-request.mjs';
+import { readHandoffDraft } from './markdown.mjs';
 
 import { WorkbenchError as AgentError, requireValue } from './errors.mjs';
 export { WorkbenchError as AgentError } from './errors.mjs';
@@ -145,6 +146,8 @@ function modelListNotices(model) {
 export function createAgentHub({ repo, attachmentDirectory, createClient, agentBrowser, readSavedHistory = savedSessionHistory, preferences = { load: async () => ({}), save: async () => {} }, log = () => {} }) {
     let clientPromise;
     let catalogPromise;
+    let pricingPromise;
+    let modelPrices;
     let fusionTier;
     const fusionRoutingIds = new Set();
     const live = new Map();
@@ -163,7 +166,11 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
         return clientPromise;
     }
 
-    async function catalog() {
+    async function warmClient() {
+        await client();
+    }
+
+    async function catalog({ includePricing = true } = {}) {
         const options = await loadCatalog();
         let defaults = {};
         try {
@@ -171,7 +178,27 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
         } catch {
             // Stale preferences (for example a model that is no longer offered) fall back to defaults.
         }
-        return { ...options, defaults };
+        return { ...options, defaults, ...(includePricing ? { models: await pricedModels(options.models) } : {}) };
+    }
+
+    function pricedModels(models) {
+        if (!models.some(model => modelPrices.has(model.id))) return models;
+        pricingPromise ??= (async () => {
+            try {
+                const { units } = await (await client()).rpc.models.listTokenPriceUnits();
+                const priceUnits = new Map(units.map(({ modelId, unit }) => [modelId, unit]));
+                return models.map(model => {
+                    const prices = modelPrices.get(model.id);
+                    const unit = priceUnits.get(model.id);
+                    return { ...model, pricing: modelPricing(prices, prices?.batchSize, unit),
+                        longContextPricing: modelPricing(prices?.longContext, prices?.batchSize, unit) };
+                });
+            } catch (error) {
+                log(`Model pricing unavailable: ${error.message}`);
+                return models;
+            }
+        })();
+        return pricingPromise;
     }
 
     function remember(settings) {
@@ -194,15 +221,8 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
             for (const route of auto?.tiers ?? []) {
                 if (route.fusionTier) fusionRoutingIds.add(route.id);
             }
-            const priceUnits = new Map();
-            if (models.some(model => model.policy?.state !== 'disabled' && model.billing?.tokenPrices)) {
-                try {
-                    const { units } = await copilot.rpc.models.listTokenPriceUnits();
-                    for (const { modelId, unit } of units) priceUnits.set(modelId, unit);
-                } catch (error) {
-                    log(`Model pricing unavailable: ${error.message}`);
-                }
-            }
+            modelPrices = new Map(models.filter(model => model.billing?.tokenPrices)
+                .map(model => [model.id, model.billing.tokenPrices]));
             return {
                 auth: { authenticated: Boolean(auth.isAuthenticated), login: auth.login ?? null, message: auth.statusMessage ?? null },
                 models: [...(fusion ? [{
@@ -211,15 +231,13 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
                     ...modelListNotices(fusion)
                 }] : []), ...models.filter(model => model.id !== 'fusion' && model.policy?.state !== 'disabled').map(model => {
                     const prices = model.billing?.tokenPrices;
-                    const unit = priceUnits.get(model.id);
                     return {
                         id: model.id, name: model.name ?? model.id,
                         efforts: model.capabilities?.supports?.reasoningEffort ? model.supportedReasoningEfforts ?? [] : [],
                         defaultEffort: model.defaultReasoningEffort ?? null,
                         ...modelListNotices(model),
                         contextSizes: modelContextSizes(prices),
-                        pricing: modelPricing(prices, prices?.batchSize, unit),
-                        longContextPricing: modelPricing(prices?.longContext, prices?.batchSize, unit)
+                        pricing: null, longContextPricing: null
                     };
                 })],
                 agents: discovered.agents.filter(agent => agent.userInvocable !== false).map(agent => ({
@@ -356,7 +374,7 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
     async function register(sessionId, open, settings, replaying) {
         const entry = {
             sessionId, session: null, events: [], listeners: new Set(), pending: new Map(), assisting: new Set(),
-            status: 'idle', seq: 0, settings, deliveries: 0, compacting: false, replaying,
+            status: 'idle', seq: 0, historyKey: randomUUID(), settings, deliveries: 0, compacting: false, replaying,
             normalize: eventNormalizer(fusionRoutingIds)
         };
         live.set(sessionId, entry);
@@ -369,23 +387,44 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
         return entry;
     }
 
-    async function resume(sessionId) {
+    async function resume(sessionId, progress) {
+        const startedAt = performance.now();
         const copilot = await client();
+        const clientMs = performance.now() - startedAt;
         let entry;
+        let opening;
         try {
-            const catalog = await loadCatalog();
             const replaying = [];
-            entry = await register(sessionId, onEvent => copilot.resumeSession(sessionId, { ...sessionConfig({ permissionMode: 'manual' }), onEvent }), {}, replaying);
-            const history = await entry.session.getEvents();
-            const { items: pendingPermissions } = await entry.session.rpc.permissions.pendingRequests();
-            const settings = await currentSettings(entry.session);
+            const attachStartedAt = performance.now();
+            const attached = opening = register(sessionId, onEvent => copilot.resumeSession(sessionId, { ...sessionConfig({ permissionMode: 'manual' }), onEvent }), {}, replaying)
+                .then(result => { entry = result; return performance.now() - attachStartedAt; });
+            let catalogMs;
+            const catalogReady = loadCatalog().then(options => {
+                catalogMs = performance.now() - attachStartedAt;
+                return options;
+            });
+            const timed = async operation => {
+                const start = performance.now();
+                return { value: await operation(), duration: performance.now() - start };
+            };
+            const [resumeMs, catalog, history, permissions, settings] = await Promise.all([
+                attached, catalogReady,
+                attached.then(() => timed(() => entry.session.getEvents())).then(result => {
+                    progress.history = result.value;
+                    for (const listener of progress.listeners) listener();
+                    return result;
+                }),
+                attached.then(() => timed(() => entry.session.rpc.permissions.pendingRequests())),
+                attached.then(() => timed(() => currentSettings(entry.session)))
+            ]);
             requireValue(live.get(sessionId) === entry, 'The session was closed during attach.', 'SESSION_UNAVAILABLE');
-            const pendingIds = new Set(pendingPermissions.map(item => item.requestId));
+            const pendingIds = new Set(permissions.value.items.map(item => item.requestId));
             const seen = new Set();
             const restored = {};
             const turn = { status: 'idle' };
             const normalizeSavedEvent = replayNormalizer(fusionRoutingIds, entry.normalize);
-            for (const event of history) {
+            const replayStartedAt = performance.now();
+            for (const event of history.value) {
                 if (event.id && seen.has(event.id)) continue;
                 if (event.id) seen.add(event.id);
                 const normalized = normalizeSavedEvent(event);
@@ -410,7 +449,15 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
             if (turn.status === 'stopped') entry.status = turn.status;
             // An unfinished saved turn may have been interrupted. Only a matching live start confirms it.
             if (turn.startId && replaying.some(({ event }) => event.id === turn.startId)) entry.status = 'busy';
-            entry.settings = tolerantSettings({ ...restored, ...settings }, catalog);
+            const { reportedModel, ...current } = settings.value;
+            if (reportedModel?.modelId) {
+                current.model = pickerModelId(reportedModel.modelId, reportedModel.pendingAutoTier !== undefined
+                    ? reportedModel.pendingAutoTier : reportedModel.activatingAutoTier !== undefined
+                        ? reportedModel.activatingAutoTier : reportedModel.autoTier, fusionRoutingIds);
+                current.effort = reportedModel.reasoningEffort ?? null;
+                current.contextTier = reportedModel.contextTier ?? null;
+            }
+            entry.settings = tolerantSettings({ ...restored, ...current }, catalog);
             entry.events = entry.events.slice(-maxBufferedEvents);
             entry.replaying = null;
             for (const { event, runtime } of replaying) {
@@ -425,8 +472,11 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
                 if (runtime) handle(entry, event);
                 else emit(entry, event);
             }
+            entry.attachTimings = { clientMs, catalogMs, resumeMs, historyMs: history.duration,
+                pendingMs: permissions.duration, settingsMs: settings.duration, normalizeMs: performance.now() - replayStartedAt };
             return entry;
         } catch (error) {
+            await opening?.catch(() => {}); // Release the SDK handle even if another dependency failed first.
             if (entry && live.get(sessionId) === entry) await release(sessionId);
             throw new AgentError('SESSION_UNAVAILABLE', `Cannot resume the session: ${error.message}`);
         }
@@ -434,14 +484,16 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
 
     async function attach(sessionId) {
         requireValue(sessionIdText(sessionId), 'A valid session ID is required.');
-        if (attaching.has(sessionId)) return attaching.get(sessionId);
+        if (attaching.has(sessionId)) return attaching.get(sessionId).ready;
         const existing = live.get(sessionId);
         if (existing?.session) {
             requireValue(!existing.deleting, 'Wait for the setup session to finish closing.', 'SESSION_BUSY');
             return existing;
         }
-        attaching.set(sessionId, resume(sessionId).finally(() => attaching.delete(sessionId)));
-        return attaching.get(sessionId);
+        const progress = { listeners: new Set() };
+        progress.ready = resume(sessionId, progress).finally(() => attaching.delete(sessionId));
+        attaching.set(sessionId, progress);
+        return progress.ready;
     }
 
     async function currentSettings(session) {
@@ -455,11 +507,7 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
             ...(mode ? { mode } : {}),
             ...(agent ? { agent: agent.agent?.name ?? null } : {}),
             ...(permission?.mode ? { permissionMode: permission.mode } : {}),
-            ...(model?.modelId ? {
-                model: pickerModelId(model.modelId, model.pendingAutoTier !== undefined
-                    ? model.pendingAutoTier : model.activatingAutoTier !== undefined ? model.activatingAutoTier : model.autoTier, fusionRoutingIds),
-                effort: model.reasoningEffort ?? null, contextTier: model.contextTier ?? null
-            } : {})
+            reportedModel: model
         };
     }
 
@@ -808,9 +856,89 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
         };
     }
 
-    async function subscribe(sessionId, listener) {
-        const entry = await attach(sessionId);
-        listener({ type: 'workbench.snapshot', seq: entry.seq, data: { ...snapshot(entry), events: entry.events } });
+    function historyPage({ events, historyKey }, end = events.length) {
+        let start = 0;
+        let idle = false;
+        const tools = new Set();
+        const delegates = new Set();
+        const requests = new Set();
+        for (let index = 0; index <= end - 100; index++) {
+            const event = events[index];
+            const { type, data } = event;
+            if (type === 'tool.execution_start') tools.add(data.toolCallId);
+            if (type === 'tool.execution_complete') tools.delete(data.toolCallId);
+            if (type === 'subagent.started') delegates.add(data.toolCallId);
+            if (type === 'subagent.completed' || type === 'subagent.failed') delegates.delete(data.toolCallId);
+            if (['permission.requested', 'workbench.input', 'workbench.plan'].includes(type)
+                && data.assisted?.recommendation !== 'approve') requests.add(data.requestId);
+            if (type === 'permission.completed' || type === 'workbench.resolved') requests.delete(data.requestId);
+            if (event.agentId || event.data?.parentToolCallId) continue;
+            if (idle && !tools.size && !delegates.size && !requests.size && type === 'user.message') start = index;
+            if (type === 'session.idle' || type === 'assistant.turn_end' || type === 'abort') idle = true;
+            else if (type === 'user.message' || type === 'assistant.turn_start') idle = false;
+        }
+        return { events: events.slice(start, end), before: start ? `${historyKey}.${events[start].seq}` : null };
+    }
+
+    function olderHistory(sessionId, before) {
+        const cursor = /^([\da-f-]{36})\.(\d+)$/.exec(before);
+        requireValue(cursor, 'Invalid chat history cursor.');
+        const entry = live.get(sessionId);
+        const end = entry?.historyKey === cursor[1] ? entry.events.findIndex(event => event.seq === Number(cursor[2])) : -1;
+        requireValue(end >= 0, 'This history page is no longer available. Reopen the chat to refresh it.', 'SESSION_UNAVAILABLE');
+        return historyPage(entry, end);
+    }
+
+    async function subscribe(sessionId, listener, { earlyHistory = false, paged = false } = {}) {
+        const startedAt = performance.now();
+        const ready = attach(sessionId);
+        const progress = attaching.get(sessionId);
+        let timer;
+        let offerHistory;
+        if (progress && earlyHistory) {
+            let delayElapsed = false;
+            offerHistory = () => {
+                if (!delayElapsed || !progress.history) return;
+                progress.listeners.delete(offerHistory);
+                const events = [];
+                const seen = new Set();
+                for (const raw of progress.history.slice(-1000)) {
+                    if (!['user.message', 'assistant.message'].includes(raw.type) || raw.agentId || raw.data?.parentToolCallId) continue;
+                    if (raw.id && seen.has(raw.id)) continue;
+                    if (raw.id) seen.add(raw.id);
+                    const event = normalizeEvent(raw, fusionRoutingIds);
+                    if (event && replayable(event)) events.push(event);
+                }
+                if (events.length) listener({ type: 'workbench.history', data: { events: events.slice(-200) } });
+            };
+            progress.listeners.add(offerHistory);
+            timer = setTimeout(() => {
+                delayElapsed = true;
+                offerHistory();
+            }, 150);
+        }
+        const entry = await ready.finally(() => {
+            clearTimeout(timer);
+            progress?.listeners.delete(offerHistory);
+        });
+        const page = paged ? historyPage(entry) : { events: entry.events };
+        let handoff;
+        if (page.before) {
+            let draft;
+            for (let index = entry.events.length - page.events.length - 1; index >= 0; index--) {
+                const { type, data, agentId } = entry.events[index];
+                if (agentId || data?.parentToolCallId) continue;
+                if (type === 'user.message' && data.request?.kind === 'step') {
+                    handoff = { workId: data.request.workId, stepId: data.request.stepId, draft };
+                    break;
+                }
+                if (type === 'assistant.message' && !draft) draft = readHandoffDraft(data.content);
+            }
+        }
+        listener({ type: 'workbench.snapshot', seq: entry.seq, data: { ...snapshot(entry), ...page,
+            ...(handoff ? { handoff } : {}),
+            ...(earlyHistory ? { timings: { cold: Boolean(progress), totalMs: performance.now() - startedAt, ...(progress ? entry.attachTimings : {}) } } : {})
+        } });
         entry.listeners.add(listener);
         return () => entry.listeners.delete(listener);
     }
@@ -1037,5 +1165,5 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
         return live.has(sessionId) && !attaching.has(sessionId) ? activity()[sessionId] : saved;
     }
 
-    return { catalog, listSkills, listCommands, start, send, configure, summarize, respond, subscribe, sessionInfo, mcpInfo, compact, abort, release, remove, hasSession, stop, busyCount, activity, activityFor, isLive: sessionId => live.has(sessionId) };
+    return { warmClient, catalog, listSkills, listCommands, start, send, configure, summarize, respond, subscribe, olderHistory, sessionInfo, mcpInfo, compact, abort, release, remove, hasSession, stop, busyCount, activity, activityFor, isLive: sessionId => live.has(sessionId) };
 }

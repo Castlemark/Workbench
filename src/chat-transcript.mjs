@@ -217,8 +217,18 @@ export function createTranscriptRenderer({ log, showDiffPreview, summaryIcon, to
         return log.scrollHeight - log.scrollTop - height;
     }
 
+    let replaying = false;
+    function duringReplay(render) {
+        replaying = true;
+        try {
+            return render();
+        } finally {
+            replaying = false;
+        }
+    }
+
     function nearBottom(target = log) {
-        return target.scrollHeight - target.scrollTop - target.clientHeight < 80;
+        return !replaying && target.scrollHeight - target.scrollTop - target.clientHeight < 80;
     }
 
     let transcriptHeight = log.clientHeight;
@@ -346,15 +356,15 @@ export function createTranscriptRenderer({ log, showDiffPreview, summaryIcon, to
         return bubble;
     }
 
-    function appendResumed(prompt, timestamp) {
-        const previous = progress ? progress.previousElementSibling : log.lastElementChild;
+    function appendResumed(prompt, timestamp, target = log) {
+        const previous = target === log && progress ? progress.previousElementSibling : target.lastElementChild;
         if (!prompt && previous?.dataset.resume === 'request') return;
         const bubble = prompt ? foldedRequest('Session resumed', prompt) : element('div', undefined, 'chat-message user');
         bubble.dataset.resume = prompt ? 'request' : 'marker';
         if (!prompt) bubble.append(element('p', 'Session resumed', 'chat-tool-title'));
         if (prompt && previous?.dataset.resume === 'marker') previous.remove();
         stampMessage(bubble, timestamp);
-        append(bubble);
+        append(bubble, target);
     }
 
     function userMessage(data, transcript, timestamp) {
@@ -665,8 +675,9 @@ export function createTranscriptRenderer({ log, showDiffPreview, summaryIcon, to
         if (row.previousElementSibling === after && match?.requests.length === requests.length
             && requests.every((request, index) => request === match.requests[index])) return true;
 
-        track(stack, log);
-        const stick = nearBottom(log);
+        const target = stack.closest('.chat-log') ?? log;
+        track(stack, target);
+        const stick = nearBottom(target);
         const reopened = new Set();
         if (row.previousElementSibling !== after) {
             for (const group of new Set([anchor, after].map(item => item.closest('.chat-pair-group')).filter(Boolean))) {
@@ -705,7 +716,7 @@ export function createTranscriptRenderer({ log, showDiffPreview, summaryIcon, to
             pairs.delete(row);
         }
         groupAdjacentPairs(stack, reopened);
-        if (stick) log.scrollTop = log.scrollHeight;
+        if (stick) target.scrollTop = target.scrollHeight;
         return true;
     }
 
@@ -747,7 +758,8 @@ export function createTranscriptRenderer({ log, showDiffPreview, summaryIcon, to
         }
     }
 
-    return { append, markdown, nearBottom, stackSummary, createTranscript, appendPreviousStepDivider, withMotion, trackResize: track,
+    return { append, markdown, nearBottom, duringReplay, isReplaying: () => replaying, stackSummary, createTranscript,
+        appendPreviousStepDivider, withMotion, trackResize: track,
         appendMessageAttachments, appendResumed, groupFinishedSummaries, updateToolGroup, renderMessage, makeToolRow, finishToolRow,
         linkDependentAction, describeRow, showProgress, clearProgress, stampMessage, stampSummary, syncStackTime };
 }

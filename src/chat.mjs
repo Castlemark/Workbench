@@ -221,16 +221,19 @@ export function createChat({ token, request }) {
     const subagentList = subagents.querySelector('ul');
     const subagentPreview = installSubagentPreview(dialog, intent);
     const showDiffPreview = installDiffPreview(dialog, log);
-    const { append, markdown, nearBottom, stackSummary, createTranscript, appendPreviousStepDivider, withMotion, trackResize,
+    const { append: appendToTranscript, markdown, nearBottom: transcriptNearBottom, duringReplay, isReplaying, stackSummary, createTranscript, appendPreviousStepDivider, withMotion, trackResize,
         appendMessageAttachments, appendResumed, groupFinishedSummaries, updateToolGroup, renderMessage, makeToolRow, finishToolRow,
         linkDependentAction, describeRow, showProgress, clearProgress, stampMessage, stampSummary, syncStackTime } =
         createTranscriptRenderer({ log, showDiffPreview, summaryIcon, toolPreview, subagentStateLabels });
     const pendingRequests = $('#chat-pending-requests');
-    const renderPendingRequests = createPendingRequests($('#chat-pending-reveal'), pendingRequests, {
+    const updatePendingRequests = createPendingRequests($('#chat-pending-reveal'), pendingRequests, {
         getView: () => view,
         isLoading: () => session.loading,
         afterSwitch: () => { if (isReadOnly()) syncInteractionControls(); }
     });
+    const renderPendingRequests = (index, closingCard) => {
+        if (!isReplaying()) updatePendingRequests(index, closingCard);
+    };
     const input = $('#chat-input');
     const skillHighlight = $('#chat-skill-highlight');
     const skillMenu = $('#chat-skill-menu');
@@ -261,6 +264,9 @@ export function createChat({ token, request }) {
     };
     const unavailableEffort = pickers.effort.options[0];
     let catalog;
+    let catalogRequest;
+    let pricedCatalog;
+    let settingsInitialized = false;
     let context;
     const session = createChatSession(token, syncSessionControls);
     const attachments = createComposerAttachments($('#chat-attachments'), {
@@ -270,6 +276,10 @@ export function createChat({ token, request }) {
     });
     let settings = { agent: null, mode: 'interactive', permissionMode: 'manual', model: null, effort: null, contextTier: null };
     let view;
+    let renderingOlderHistory = false;
+    let stopHistoryPaging;
+    const append = (node, target = view?.log ?? log) => appendToTranscript(node, target);
+    const nearBottom = (target = view?.log ?? log) => transcriptNearBottom(target);
     let chatTornDown = true;
     let info;
     let finish = null;
@@ -286,10 +296,15 @@ export function createChat({ token, request }) {
         return !context || context.readOnly || view?.status === 'released';
     }
 
+    function sessionInteractionReady() {
+        return !session.loading && Boolean(context?.starting ? context.catalogReady : session.hasSnapshot);
+    }
+
     function currentActions() {
         return chatActions({
             readOnly: isReadOnly(), starting: context?.starting, stepSkill: context?.skill, completing: context?.completing,
-            loading: session.loading, submitting: session.submitting, attaching: projectFileAttachment !== undefined && projectFileAttachment === context,
+            loading: !sessionInteractionReady(),
+            submitting: session.submitting, attaching: projectFileAttachment !== undefined && projectFileAttachment === context,
             deliveryUncertain: session.deliveryUncertain, compacting: info?.compacting,
             status: view?.status, sessionId: context?.sessionId, hasSnapshot: session.hasSnapshot,
             waiting: view?.pending.size > 0, finishStatus: finish?.status, resuming: session.resuming
@@ -297,6 +312,7 @@ export function createChat({ token, request }) {
     }
 
     function allowInteraction() {
+        if (!sessionInteractionReady()) return false;
         if (context?.completing) {
             showError('Wait for step completion to finish.');
             return false;
@@ -312,21 +328,22 @@ export function createChat({ token, request }) {
         const readOnly = isReadOnly();
         const starting = Boolean(context?.starting);
         const actions = currentActions();
+        const waitingForSession = !sessionInteractionReady();
         dialog.dataset.readOnly = String(readOnly);
         dialog.dataset.starting = String(starting);
         readOnlyBadge.hidden = !readOnly;
-        input.readOnly = !actions.editable;
+        input.readOnly = waitingForSession || !actions.editable;
         input.disabled = actions.inputDisabled;
         if (input.readOnly || input.disabled) hideSkillMenu();
         sendButton.disabled = !actions.send;
         dictation.setDisabled(!actions.dictate);
-        $('#chat-attach').disabled = !actions.attach;
+        $('#chat-attach').disabled = waitingForSession || !actions.attach;
         $('#chat-continue').disabled = !actions.continueSession;
-        $('#chat-files').disabled = !actions.attach;
-        $('#chat-attachments').inert = !actions.attach;
+        $('#chat-files').disabled = waitingForSession || !actions.attach;
+        $('#chat-attachments').inert = waitingForSession || !actions.attach;
         $('#chat-session-change').disabled = readOnly;
         for (const [key, picker] of Object.entries(pickers)) {
-            picker.disabled = readOnly || (key === 'effort'
+            picker.disabled = readOnly || waitingForSession || !context.catalogReady || (key === 'effort'
                 && !(catalog?.models.find(model => model.id === settings.model)?.efforts ?? []).length);
         }
         if (readOnly) {
@@ -337,7 +354,7 @@ export function createChat({ token, request }) {
                 control.disabled = true;
             }
         }
-        $('#chat-stop').hidden = !actions.stop;
+        $('#chat-stop').hidden = waitingForSession || !actions.stop;
         syncSessionInfoControls(actions);
         renderFinish(actions);
         renderSlashOptions(skillMatch);
@@ -384,6 +401,7 @@ export function createChat({ token, request }) {
     }
 
     function resetView(preserveDisclosure = false) {
+        stopHistoryPaging?.();
         subagentPreview.hide();
         $('#diff-preview:popover-open')?.hidePopover();
         clearInterval(view?.timer);
@@ -411,6 +429,7 @@ export function createChat({ token, request }) {
     }
 
     function syncWorkingIndicator() {
+        if (isReplaying() || renderingOlderHistory) return;
         const readOnly = isReadOnly();
         intent.hidden = readOnly || session.loading || !session.hasSnapshot || view?.status !== 'busy' || view.pending.size > 0;
         const running = readOnly ? 0 : subagentList.childElementCount;
@@ -430,10 +449,16 @@ export function createChat({ token, request }) {
 
     function setStatus(status) {
         view.status = status;
+        if (renderingOlderHistory) return;
         if (status === 'released') {
             context.readOnly = true;
         }
         const state = !context?.sessionId ? 'next' : isReadOnly() ? 'released' : view.pending.size ? 'waiting' : status;
+        if (status !== 'busy' || state === 'released') {
+            intentLabel.textContent = defaultIntent;
+            clearProgress();
+        }
+        if (isReplaying()) return;
         const label = { next: 'Not started', waiting: 'Needs your input', busy: 'Working', released: 'Closed',
             stopped: 'Stopped', loading: 'Connecting', idle: 'Idle' }[state] ?? 'Idle';
         const pill = $('#chat-status');
@@ -442,10 +467,6 @@ export function createChat({ token, request }) {
         chatHeader.dataset.state = state;
         statusIcon.dataset.motion = state;
         syncInteractionControls();
-        if (status !== 'busy' || state === 'released') {
-            intentLabel.textContent = defaultIntent;
-            clearProgress();
-        }
         syncWorkingIndicator();
     }
 
@@ -781,6 +802,7 @@ export function createChat({ token, request }) {
     }
 
     function syncPickers() {
+        if (isReplaying()) return;
         syncAgentPicker();
         pickers.mode.value = settings.mode;
         pickers.permissionMode.value = settings.permissionMode;
@@ -792,7 +814,7 @@ export function createChat({ token, request }) {
     }
 
     async function changeSetting(key, value) {
-        if (!allowInteraction()) {
+        if (!allowInteraction() || !context.catalogReady) {
             return;
         }
         const previous = settings;
@@ -1029,10 +1051,30 @@ export function createChat({ token, request }) {
         const summary = element('summary', undefined, 'picker-pricing-heading');
         summary.append(element('span', undefined, 'picker-section-chevron'), 'Pricing details');
         details.append(summary);
-        const pricing = settings.contextTier === 'long_context' ? model?.longContextPricing : model?.pricing;
+        const key = settings.contextTier === 'long_context' ? 'longContextPricing' : 'pricing';
+        details.addEventListener('toggle', async () => {
+            if (!details.open || details.childElementCount > 1) return;
+            const status = element('p', 'Loading token prices\u2026');
+            details.append(status);
+            try {
+                pricedCatalog ??= request('agent/catalog').catch(error => {
+                    pricedCatalog = undefined;
+                    throw error;
+                });
+                const { models } = await pricedCatalog;
+                status.remove();
+                appendPricing(details, models.find(candidate => candidate.id === model?.id)?.[key]);
+            } catch (error) {
+                status.textContent = `Cannot load token prices: ${error.message}`;
+            }
+        });
+        return details;
+    }
+
+    function appendPricing(details, pricing) {
         if (!pricing) {
             details.append(element('p', 'No token prices reported for this model.'));
-            return details;
+            return;
         }
         details.append(element('p', `Credits per ${tokenCount.format(pricing.batchSize)} tokens`));
         const rows = element('dl');
@@ -1041,11 +1083,10 @@ export function createChat({ token, request }) {
             if (rate !== undefined) rows.append(element('dt', label), element('dd', priceCount.format(rate)));
         }
         details.append(rows);
-        return details;
     }
 
     function openPickerMenu(select) {
-        if (!allowInteraction()) {
+        if (!allowInteraction() || !context.catalogReady) {
             return;
         }
         const group = select.closest('.chat-picker-group');
@@ -1242,6 +1283,7 @@ export function createChat({ token, request }) {
     }
 
     function renderSubagent(agent, follow = false) {
+        if (renderingOlderHistory) return;
         if (agent.state !== 'running') {
             agent.row?.remove();
             subagentPreview.refresh(agent, follow);
@@ -1309,10 +1351,10 @@ export function createChat({ token, request }) {
         // Regroup the changed row and the runs on either side without changing launch order.
         for (const candidate of [row, previous, next]) {
             if (!candidate) continue;
-            const regrouped = groupFinishedSummaries(candidate, log);
+            const regrouped = groupFinishedSummaries(candidate, view.log);
             if (regrouped && group?.open) regrouped.open = true;
         }
-        subagentPreview.place();
+        if (!renderingOlderHistory) subagentPreview.place();
         if (stick) log.scrollTop = log.scrollHeight;
     }
 
@@ -1350,9 +1392,9 @@ export function createChat({ token, request }) {
         if (type === 'tool.execution_start') return toolRow(data, transcript);
         if (type === 'tool.execution_complete') return completeTool(data, transcript, timestamp);
         if (type === 'user.message' && transcript === view) {
-            session.acknowledge(data.clientTurnId);
+            if (!renderingOlderHistory) session.acknowledge(data.clientTurnId);
             if (data.request?.kind === 'resume' || (!data.request && data.content === resumePrompt && !data.attachments?.length)) {
-                appendResumed(data.content, timestamp);
+                appendResumed(data.content, timestamp, transcript.log);
                 return;
             }
         }
@@ -1547,7 +1589,7 @@ export function createChat({ token, request }) {
         stackSummary(row);
         const editGroup = kind === 'permission' && data.kind === 'write'
             ? { title: 'Edit file', outcome: outcome?.label } : undefined;
-        groupFinishedSummaries(row, log, editGroup);
+        groupFinishedSummaries(row, view.log, editGroup);
     }
 
     function resolveCard(requestId, outcome, toolCallId, timestamp) {
@@ -1623,38 +1665,50 @@ export function createChat({ token, request }) {
         setStatus(view.status);
     }
 
+    function projectHandoff({ type, data }) {
+        if (type === 'user.message' && data.request?.kind === 'step') {
+            handoffStep = data.request.workId === context?.workId && data.request.stepId === context?.stepId;
+            handoffDraft = null;
+        } else if (type === 'assistant.message' && handoffStep && finish && !context.starting && !context.readOnly) {
+            handoffDraft = readHandoffDraft(data.content) ?? handoffDraft;
+        }
+    }
+
     function handle(event, replaying = false, replay) {
         const { data = {} } = event;
         switch (event.type) {
             case 'workbench.snapshot':
                 resetView(true);
-                handoffStep = false;
-                replay(past => handle(past, true));
-                session.replayPending(({ bubble, status }, key) => {
-                    if (key === pendingSkillTurn) status.textContent = 'Waiting for skill request\u2026';
-                    append(bubble);
-                });
-                if (data.settings?.mode) settings = { ...settings, ...data.settings };
-                syncPickers();
-                for (const card of view.cards.keys()) {
-                    if (!data.pending.some(pending => pending.requestId === card)) {
-                        resolveCard(card, null);
+                handoffStep = Boolean(data.handoff && data.handoff.workId === context.workId && data.handoff.stepId === context.stepId);
+                handoffDraft = handoffStep && finish && !context.starting && !context.readOnly ? data.handoff.draft : null;
+                duringReplay(() => {
+                    replay(past => handle(past, true));
+                    session.replayPending(({ bubble, status }, key) => {
+                        if (key === pendingSkillTurn) status.textContent = 'Waiting for skill request\u2026';
+                        append(bubble);
+                    });
+                    const pendingIds = new Set(data.pending.map(pending => pending.requestId));
+                    for (const card of view.cards.keys()) {
+                        if (!pendingIds.has(card)) resolveCard(card, null);
                     }
+                    for (const pending of data.pending) addCard(pending.kind, pending);
+                });
+                if (data.settings?.mode) {
+                    settings = { ...settings, ...data.settings };
+                    settingsInitialized = true;
                 }
-                for (const pending of data.pending) {
-                    addCard(pending.kind, pending);
-                }
+                syncPickers();
+                renderPendingRequests();
                 if (['idle', 'stopped', 'released'].includes(data.status)) cancelRunningSubagents();
                 setStatus(data.status);
-                log.scrollTop = log.scrollHeight;
                 break;
             case 'assistant.turn_start':
-                clearProgress();
-                if (data.resumed) appendResumed(undefined, event.timestamp);
+                if (!renderingOlderHistory) clearProgress();
+                if (data.resumed) appendResumed(undefined, event.timestamp, view.log);
                 setStatus(sessionTurnStatus(view.status, event.type));
                 break;
             case 'assistant.turn_end':
-                clearProgress();
+                if (!renderingOlderHistory) clearProgress();
                 break;
             case 'user.message':
             case 'assistant.message_delta':
@@ -1666,18 +1720,12 @@ export function createChat({ token, request }) {
                 const delegated = event.agentId || data.parentToolCallId;
                 const agent = delegated ? subagentFor(event) : null;
                 if (!delegated) {
-                    if (event.type === 'user.message' && Date.parse(event.timestamp) >= context?.skillSubmittedAt
+                    if (!renderingOlderHistory && event.type === 'user.message' && Date.parse(event.timestamp) >= context?.skillSubmittedAt
                         && (context.setup ? data.request?.kind === 'setup'
                             : data.request?.kind === 'step' && data.request.workId === context.workId && data.request.stepId === context.stepId)) {
                         session.acknowledge(pendingSkillTurn);
                     }
-                    if (event.type === 'user.message' && data.request?.kind === 'step') {
-                        handoffStep = data.request.workId === context?.workId && data.request.stepId === context?.stepId;
-                        handoffDraft = null;
-                    } else if (event.type === 'assistant.message' && handoffStep && finish
-                        && !context.starting && !context.readOnly) {
-                        handoffDraft = readHandoffDraft(data.content) ?? handoffDraft;
-                    }
+                    if (!renderingOlderHistory) projectHandoff(event);
                     renderTranscriptEvent(event, view);
                 } else if (agent) {
                     const follow = nearBottom(agent.transcript.log);
@@ -1700,6 +1748,7 @@ export function createChat({ token, request }) {
                         renderSubagent(agent);
                     }
                 } else {
+                    if (renderingOlderHistory) break;
                     intentLabel.textContent = data.intent || defaultIntent;
                     if (!replaying && !isReadOnly() && view.status === 'busy') showProgress(data.intent);
                 }
@@ -1787,33 +1836,38 @@ export function createChat({ token, request }) {
                 append(element('p', data.message, 'chat-notice'));
                 break;
             case 'session.model_change':
+                if (renderingOlderHistory) break;
                 settings = { ...settings, model: data.model, effort: data.effort,
                     contextTier: data.contextTier === undefined && data.model === settings.model
                         ? settings.contextTier : data.contextTier ?? null };
                 syncPickers();
                 break;
             case 'session.mode_changed':
+                if (renderingOlderHistory) break;
                 settings = { ...settings, mode: data.mode };
                 syncPickers();
                 break;
             case 'session.permissions_changed':
+                if (renderingOlderHistory) break;
                 settings = { ...settings, permissionMode: data.permissionMode };
                 syncPickers();
                 break;
             case 'subagent.selected':
             case 'subagent.deselected':
+                if (renderingOlderHistory) break;
                 settings = { ...settings, agent: data.agent };
                 syncPickers();
                 break;
             case 'abort':
             case 'session.idle': {
-                clearProgress();
+                if (!renderingOlderHistory) clearProgress();
                 if (event.type === 'abort') appendSessionAction('Session stopped', event.timestamp);
                 cancelRunningSubagents(event.timestamp);
                 setStatus(sessionTurnStatus(view.status, event.type));
                 break;
             }
             case 'workbench.released':
+                if (renderingOlderHistory) break;
                 if (context.completing) {
                     context.completing.released = true;
                 } else {
@@ -1821,7 +1875,7 @@ export function createChat({ token, request }) {
                 }
                 break;
             case 'workbench.error':
-                showError(data.message);
+                if (!renderingOlderHistory) showError(data.message);
                 break;
             default:
                 break;
@@ -1832,28 +1886,158 @@ export function createChat({ token, request }) {
         }
     }
 
+    function prependHistory(events, control) {
+        const currentView = view;
+        const older = element('div', undefined, 'chat-log');
+        view = { ...createTranscript(older), cards: new Map(), inputTools: new Map(), subagents: new Map(),
+            subagentIds: new Map(), pending: new Set(), delegatedInputs: new Set(), status: 'idle' };
+        renderingOlderHistory = true;
+        try {
+            duringReplay(() => {
+                for (const event of events) handle(event, true);
+                for (const id of view.pending) resolveCard(id, null);
+                cancelRunningSubagents(events.at(-1)?.timestamp);
+            });
+        } finally {
+            view = currentView;
+            renderingOlderHistory = false;
+        }
+        const anchor = control.nextElementSibling;
+        const top = anchor?.getBoundingClientRect().top;
+        control.after(...older.childNodes);
+        return () => {
+            if (anchor) log.scrollTop += anchor.getBoundingClientRect().top - top;
+        };
+    }
+
+    function showHistoryPager(sessionId, before) {
+        if (!before) return;
+        const control = element('div', undefined, 'chat-history-pager');
+        const button = element('button', 'Retry loading older messages', 'quiet');
+        button.type = 'button';
+        button.hidden = true;
+        const status = element('span', undefined, 'chat-history-status');
+        status.setAttribute('role', 'status');
+        control.append(button, status);
+        log.prepend(control);
+        let frame;
+        let loadingPage = false;
+        let first = true;
+        let failed = false;
+        const active = () => stopHistoryPaging === stop && dialog.open;
+        const size = new ResizeObserver(schedule);
+        log.addEventListener('scroll', schedule, { passive: true });
+        size.observe(log);
+        stopHistoryPaging = stop;
+        function stop() {
+            cancelAnimationFrame(frame);
+            size.disconnect();
+            log.removeEventListener('scroll', schedule);
+            stopHistoryPaging = undefined;
+        }
+
+        function schedule() {
+            if (!active() || frame !== undefined || loadingPage || failed || !before) return;
+            frame = requestAnimationFrame(() => {
+                frame = undefined;
+                if (active() && log.clientHeight && (first || log.scrollTop <= log.clientHeight * 5)) {
+                    first = false;
+                    void loadOlder();
+                }
+            });
+        }
+
+        async function loadOlder() {
+            if (!active() || loadingPage || !before) return;
+            loadingPage = true;
+            button.disabled = true;
+            status.textContent = 'Loading older messages\u2026';
+            try {
+                const page = await request(`agent/history?${new URLSearchParams({ sessionId, before })}`);
+                if (!active()) return;
+                const restoreScroll = prependHistory(page.events, control);
+                before = page.before;
+                status.textContent = before ? '' : 'No more history available';
+                if (document.activeElement === button) log.focus({ preventScroll: true });
+                button.hidden = true;
+                restoreScroll();
+                if (!before) stop();
+            } catch (error) {
+                if (!active()) return;
+                failed = true;
+                status.textContent = error.message;
+                button.hidden = false;
+            } finally {
+                loadingPage = false;
+                button.disabled = false;
+                schedule();
+            }
+        }
+        button.onclick = () => {
+            failed = false;
+            void loadOlder();
+        };
+        frame = requestAnimationFrame(() => {
+            frame = undefined;
+            schedule();
+        });
+    }
+
     function connect(sessionId = context.sessionId, preview = false) {
+        const startedAt = performance.now();
+        function measureTranscript(label) {
+            const end = performance.now();
+            const firstRow = log.firstElementChild;
+            if (!firstRow) return;
+            performance.measure(`workbench.chat.${label}.dom`, { start: startedAt, end });
+            requestAnimationFrame(() => requestAnimationFrame(() => {
+                if (context === opening && dialog.open && firstRow.isConnected) {
+                    performance.measure(`workbench.chat.${label}.frame`, { start: startedAt, end: performance.now() });
+                }
+            }));
+        }
+        const opening = context;
         session.connect(sessionId, {
             mode: preview ? 'preview' : 'live',
+            onHistory(event) {
+                resetView();
+                duringReplay(() => {
+                    for (const past of event.data.events) renderTranscriptEvent(past, view);
+                });
+                log.scrollTop = log.scrollHeight;
+                measureTranscript('provisional');
+            },
             onEvent: event => withMotion(() => handle(event)),
             onSnapshot(event, replay) {
+                const replayStartedAt = performance.now();
                 if (!preview) {
                     handle(event, false, replay);
+                    showHistoryPager(sessionId, event.data.before);
                     log.scrollTop = log.scrollHeight;
+                    performance.measure('workbench.chat.snapshot.replay', { start: replayStartedAt, end: performance.now(),
+                        detail: { count: event.data.events.length, attach: event.data.timings } });
+                    performance.measure('workbench.chat.snapshot.ready', { start: startedAt, end: performance.now() });
+                    measureTranscript('authoritative');
                     return;
                 }
                 resetView();
                 const currentSettings = settings;
                 const readOnly = context.readOnly;
-                replay(past => handle(past, true));
+                duringReplay(() => {
+                    replay(past => handle(past, true));
+                    for (const id of view.pending) resolveCard(id, null);
+                });
                 settings = currentSettings;
                 context.readOnly = readOnly;
                 syncPickers();
-                for (const id of view.pending) resolveCard(id, null);
                 for (const control of log.querySelectorAll('.chat-card button, .chat-card textarea')) control.disabled = true;
                 if (log.children.length) appendPreviousStepDivider(view.stepTitle ?? context.previousStepTitle ?? 'Earlier conversation');
                 setStatus('idle');
+                showHistoryPager(sessionId, event.data.before);
                 log.scrollTop = log.scrollHeight;
+                performance.measure('workbench.chat.preview.replay', { start: replayStartedAt, end: performance.now(),
+                    detail: { count: event.data.events.length, attach: event.data.timings } });
+                measureTranscript('authoritative');
             },
             onError(message, { terminal }) {
                 if (!terminal) return;
@@ -1867,12 +2051,13 @@ export function createChat({ token, request }) {
     // Lifecycle --------------------------------------------------------------
 
     async function loadCatalog() {
-        if (catalog) {
-            return;
-        }
-        catalog = await request('agent/catalog');
-        settings = { ...settings, ...catalog.defaults };
-        fillPickers();
+        if (catalog) return catalog;
+        catalogRequest ??= request('agent/catalog?pricing=deferred').then(options => {
+            catalog = options;
+            fillPickers();
+            return options;
+        }).finally(() => { catalogRequest = undefined; });
+        return catalogRequest;
     }
 
     function prepare(work, step, workflow) {
@@ -1901,19 +2086,25 @@ export function createChat({ token, request }) {
             if (opening.setup) dialog.show();
             else dialog.showModal();
         }
+        input.focus();
         try {
             await loadCatalog();
             if (context !== opening || !dialog.open) {
                 return;
             }
-            syncPickers();
             if (!catalog.auth.authenticated) {
                 showError(`Copilot is not signed in${catalog.auth.message ? `: ${catalog.auth.message}` : ''}. Run "copilot login" in a terminal and reopen the chat.`);
+            } else {
+                if (!settingsInitialized) {
+                    settings = { ...settings, ...catalog.defaults };
+                    settingsInitialized = true;
+                }
+                opening.catalogReady = true;
             }
+            syncPickers();
         } catch (error) {
             if (context === opening && dialog.open) showError(error.message);
         }
-        if (context === opening && dialog.open) input.focus();
     }
 
     function renderSessionChoice() {
@@ -1976,7 +2167,9 @@ export function createChat({ token, request }) {
         setStatus('idle');
         const opening = context;
         session.setLoading(true);
-        await show(opening);
+        const showing = show(opening);
+        if (opening.sessionChoice === 'continue') connect(opening.previousSessionId, true);
+        await showing;
         if (context !== opening || !dialog.open) return;
         if (settings.agent && catalog && !catalog.agents.some(agent => agent.name === settings.agent)) {
             const profile = settings.agent;
@@ -1986,9 +2179,7 @@ export function createChat({ token, request }) {
                 showError(`Agent profile "${profile}" is unavailable. Select another profile or start without one.`);
             }
         }
-        if (context.sessionChoice === 'continue') {
-            connect(context.previousSessionId, true);
-        } else {
+        if (opening.sessionChoice !== 'continue') {
             session.setLoading(false);
         }
     }
@@ -2007,8 +2198,9 @@ export function createChat({ token, request }) {
         setStatus('loading');
         const opening = context;
         session.setLoading(true);
-        await show(opening);
-        if (context === opening && dialog.open) connect();
+        const showing = show(opening);
+        connect();
+        await showing;
     }
 
     const pendingSkillTurn = Symbol();
@@ -2468,6 +2660,7 @@ export function createChat({ token, request }) {
     function teardown() {
         if (chatTornDown) return;
         chatTornDown = true;
+        stopHistoryPaging?.();
         dictation.cancel();
         hideSkillMenu();
         subagentPreview.hide();

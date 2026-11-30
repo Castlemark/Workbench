@@ -231,7 +231,9 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
                 assertActive();
                 let unsubscribe = () => {};
                 response.writeHead(200, { 'Content-Type': 'text/event-stream', Connection: 'keep-alive' });
-                const write = event => response.write(`data: ${JSON.stringify(event)}\n\n`);
+                const write = event => {
+                    if (!response.destroyed) response.write(`data: ${JSON.stringify(event)}\n\n`);
+                };
                 const heartbeat = setInterval(() => response.write(': keep-alive\n\n'), 15000);
                 streams.add(response);
                 response.on('close', () => {
@@ -240,7 +242,9 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
                     unsubscribe();
                 });
                 try {
-                    unsubscribe = await hub.subscribe(sessionId, write);
+                    unsubscribe = await hub.subscribe(sessionId, write, {
+                        earlyHistory: url.searchParams.get('history') === 'early', paged: url.searchParams.get('page') === 'latest'
+                    });
                     if (response.destroyed) {
                         unsubscribe();
                     }
@@ -279,7 +283,8 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
                 ...(board ? { '/api/state': dashboardState } : {})
             };
             const queryReads = board ? {
-                '/api/agent/catalog': () => hub.catalog(),
+                '/api/agent/catalog': () => hub.catalog({ includePricing: url.searchParams.get('pricing') !== 'deferred' }),
+                '/api/agent/history': async () => hub.olderHistory(await readSession(), url.searchParams.get('before')),
                 '/api/agent/skills': async () => hub.listSkills(url.searchParams.has('sessionId') ? await readSession() : undefined),
                 '/api/agent/commands': async () => hub.listCommands(await readSession()),
                 '/api/agent/info': async () => hub.sessionInfo(await readSession()),
