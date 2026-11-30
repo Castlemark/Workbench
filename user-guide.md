@@ -148,6 +148,10 @@ the draft. The chat supports:
   controls. Open sessions offer `/context`, `/usage`, `/rename NAME`, and
   `/research TOPIC` where supported. Before starting a step, a note is treated
   as text and cannot override the assigned skill.
+  The **Recommended for language adapters** group shows skills already available
+  in the current session, such as `/analyzing-dotnet-performance` when .NET
+  analysis is enabled in **Settings**. Disabling the adapter moves the skill
+  back to the normal list. Recommendations do not install or run skills.
 - **Project file autocomplete**: type `<` in the message field and search by
   filename or project-relative path. Use Up and Down to move, Enter or click to
   attach the selected file without sending, and Escape to dismiss. Search covers

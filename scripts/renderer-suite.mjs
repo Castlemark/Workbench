@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import electron from 'electron';
 
-const available = ['setup', 'dashboard', 'chat', 'completion'];
+const available = ['setup', 'dashboard', 'chat', 'completion', 'skill-recommendations'];
 const journeys = process.argv.length > 2 ? process.argv.slice(2) : available;
 for (const name of journeys) {
     if (!available.includes(name)) throw new Error(`Unknown renderer journey: ${name}. Choose ${available.join(', ')}.`);

@@ -37,6 +37,9 @@ const completionDocumentGate = Promise.withResolvers();
 let rejectCompletion = true;
 const setupSkill = 'mattpocock-skills:setup-matt-pocock-skills';
 const journey = process.argv[2];
+const adapters = {};
+let performanceSkillAvailable = true;
+let skillInstalls = 0;
 let dashboardRefreshGate;
 let dashboardRefreshStarted;
 let setup = journey === 'setup' ? { skill: setupSkill, sessionId: null } : null;
@@ -165,7 +168,9 @@ const responses = [];
 const resumeAck = Promise.withResolvers();
 const hub = {
     catalog: async () => catalog,
-    listSkills: async () => [
+    listSkills: async sessionId => [
+        ...(journey === 'skill-recommendations' && sessionId === work.sessionId && performanceSkillAvailable
+            ? [{ name: 'analyzing-dotnet-performance', recommended: adapters.dotnet === true }] : []),
         { name: 'fixture-skill', description: 'A fixture suggestion' },
         ...Array.from({ length: 12 }, (_, index) => ({ name: `example-${index}`, description: 'An example suggestion' }))
     ],
@@ -183,8 +188,12 @@ const hub = {
         return { messageId: 'resumed' };
     },
     sessionInfo: async () => ({}),
-    activityFor: async () => ({ status: 'stopped' }),
+    activityFor: async () => ({ status: journey === 'skill-recommendations' ? 'idle' : 'stopped' }),
     async subscribe(id, write) {
+        if (journey === 'skill-recommendations') {
+            write(event('workbench.snapshot', { events: [], pending: [], status: 'idle' }));
+            return () => {};
+        }
         if (id === setupId) {
             write(event('workbench.snapshot', { events: [
                 event('user.message', { content: `The user clicked "Set up repository skills" in Workbench, which invoked the "${setupSkill}" skill.`,
@@ -266,7 +275,6 @@ async function openDashboard() {
     const desktopWindow = journey === 'dashboard';
     const zoomFactor = desktopWindow ? 1.2 : 1.25;
     let active = false;
-    const adapters = {};
     live = await serveWorkbench(null, error => { throw error; }, null, {
         list: async () => ({ current: active ? project.path : null, lastOpened: project.path, busy: 0, projects: [project] }),
         open: async ({ path }) => {
@@ -277,6 +285,7 @@ async function openDashboard() {
         }
     }, {
         desktopWindow,
+        ...(journey === 'skill-recommendations' ? { installSkills: async () => { skillInstalls += 1; } } : {}),
         languageAdapters: {
             load: async () => ({ ...adapters }),
             set: async (key, enabled) => { adapters[key] = enabled; }
@@ -965,6 +974,64 @@ async function checkDashboard(contents) {
     }
 }
 
+async function checkSkillRecommendations(contents) {
+    const option = `document.querySelector('#chat-skill-options [role="option"] strong')`;
+    const group = `document.querySelector('#chat-skill-options [role="group"]')`;
+    const input = `document.querySelector('#chat-input')`;
+    const suggest = async draft => {
+        await contents.executeJavaScript(`${input}.value = ''; ${input}.focus()`);
+        await contents.insertText(draft);
+    };
+    const open = async () => {
+        const button = `[...document.querySelectorAll('button')].find(button => button.textContent === 'Open chat')`;
+        await until(button + '?.outerHTML');
+        await contents.executeJavaScript(button + '.click()');
+        await until(`document.querySelector('#chat-dialog').open && !${input}.disabled && !${input}.readOnly`);
+    };
+    const close = async () => {
+        await contents.executeJavaScript(`document.querySelector('#chat-close').click()`);
+        await until(`!document.querySelector('#chat-dialog').open`);
+    };
+    const toggleDotnet = async enabled => {
+        const dotnet = `document.querySelector('#settings-dotnet')`;
+        await contents.executeJavaScript(`document.querySelector('#settings-button').click()`);
+        await until(`document.querySelector('#settings-menu:popover-open') && !${dotnet}.disabled`);
+        await contents.executeJavaScript(`${dotnet}.click()`);
+        await until(`!${dotnet}.disabled && ${dotnet}.checked === ${enabled}`);
+        await contents.executeJavaScript(`document.querySelector('#settings-button').click()`);
+    };
+
+    await toggleDotnet(true);
+    await open();
+    await suggest('/analyzing');
+    await until(`${option}?.textContent === '/analyzing-dotnet-performance'`);
+    assert.equal(await contents.executeJavaScript(`${group}?.getAttribute('aria-label')`), 'Recommended for language adapters');
+    assert.ok(await contents.executeJavaScript(`${group}.firstElementChild.checkVisibility()`), 'The group label is visible');
+    assert.equal(await contents.executeJavaScript(`${group}.querySelector('[aria-selected="true"] strong').textContent`),
+        '/analyzing-dotnet-performance');
+    assert.deepEqual([skillInstalls, sent.length], [0, 0], 'Showing a recommendation does not install or invoke a skill');
+    contents.sendInputEvent({ type: 'keyDown', keyCode: 'Enter' });
+    contents.sendInputEvent({ type: 'keyUp', keyCode: 'Enter' });
+    await until(`${input}.value === '/analyzing-dotnet-performance ' && !document.querySelector('#chat-skill-menu:popover-open')`);
+    assert.deepEqual([skillInstalls, sent.length], [0, 0], 'Accepting a suggestion only updates the draft');
+
+    performanceSkillAvailable = false;
+    await suggest('/fixture');
+    await until(`${option}?.textContent === '/fixture-skill'`);
+    assert.equal(await contents.executeJavaScript(`Boolean(${group})`), false, 'Unrelated skills remain outside the group');
+    await suggest('/analyzing');
+    await until(`document.querySelector('#chat-skill-status').textContent === 'No matching slash entries.'`);
+    assert.equal(await contents.executeJavaScript(`Boolean(${group})`), false, 'Unavailable skills are not suggested');
+    await close();
+
+    performanceSkillAvailable = true;
+    await toggleDotnet(false);
+    await open();
+    await suggest('/analyzing');
+    await until(`${option}?.textContent === '/analyzing-dotnet-performance'`);
+    assert.equal(await contents.executeJavaScript(`Boolean(${group})`), false, 'Disabling .NET restores normal discovery');
+}
+
 async function checkChat(contents) {
     const { pointer, clickAt, escape } = inputControls(contents);
     const open = async () => {
@@ -1587,6 +1654,29 @@ async function checkChat(contents) {
         const answer = transcript.indexOf('Keep this answer');
         return !document.querySelector('#chat-pending-requests').firstElementChild && permission >= 0 && permission < marker && marker < answer;
     })()`);
+    const scopeChoice = requestId => emit('workbench.input', {
+        requestId, question: 'Choose a .NET solution or project to analyze.',
+        choices: ['app/App.slnx', 'test/Test.slnx'], allowFreeform: false, dotnetScope: true
+    });
+    const clickScopeButton = label => contents.executeJavaScript(`(() => {
+        const card = document.querySelector('#chat-pending-requests .question');
+        const button = [...card.querySelectorAll('button')].find(item => item.textContent === ${JSON.stringify(label)});
+        button?.click();
+        return Boolean(button);
+    })()`);
+    scopeChoice('dotnet-scope-select');
+    await pendingPage('question', '');
+    assert.equal(await contents.executeJavaScript(`!!document.querySelector('#chat-pending-requests textarea')`), false);
+    assert.ok(await clickScopeButton('app/App.slnx'));
+    await until(`document.querySelector('#chat-pending-reveal').inert`);
+    assert.deepEqual(responses.at(-1), { requestId: 'dotnet-scope-select', kind: 'input', answer: 'app/App.slnx' });
+    scopeChoice('dotnet-scope-dismiss');
+    await pendingPage('question', '');
+    assert.ok(await clickScopeButton('Dismiss'), 'A scope choice can be dismissed from the attached card');
+    await until(`document.querySelector('#chat-pending-reveal').inert &&
+        [...document.querySelectorAll('#chat-log .chat-request-outcome')].some(item => item.textContent === 'Dismissed')`);
+    assert.deepEqual(responses.at(-1), { requestId: 'dotnet-scope-dismiss', kind: 'input', dismissed: true });
+
     emit('workbench.plan', { requestId: 'long-plan', summary: 'Plan detail.\n\n'.repeat(30), actions: [] });
     await pendingPage('plan', '');
     await requestSlide();
@@ -2099,7 +2189,8 @@ async function checkCompletion(contents) {
 }
 
 app.whenReady().then(async () => {
-    const check = { setup: checkSetup, dashboard: checkDashboard, chat: checkChat, completion: checkCompletion }[journey];
+    const check = { setup: checkSetup, dashboard: checkDashboard, chat: checkChat, completion: checkCompletion,
+        'skill-recommendations': checkSkillRecommendations }[journey];
     if (!check) throw new Error(`Unknown renderer journey: ${journey}`);
     const contents = await openDashboard();
     if (journey !== 'setup') await until(`document.querySelector('.workflow-graph .step.current')`);

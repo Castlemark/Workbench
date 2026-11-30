@@ -143,8 +143,9 @@ function modelListNotices(model) {
     };
 }
 
-export function createAgentHub({ repo, attachmentDirectory, createClient, agentBrowser, languageAdapters, loadTypeScript, roslynDirectory, dotnetHost, readSavedHistory = savedSessionHistory, preferences = { load: async () => ({}), save: async () => {} }, log = () => {} }) {
-    const languageTool = createLanguageTool({ repo, languageAdapters, loadTypeScript, roslynDirectory, dotnetHost, runDownload });
+export function createAgentHub({ repo, attachmentDirectory, createClient, agentBrowser, languageAdapters, loadTypeScript, roslynDirectory, dotnetScopeFile, dotnetHost, readSavedHistory = savedSessionHistory, preferences = { load: async () => ({}), save: async () => {} }, log = () => {} }) {
+    const languageTool = createLanguageTool({ repo, languageAdapters, loadTypeScript, roslynDirectory, dotnetScopeFile,
+        chooseDotnetScope, dotnetHost, runDownload });
     let clientPromise;
     let catalogPromise;
     let fusionTier;
@@ -330,6 +331,42 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
     const onUserInputRequest = interaction('input',
         request => ({ question: request.question, choices: request.choices ?? [], allowFreeform: request.allowFreeform !== false }),
         answer => ({ answer: answer.answer, wasFreeform: answer.wasFreeform }));
+    const requestDotnetScope = interaction('input',
+        ({ choices }) => ({ question: 'Choose a .NET solution or project to analyze.', choices, allowFreeform: false, dotnetScope: true }),
+        answer => answer.dismissed ? null : answer.answer);
+
+    async function chooseDotnetScope(choices, invocation) {
+        const entry = live.get(invocation?.sessionId);
+        const signal = invocation?.signal;
+        if (!entry || entry.summarizing || signal?.aborted) return null;
+        const requestId = randomUUID();
+        const cancel = () => {
+            if (entry.pending.has(requestId)) settleDotnetScope(entry, requestId, { dismissed: true });
+        };
+        signal?.addEventListener('abort', cancel, { once: true });
+        try {
+            const result = requestDotnetScope({ choices, requestId }, invocation);
+            if (signal?.aborted) cancel();
+            return await result;
+        } finally {
+            signal?.removeEventListener('abort', cancel);
+        }
+    }
+
+    function settleDotnetScope(entry, requestId, outcome) {
+        const pending = entry.pending.get(requestId);
+        entry.pending.delete(requestId);
+        pending.resolve(outcome);
+        emit(entry, { type: 'workbench.resolved', id: randomUUID(), timestamp: new Date().toISOString(),
+            data: { requestId, kind: 'input', ...outcome } });
+    }
+
+    function dismissDotnetScopes(entry) {
+        for (const [requestId, pending] of entry.pending) {
+            if (pending.data.dotnetScope) settleDotnetScope(entry, requestId, { dismissed: true });
+        }
+    }
+
     const onExitPlanModeRequest = interaction('plan',
         request => ({ summary: request.summary, plan: clip(request.planContent ?? '', 20000), actions: request.actions ?? [], recommendedAction: request.recommendedAction ?? null }),
         answer => answer);
@@ -589,10 +626,24 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
             }
         }
         const commands = new Map();
+        const performanceSkills = [];
         for (const skill of skills) {
             const name = skill.commandName ?? skill.name;
             if (skill.enabled && skill.userInvocable && /^[\w.:-]{1,120}$/.test(name) && !commands.has(name)) {
-                commands.set(name, { name, description: clip(skill.description ?? '', 300) });
+                const entry = { name, description: clip(skill.description ?? '', 300) };
+                commands.set(name, entry);
+                if (sessionId && [name, skill.name, skill.declaredName].includes('analyzing-dotnet-performance')) {
+                    performanceSkills.push(entry);
+                }
+            }
+        }
+        if (performanceSkills.length) {
+            try {
+                if ((await languageAdapters?.())?.dotnet === true) {
+                    for (const entry of performanceSkills) entry.recommended = true;
+                }
+            } catch (error) {
+                log(`Cannot read language adapter settings for skill recommendations: ${error.message}`);
             }
         }
         return [...commands.values()].sort((a, b) => a.name.localeCompare(b.name));
@@ -848,6 +899,12 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
             return { ok: true };
         }
         if (kind === 'input') {
+            if (pending.data.dotnetScope) {
+                requireValue(answer.dismissed === true ? answer.answer === undefined : pending.data.choices.includes(answer.answer),
+                    'Choose one of the listed .NET scopes or dismiss the request.');
+                settleDotnetScope(entry, requestId, answer.dismissed === true ? { dismissed: true } : { answer: answer.answer });
+                return { ok: true };
+            }
             requireValue(typeof answer.answer === 'string' && answer.answer.trim() && answer.answer.length <= 12000, 'An answer is required.');
             pending.resolve({ answer: answer.answer, wasFreeform: !pending.data.choices.includes(answer.answer) });
         } else if (kind === 'plan') {
@@ -1020,6 +1077,7 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
         requireValue(!entry.summarizing, 'Wait for the workflow summary to finish.', 'SESSION_BUSY');
         agentBrowser?.close(sessionId);
         cancelDownloads(entry);
+        dismissDotnetScopes(entry);
         await entry.session.abort();
         return { ok: true };
     }
@@ -1033,6 +1091,7 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
         savedStatuses.delete(sessionId);
         agentBrowser?.close(sessionId);
         cancelDownloads(entry);
+        dismissDotnetScopes(entry);
         for (const pending of entry.pending.values()) {
             pending.resolve?.({ answer: 'The user closed this session.', wasFreeform: true, approved: false });
         }
