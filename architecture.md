@@ -178,11 +178,13 @@ updates them with `POST /api/settings/language-adapters` (`adapter`, `enabled`).
 Both opt-ins default to off. The Settings keys are `javascriptTypescript`
 and `dotnet`.
 
-The tool accepts `operation: "diagnostics"`, an optional project-relative
-`file`, and an optional `language` (`"javascript-typescript"` or `"dotnet"`).
-Omit `file` for project-wide diagnostics; specify `language` for a
-mixed-language project even if only one adapter is enabled. `.cs` files route
-to .NET.
+The tool accepts an `operation`, project-relative `file`, and optional
+`language` (`"javascript-typescript"` or `"dotnet"`). For `diagnostics`, omit
+`file` to analyze the project and specify `language` in mixed-language
+projects even if only one adapter is enabled. `.cs` files route to .NET.
+JavaScript/TypeScript `definition`, `references`, and `inspect` require
+`file` and one-based `line` and UTF-16 `column`; `file-symbols` only requires
+`file`. .NET supports only diagnostics for now.
 The handler returns JSON text with `outcome`, `scope`, `diagnostics`,
 `omittedFiles`, `omittedProjects`, `truncated`, and an optional `reason`.
 The shared `languageResult` helper constructs the envelope. `scope` is null
@@ -192,13 +194,22 @@ requested `file` (null for project-wide), scope `kind`, configuration
 paths and one-based positions, or null fields for unlocated issues.
 Treat empty diagnostics as definitive only for a complete result in its stated
 scope. A disabled adapter or missing toolchain is unavailable; an unknown
-language or action is unsupported.
+language or action is unsupported. Navigation adds `definitions`, `references`,
+`symbol`, or `symbols`, respectively. Definitions and references return
+`{file, line, column}` locations; references exclude declaration locations.
+Inspection returns a location, `kind`, `display` (type or signature) and
+`documentation`, or `null` if there is no symbol. File symbols return a flat
+list of locations with `name` and `kind`. A complete empty navigation result
+only covers the reported scope.
 
 The [JavaScript/TypeScript adapter](src/typescript-diagnostics.mjs) discovers
 `tsconfig.json`, `jsconfig.json` and their project references and constructs
 fresh TypeScript language services over disk snapshots. It reports configured,
-inferred, or mixed scope and caps diagnostics and omission lists. It does not
-emit, load project plugins, read editor buffers, or install dependencies.
+inferred, or mixed scope and caps result and omission lists at 100 entries
+each. Navigation uses the applicable configured program or an inferred program
+of unconfigured JS/TS sources, not a search across independent configurations.
+The adapter does not emit, load project plugins, read editor buffers, or
+install dependencies.
 
 The [.NET adapter](src/roslyn-diagnostics.mjs) selects the sole discovered
 `.sln`/`.slnx`, or the sole `.csproj` if there is no solution. No selection is
