@@ -1,7 +1,7 @@
 {
   "format": "workbench-dashboard",
   "version": 2,
-  "revision": 1,
+  "revision": 7,
   "items": [
     {
       "id": "6507286d-4dbe-4813-af45-c872ca1dee2e",
@@ -14,6 +14,37 @@
       "messageId": null,
       "error": null,
       "updatedAt": "2026-11-29T03:36:06.791Z"
+    },
+    {
+      "id": "project-fbd6df57a856e3625471a9ff3e1696e7",
+      "workflow": "feature",
+      "title": "Editor-independent language adapters",
+      "context": "Spec/map: .scratch/language-adapters/spec.md\nRead the current tracker and ticket dependencies before acting.",
+      "source": ".scratch/language-adapters/spec.md",
+      "currentStepId": "implement-spec",
+      "inferredHistory": [
+        {
+          "stepId": "shape",
+          "nextStepId": "spec"
+        },
+        {
+          "stepId": "spec",
+          "nextStepId": "tickets"
+        }
+      ],
+      "status": "awaiting-confirmation",
+      "history": [
+        {
+          "stepId": "tickets",
+          "nextStepId": "implement-spec",
+          "confirmedAt": "2026-11-30T15:17:19.315Z",
+          "notes": "## Editor-independent language adapters — tickets ready\n- The user approved the breakdown and authorized writing the nine [local tickets](.scratch/language-adapters/issues/). Verified their statuses and blocking edges. `ready-for-agent` indicates triage, not implementation or review.\n- Start with [01: JavaScript/TypeScript diagnostics](.scratch/language-adapters/issues/01-javascript-typescript-diagnostics.md). It unblocks 02 and 04. Ticket 02 unblocks 03, 05, 06, and 09; 06 → 07 → 08. C# navigation intentionally does not wait for interactive scope choice.\n- The [spec](.scratch/language-adapters/spec.md) and [ADR 0001](docs/adr/0001-editor-independent-language-analysis.md) remain authoritative. No scope decisions changed. Bridge removal is complete and out of scope; preserve the VS Code side tab and in-app captured diffs.\n- Proposed implementation reuse: extend the existing Settings, chat request area, and slash picker. The browser consent tests are prior art for keeping a call pending; prerequisite installation also needs progress, verification, and reload.\n- Verification plan: use the public language tool with small real saved-source projects, simulate consent and restore without network or system changes, and cover Settings, chat, side-tab, and captured-diff behavior. No implementation tests were run.\n- Dashboard confirmation remains with the user."
+        }
+      ],
+      "messageId": "19fa10cb-f128-4d60-a91c-4aa81f42750d",
+      "error": null,
+      "updatedAt": "2026-11-30T15:53:29.835Z",
+      "sessionId": "b0f880d4-1de9-42ee-b57b-87897885a672"
     }
   ]
 }
