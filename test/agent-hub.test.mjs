@@ -1116,6 +1116,15 @@ test('permission events retain explicit tool-call links for transcript placement
     assert.equal('toolCallId' in completion({}), false);
 });
 
+test('delegated tool summaries describe the assignment without runtime labels', () => {
+    const summary = args => normalizeEvent({
+        type: 'tool.execution_start', data: { toolName: 'task', toolCallId: 'delegation', arguments: args }
+    }).data.summary;
+    assert.equal(summary({ agent_type: 'general-purpose', description: 'Fix findings', prompt: 'Long instructions' }), 'Fix findings');
+    assert.equal(summary({ agent_type: 'any-future-type', name: 'Runtime name', prompt: 'Compare results' }), 'Compare results');
+    assert.equal(summary({ agent_type: 'explore', name: 'Runtime name' }), '');
+});
+
 test('PowerShell output reads summarize the first line of the associated command', () => {
     const normalizeLive = eventNormalizer();
     const normalizeSaved = replayNormalizer(undefined, normalizeLive);

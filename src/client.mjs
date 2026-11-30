@@ -21,6 +21,7 @@ installDocumentPreviews(request);
 installDocumentNavigation(request);
 let state;
 let selected;
+let remembersSelection = false;
 let busy = false;
 let activity;
 let activitySessionId;
@@ -47,6 +48,11 @@ let activeView;
 
 function finished(work) {
     return work.closed || work.currentStepId === null;
+}
+
+function rememberSelection(work) {
+    if (!remembersSelection || !work || finished(work)) return;
+    void request('workflow-selection', { workId: work.id }, { keepalive: true }).catch(showError);
 }
 
 function confirmWorkflowCompletion(work, step) {
@@ -230,6 +236,7 @@ async function update(route, input, { throwOnFailure = false } = {}) {
             selected = next.createdId;
         }
         applySnapshot(next);
+        if (route === 'create') rememberSelection(next.items.find(work => work.id === next.createdId));
         if (route === 'close' || route === 'finish-workflow' || (route === 'choose' && input.nextStepId === null)) {
             $('#completed-work').open = true;
         }
@@ -446,11 +453,15 @@ function render() {
                 const heading = element('div', undefined, 'item-heading');
                 const button = element('button', undefined, 'item-select');
                 button.type = 'button';
-                button.onclick = () => { selected = work.id; render(); };
                 heading.append(button, element('span', undefined, 'workflow-badge'));
                 row.append(heading);
             }
             const button = row.querySelector('.item-select');
+            button.onclick = () => {
+                selected = work.id;
+                render();
+                rememberSelection(work);
+            };
             if (button.textContent !== work.title) button.textContent = work.title;
             button.setAttribute('aria-pressed', String(work.id === selected));
             row.className = `item ${workflow.accent}${completed ? ' completed' : ''}`;
@@ -705,6 +716,10 @@ function editing() {
 function applySnapshot(next, { background = false } = {}) {
     if (state && next.revision < state.revision) return;
     if (!background) dashboardRefresh.invalidate();
+    if (!state) {
+        remembersSelection = Object.hasOwn(next, 'lastOpenWorkflow');
+        selected = next.items.find(work => work.id === next.lastOpenWorkflow && !finished(work))?.id;
+    }
     state = next;
     render();
 }

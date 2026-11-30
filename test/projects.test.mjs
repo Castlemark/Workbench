@@ -176,7 +176,7 @@ function fixture({ chosen = null, repositories = [a, b, chosenPath], prefs, acti
     let current = active;
     const switched = [];
     const projects = createProjects({
-        prefs: { read: async () => saved, write: async next => { saved = next; } },
+        prefs: { read: async () => saved, update: async change => { saved = change(saved); } },
         isRepository: directory => repositories.includes(directory),
         choose: async () => chosen,
         switchTo: async repository => { await onSwitch?.(repository); switched.push(repository); current = repository; },

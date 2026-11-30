@@ -45,6 +45,13 @@ async function writePrefs(prefs) {
     await rename(temporary, prefsFile());
 }
 
+let pendingPrefs = Promise.resolve();
+function updatePrefs(update) {
+    const saved = pendingPrefs.then(async () => writePrefs(update(await readPrefs())));
+    pendingPrefs = saved.then(() => {}, () => {});
+    return saved;
+}
+
 const isRepository = directory => existsSync(path.join(directory, '.git'));
 
 async function chooseRepository() {
@@ -58,7 +65,7 @@ async function chooseRepository() {
 }
 
 const projects = createProjects({
-    prefs: { read: readPrefs, write: writePrefs },
+    prefs: { read: readPrefs, update: updatePrefs },
     isRepository,
     choose: chooseRepository,
     switchTo: switchProject,
@@ -174,8 +181,8 @@ async function openProject(repository) {
             await projects.remember(repository);
             if (running !== previous) throw new Error('Workbench is shutting down.');
         },
-        commit: ({ board, hub, dispose }) => {
-            server.setProject(board, hub);
+        commit: ({ board, hub, dispose, workflowSelection }) => {
+            server.setProject(board, hub, workflowSelection);
             running = { hub, server, repository, cancelSignIn, dispose };
         },
         reportError
@@ -203,7 +210,7 @@ async function prepareProject(repository, server) {
         createClient: options => new CopilotClient(options),
         preferences: {
             load: async () => (await readPrefs()).chat ?? {},
-            save: async chat => writePrefs({ ...await readPrefs(), chat })
+            save: chat => updatePrefs(prefs => ({ ...prefs, chat }))
         },
         log: message => console.warn('[agent]', message)
     });
@@ -233,7 +240,17 @@ async function prepareProject(repository, server) {
         await dispose().catch(reportError);
         throw error;
     }
-    return { board, hub, dispose };
+    const workflowSelection = {
+        async load() {
+            await pendingPrefs;
+            const id = (await readPrefs()).lastOpenWorkflow?.[repositoryKey];
+            return typeof id === 'string' ? id : null;
+        },
+        save: workId => updatePrefs(prefs => ({
+            ...prefs, lastOpenWorkflow: { ...prefs.lastOpenWorkflow, [repositoryKey]: workId }
+        }))
+    };
+    return { board, hub, dispose, workflowSelection };
 }
 
 async function addProject() {

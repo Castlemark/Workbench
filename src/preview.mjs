@@ -257,8 +257,8 @@ export function installSubagentPreview(dialog, chatIntent) {
 
     function refresh(agent, follow = false) {
         if (active?.agent !== agent) return;
-        title.textContent = agent.assignment || agent.displayName;
-        meta.textContent = [agent.assignment && agent.displayName, agent.state[0].toUpperCase() + agent.state.slice(1),
+        title.textContent = agent.assignment;
+        meta.textContent = [agent.state[0].toUpperCase() + agent.state.slice(1),
             agent.error].filter(Boolean).join(' \u00b7 ');
         intent.hidden = agent.state !== 'running';
         intentLabel.textContent = agent.intent || defaultIntent;

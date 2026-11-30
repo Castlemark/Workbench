@@ -221,7 +221,7 @@ export function createChat({ token, request }) {
     const subagentList = subagents.querySelector('ul');
     const subagentPreview = installSubagentPreview(dialog, intent);
     const showDiffPreview = installDiffPreview(dialog, log);
-    const { append, markdown, nearBottom, stackSummary, createTranscript, appendPreviousStepDivider,
+    const { append, markdown, nearBottom, stackSummary, createTranscript, appendPreviousStepDivider, withMotion, trackResize,
         appendMessageAttachments, appendResumed, groupFinishedSummaries, updateToolGroup, renderMessage, makeToolRow, finishToolRow,
         linkDependentAction, describeRow, showProgress, clearProgress } =
         createTranscriptRenderer({ log, showDiffPreview, summaryIcon, toolPreview, subagentStateLabels });
@@ -1180,7 +1180,7 @@ export function createChat({ token, request }) {
 
     function toolRow(data, transcript) {
         const target = data.targetAgentId && view.subagentIds.get(data.targetAgentId);
-        const preview = [target ? target.assignment || target.displayName : data.targetAgentId, data.summary].filter(Boolean).join(': ');
+        const preview = [data.targetAgentId && (target?.assignment || 'Subagent'), data.summary].filter(Boolean).join(': ');
         const row = makeToolRow(data, transcript, { kind: toolKind(data.toolName), icon: toolIconKind(data.toolName), preview });
         const agent = transcript === view && view.subagents.get(data.toolCallId);
         if (agent) {
@@ -1262,7 +1262,7 @@ export function createChat({ token, request }) {
         }
         if (!row.parentElement) subagentList.append(row);
         const name = agent.previewButton;
-        name.textContent = agent.assignment || agent.displayName;
+        name.textContent = agent.assignment;
         name.setAttribute('aria-label', `Preview subagent chat: ${name.textContent}`);
         row.querySelector('.chat-subagent-state').textContent = subagentStateLabels.running;
         const activity = row.querySelector('.chat-subagent-activity');
@@ -1274,7 +1274,7 @@ export function createChat({ token, request }) {
     }
 
     function renderSubagentLaunch(agent) {
-        const assignment = agent.assignment || agent.displayName;
+        const assignment = agent.assignment;
         const detail = agent.description && agent.description !== assignment ? `${assignment}\n\n${agent.description}` : assignment;
         let row = agent.launchRow;
         if (!row) {
@@ -1299,6 +1299,7 @@ export function createChat({ token, request }) {
         const stick = nearBottom();
         const previous = group && row.previousElementSibling;
         const next = group && row.nextElementSibling;
+        trackResize(row);
         if (group) group.replaceWith(...row.parentElement.children);
 
         row.dataset.launchState = agent.state;
@@ -1318,7 +1319,8 @@ export function createChat({ token, request }) {
     function attachDispatch(agent, tool) {
         const stick = nearBottom();
         const parent = tool.parentElement;
-        agent.assignment = tool.dataset.summary;
+        trackResize(tool);
+        agent.assignment = tool.dataset.summary || 'Subagent';
         tool.querySelector(':scope > summary > .chat-tool-summary:not(.chat-modified-files)')?.remove();
         tool.querySelector('.chat-tool-title').textContent = 'Dispatch details';
         tool.hidden = tool.classList.contains('running');
@@ -1551,6 +1553,7 @@ export function createChat({ token, request }) {
         const card = view.cards.get(requestId);
         if (view.pending.has(requestId)) {
             const index = requestId === view.selectedRequestId ? [...view.pending].indexOf(requestId) : 0;
+            trackResize(card.request.anchor);
             view.pending.delete(requestId);
             renderPendingRequests(index, card);
             if (card.request.data.delegated || view.delegatedInputs.has(requestId)) {
@@ -1590,7 +1593,7 @@ export function createChat({ token, request }) {
         try {
             showError(null);
             await request('agent/respond', { sessionId: context.sessionId, ...answer });
-            resolveCard(answer.requestId, answerOutcome(answer));
+            withMotion(() => resolveCard(answer.requestId, answerOutcome(answer)));
         } catch (error) {
             controls.forEach(control => { control.disabled = isReadOnly(); });
             showError(error.message);
@@ -1700,10 +1703,10 @@ export function createChat({ token, request }) {
             case 'subagent.started': {
                 const existing = view.subagents.get(data.toolCallId);
                 const agent = existing ?? {
+                    assignment: 'Subagent',
                     transcript: createTranscript(element('div', undefined, 'chat-log'))
                 };
                 Object.assign(agent, {
-                    displayName: data.displayName || data.name || agent.displayName || 'Subagent',
                     description: data.description ?? agent.description, state: 'running',
                     startedAt: Date.parse(event.timestamp) || Date.now(), durationMs: null, activity: '', intent: '', error: null
                 });
@@ -1826,7 +1829,7 @@ export function createChat({ token, request }) {
     function connect(sessionId = context.sessionId, preview = false) {
         session.connect(sessionId, {
             mode: preview ? 'preview' : 'live',
-            onEvent: handle,
+            onEvent: event => withMotion(() => handle(event)),
             onSnapshot(event, replay) {
                 if (!preview) {
                     handle(event, false, replay);
@@ -2021,7 +2024,7 @@ export function createChat({ token, request }) {
         const status = element('p', session === 'new' ? 'Starting session\u2026' : 'Sending skill request\u2026', 'chat-start-progress');
         status.setAttribute('role', 'status');
         bubble.append(skill, status);
-        append(bubble);
+        withMotion(() => append(bubble));
         return { bubble, status };
     }
 
@@ -2032,7 +2035,7 @@ export function createChat({ token, request }) {
         const status = element('p', resume ? 'Sending resume request\u2026' : 'Sending\u2026', 'chat-start-progress');
         status.setAttribute('role', 'status');
         bubble.append(status);
-        append(bubble);
+        withMotion(() => append(bubble));
         return { bubble, status };
     }
 

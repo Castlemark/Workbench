@@ -1,6 +1,7 @@
 export function createRequest(token) {
-    return async (route, input, { blob = false } = {}) => {
+    return async (route, input, { blob = false, keepalive = false } = {}) => {
         const response = await fetch(`/api/${route}`, {
+            keepalive,
             headers: { 'X-Workbench-Token': token, ...(input === undefined ? {} : { 'Content-Type': 'application/json' }) },
             ...(input === undefined ? {} : { method: 'POST', body: JSON.stringify(input) })
         }).catch(cause => {

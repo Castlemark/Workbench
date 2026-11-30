@@ -116,7 +116,7 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
     let origin;
     const server = http.createServer(async (request, response) => {
         const context = active;
-        const { board, hub, token } = context;
+        const { board, hub, token, workflowSelection } = context;
         const pageAssets = board ? assets : homeAssets;
         response.setHeader('Cache-Control', 'no-store');
         response.setHeader('X-Content-Type-Options', 'nosniff');
@@ -259,7 +259,11 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
             }
             async function dashboardState() {
                 const state = await board.getState();
-                return board.skillSetup ? { ...state, skillSetup: await board.skillSetup.status() } : state;
+                return {
+                    ...state,
+                    ...(board.skillSetup ? { skillSetup: await board.skillSetup.status() } : {}),
+                    ...(workflowSelection ? { lastOpenWorkflow: await workflowSelection.load() } : {})
+                };
             }
             function parameter(name, message) {
                 requireValue([...url.searchParams.keys()].length === 1 && url.searchParams.has(name), message);
@@ -307,6 +311,14 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
             const writes = board ? {
                 ...settingsRoutes,
                 ...setupRoutes,
+                ...(workflowSelection ? {
+                    '/api/workflow-selection': jsonRoute(async input => {
+                        const workId = input?.workId;
+                        requireValue(typeof workId === 'string' && workId.trim(), 'Choose a workflow to remember.');
+                        await workflowSelection.save(workId);
+                        return { workId };
+                    })
+                } : {}),
                 '/api/create': jsonRoute(async input => {
                     await board.skillSetup?.requireReady();
                     assertActive();
@@ -379,8 +391,8 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
     server.on('error', error => { void reportError(error); });
     return {
         url: `${origin}/`,
-        setProject(board, hub) {
-            active = { board, hub, token: randomBytes(32).toString('hex') };
+        setProject(board, hub, workflowSelection) {
+            active = { board, hub, workflowSelection, token: randomBytes(32).toString('hex') };
             for (const stream of streams) {
                 stream.end();
             }

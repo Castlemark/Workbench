@@ -1,5 +1,6 @@
 import { renderMarkdown } from './markdown.mjs';
 import { renderFileChanges } from './preview.mjs';
+import { animateBlockSize, measureBlockSize } from './motion.mjs';
 
 function element(tag, text, className) {
     const node = document.createElement(tag);
@@ -30,7 +31,68 @@ export function createTranscriptRenderer({ log, showDiffPreview, summaryIcon, to
     const records = new WeakMap();
     const pairs = new WeakMap();
     const pairGroups = new WeakMap();
+    const resizing = new WeakMap();
+    const following = new WeakMap();
+    let changes;
     let progress;
+
+    function withMotion(update) {
+        if (changes || !matchMedia('(prefers-reduced-motion: no-preference)').matches) return update();
+        const transaction = changes = new Map();
+        try {
+            return update();
+        } finally {
+            changes = undefined;
+            for (const [target, { items, stick }] of transaction) {
+                const animations = [];
+                for (const [item, from] of items) {
+                    if (item.parentElement !== target || !item.checkVisibility()) continue;
+                    resizing.get(item)?.cancel();
+                    const animation = animateBlockSize(item, from, { reveal: true });
+                    if (animation) {
+                        resizing.set(item, animation);
+                        animations.push(animation);
+                    }
+                }
+                if (stick && animations.length) followMotion(target, animations);
+            }
+        }
+    }
+
+    function track(node, target = node?.closest('.chat-log'), entering = false) {
+        if (!changes || !target?.checkVisibility() || !node) return;
+        let item = node;
+        if (!entering) {
+            while (item && item.parentElement !== target) item = item.parentElement;
+            if (!item) return;
+        }
+        if (!changes.has(target)) changes.set(target, { items: new Map(), stick: nearBottom(target) });
+        const { items } = changes.get(target);
+        if (!items.has(item)) items.set(item, entering ? 0 : measureBlockSize(item));
+    }
+
+    function followMotion(target, animations) {
+        const previous = following.get(target);
+        if (previous) cancelAnimationFrame(previous.frame);
+        animations.push(...(previous?.animations ?? []).filter(animation => animation.pending || animation.playState === 'running'));
+        target.scrollTop = target.scrollHeight;
+        let top = target.scrollTop;
+        const follow = () => {
+            if (!target.isConnected || (target.scrollTop < top - 1
+                && target.scrollHeight - target.clientHeight - target.scrollTop > 1)) {
+                following.delete(target);
+                return;
+            }
+            target.scrollTop = target.scrollHeight;
+            top = target.scrollTop;
+            if (animations.some(animation => animation.pending || animation.playState === 'running')) {
+                following.set(target, { frame: requestAnimationFrame(follow), animations });
+            } else {
+                following.delete(target);
+            }
+        };
+        following.set(target, { frame: requestAnimationFrame(follow), animations });
+    }
 
     function describeRow(row, data) {
         records.set(row, { ...records.get(row), ...data });
@@ -52,6 +114,7 @@ export function createTranscriptRenderer({ log, showDiffPreview, summaryIcon, to
     }
 
     function finishToolRow(row, data) {
+        track(row);
         row.classList.remove('running');
         row.classList.add(data.success ? 'succeeded' : 'failed');
         const output = row.lastElementChild;
@@ -102,15 +165,18 @@ export function createTranscriptRenderer({ log, showDiffPreview, summaryIcon, to
         const { before, anchors } = precedingSummary(row);
         const after = row.nextElementSibling;
         if (before?.classList.contains('chat-summary-stack')) {
+            track(before);
             before.append(...anchors, row);
             if (after?.classList.contains('chat-summary-stack')) {
                 before.append(...after.children);
                 after.remove();
             }
         } else if (after?.classList.contains('chat-summary-stack')) {
+            track(after);
             after.prepend(...anchors, row);
         } else {
             const stack = element('div', undefined, 'chat-summary-stack');
+            track(stack, row.parentElement, true);
             row.replaceWith(stack);
             stack.append(...anchors, row);
         }
@@ -118,6 +184,7 @@ export function createTranscriptRenderer({ log, showDiffPreview, summaryIcon, to
 
     function append(node, target = log) {
         const stick = nearBottom(target);
+        track(node, target, true);
         target.insertBefore(node, target === log ? progress ?? null : null);
         if (node.matches('.chat-tool, .chat-reasoning')) {
             stackSummary(node);
@@ -138,7 +205,10 @@ export function createTranscriptRenderer({ log, showDiffPreview, summaryIcon, to
         const stick = nearBottom();
         if (!progress) {
             progress = element('div', undefined, 'chat-message assistant markdown-body chat-progress');
+            track(progress, log, true);
             log.append(progress);
+        } else {
+            track(progress);
         }
         progress.textContent = text;
         if (stick) log.scrollTop = log.scrollHeight;
@@ -151,6 +221,7 @@ export function createTranscriptRenderer({ log, showDiffPreview, summaryIcon, to
 
     function markdown(node, text, target = log) {
         const stick = nearBottom(target);
+        track(node, target);
         node.innerHTML = renderMarkdown(text, undefined, { hideHandoff: true });
         if (stick) {
             target.scrollTop = target.scrollHeight;
@@ -246,6 +317,7 @@ export function createTranscriptRenderer({ log, showDiffPreview, summaryIcon, to
         if (streamed && archived && streamed !== archived) {
             streamed.open ||= archived.open;
             const stack = archived.parentElement;
+            track(stack);
             archived.remove();
             if (!stack.childElementCount) {
                 stack.remove();
@@ -272,6 +344,7 @@ export function createTranscriptRenderer({ log, showDiffPreview, summaryIcon, to
     }
 
     function renderReasoning(block, text, target) {
+        track(block, target);
         block.dataset.text = text;
         const summary = block.firstElementChild;
         const preview = summary.querySelector('.chat-tool-summary');
@@ -353,6 +426,7 @@ export function createTranscriptRenderer({ log, showDiffPreview, summaryIcon, to
         if (rows.length < 2) {
             return;
         }
+        track(row, target);
         const stick = nearBottom(target);
         const groups = rows.filter(item => item.classList.contains('chat-group'));
         const items = rows.flatMap(item => item.classList.contains('chat-group') ? [...item.lastElementChild.children] : [item]);
@@ -498,6 +572,7 @@ export function createTranscriptRenderer({ log, showDiffPreview, summaryIcon, to
         if (row.previousElementSibling === after && match?.requests.length === requests.length
             && requests.every((request, index) => request === match.requests[index])) return true;
 
+        track(stack, log);
         const stick = nearBottom(log);
         const reopened = new Set();
         if (row.previousElementSibling !== after) {
@@ -575,7 +650,7 @@ export function createTranscriptRenderer({ log, showDiffPreview, summaryIcon, to
         }
     }
 
-    return { append, markdown, nearBottom, stackSummary, createTranscript, appendPreviousStepDivider,
+    return { append, markdown, nearBottom, stackSummary, createTranscript, appendPreviousStepDivider, withMotion, trackResize: track,
         appendMessageAttachments, appendResumed, groupFinishedSummaries, updateToolGroup, renderMessage, makeToolRow, finishToolRow,
         linkDependentAction, describeRow, showProgress, clearProgress };
 }
