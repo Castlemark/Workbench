@@ -281,6 +281,7 @@ export function createChat({ token, request }) {
     let fileLookup;
     let projectFileAttachment;
     let activeSkill = -1;
+    let autocompleteOptions = [];
 
     function isReadOnly() {
         return !context || context.readOnly || view?.status === 'released';
@@ -1397,12 +1398,15 @@ export function createChat({ token, request }) {
     function inputCard(data) {
         const card = element('div', undefined, 'chat-card question');
         const heading = element('div', undefined, 'chat-request-heading');
-        heading.append(element('p', 'QUESTION / WAITING FOR ANSWER', 'eyebrow'));
+        heading.append(element('p', data.dotnetScope ? '.NET ANALYSIS SCOPE' : 'QUESTION / WAITING FOR ANSWER', 'eyebrow'));
         card.append(heading, element('div', undefined, 'markdown-body'));
         markdown(card.lastChild, data.question);
         const actions = element('div', undefined, 'chat-choices');
         for (const choice of data.choices) {
             actions.append(button(choice, 'quiet', () => respond(card, { kind: 'input', requestId: data.requestId, answer: choice })));
+        }
+        if (data.dotnetScope) {
+            actions.append(button('Dismiss', 'quiet', () => respond(card, { kind: 'input', requestId: data.requestId, dismissed: true })));
         }
         card.append(actions);
         if (data.allowFreeform) {
@@ -1472,7 +1476,8 @@ export function createChat({ token, request }) {
 
     function answerOutcome(answer) {
         return answer.kind === 'permission' ? permissionOutcomes[answer.decision]
-            : answer.kind === 'input' ? { label: answer.answer, answer: answer.answer, tone: 'succeeded' }
+            : answer.kind === 'input' ? answer.dismissed ? { label: 'Dismissed', tone: 'neutral' }
+                : { label: answer.answer, answer: answer.answer, tone: 'succeeded' }
                 : answer.approved ? { label: answer.selectedAction ? actionLabel(answer.selectedAction) : 'Approved', tone: 'succeeded' }
                     : { label: 'Sent back for more planning', tone: 'neutral' };
     }
@@ -1481,7 +1486,8 @@ export function createChat({ token, request }) {
     function compactCard(card, outcome) {
         const { kind, data } = card.request;
         const [title, summary] = kind === 'permission' ? [data.title, firstSummaryLine(data.detail) || data.intention]
-            : kind === 'input' ? ['Question', firstSummaryLine(data.question)] : ['Plan', firstSummaryLine(data.summary)];
+            : kind === 'input' ? [data.dotnetScope ? '.NET analysis scope' : 'Question', firstSummaryLine(data.question)]
+                : ['Plan', firstSummaryLine(data.summary)];
         const row = element('details', undefined, `chat-tool chat-request ${outcome?.tone ?? 'neutral'}`);
         describeRow(row, { title, preview: summary, outcome: outcome?.label });
         row.dataset.kind = kind === 'permission' ? 'permission' : 'ask';
@@ -1500,7 +1506,7 @@ export function createChat({ token, request }) {
         card.querySelectorAll('.dialog-actions, .chat-choices, .chat-freeform, textarea').forEach(node => node.remove());
         card.querySelector('.permission-row:empty')?.remove();
         if (kind === 'input') {
-            card.querySelector('.eyebrow').textContent = 'QUESTION';
+            if (!data.dotnetScope) card.querySelector('.eyebrow').textContent = 'QUESTION';
             const body = card.querySelector('.markdown-body');
             if (data.choices.length) {
                 const disclosure = element('details', undefined, 'chat-question-choices');
@@ -1511,7 +1517,7 @@ export function createChat({ token, request }) {
                 disclosure.append(summary, choices);
                 body.append(disclosure);
             }
-            if (outcome) {
+            if (outcome?.answer !== undefined) {
                 const answer = element('p');
                 answer.append(element('strong', 'Answer:'), ' ', element('span', outcome.answer, 'chat-question-answer'));
                 body.append(answer);
@@ -2208,9 +2214,9 @@ export function createChat({ token, request }) {
     }
 
     function setActiveSkill(index) {
-        skillOptions.children[activeSkill]?.setAttribute('aria-selected', 'false');
+        autocompleteOptions[activeSkill]?.setAttribute('aria-selected', 'false');
         activeSkill = index;
-        const option = skillOptions.children[index];
+        const option = autocompleteOptions[index];
         option.setAttribute('aria-selected', 'true');
         input.setAttribute('aria-activedescendant', option.id);
         option.scrollIntoView({ block: 'nearest' });
@@ -2259,15 +2265,17 @@ export function createChat({ token, request }) {
         const commands = remote.filter(item => item.category === 'command' && (view?.status !== 'busy' || item.allowDuringAgentExecution));
         for (const command of remote) if (command.category === 'command') reserved.add(command.name);
         const skills = remote.filter(item => item.category === 'skill' && !reserved.has(item.name));
-        const matches = [...actions, ...commands, ...skills].filter(item => item.name.toLowerCase().includes(match.query));
+        const recommended = skills.filter(item => item.recommended);
+        const matches = [...recommended, ...actions, ...commands, ...skills.filter(item => !item.recommended)]
+            .filter(item => item.name.toLowerCase().includes(match.query));
         const status = lookup?.error || (!lookup?.entries ? 'Loading slash suggestions\u2026'
             : matches.length ? '' : 'No matching slash entries.');
         renderAutocomplete(matches, status, entry => insertSkill(entry.name));
     }
 
     function renderAutocomplete(matches, status, select) {
-        const keys = matches.map(item => `${item.category}:${item.name}`);
-        const existing = [...skillOptions.children];
+        const keys = matches.map(item => `${item.recommended ? 'recommended' : item.category}:${item.name}`);
+        const existing = autocompleteOptions;
         if (keys.length !== existing.length || keys.some((key, index) => key !== existing[index].dataset.key)) {
             const previous = existing[activeSkill]?.dataset.key;
             const options = matches.map((entry, index) => {
@@ -2287,7 +2295,23 @@ export function createChat({ token, request }) {
                 option.addEventListener('click', () => select(entry));
                 return option;
             });
-            skillOptions.replaceChildren(...options);
+            const groupSize = matches.filter(item => item.recommended).length;
+            if (groupSize) {
+                const label = 'Recommended for language adapters';
+                const group = element('li');
+                group.setAttribute('role', 'group');
+                group.setAttribute('aria-label', label);
+                const list = element('ul');
+                list.setAttribute('role', 'presentation');
+                list.append(...options.slice(0, groupSize));
+                const heading = element('p', label, 'chat-skill-group-label');
+                heading.setAttribute('aria-hidden', 'true');
+                group.append(heading, list);
+                skillOptions.replaceChildren(group, ...options.slice(groupSize));
+            } else {
+                skillOptions.replaceChildren(...options);
+            }
+            autocompleteOptions = options;
             activeSkill = -1;
             input.removeAttribute('aria-activedescendant');
             if (options.length) setActiveSkill(Math.max(0, keys.indexOf(previous)));
@@ -2302,6 +2326,7 @@ export function createChat({ token, request }) {
         skillOptions.setAttribute('aria-label', label);
         input.removeAttribute('aria-activedescendant');
         activeSkill = -1;
+        autocompleteOptions = [];
         skillOptions.replaceChildren();
     }
 
@@ -2347,6 +2372,8 @@ export function createChat({ token, request }) {
         }
         const match = showMenu && caret > start && caret <= end && caret === input.selectionEnd
             ? { kind: 'slash', start, end, query: input.value.slice(start + 1, caret).toLowerCase() } : undefined;
+        // Settings can change in another view while this chat stays open.
+        const newSessionPicker = opening.sessionId && match && skillMatch?.kind !== 'slash';
         if (match) {
             fileLookup = undefined;
             openAutocomplete(match, 'Slash suggestions: actions, Copilot commands, and skills');
@@ -2355,7 +2382,7 @@ export function createChat({ token, request }) {
             if (token[1].length === 1) return;
         }
         const sessionId = opening.sessionId;
-        if (!skillLookup || skillLookup.sessionId !== sessionId) {
+        if (!skillLookup || skillLookup.sessionId !== sessionId || newSessionPicker) {
             const query = sessionId ? `?${new URLSearchParams({ sessionId })}` : '';
             const lookup = { sessionId };
             const sources = [['skill', request(`agent/skills${query}`)]];
@@ -2405,7 +2432,7 @@ export function createChat({ token, request }) {
                 hideSkillMenu();
                 return;
             }
-            const count = skillOptions.children.length;
+            const count = autocompleteOptions.length;
             if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
                 event.preventDefault();
                 if (count) setActiveSkill((activeSkill + (event.key === 'ArrowDown' ? 1 : count - 1)) % count);
@@ -2413,7 +2440,7 @@ export function createChat({ token, request }) {
             }
             if (event.key === 'Enter') {
                 event.preventDefault();
-                if (count) skillOptions.children[activeSkill].click();
+                if (count) autocompleteOptions[activeSkill].click();
                 return;
             }
         }

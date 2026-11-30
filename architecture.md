@@ -212,12 +212,15 @@ The adapter does not emit, load project plugins, read editor buffers, or
 install dependencies.
 
 The [.NET adapter](src/roslyn-diagnostics.mjs) selects the sole discovered
-`.sln`/`.slnx`, or the sole `.csproj` if there is no solution. No selection is
-made when there are multiple candidates. [`discoverLanguages`](src/language-discovery.mjs)
-provides the candidate paths independently of selection or Settings;
-`discoverRoslynSdk` checks the SDK selected locally by `dotnet` for that
-scope, including `global.json`. These are the seams for scope selection and
-prerequisite handling.
+`.sln`/`.slnx`, or the sole `.csproj` if there is no solution. With multiple
+candidates, it reuses a saved choice only if it is still a candidate.
+Otherwise the initiating tool call waits on a choice-only input card in the
+attached chat. Dismissing or cancelling returns unavailable without saving a
+choice. The adapter checks the selected path again before saving it in
+Workbench's data directory under `dotnet-scopes`, keyed by Workbench project.
+[`discoverLanguages`](src/language-discovery.mjs) provides the candidate paths
+independently of selection or Settings; `discoverRoslynSdk` checks the SDK
+selected locally by `dotnet` for that scope, including `global.json`.
 
 The [bundled helper](src/roslyn/Diagnostics.cs) uses SDK-local Roslyn to
 populate a fresh C# workspace from evaluated MSBuild items, local reference
