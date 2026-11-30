@@ -4,7 +4,7 @@
 
 **Blocked by:** 07: Restore .NET projects without silent downloads.
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] A request that explicitly opts in can build the selected scope under the session permission mode and receives a clear result if the build cannot finish.
 - [ ] The build has no implicit restore and cannot bypass separate consent for Workbench-managed SDK or package downloads.
@@ -14,3 +14,7 @@
 Network enforcement for custom MSBuild tasks is out of scope. An explicitly
 approved build can run tasks with unrestricted network access under the user's
 account. This is an accepted risk and does not change the controls above.
+
+## Comments
+
+Implemented in `50f5de1`; the accepted scope limitation is documented in `77305e3`. Tool tests verify explicit approval, no implicit restore, and build-free ordinary analysis.
