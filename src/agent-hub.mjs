@@ -143,8 +143,8 @@ function modelListNotices(model) {
     };
 }
 
-export function createAgentHub({ repo, attachmentDirectory, createClient, agentBrowser, languageAdapters, loadTypeScript, roslynDirectory, readSavedHistory = savedSessionHistory, preferences = { load: async () => ({}), save: async () => {} }, log = () => {} }) {
-    const languageTool = createLanguageTool({ repo, languageAdapters, loadTypeScript, roslynDirectory });
+export function createAgentHub({ repo, attachmentDirectory, createClient, agentBrowser, languageAdapters, loadTypeScript, roslynDirectory, dotnetHost, readSavedHistory = savedSessionHistory, preferences = { load: async () => ({}), save: async () => {} }, log = () => {} }) {
+    const languageTool = createLanguageTool({ repo, languageAdapters, loadTypeScript, roslynDirectory, dotnetHost, runDownload });
     let clientPromise;
     let catalogPromise;
     let fusionTier;
@@ -256,6 +256,7 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
         if (previousStatus === 'stopped' && status === 'busy') entry.summary = null;
         entry.status = status;
         entry.summary = activitySummary(raw) ?? entry.summary;
+        if (raw.type === 'abort') cancelDownloads(entry);
         if (raw.type === 'permission.requested') {
             if (raw.data.assisted?.recommendation === 'approve' && entry.session) {
                 approveAssisted(entry, raw);
@@ -332,6 +333,66 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
     const onExitPlanModeRequest = interaction('plan',
         request => ({ summary: request.summary, plan: clip(request.planContent ?? '', 20000), actions: request.actions ?? [], recommendedAction: request.recommendedAction ?? null }),
         answer => answer);
+
+    function downloadEvent(entry, type, data) {
+        emit(entry, { type: `workbench.${type}`, id: randomUUID(), timestamp: new Date().toISOString(), data });
+    }
+
+    function cancelDownloads(entry) {
+        for (const pending of entry.pending.values()) {
+            if (pending.kind === 'download') pending.cancel();
+        }
+    }
+
+    async function runDownload({ sessionId, toolCallId, signal: invocationSignal } = {}, { title, reason, source }, perform) {
+        const entry = live.get(sessionId);
+        requireValue(entry && !entry.summarizing, 'Download consent requires an interactive chat.');
+        if (invocationSignal?.aborted) throw new Error('Download cancelled.');
+        const requestId = randomUUID();
+        const controller = new AbortController();
+        const { signal } = controller;
+        const { promise, resolve } = Promise.withResolvers();
+        const pending = {
+            kind: 'download', data: { requestId, title, reason, source, toolCallId },
+            decide: resolve,
+            cancel() {
+                controller.abort();
+                resolve('cancel');
+            }
+        };
+        const progress = phase => {
+            signal.throwIfAborted();
+            if (pending.data.phase === phase) return;
+            pending.data = { ...pending.data, phase };
+            downloadEvent(entry, 'download-progress', pending.data);
+        };
+        entry.pending.set(requestId, pending);
+        invocationSignal?.addEventListener('abort', pending.cancel, { once: true });
+        downloadEvent(entry, 'download', pending.data);
+        let outcome = 'failed';
+        try {
+            const decision = await promise;
+            signal.throwIfAborted();
+            if (decision === 'decline') {
+                outcome = 'declined';
+                throw new Error('Download declined.');
+            }
+            const verified = await perform({ signal, progress });
+            signal.throwIfAborted();
+            outcome = 'ready';
+            return verified;
+        } catch (error) {
+            if (signal.aborted) {
+                outcome = 'cancelled';
+                throw new Error('Download cancelled.');
+            }
+            throw error;
+        } finally {
+            invocationSignal?.removeEventListener('abort', pending.cancel);
+            entry.pending.delete(requestId);
+            downloadEvent(entry, 'resolved', { requestId, kind: 'download', outcome });
+        }
+    }
 
     function sessionConfig(settings) {
         return {
@@ -765,6 +826,17 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
         const entry = await attach(sessionId);
         requireValue(typeof requestId === 'string', 'A request ID is required.');
         const pending = pendingEntry(entry, requestId, kind);
+        if (kind === 'download') {
+            const { decision } = answer;
+            requireValue(decision === 'cancel' || (!pending.data.phase && !pending.answered && ['approve', 'decline'].includes(decision)),
+                'Choose Download, Decline, or Cancel for this request.');
+            if (decision === 'cancel') pending.cancel();
+            else {
+                pending.answered = true;
+                pending.decide(decision);
+            }
+            return { ok: true };
+        }
         if (kind === 'permission') {
             requireValue(['once', 'session', 'reject'].includes(answer.decision), 'Unknown permission decision.');
             requireValue(answer.decision !== 'session' || pending.data.canOfferSessionApproval, 'Session approval is not available for this request.');
@@ -947,6 +1019,7 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
         const entry = await attach(sessionId);
         requireValue(!entry.summarizing, 'Wait for the workflow summary to finish.', 'SESSION_BUSY');
         agentBrowser?.close(sessionId);
+        cancelDownloads(entry);
         await entry.session.abort();
         return { ok: true };
     }
@@ -959,6 +1032,7 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
         live.delete(sessionId);
         savedStatuses.delete(sessionId);
         agentBrowser?.close(sessionId);
+        cancelDownloads(entry);
         for (const pending of entry.pending.values()) {
             pending.resolve?.({ answer: 'The user closed this session.', wasFreeform: true, approved: false });
         }

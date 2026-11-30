@@ -216,8 +216,27 @@ The [.NET adapter](src/roslyn-diagnostics.mjs) selects the sole discovered
 made when there are multiple candidates. [`discoverLanguages`](src/language-discovery.mjs)
 provides the candidate paths independently of selection or Settings;
 `discoverRoslynSdk` checks the SDK selected locally by `dotnet` for that
-scope, including `global.json`. These are the seams for scope selection and
-prerequisite handling.
+scope, including `global.json`. If none is compatible, the
+[prerequisite resolver](src/dotnet-prerequisite.mjs) checks the Workbench
+managed SDK before offering Microsoft's .NET 10 SDK archive. The resolver
+uses only Microsoft's fixed release feed and archive URLs, rejects redirects,
+checks the published SHA-512 before extracting, and checks that Roslyn can run
+before publishing the SDK under Workbench's data directory. It does not run
+system installers. Unsupported platforms or SDK selections get manual
+installation instructions; the managed SDK only honors exact .NET 10 version
+pins and does not use project-provided SDK search paths.
+
+The [agent hub](src/agent-hub.mjs) provides
+`runDownload(invocation, {title, reason, source}, perform)` for adapter-owned
+network operations. It never uses the session permission mode as consent.
+Only one explicit approval runs `perform({signal, progress})`; it must honor
+cancellation and finish verification and any reload before returning. Report
+`downloading`, `installing` (or `restoring`), and `verifying` through `progress`.
+The card stays in the existing request area while work is pending and folds
+into the transcript when settled. Decline, cancel, or failure rejects the
+operation so its adapter can return an appropriate analysis outcome.
+Use this seam for package-download consent in the future .NET restore flow;
+it does not handle local-only restore or ordinary tool permission checks.
 
 The [bundled helper](src/roslyn/Diagnostics.cs) uses SDK-local Roslyn to
 populate a fresh C# workspace from evaluated MSBuild items, local reference

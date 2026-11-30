@@ -1394,6 +1394,35 @@ export function createChat({ token, request }) {
         return card;
     }
 
+    const downloadPhases = {
+        downloading: 'Downloading…', installing: 'Installing…', verifying: 'Verifying…', restoring: 'Restoring…'
+    };
+    const downloadOutcomes = {
+        ready: { label: 'Verified', tone: 'succeeded' },
+        declined: { label: 'Download declined', tone: 'neutral' },
+        cancelled: { label: 'Download cancelled', tone: 'neutral' },
+        failed: { label: 'Download failed', tone: 'failed' }
+    };
+
+    function downloadCard(data) {
+        const card = element('div', undefined, 'chat-card download');
+        const heading = element('div', undefined, 'chat-request-heading');
+        heading.append(element('p', 'DOWNLOAD REQUEST', 'eyebrow'), element('h3', data.title));
+        const status = element('p', undefined, 'hint');
+        status.setAttribute('role', 'status');
+        const actions = element('div', undefined, 'dialog-actions');
+        const answer = decision => respond(card, { kind: 'download', requestId: data.requestId, decision });
+        card.setDownloadPhase = phase => {
+            status.textContent = downloadPhases[phase] ?? '';
+            if (phase) actions.replaceChildren(button('Cancel', 'quiet', () => answer('cancel')));
+            else actions.replaceChildren(button('Decline', 'quiet', () => answer('decline')),
+                button('Download', 'primary', () => answer('approve')));
+        };
+        card.append(heading, element('p', data.reason, 'hint'), element('p', `Source: ${data.source}`, 'hint'), status, actions);
+        card.setDownloadPhase(data.phase);
+        return card;
+    }
+
     function inputCard(data) {
         const card = element('div', undefined, 'chat-card question');
         const heading = element('div', undefined, 'chat-request-heading');
@@ -1471,6 +1500,7 @@ export function createChat({ token, request }) {
     }
 
     function answerOutcome(answer) {
+        if (answer.kind === 'download') return downloadOutcomes[answer.outcome];
         return answer.kind === 'permission' ? permissionOutcomes[answer.decision]
             : answer.kind === 'input' ? { label: answer.answer, answer: answer.answer, tone: 'succeeded' }
                 : answer.approved ? { label: answer.selectedAction ? actionLabel(answer.selectedAction) : 'Approved', tone: 'succeeded' }
@@ -1481,6 +1511,7 @@ export function createChat({ token, request }) {
     function compactCard(card, outcome) {
         const { kind, data } = card.request;
         const [title, summary] = kind === 'permission' ? [data.title, firstSummaryLine(data.detail) || data.intention]
+            : kind === 'download' ? [data.title, data.reason]
             : kind === 'input' ? ['Question', firstSummaryLine(data.question)] : ['Plan', firstSummaryLine(data.summary)];
         const row = element('details', undefined, `chat-tool chat-request ${outcome?.tone ?? 'neutral'}`);
         describeRow(row, { title, preview: summary, outcome: outcome?.label });
@@ -1499,6 +1530,7 @@ export function createChat({ token, request }) {
         }
         card.querySelectorAll('.dialog-actions, .chat-choices, .chat-freeform, textarea').forEach(node => node.remove());
         card.querySelector('.permission-row:empty')?.remove();
+        if (kind === 'download') card.querySelector('[role=status]')?.remove();
         if (kind === 'input') {
             card.querySelector('.eyebrow').textContent = 'QUESTION';
             const body = card.querySelector('.markdown-body');
@@ -1569,7 +1601,7 @@ export function createChat({ token, request }) {
         try {
             showError(null);
             await request('agent/respond', { sessionId: context.sessionId, ...answer });
-            resolveCard(answer.requestId, answerOutcome(answer));
+            if (answer.kind !== 'download') resolveCard(answer.requestId, answerOutcome(answer));
         } catch (error) {
             controls.forEach(control => { control.disabled = isReadOnly(); });
             showError(error.message);
@@ -1580,7 +1612,8 @@ export function createChat({ token, request }) {
         if (view.cards.has(data.requestId)) {
             return;
         }
-        const card = kind === 'permission' ? permissionCard(data) : kind === 'input' ? inputCard(data) : planCard(data);
+        const card = kind === 'download' ? downloadCard(data)
+            : kind === 'permission' ? permissionCard(data) : kind === 'input' ? inputCard(data) : planCard(data);
         // Keep the request's original transcript position for its resolved summary.
         const anchor = element('span', undefined, 'chat-request-anchor');
         anchor.hidden = true;
@@ -1746,6 +1779,11 @@ export function createChat({ token, request }) {
                 break;
             case 'workbench.plan':
                 addCard('plan', data);
+                break;
+            case 'workbench.download':
+            case 'workbench.download-progress':
+                if (!view.cards.has(data.requestId)) addCard('download', data);
+                else view.cards.get(data.requestId).setDownloadPhase(data.phase);
                 break;
             case 'workbench.resolved':
                 resolveCard(data.requestId, data.kind ? answerOutcome(data) : null);

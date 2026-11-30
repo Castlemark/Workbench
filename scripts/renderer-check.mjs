@@ -1445,6 +1445,34 @@ async function checkChat(contents) {
     await activeDelegates(0, []);
     await openDelegatePreview('Interrupted assignment', 'cancelled');
 
+    const sdkOffer = { requestId: 'sdk-download', title: '.NET 10 SDK', reason: 'Roslyn needs an SDK.', source: 'Microsoft' };
+    const sdkCard = '#chat-pending-requests .chat-card.download';
+    const sdkButtons = `Array.from(document.querySelectorAll('${sdkCard} button'), button => button.textContent)`;
+    emit('workbench.download', sdkOffer);
+    await until(`document.querySelector('${sdkCard}')?.textContent.includes('Roslyn needs an SDK.')`);
+    assert.deepEqual(await contents.executeJavaScript(sdkButtons), ['Decline', 'Download']);
+    await contents.executeJavaScript(`document.querySelector('${sdkCard} button.primary').click()`);
+    await until(`document.querySelector('${sdkCard} button.primary')?.disabled`);
+    for (const [phase, label] of [['downloading', 'Downloading'], ['installing', 'Installing'], ['verifying', 'Verifying']]) {
+        emit('workbench.download-progress', { ...sdkOffer, phase });
+        await until(`document.querySelector('${sdkCard} [role=status]')?.textContent.startsWith('${label}')`);
+        assert.deepEqual(await contents.executeJavaScript(sdkButtons), ['Cancel']);
+    }
+    assert.equal(responses.at(-1)?.decision, 'approve');
+    await contents.executeJavaScript(`document.querySelector('${sdkCard} button').click()`);
+    await until(`document.querySelector('${sdkCard} button')?.disabled`);
+    for (let attempt = 0; attempt < 100 && responses.at(-1)?.decision !== 'cancel'; attempt++) await delay(10);
+    assert.equal(responses.at(-1)?.decision, 'cancel');
+    emit('workbench.resolved', { kind: 'download', requestId: sdkOffer.requestId, outcome: 'cancelled' });
+    await until(`!document.querySelector('#chat-pending-reveal:not([inert])')
+        && [...document.querySelectorAll('#chat-log .chat-request-outcome')].some(node => node.textContent === 'Download cancelled')`);
+    for (const [outcome, label] of [['ready', 'Verified'], ['failed', 'Download failed'], ['declined', 'Download declined']]) {
+        const requestId = `sdk-download-${outcome}`;
+        emit('workbench.download', { ...sdkOffer, requestId });
+        emit('workbench.resolved', { kind: 'download', requestId, outcome });
+        await until(`[...document.querySelectorAll('#chat-log .chat-request-outcome')].some(node => node.textContent === '${label}')`);
+    }
+
     emit('permission.requested', { requestId: 'pager-permission', kind: 'read', title: 'Read paged file', detail: 'example.md' });
     emit('assistant.message', { messageId: 'pager-marker', content: 'Pager transcript marker' });
     emit('workbench.input', { requestId: 'pager-question', question: 'Which option should we use?', choices: [], allowFreeform: true });

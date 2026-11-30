@@ -1,11 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { mkdtemp, mkdir, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createAgentHub } from '../src/agent-hub.mjs';
 import { normalizeEvent } from '../src/agent-events.mjs';
+import { discoverRoslynSdk } from '../src/roslyn-diagnostics.mjs';
 import { createWorkbench } from '../src/store.mjs';
 import { serveWorkbench } from '../src/server.mjs';
 
@@ -148,6 +150,175 @@ async function hubFixture(t, options) {
 const settings = { agent: 'planner', mode: 'plan', permissionMode: 'manual', model: 'smart', effort: 'high' };
 
 const dotnetSdk = spawnSync('dotnet', ['--version'], { encoding: 'utf8' }).stdout?.trim().match(/^(\d+)\./)?.[1];
+
+test('a missing .NET SDK requires separate download consent even in Allow all', async t => {
+    const repo = await mkdtemp(path.join(import.meta.dirname, '.language-fixture-'));
+    t.after(() => rm(repo, { recursive: true, force: true }));
+    await writeFile(path.join(repo, 'Example.csproj'), '<Project />');
+    let downloads = 0;
+    const { hub, client } = await hubFixture(t, {
+        repo, roslynDirectory: path.join(repo, 'workbench-data'),
+        languageAdapters: async () => ({ dotnet: true }),
+        dotnetHost: {
+            discover: async () => null,
+            extract: async () => assert.fail('No installer should run'),
+            fetch: async () => { downloads++; throw new Error('Simulated network failure'); }
+        }
+    });
+    const { sessionId } = await hub.start({ settings: { ...settings, permissionMode: 'allow-all' }, prompt: 'Check the project' });
+    const tool = client.sessions.get(sessionId).config.tools.find(tool => tool.name === 'workbench_language');
+    const analyze = () => tool.handler({ operation: 'diagnostics', language: 'dotnet' }, { sessionId }).then(JSON.parse);
+    const events = [];
+    await hub.subscribe(sessionId, event => events.push(event));
+    const first = analyze();
+    await Promise.race([first, waitForEvent(events, 'workbench.download')]);
+    const offer = events.find(event => event.type === 'workbench.download');
+    assert.match(offer?.data.title ?? '', /\.NET.*SDK/);
+    assert.match(offer.data.reason, /Roslyn/);
+    assert.equal(downloads, 0);
+    await assert.rejects(hub.respond(sessionId, { kind: 'download', requestId: offer.data.requestId, decision: 'session' }));
+    await hub.respond(sessionId, { kind: 'download', requestId: offer.data.requestId, decision: 'decline' });
+    assert.match((await first).reason, /declined/i);
+    assert.equal(downloads, 0);
+    assert.deepEqual((await hub.listSkills(sessionId)).map(skill => skill.name), ['mattpocock-skills:grill-with-docs']);
+
+    const controller = new AbortController();
+    const cancelled = tool.handler({ operation: 'diagnostics', language: 'dotnet' }, { sessionId, signal: controller.signal }).then(JSON.parse);
+    await waitForEvent(events, 'workbench.download', data => data.requestId !== offer.data.requestId);
+    controller.abort();
+    await waitForEvent(events, 'workbench.resolved', data => data.outcome === 'cancelled');
+    assert.match((await cancelled).reason, /cancelled/i);
+    assert.equal(downloads, 0);
+});
+
+async function waitForEvent(events, type, predicate = () => true) {
+    for (let attempt = 0; attempt < 200; attempt++) {
+        const event = events.find(event => event.type === type && predicate(event.data));
+        if (event) return event;
+        await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    throw new Error(`Timed out waiting for ${type}`);
+}
+
+test('approved SDK download waits for verification and resumes analysis; cached tooling needs no request', async t => {
+    const root = await mkdtemp(path.join(import.meta.dirname, '.language-fixture-'));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const installed = await discoverRoslynSdk(root);
+    if (!installed) return t.skip('Requires an installed .NET SDK with Roslyn to run the resumed analysis');
+    const repo = path.join(root, 'project');
+    await mkdir(repo);
+    await writeFile(path.join(repo, 'Example.csproj'), `<Project Sdk="Microsoft.NET.Sdk">
+        <PropertyGroup><TargetFramework>net${dotnetSdk}.0</TargetFramework></PropertyGroup></Project>`);
+    await writeFile(path.join(repo, 'Example.cs'), 'class Example { int Value => "saved"; }');
+    const payload = 'simulated Microsoft archive';
+    const rid = `${{ win32: 'win', darwin: 'osx', linux: 'linux' }[process.platform]}-${process.arch}`;
+    const archive = `https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.200/dotnet-sdk-10.0.200-${rid}.${process.platform === 'win32' ? 'zip' : 'tar.gz'}`;
+    const requests = [];
+    const verification = Promise.withResolvers();
+    const data = path.join(root, 'workbench-data');
+    const { hub, client } = await hubFixture(t, {
+        repo, roslynDirectory: data, languageAdapters: async () => ({ dotnet: true }),
+        dotnetHost: {
+            discover: async (_cwd, executable) => {
+                if (!executable) return null;
+                await readFile(executable);
+                return verification.promise.then(() => ({ ...installed, version: '10.0.200' }));
+            },
+            fetch: async url => {
+                requests.push(url);
+                if (url === archive) return new Response(payload);
+                return Response.json({ 'latest-sdk': '10.0.200', releases: [{ sdks: [{
+                    version: '10.0.200', files: [{ rid, url: archive, hash: createHash('sha512').update(payload).digest('hex') }]
+                }] }] });
+            },
+            extract: async (file, destination) => {
+                assert.equal(await readFile(file, 'utf8'), payload);
+                assert.ok(path.relative(data, destination).startsWith('install-'));
+                await writeFile(path.join(destination, process.platform === 'win32' ? 'dotnet.exe' : 'dotnet'), 'simulated host');
+            }
+        }
+    });
+    const { sessionId } = await hub.start({ settings, prompt: 'Check the project' });
+    const tool = client.sessions.get(sessionId).config.tools.find(tool => tool.name === 'workbench_language');
+    const analyze = () => tool.handler({ operation: 'diagnostics', file: 'Example.cs' }, { sessionId }).then(JSON.parse);
+    const events = [];
+    await hub.subscribe(sessionId, event => events.push(event));
+    const pending = analyze();
+    const { data: { requestId } } = await waitForEvent(events, 'workbench.download');
+    await hub.respond(sessionId, { kind: 'download', requestId, decision: 'approve' });
+    await waitForEvent(events, 'workbench.download-progress', data => data.phase === 'verifying');
+    assert.deepEqual(events.filter(event => event.type === 'workbench.download-progress').map(event => event.data.phase),
+        ['downloading', 'installing', 'verifying']);
+    const replay = [];
+    await hub.subscribe(sessionId, event => replay.push(event));
+    assert.equal(replay[0].data.pending[0].phase, 'verifying');
+    assert.equal(await Promise.race([pending, Promise.resolve('waiting')]), 'waiting');
+    verification.resolve();
+    assert.equal((await pending).diagnostics[0]?.code, 'CS0029');
+    assert.equal((await analyze()).outcome, 'complete');
+    assert.equal(events.filter(event => event.type === 'workbench.download').length, 1);
+    assert.deepEqual(requests, ['https://builds.dotnet.microsoft.com/dotnet/release-metadata/10.0/releases.json', archive]);
+});
+
+test('a tampered SDK archive is not installed; cancelling a transfer leaves no staged SDK', async t => {
+    const root = await mkdtemp(path.join(import.meta.dirname, '.language-fixture-'));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const repo = path.join(root, 'project');
+    await mkdir(repo);
+    await writeFile(path.join(repo, 'Example.csproj'), '<Project />');
+    const rid = `${{ win32: 'win', darwin: 'osx', linux: 'linux' }[process.platform]}-${process.arch}`;
+    if (!/^(win|osx|linux)-(x64|arm64)$/.test(rid)) return t.skip('Requires a supported SDK archive platform');
+    const archive = `https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.200/dotnet-sdk-10.0.200-${rid}.${process.platform === 'win32' ? 'zip' : 'tar.gz'}`;
+    let extracted = false;
+    let stall = false;
+    const transferring = Promise.withResolvers();
+    const roslynDirectory = path.join(root, 'workbench-data');
+    const { hub, client } = await hubFixture(t, {
+        repo, roslynDirectory, languageAdapters: async () => ({ dotnet: true }),
+        dotnetHost: {
+            discover: async () => null,
+            fetch: async (url, { signal }) => {
+                if (url !== archive) return Response.json({
+                    'latest-sdk': '10.0.200', releases: [{ sdks: [{ version: '10.0.200',
+                        files: [{ rid, url: archive, hash: createHash('sha512').update('verified archive').digest('hex') }] }] }]
+                });
+                if (!stall) return new Response('tampered archive');
+                return new Promise((_resolve, reject) => {
+                    signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+                    transferring.resolve();
+                });
+            },
+            extract: async () => { extracted = true; }
+        }
+    });
+    const { sessionId } = await hub.start({ settings, prompt: 'Check the project' });
+    const tool = client.sessions.get(sessionId).config.tools.find(tool => tool.name === 'workbench_language');
+    const analyze = () => tool.handler({ operation: 'diagnostics', language: 'dotnet' }, { sessionId }).then(JSON.parse);
+    const events = [];
+    await hub.subscribe(sessionId, event => events.push(event));
+    const pending = analyze();
+    const { data: { requestId } } = await waitForEvent(events, 'workbench.download');
+    await hub.respond(sessionId, { kind: 'download', requestId, decision: 'approve' });
+    const failed = await pending;
+    assert.equal(failed.outcome, 'unavailable');
+    assert.match(failed.reason, /SHA-512 verification/);
+    assert.ok(!extracted);
+    await waitForEvent(events, 'workbench.resolved', data => data.outcome === 'failed');
+
+    stall = true;
+    const second = analyze();
+    const next = await waitForEvent(events, 'workbench.download', data => data.requestId !== requestId);
+    await hub.respond(sessionId, { kind: 'download', requestId: next.data.requestId, decision: 'approve' });
+    await transferring.promise;
+    await hub.respond(sessionId, { kind: 'download', requestId: next.data.requestId, decision: 'cancel' });
+    assert.match((await second).reason, /cancelled/i);
+    assert.ok(!extracted);
+    assert.deepEqual(await readdir(roslynDirectory), []);
+
+    await writeFile(path.join(repo, 'global.json'), '{"sdk":{"version":"8.0.100"}}');
+    assert.match((await analyze()).reason, /Install a compatible .NET SDK yourself/);
+    assert.equal(events.filter(event => event.type === 'workbench.download').length, 2);
+});
 
 test('Roslyn reports saved C# diagnostics without building or restoring the active project', async t => {
     if (Number(dotnetSdk) < 7 || !dotnetSdk) return t.skip('Requires an installed .NET SDK (7 or newer)');

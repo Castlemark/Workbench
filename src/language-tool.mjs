@@ -11,7 +11,7 @@ export function languageResult(outcome, { scope = null, diagnostics = [], omitte
     return { outcome, scope, diagnostics, omittedFiles, omittedProjects, truncated, ...(reason ? { reason } : {}), ...navigation };
 }
 
-export function createLanguageTool({ repo, languageAdapters = async () => ({}), loadTypeScript = () => require('typescript'), roslynDirectory }) {
+export function createLanguageTool({ repo, languageAdapters = async () => ({}), loadTypeScript = () => require('typescript'), roslynDirectory, dotnetHost, runDownload }) {
     return {
         name: 'workbench_language',
         skipPermission: false,
@@ -26,13 +26,13 @@ export function createLanguageTool({ repo, languageAdapters = async () => ({}), 
                 column: { type: 'integer', minimum: 1, description: 'One-based UTF-16 column for position-based operations.' }
             }
         },
-        async handler(args) {
-            const result = await analyze(args);
+        async handler(args, invocation) {
+            const result = await analyze(args, invocation);
             return JSON.stringify(result);
         }
     };
 
-    async function analyze({ operation, file, language, line, column } = {}) {
+    async function analyze({ operation, file, language, line, column } = {}, invocation) {
         const fileLanguage = typeof file === 'string' && (csharpFile.test(file) ? dotnet : jsTsFile.test(file) ? javascriptTypescript : null);
         if ((operation !== 'diagnostics' && operation !== 'file-symbols' && !positionOperations.has(operation)) ||
             (language !== undefined && ![dotnet, javascriptTypescript].includes(language)) ||
@@ -59,7 +59,10 @@ export function createLanguageTool({ repo, languageAdapters = async () => ({}), 
             const settings = await languageAdapters();
             if (selected === dotnet) {
                 if (settings.dotnet !== true) return languageResult('unavailable', { reason: 'Enable the .NET adapter in Settings.' });
-                return await diagnoseDotnet(discovery ?? await discoverLanguages(repo), file, roslynDirectory, languageResult);
+                return await diagnoseDotnet(discovery ?? await discoverLanguages(repo), file, roslynDirectory, languageResult, {
+                    host: dotnetHost,
+                    download: runDownload && ((description, perform) => runDownload(invocation, description, perform))
+                });
             }
             if (settings.javascriptTypescript !== true) {
                 return languageResult('unavailable', { reason: 'Enable the JavaScript/TypeScript adapter in Settings.' });
