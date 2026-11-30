@@ -21,6 +21,7 @@
 :is(#diff-preview, #subagent-preview):not(:popover-open) { display: none; }
 #subagent-preview { width: min(640px, calc(100vw - 16px)); max-height: none; padding: 0; overflow: visible; }
 .subagent-preview-body { display: flex; min-height: 0; }
+#subagent-preview > :nth-last-child(1 of :not([hidden])) { clip-path: inset(0 round 0 0 9px 9px); }
 #subagent-preview .chat-log { padding: 10px 14px; overscroll-behavior: contain; }
 #subagent-preview .chat-log:empty::before { content: 'No messages or tool activity yet.'; color: var(--muted); font-size: 12px; }
 #subagent-preview > .chat-intent { flex: none; padding: 5px 14px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; }

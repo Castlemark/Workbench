@@ -1450,6 +1450,24 @@ async function checkChat(contents) {
         const message = preview.querySelector('.chat-message.assistant');
         return [getComputedStyle(preview).backgroundColor, getComputedStyle(message).color];
     })()`), ['rgb(27, 27, 39)', 'rgb(238, 237, 245)'], 'Subagent previews keep the legacy transcript palette');
+    const subagentCorners = await contents.executeJavaScript(`(async () => {
+        const log = document.querySelector('#subagent-preview .chat-log');
+        const cornersClear = () => {
+            const { left, right, bottom } = log.getBoundingClientRect();
+            return [left + 1, right - 1].every(x => !log.contains(document.elementFromPoint(x, bottom - 1)));
+        };
+        const short = cornersClear();
+        const filler = document.createElement('div');
+        filler.style.cssText = 'height: 200vh; flex: none';
+        log.append(filler);
+        log.scrollTop = log.scrollHeight;
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        const result = { short, scrollTop: log.scrollTop, corners: cornersClear(), height: log.clientHeight };
+        filler.remove();
+        return result;
+    })()`);
+    assert.ok(subagentCorners.short && subagentCorners.scrollTop > 0 && subagentCorners.corners,
+        'Both bottom corners stay rounded with a short transcript and after scrolling to the bottom: ' + JSON.stringify(subagentCorners));
     await escape();
     await until(`!document.querySelector('#subagent-preview:popover-open') && document.querySelector('#chat-dialog').open`);
     await openDelegatePreview('Interrupted assignment', 'cancelled');
@@ -1471,6 +1489,7 @@ async function checkChat(contents) {
     await activeDelegates(0, []);
     await openDelegatePreview('Interrupted assignment', 'cancelled');
 
+    await contents.executeJavaScript(`document.querySelector('#chat-input').value = 'Keep this composer draft'`);
     emit('permission.requested', { requestId: 'pager-permission', kind: 'read', title: 'Read paged file', detail: 'example.md' });
     emit('assistant.message', { messageId: 'pager-marker', content: 'Pager transcript marker' });
     emit('workbench.input', { requestId: 'pager-question', question: 'Which option should we use?', choices: [], allowFreeform: true });
@@ -1499,6 +1518,8 @@ async function checkChat(contents) {
         return { delta, scrollbarVisible };
     })()`);
     await pendingPage('permission', '1/2');
+    const composerLocked = `['input', 'send', 'dictate', 'attach'].every(name => document.querySelector('#chat-' + name).disabled)`;
+    assert.ok(await contents.executeJavaScript(composerLocked), 'A permission request locks the main composer');
     const openingRequest = await requestSlide();
     assert.ok(openingRequest.delta < -1, 'The first request slides up out of the composer');
     assert.equal(openingRequest.scrollbarVisible, false, 'No scrollbar flashes as the permission panel opens');
@@ -1536,11 +1557,38 @@ async function checkChat(contents) {
     })()`);
     assert.ok(requestLayout.pinned, 'The request stays pinned while the transcript scrolls');
     assert.ok(requestLayout.attached, 'The request panel touches the composer and matches its width');
+    const fieldGrowth = () => contents.executeJavaScript(`(() => {
+        const panel = document.querySelector('#chat-pending-requests');
+        const field = panel.querySelector('textarea');
+        const height = () => field.getBoundingClientRect().height;
+        const initial = height();
+        const panelBefore = panel.clientHeight;
+        const draft = field.value;
+        field.value = 'Answer line\\n'.repeat(4);
+        const growing = height();
+        const panelAfter = panel.clientHeight;
+        field.value = 'Answer line\\n'.repeat(100);
+        const capped = height();
+        field.scrollTop = field.scrollHeight;
+        const scrollable = field.scrollTop > 0;
+        field.value = draft;
+        return { initial, growing, capped, panelBefore, panelAfter, scrollable };
+    })()`);
+    const checkFieldGrowth = async ({ panelCanGrow }) => {
+        const { initial, growing, capped, panelBefore, panelAfter, scrollable } = await fieldGrowth();
+        assert.ok(growing > initial && growing < capped, 'The field grows before reaching its cap');
+        if (panelCanGrow) assert.ok(panelAfter > panelBefore, 'The request panel grows with the field when it has room');
+        assert.ok(Math.abs(capped - 3 * initial) < 1 && scrollable, 'The field scrolls at three times its starting height');
+    };
+    assert.ok(await contents.executeJavaScript(composerLocked), 'A question keeps the composer locked');
+    await checkFieldGrowth({ panelCanGrow: true });
     await contents.executeJavaScript(`document.querySelector('.chat-card.question textarea').value = 'Keep this answer'`);
     emit('workbench.plan', { requestId: 'pager-plan', summary: 'Plan for the pager fixture.\n\nFirst phase.\n\nSecond phase.\n\nThird phase.', actions: [] });
     await pendingPage('question', '2/3');
     await turnPage('Next');
     await pendingPage('plan', '3/3');
+    assert.ok(await contents.executeJavaScript(composerLocked), 'A plan keeps the composer locked');
+    await checkFieldGrowth({ panelCanGrow: false });
     assert.ok(await contents.executeJavaScript(`document.querySelector('button[aria-label="Next request"]').disabled`));
     await turnPage('Previous');
     await pendingPage('question', '2/3');
@@ -1575,6 +1623,8 @@ async function checkChat(contents) {
     })()`);
     emit('workbench.resolved', { requestId: 'pager-plan', kind: 'plan', approved: true });
     await until(`document.querySelector('#chat-pending-reveal').inert`);
+    assert.ok(await contents.executeJavaScript(`!document.querySelector('#chat-input').disabled
+        && document.querySelector('#chat-input').value === 'Keep this composer draft'`), 'Resolving the last request restores the untouched draft');
     const closingRequest = await requestSlide();
     assert.ok(closingRequest.delta > 1, 'The final request slides down into the composer');
     assert.equal(closingRequest.scrollbarVisible, planScrollbarVisible, 'No scrollbar flashes as the request panel closes');
@@ -1735,6 +1785,16 @@ async function checkChat(contents) {
     emit('subagent.selected', { agent: 'unavailable-reviewer' });
     emit('assistant.message', { messageId: 'old-profile', content: 'Previous profile selected.' });
     await until(`document.querySelector('#chat-log').textContent.includes('Previous profile selected.')`);
+    const agentPicker = `(() => {
+        const select = document.querySelector('#chat-agent');
+        const selected = select.selectedOptions[0];
+        return { label: selected?.textContent, value: select.value, width: select.getBoundingClientRect().width,
+            unavailable: [...select.options].filter(option => option.hidden && option.disabled).map(option => option.value) };
+    })()`;
+    const previousAgent = await contents.executeJavaScript(agentPicker);
+    assert.equal(previousAgent.label, 'unavailable-reviewer (unavailable)');
+    assert.equal(previousAgent.value, 'unavailable-reviewer');
+    assert.deepEqual(previousAgent.unavailable, ['unavailable-reviewer'], 'The old profile is displayed but not offered as a choice');
     await contents.executeJavaScript(`(() => {
         document.querySelector('#chat-close').click();
         document.querySelector('[data-work-id="false-0"] .item-select').click();
@@ -1778,6 +1838,11 @@ async function checkChat(contents) {
         document.querySelector('.workflow-graph .step.current').click();
     })()`);
     await until(`document.querySelector('#chat-dialog').open && !document.querySelector('#chat-send').disabled`);
+    const defaultAgent = await contents.executeJavaScript(agentPicker);
+    assert.equal(defaultAgent.label, 'Agent');
+    assert.deepEqual(defaultAgent.unavailable, []);
+    assert.ok(defaultAgent.width > 40 && previousAgent.width > defaultAgent.width,
+        'The closed picker makes room for its default and unavailable labels');
     assert.deepEqual(await contents.executeJavaScript(skillInput), [[true, false], [true, false]],
         'Grill with docs enables the draft and microphone before starting');
     await contents.executeJavaScript(`(() => {
@@ -1786,6 +1851,7 @@ async function checkChat(contents) {
         picker.dispatchEvent(new Event('change'));
         document.querySelector('#chat-input').focus();
     })()`);
+    assert.equal((await contents.executeJavaScript(agentPicker)).label, 'Reviewer');
     await contents.insertText('/stop and compare the two approaches');
     assert.equal(await contents.executeJavaScript(`document.querySelector('#chat-skill-menu').matches(':popover-open')`), false);
     const skillRequest = { kind: 'step', workId: 'false-1', stepId: work.currentStepId };

@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createAgentHub } from '../src/agent-hub.mjs';
-import { normalizeEvent } from '../src/agent-events.mjs';
+import { eventNormalizer, normalizeEvent, replayNormalizer } from '../src/agent-events.mjs';
 import { createWorkbench } from '../src/store.mjs';
 import { serveWorkbench } from '../src/server.mjs';
 
@@ -1114,6 +1114,22 @@ test('permission events retain explicit tool-call links for transcript placement
     assert.equal(completion({ toolCallId: 'patch' }).toolCallId, 'patch');
     assert.equal('toolCallId' in request({ kind: 'write', fileName: 'example.md' }), false);
     assert.equal('toolCallId' in completion({}), false);
+});
+
+test('PowerShell output reads summarize the first line of the associated command', () => {
+    const normalizeLive = eventNormalizer();
+    const normalizeSaved = replayNormalizer(undefined, normalizeLive);
+    const start = (normalize, toolName, toolCallId, args) => normalize({
+        type: 'tool.execution_start', data: { toolName, toolCallId, arguments: args }
+    }).data.summary;
+    start(normalizeSaved, 'powershell', 'command-one', { command: 'Get-ChildItem\r\nGet-Date' });
+    normalizeSaved({ type: 'tool.execution_complete', data: { toolCallId: 'command-one', success: true,
+        result: { content: 'Command is still running.', structuredContent: { shellId: 'session-one' } }
+    } });
+    start(normalizeLive, 'powershell', 'command-two', { command: 'Get-Location\nGet-Date', shellId: 'session-two' });
+    assert.equal(start(normalizeLive, 'read_powershell', 'read-one', { shellId: 'session-one' }), 'Get-ChildItem');
+    assert.equal(start(normalizeLive, 'read_powershell', 'read-two', { shellId: 'session-two' }), 'Get-Location');
+    assert.equal(start(normalizeLive, 'read_powershell', 'unknown', { shellId: 'unknown-session' }), '');
 });
 
 test('subagent communication summaries retain the target and distinguish reads from writes', () => {

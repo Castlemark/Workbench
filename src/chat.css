@@ -269,6 +269,18 @@ dialog.completion-dialog:has(.completion-progress:not([hidden])) { height: min(5
 .chat-pending-reveal { flex: none; min-block-size: 0; margin-inline: var(--chat-composer-inset); }
 .chat-pending-requests { max-block-size: min(40cqb, 320px); overflow: auto; overscroll-behavior: contain; }
 .chat-pending-requests > .chat-card { padding: 7px 12px; border: 0; background: none; animation: none; }
+.chat-pending-requests textarea {
+    --request-field-padding: 10px;
+    --request-field-border: 1px;
+    --request-field-height: calc(2lh + 2 * (var(--request-field-padding) + var(--request-field-border)));
+    field-sizing: content;
+    min-inline-size: 0;
+    min-block-size: var(--request-field-height);
+    max-block-size: calc(3 * var(--request-field-height));
+    padding-block: var(--request-field-padding);
+    border-block-width: var(--request-field-border);
+    resize: none;
+}
 .chat-pending-requests button { min-block-size: 34px; line-height: 16px; }
 .chat-pending-requests button.primary { padding-block: 9px; }
 .permission-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 5px; }

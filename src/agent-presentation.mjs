@@ -9,7 +9,7 @@ const argumentKeys = ['command', 'path', 'pattern', 'skill', 'description', 'que
 const toolVerbs = { view: 'Reading', edit: 'Editing', create: 'Creating', bash: 'Running', grep: 'Searching', glob: 'Finding files', skill: 'Loading skill', task: 'Delegating', web_fetch: 'Fetching', web_search: 'Searching the web' };
 
 export function toolSummary(toolName, args) {
-    if (!args || typeof args !== 'object' || toolName === 'read_agent') return '';
+    if (!args || typeof args !== 'object' || toolName === 'read_agent' || toolName === 'read_powershell') return '';
     if (toolName === 'write_agent') return typeof args.message === 'string' ? clip(args.message, 240) : '';
     const key = argumentKeys.find(candidate => typeof args[candidate] === 'string' && args[candidate].trim());
     const value = key ? args[key] : Object.values(args).find(candidate => typeof candidate === 'string' && candidate.trim());

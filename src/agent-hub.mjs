@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { stripVTControlCharacters } from 'node:util';
 import { sessionTurnStatus } from './session-status.mjs';
 import { activitySummary, clip } from './agent-presentation.mjs';
-import { normalizeEvent, pickerModelId, replayable, replayNormalizer } from './agent-events.mjs';
+import { eventNormalizer, pickerModelId, replayable, replayNormalizer } from './agent-events.mjs';
 import { generatedTurnId } from './generated-request.mjs';
 
 import { WorkbenchError as AgentError, requireValue } from './errors.mjs';
@@ -241,7 +241,7 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
 
     function emit(entry, raw, record = true) {
         if (entry.replaying) {
-            entry.replaying.push(raw);
+            entry.replaying.push({ event: raw });
             return;
         }
         const previousStatus = entry.status;
@@ -303,7 +303,11 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
     }
 
     function handle(entry, event) {
-        const normalized = normalizeEvent(event, fusionRoutingIds);
+        if (entry.replaying) {
+            entry.replaying.push({ event, runtime: true });
+            return;
+        }
+        const normalized = entry.normalize(event);
         if (normalized) {
             emit(entry, normalized);
         }
@@ -352,7 +356,8 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
     async function register(sessionId, open, settings, replaying) {
         const entry = {
             sessionId, session: null, events: [], listeners: new Set(), pending: new Map(), assisting: new Set(),
-            status: 'idle', seq: 0, settings, deliveries: 0, compacting: false, replaying
+            status: 'idle', seq: 0, settings, deliveries: 0, compacting: false, replaying,
+            normalize: eventNormalizer(fusionRoutingIds)
         };
         live.set(sessionId, entry);
         try {
@@ -379,7 +384,7 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
             const seen = new Set();
             const restored = {};
             const turn = { status: 'idle' };
-            const normalizeSavedEvent = replayNormalizer(fusionRoutingIds);
+            const normalizeSavedEvent = replayNormalizer(fusionRoutingIds, entry.normalize);
             for (const event of history) {
                 if (event.id && seen.has(event.id)) continue;
                 if (event.id) seen.add(event.id);
@@ -404,19 +409,21 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
             }
             if (turn.status === 'stopped') entry.status = turn.status;
             // An unfinished saved turn may have been interrupted. Only a matching live start confirms it.
-            if (turn.startId && replaying.some(event => event.id === turn.startId)) entry.status = 'busy';
+            if (turn.startId && replaying.some(({ event }) => event.id === turn.startId)) entry.status = 'busy';
             entry.settings = tolerantSettings({ ...restored, ...settings }, catalog);
             entry.events = entry.events.slice(-maxBufferedEvents);
             entry.replaying = null;
-            for (const event of replaying) {
+            for (const { event, runtime } of replaying) {
                 if (event.id && seen.has(event.id)) {
                     if (event.type === 'permission.completed') {
-                        emit(entry, event, false);
+                        const normalized = runtime ? entry.normalize(event) : event;
+                        if (normalized) emit(entry, normalized, false);
                     }
                     continue;
                 }
                 if (event.id) seen.add(event.id);
-                emit(entry, event);
+                if (runtime) handle(entry, event);
+                else emit(entry, event);
             }
             return entry;
         } catch (error) {

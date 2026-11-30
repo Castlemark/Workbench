@@ -154,16 +154,16 @@ const permissionIconKinds = {
 export function chatActions({ readOnly, starting, stepSkill, completing, loading, submitting, attaching, deliveryUncertain,
     compacting, status, sessionId, hasSnapshot, waiting, finishStatus, resuming }) {
     const editable = !readOnly && !completing;
-    const canSubmit = editable && !loading && !submitting && !attaching && !deliveryUncertain && !compacting;
+    const canSubmit = editable && !waiting && !loading && !submitting && !attaching && !deliveryUncertain && !compacting;
     const resumeOnly = !starting && !readOnly && (status === 'stopped' || resuming);
     const send = canSubmit && !resumeOnly;
-    const inputDisabled = resumeOnly || Boolean(starting && !acceptsStepSkillInput(stepSkill));
+    const inputDisabled = resumeOnly || Boolean(waiting || (starting && !acceptsStepSkillInput(stepSkill)));
     const panel = sessionFinishPanel({
         status, ready: !readOnly && sessionId && hasSnapshot && !loading && !waiting, canComplete: hasStepDelivery(finishStatus)
     });
     return {
         editable, send, panel, inputDisabled,
-        attach: editable,
+        attach: editable && !waiting,
         dictate: send && !inputDisabled,
         stop: editable && Boolean(sessionId) && status === 'busy',
         complete: editable && panel === 'complete',
@@ -265,7 +265,7 @@ export function createChat({ token, request }) {
     const session = createChatSession(token, syncSessionControls);
     const attachments = createComposerAttachments($('#chat-attachments'), {
         getScope: () => context,
-        canEdit: () => dialog.open && allowInteraction(),
+        canEdit: () => dialog.open && allowInteraction() && currentActions().attach,
         showError
     });
     let settings = { agent: null, mode: 'interactive', permissionMode: 'manual', model: null, effort: null, contextTier: null };
@@ -322,7 +322,8 @@ export function createChat({ token, request }) {
         dictation.setDisabled(!actions.dictate);
         $('#chat-attach').disabled = !actions.attach;
         $('#chat-continue').disabled = !actions.continueSession;
-        $('#chat-files').disabled = readOnly;
+        $('#chat-files').disabled = !actions.attach;
+        $('#chat-attachments').inert = !actions.attach;
         $('#chat-session-change').disabled = readOnly;
         for (const [key, picker] of Object.entries(pickers)) {
             picker.disabled = readOnly || (key === 'effort'
@@ -697,6 +698,8 @@ export function createChat({ token, request }) {
 
     // Settings pickers -------------------------------------------------------
 
+    let unavailableAgentOption;
+
     function option(value, label) {
         const node = element('option', label);
         node.value = value ?? '';
@@ -759,8 +762,26 @@ export function createChat({ token, request }) {
         describePicker(select, 'Reasoning effort');
     }
 
+    function syncAgentPicker() {
+        const select = pickers.agent;
+        const current = settings.agent ?? '';
+        const unavailable = current && catalog && !catalog.agents.some(agent => agent.name === current);
+        if (!unavailable || unavailableAgentOption?.value !== current) {
+            unavailableAgentOption?.remove();
+            unavailableAgentOption = undefined;
+            if (unavailable) {
+                unavailableAgentOption = option(current, `${current} (unavailable)`);
+                unavailableAgentOption.hidden = true;
+                unavailableAgentOption.disabled = true;
+                select.append(unavailableAgentOption);
+            }
+        }
+        select.value = current;
+        describePicker(select, 'Agent profile');
+    }
+
     function syncPickers() {
-        pickers.agent.value = settings.agent ?? '';
+        syncAgentPicker();
         pickers.mode.value = settings.mode;
         pickers.permissionMode.value = settings.permissionMode;
         pickers.model.value = settings.model ?? '';
@@ -1128,7 +1149,7 @@ export function createChat({ token, request }) {
     });
     let dragDepth = 0;
     dialog.addEventListener('dragenter', event => {
-        if (!isReadOnly() && event.dataTransfer?.types.includes('Files')) {
+        if (currentActions().attach && event.dataTransfer?.types.includes('Files')) {
             dragDepth += 1;
             dialog.classList.add('dragging');
         }

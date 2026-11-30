@@ -167,6 +167,11 @@ the draft. The chat supports:
   first pending permission, question, or plan and stays attached while you scroll.
   Use the chevrons to switch without losing draft answers or feedback. The panel
   stays open between requests and slides back into the message box after the last.
+  While requests are pending, respond in the panel. The main message box,
+  dictation, and attachments are disabled without clearing your draft.
+  Answer and plan feedback fields grow with their text, up to three times
+  their starting height, then scroll. The panel grows with the field until
+  it reaches its own height limit.
   When answering brings up a taller or shorter request, only the height animates.
   Permission buttons use the shorter layout, giving the preview more width when
   both layouts take the same height.
@@ -197,6 +202,7 @@ the draft. The chat supports:
   confirm changes to controls. This does not send global desktop input,
   run arbitrary browser scripts, or share existing browser tabs.
 - **Agent profile**: the default agent or any custom agent the repository exposes.
+  An existing session's missing profile is labeled **unavailable** and cannot be selected as a new choice.
 - **Mode**: Interactive, Plan, or Autopilot.
 - **Permissions**: Manual (approve each tool request in the chat), Assisted (the runtime's judge model reviews each request; the workbench approves the ones it judges safe and shows the rest as cards with the judge's reason), or Allow all.
 - **Model and effort**: choose **Standard** (clears any effort override and uses
@@ -270,7 +276,8 @@ agents, questions, plans, and permissions). Permission summaries distinguish
 file reads and edits, shell commands, URLs, MCP tools, and memory; failed
 summaries retain a red X.
 Plain tool and permission output and skill request previews wrap long lines;
-diffs keep horizontal scrolling to preserve code alignment. A grouped row
+diffs keep horizontal scrolling to preserve code alignment. A PowerShell output
+read previews the first line of the associated command, when known. A grouped row
 without preview text shows its tool title. Only consecutive matching finished
 summaries group. The transcript order, not the order they finish, determines
 which rows group and how they appear when expanded. Consecutive edit permission
