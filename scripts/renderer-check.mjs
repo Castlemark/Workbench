@@ -266,6 +266,7 @@ async function openDashboard() {
     const desktopWindow = journey === 'dashboard';
     const zoomFactor = desktopWindow ? 1.2 : 1.25;
     let active = false;
+    const adapters = {};
     live = await serveWorkbench(null, error => { throw error; }, null, {
         list: async () => ({ current: active ? project.path : null, lastOpened: project.path, busy: 0, projects: [project] }),
         open: async ({ path }) => {
@@ -276,6 +277,10 @@ async function openDashboard() {
         }
     }, {
         desktopWindow,
+        languageAdapters: {
+            load: async () => ({ ...adapters }),
+            set: async (key, enabled) => { adapters[key] = enabled; }
+        },
         desktopZoom: desktopWindow ? action => {
             if (action) window.webContents.setZoomFactor(action === 'reset' ? 1 : 1.3);
             return window.webContents.getZoomFactor();
@@ -339,6 +344,18 @@ async function checkHeaderSettings(contents, desktop, inProject) {
         document.querySelector('#settings-zoom').hidden,
         document.querySelectorAll('#setup-panel').length
     ]`), [desktop ? 'Desktop app' : 'Browser / VS Code side tab', !desktop, 1]);
+    const adapter = "document.querySelector('#settings-javascript-typescript')";
+    await until(`${adapter} && !${adapter}.disabled`);
+    assert.equal(await contents.executeJavaScript(`${adapter}.checked`), false);
+    for (const enabled of [true, false]) {
+        await contents.executeJavaScript(`${adapter}.click()`);
+        await until(`!${adapter}.disabled && ${adapter}.checked === ${enabled}`);
+        await contents.executeJavaScript(`document.querySelector('#settings-button').click()`);
+        await until(`!document.querySelector('#settings-menu').matches(':popover-open')`);
+        await contents.executeJavaScript(`document.querySelector('#settings-button').click()`);
+        await until(`document.querySelector('#settings-menu:popover-open') && !${adapter}.disabled`);
+        assert.equal(await contents.executeJavaScript(`${adapter}.checked`), enabled);
+    }
     await until(`document.querySelector('#settings-setup #setup-panel #welcome-copilot-status')?.textContent === 'Copilot signed in'
         && document.querySelector('#welcome-skills-status').textContent === 'Matt Pocock skills ready'`);
     if (inProject) assert.ok(await contents.executeJavaScript(`document.querySelector('#dashboard')

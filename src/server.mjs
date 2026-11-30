@@ -68,7 +68,7 @@ function authorized(supplied, token) {
 
 export async function serveWorkbench(initialBoard, reportError, initialHub, projects, {
     checkSetup, signIn, signInStatus, cancelSignIn, installSkills, onLastTabClosed, port = 0, desktopWindow = false,
-    dictation = createNemotronDictation(), desktopZoom
+    dictation = createNemotronDictation(), desktopZoom, languageAdapters
 } = {}) {
     let active = { board: initialBoard, hub: initialHub, token: randomBytes(32).toString('hex') };
     const streams = new Set();
@@ -107,12 +107,18 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
             })
         } : {})
     };
-    const settingsRoutes = desktopZoom ? {
-        '/api/settings/zoom': jsonRoute(input => {
+    const adapterSettings = async () => ({ javascriptTypescript: (await languageAdapters?.load())?.javascriptTypescript === true });
+    const settingsRoutes = {
+        ...(desktopZoom ? { '/api/settings/zoom': jsonRoute(input => {
             requireValue(['in', 'out', 'reset'].includes(input?.action), 'Choose Zoom in, Zoom out, or Reset.');
             return { zoom: desktopZoom(input.action) };
-        })
-    } : {};
+        }) } : {}),
+        ...(languageAdapters ? { '/api/settings/language-adapters': jsonRoute(async input => {
+            requireValue(input?.adapter === 'javascriptTypescript' && typeof input.enabled === 'boolean', 'Choose a language adapter and enabled state.');
+            await languageAdapters.set(input.adapter, input.enabled);
+            return { languageAdapters: await adapterSettings() };
+        }) } : {})
+    };
     let origin;
     const server = http.createServer(async (request, response) => {
         const context = active;
@@ -268,7 +274,8 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
             const readSession = () => ownedSession(url.searchParams.get('sessionId'));
             const readDocument = () => board.getDocument({ source: parameter('source', 'Provide exactly one document source.') });
             const exactReads = {
-                '/api/settings': () => ({ version: manifest.version, desktop: desktopWindow, dictation: Boolean(dictation), zoom: desktopZoom?.() }),
+                '/api/settings': async () => ({ version: manifest.version, desktop: desktopWindow, dictation: Boolean(dictation),
+                    zoom: desktopZoom?.(), languageAdapters: await adapterSettings() }),
                 ...(projects ? { '/api/projects': projects.list } : {}),
                 ...(checkSetup ? { '/api/setup': checkSetup } : {}),
                 ...(signInStatus ? { '/api/setup/sign-in': signInStatus } : {}),

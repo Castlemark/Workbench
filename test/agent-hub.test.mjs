@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createAgentHub } from '../src/agent-hub.mjs';
@@ -145,6 +145,135 @@ async function hubFixture(t, options) {
 }
 
 const settings = { agent: 'planner', mode: 'plan', permissionMode: 'manual', model: 'smart', effort: 'high' };
+
+test('language analysis is opt-in and reports diagnostics from saved TypeScript on the next request', async t => {
+    const repo = await mkdtemp(path.join(import.meta.dirname, '.language-fixture-'));
+    t.after(() => rm(repo, { recursive: true, force: true }));
+    const file = path.join(repo, 'example.ts');
+    await writeFile(file, 'const count: number = "saved";\n');
+    let enabled = false;
+    const { hub, client } = await hubFixture(t, {
+        repo, languageAdapters: async () => ({ javascriptTypescript: enabled })
+    });
+
+    const { sessionId } = await hub.start({ settings: { ...settings, permissionMode: 'allow-all' }, prompt: 'Check the file' });
+    const tool = client.sessions.get(sessionId).config.tools.find(tool => tool.name === 'workbench_language');
+    const analyze = async () => JSON.parse(await tool.handler({ operation: 'diagnostics', file: 'example.ts' }, { sessionId }));
+    assert.equal((await analyze()).outcome, 'unavailable');
+    enabled = true;
+    const result = await analyze();
+    assert.equal(result.outcome, 'complete', JSON.stringify(result));
+    assert.equal(result.scope.kind, 'inferred');
+    assert.deepEqual(result.diagnostics.map(({ file, line, column, code }) => ({ file, line, column, code })),
+        [{ file: 'example.ts', line: 1, column: 7, code: 2322 }]);
+    await writeFile(file, 'const count: number = 1;\n');
+    const clean = await analyze();
+    assert.equal(clean.outcome, 'complete');
+    assert.deepEqual(clean.diagnostics, []);
+    enabled = false;
+    assert.equal((await analyze()).outcome, 'unavailable');
+});
+
+test('language diagnostics use applicable JS/TS configuration for projects and modern JavaScript files', async t => {
+    const repo = await mkdtemp(path.join(import.meta.dirname, '.language-fixture-'));
+    t.after(() => rm(repo, { recursive: true, force: true }));
+    await Promise.all(Object.entries({
+        'tsconfig.json': JSON.stringify({ compilerOptions: { allowJs: true, checkJs: false, strict: true, types: [] },
+            include: ['*.ts', '*.mjs', '*.cjs'], exclude: ['excluded.ts'] }),
+        'esm.mjs': 'export const esm = notDeclared;\n',
+        'common.cjs': 'module.exports = notDeclared;\n',
+        'strict.ts': 'const count: number = null;\n',
+        'excluded.ts': 'const invalid: number = "excluded";\n'
+    }).map(([file, text]) => writeFile(path.join(repo, file), text)));
+    const { hub, client } = await hubFixture(t, { repo, languageAdapters: async () => ({ javascriptTypescript: true }) });
+    const { sessionId } = await hub.start({ settings, prompt: 'Check the project' });
+    const session = client.sessions.get(sessionId);
+    const tool = session.config.tools.find(tool => tool.name === 'workbench_language');
+    const analyze = async args => JSON.parse(await tool.handler({ operation: 'diagnostics', ...args }, { sessionId }));
+    for (const file of ['esm.mjs', 'common.cjs']) {
+        const result = await analyze({ file });
+        assert.equal(result.outcome, 'complete', JSON.stringify(result));
+        assert.deepEqual(result.scope.projects, ['tsconfig.json']);
+        assert.deepEqual(result.diagnostics, []);
+    }
+    const project = await analyze({});
+    assert.equal(project.outcome, 'partial');
+    assert.equal(project.scope.kind, 'configured');
+    assert.deepEqual(project.omittedFiles, ['excluded.ts']);
+    assert.deepEqual(project.diagnostics.map(({ file, code }) => [file, code]), [['strict.ts', 2322]]);
+    const excluded = await analyze({ file: 'excluded.ts' });
+    assert.equal(excluded.outcome, 'partial');
+    assert.deepEqual(excluded.scope.projects, ['tsconfig.json']);
+    assert.deepEqual(excluded.diagnostics, []);
+});
+
+test('unavailable bundled tooling does not request installation and leaves unsupported queries distinct', async t => {
+    const repo = await mkdtemp(path.join(import.meta.dirname, '.language-fixture-'));
+    t.after(() => rm(repo, { recursive: true, force: true }));
+    await writeFile(path.join(repo, 'example.ts'), 'export const ready = true;\n');
+    let toolingAttempts = 0;
+    const { hub, client } = await hubFixture(t, {
+        repo, languageAdapters: async () => ({ javascriptTypescript: true }),
+        loadTypeScript: async () => {
+            toolingAttempts++;
+            throw Object.assign(new Error('Missing compiler'), { code: 'MODULE_NOT_FOUND' });
+        }
+    });
+    const { sessionId } = await hub.start({ settings, prompt: 'Check the project' });
+    const session = client.sessions.get(sessionId);
+    const tool = session.config.tools.find(tool => tool.name === 'workbench_language');
+    const analyze = async args => JSON.parse(await tool.handler(args, { sessionId }));
+    assert.equal(session.config.permissionMode, 'manual');
+    assert.notEqual(tool.skipPermission, true);
+    assert.equal((await analyze({ operation: 'diagnostics', file: 'example.cs' })).outcome, 'unsupported');
+    assert.equal((await analyze({ operation: 'references', file: 'example.ts' })).outcome, 'unsupported');
+    assert.equal(toolingAttempts, 0);
+    const unavailable = await analyze({ operation: 'diagnostics', file: 'example.ts' });
+    assert.equal(unavailable.outcome, 'unavailable');
+    assert.match(unavailable.reason, /Bundled TypeScript tooling is unavailable/);
+    await hub.subscribe(sessionId, event => {
+        if (event.type === 'workbench.snapshot') assert.deepEqual(event.data.pending, []);
+    });
+    assert.equal(toolingAttempts, 1);
+});
+
+test('project-wide diagnostics require a language in mixed projects and flag a capped result', async t => {
+    const repo = await mkdtemp(path.join(import.meta.dirname, '.language-fixture-'));
+    t.after(() => rm(repo, { recursive: true, force: true }));
+    await writeFile(path.join(repo, 'example.cs'), 'class Example {}');
+    await writeFile(path.join(repo, 'example.mjs'), 'export {};\n' + Array.from({ length: 110 }, (_, i) => `missing_${i};`).join('\n'));
+    const { hub, client } = await hubFixture(t, { repo, languageAdapters: async () => ({ javascriptTypescript: true }) });
+    const { sessionId } = await hub.start({ settings, prompt: 'Check the project' });
+    const tool = client.sessions.get(sessionId).config.tools.find(tool => tool.name === 'workbench_language');
+    const analyze = async args => JSON.parse(await tool.handler({ operation: 'diagnostics', ...args }, { sessionId }));
+    assert.equal((await analyze({})).outcome, 'unsupported');
+    const result = await analyze({ language: 'javascript-typescript' });
+    assert.equal(result.outcome, 'partial');
+    assert.equal(result.scope.kind, 'inferred');
+    assert.equal(result.scope.fileCount, 1);
+    assert.equal(result.truncated, true);
+    assert.equal(result.diagnostics.length, 100);
+    assert.deepEqual(result.diagnostics.slice(0, 1).map(({ file, line, column, code }) => [file, line, column, code]),
+        [['example.mjs', 2, 1, 2304]]);
+});
+
+test('language analysis reports a directory linked outside the active project without enumerating its files', async t => {
+    const fixture = await mkdtemp(path.join(import.meta.dirname, '.language-fixture-'));
+    t.after(() => rm(fixture, { recursive: true, force: true }));
+    const repo = path.join(fixture, 'project');
+    const neighbor = path.join(fixture, 'neighbor');
+    await Promise.all([mkdir(repo), mkdir(neighbor)]);
+    await writeFile(path.join(repo, 'example.ts'), 'export const ready = true;\n');
+    await writeFile(path.join(neighbor, 'external.ts'), 'export const broken: number = "";\n');
+    await symlink(neighbor, path.join(repo, 'linked'), 'junction');
+    const { hub, client } = await hubFixture(t, { repo, languageAdapters: async () => ({ javascriptTypescript: true }) });
+    const { sessionId } = await hub.start({ settings, prompt: 'Check the project' });
+    const tool = client.sessions.get(sessionId).config.tools.find(tool => tool.name === 'workbench_language');
+    const result = JSON.parse(await tool.handler({ operation: 'diagnostics' }, { sessionId }));
+    assert.equal(result.outcome, 'partial');
+    assert.deepEqual(result.omittedFiles, ['linked/']);
+    assert.deepEqual(result.diagnostics, []);
+});
 
 test('a summary turn isolates Allow all and restores the session mode on success and failure', async t => {
     const { hub, client, saved } = await hubFixture(t);

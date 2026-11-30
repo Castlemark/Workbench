@@ -6,6 +6,8 @@ const panel = document.querySelector('#settings-menu');
 const status = document.querySelector('#settings-status');
 const zoom = document.querySelector('#settings-zoom');
 const zoomValue = document.querySelector('#settings-zoom-value');
+const javascriptTypescript = document.querySelector('#settings-javascript-typescript');
+let languageSave;
 const setupPanel = document.querySelector('#setup-panel');
 const setupHome = setupPanel.parentElement;
 const settingsSetup = document.querySelector('#settings-setup');
@@ -22,18 +24,35 @@ panel.addEventListener('toggle', async event => {
     if (!setup) (event.newState === 'open' ? settingsSetup : setupHome).append(setupPanel);
     if (event.newState !== 'open') return;
     setup?.refresh();
+    javascriptTypescript.disabled = true;
     status.textContent = 'Loading settings\u2026';
     try {
+        await languageSave;
         const settings = await request('settings');
         document.querySelector('#settings-version').textContent = settings.version;
         document.querySelector('#settings-runtime').textContent = settings.desktop ? 'Desktop app' : 'Browser / VS Code side tab';
         document.querySelector('#settings-dictation').textContent = settings.dictation ? 'Available' : 'Unavailable on this platform';
         zoom.hidden = settings.zoom === undefined;
         if (!zoom.hidden) renderZoom(settings.zoom);
+        javascriptTypescript.checked = settings.languageAdapters.javascriptTypescript;
+        javascriptTypescript.disabled = false;
         status.textContent = '';
     } catch (error) {
         status.textContent = `Could not load settings. ${error.message}`;
     }
+});
+
+javascriptTypescript.addEventListener('change', () => {
+    const enabled = javascriptTypescript.checked;
+    javascriptTypescript.disabled = true;
+    status.textContent = '';
+    languageSave = request('settings/language-adapters', { adapter: 'javascriptTypescript', enabled })
+        .then(settings => { javascriptTypescript.checked = settings.languageAdapters.javascriptTypescript; })
+        .catch(error => {
+            javascriptTypescript.checked = !enabled;
+            status.textContent = `Could not change language analysis. ${error.message}`;
+        })
+        .finally(() => { javascriptTypescript.disabled = false; });
 });
 
 zoom.addEventListener('click', async event => {

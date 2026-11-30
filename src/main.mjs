@@ -18,6 +18,7 @@ import { repositoryJiraUrl } from './git.mjs';
 import { createSetupActions, inspectSetup, installMattPocockSkills, requireSetup, signInToCopilot } from './setup.mjs';
 
 const prefsFile = () => path.join(app.getPath('userData'), 'prefs.json');
+const languagePrefsFile = () => path.join(app.getPath('userData'), 'language-adapters.json');
 const restartSideTab = process.argv.includes('--restart-side-tab');
 const sideTab = restartSideTab || process.argv.includes('--side-tab');
 let window;
@@ -26,9 +27,9 @@ let quitPending = false;
 let readyToQuit = false;
 const activeSessionCount = () => running?.hub?.busyCount() ?? 0;
 
-async function readPrefs() {
+async function readPrefs(file = prefsFile()) {
     try {
-        const prefs = JSON.parse(await readFile(prefsFile(), 'utf8'));
+        const prefs = JSON.parse(await readFile(file, 'utf8'));
         return prefs && typeof prefs === 'object' && !Array.isArray(prefs) ? prefs : {};
     } catch (error) {
         if (error.code === 'ENOENT') return {};
@@ -38,12 +39,26 @@ async function readPrefs() {
     }
 }
 
-async function writePrefs(prefs) {
-    const temporary = `${prefsFile()}.${process.pid}.tmp`;
-    await mkdir(path.dirname(prefsFile()), { recursive: true });
+async function writePrefs(prefs, file = prefsFile()) {
+    const temporary = `${file}.${process.pid}.tmp`;
+    await mkdir(path.dirname(file), { recursive: true });
     await writeFile(temporary, `${JSON.stringify(prefs, null, 2)}\n`);
-    await rename(temporary, prefsFile());
+    await rename(temporary, file);
 }
+
+let languagePrefsWrite = Promise.resolve();
+const languageAdapters = {
+    load: () => readPrefs(languagePrefsFile()),
+    set(key, enabled) {
+        const write = languagePrefsWrite.then(async () => {
+            const settings = { ...await languageAdapters.load(), [key]: enabled };
+            await writePrefs(settings, languagePrefsFile());
+            return settings;
+        });
+        languagePrefsWrite = write.catch(() => {});
+        return write;
+    }
+};
 
 const isRepository = directory => existsSync(path.join(directory, '.git'));
 
@@ -126,6 +141,7 @@ async function startServer() {
     });
     const server = await serveWorkbench(null, reportError, null, projects, {
         ...setup,
+        languageAdapters,
         desktopWindow: !sideTab,
         desktopZoom: sideTab ? undefined : action => {
             const contents = window.webContents;
@@ -195,6 +211,7 @@ async function prepareProject(repository, server) {
     const attachmentDirectory = path.join(app.getPath('userData'), 'attachments', randomUUID());
     const hub = createAgentHub({
         repo: repository, attachmentDirectory,
+        languageAdapters: languageAdapters.load,
         agentBrowser: createAgentBrowser({
             BrowserWindow, desktopCapturer, dialog, session, parent: () => window,
             desktopAccessibility: process.platform === 'win32' ? windowsAccessibility : undefined,

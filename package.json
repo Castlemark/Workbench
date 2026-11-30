@@ -12,7 +12,8 @@
   "license": "MIT",
   "type": "module",
   "dependencies": {
-    "@github/copilot-sdk": "^1.0.34"
+    "@github/copilot-sdk": "^1.0.34",
+    "typescript": "5.9.3"
   },
   "optionalDependencies": {
     "foundry-local-sdk": "2.5.0"

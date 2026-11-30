@@ -167,6 +167,36 @@ inline styles. Markdown typography is independent of card padding and color.
 The ticket page and dashboard cards opt into a surface; chat and previews
 control their own spacing and scrolling.
 
+## Language analysis
+
+The agent hub registers one permission-checked custom tool,
+[`workbench_language`](src/language-tool.mjs), for new and resumed sessions.
+The host reads adapter opt-ins on every call; Settings and project hubs share
+the app-wide opt-ins in `language-adapters.json` in Workbench's data directory.
+The server exposes them under `GET /api/settings` as `languageAdapters` and
+updates them with `POST /api/settings/language-adapters` (`adapter`, `enabled`).
+The first adapter uses the Settings key `javascriptTypescript`.
+
+The tool accepts `operation: "diagnostics"`, an optional project-relative
+`file`, and an optional `language: "javascript-typescript"`. Omit `file` for
+project-wide diagnostics; specify `language` for a mixed-language project.
+The handler returns JSON text with `outcome`, `scope`, `diagnostics`,
+`omittedFiles`, `omittedProjects`, `truncated`, and an optional `reason`.
+The shared `languageResult` helper constructs the envelope. `scope` is null
+if analysis couldn't start; otherwise it describes the adapter language,
+requested `file` (null for project-wide), scope `kind`, configuration
+`projects`, and analyzed `fileCount`. Diagnostics use project-relative file
+paths and one-based positions, or null fields for unlocated issues.
+Treat empty diagnostics as definitive only for a complete result in its stated
+scope. A disabled adapter or missing toolchain is unavailable; an unknown
+language or action is unsupported.
+
+The [JavaScript/TypeScript adapter](src/typescript-diagnostics.mjs) discovers
+`tsconfig.json`, `jsconfig.json` and their project references and constructs
+fresh TypeScript language services over disk snapshots. It reports configured,
+inferred, or mixed scope and caps diagnostics and omission lists. It does not
+emit, load project plugins, read editor buffers, or install dependencies.
+
 ## Chat
 
 The [session feed](src/chat-session.mjs) owns connections, snapshot replay,

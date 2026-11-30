@@ -30,6 +30,16 @@ The desktop app starts at 120% zoom. Use **Settings** in the header or
 The Settings panel also shows the Workbench version and dictation availability,
 and lets you manage Copilot setup without leaving your project.
 
+To ask an agent for JavaScript or TypeScript diagnostics, turn on
+**Enable JavaScript/TypeScript language analysis** in **Settings**. It is off
+by default and works in both the desktop app and the VS Code side tab. Ask
+in chat to check a saved file or the whole project; name JavaScript/TypeScript
+for a project-wide check in a mixed-language repository. Analysis follows
+the chat's permission mode and uses bundled tooling without downloads. It
+honors project configuration where applicable, labels inferred scope, and
+ignores unsaved edits. A partial result can omit files or projects even when
+it reports no diagnostics. Captured diff previews do not depend on this setting.
+
 In the VS Code **Agents** window for the Workbench source folder, choose
 **Launch Workbench desktop** from the top-bar Run menu. This runs `npm start`
 from source, so install dependencies first. The Agents Run menu can open the

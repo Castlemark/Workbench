@@ -7,6 +7,7 @@ import { sessionTurnStatus } from './session-status.mjs';
 import { activitySummary, clip } from './agent-presentation.mjs';
 import { normalizeEvent, pickerModelId, replayable, replayNormalizer } from './agent-events.mjs';
 import { generatedTurnId } from './generated-request.mjs';
+import { createLanguageTool } from './language-tool.mjs';
 
 import { WorkbenchError as AgentError, requireValue } from './errors.mjs';
 export { WorkbenchError as AgentError } from './errors.mjs';
@@ -142,7 +143,8 @@ function modelListNotices(model) {
     };
 }
 
-export function createAgentHub({ repo, attachmentDirectory, createClient, agentBrowser, readSavedHistory = savedSessionHistory, preferences = { load: async () => ({}), save: async () => {} }, log = () => {} }) {
+export function createAgentHub({ repo, attachmentDirectory, createClient, agentBrowser, languageAdapters, loadTypeScript, readSavedHistory = savedSessionHistory, preferences = { load: async () => ({}), save: async () => {} }, log = () => {} }) {
+    const languageTool = createLanguageTool({ repo, languageAdapters, loadTypeScript });
     let clientPromise;
     let catalogPromise;
     let fusionTier;
@@ -335,7 +337,7 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
         return {
             workingDirectory: repo, enableConfigDiscovery: true, streaming: true, interactiveUser: true,
             clientName: 'workbench', reasoningSummary, includeSubAgentStreamingEvents: true,
-            ...(agentBrowser ? { tools: agentBrowser.tools } : {}),
+            tools: [...(agentBrowser?.tools ?? []), languageTool],
             onUserInputRequest, onExitPlanModeRequest,
             // Registering a handler tells the runtime someone can approve; without it every request is denied.
             // "no-result" leaves the request pending so the chat's permission card answers it.
