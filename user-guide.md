@@ -157,7 +157,9 @@ the draft. The chat supports:
   restore for a build; if build assets are missing, restore the scope separately
   in a trusted environment. Approve the build card only if you trust the
   project's MSBuild tasks to run code, write files, and use the network
-  (including downloading packages). This approval is required even in Allow all.
+  (including downloading packages). Workbench does not restrict those tasks'
+  network access. Build approval is required even in Allow all and does not
+  approve Workbench-managed SDK or package downloads.
 - **Project file autocomplete**: type `<` in the message field and search by
   filename or project-relative path. Use Up and Down to move, Enter or click to
   attach the selected file without sending, and Escape to dismiss. Search covers

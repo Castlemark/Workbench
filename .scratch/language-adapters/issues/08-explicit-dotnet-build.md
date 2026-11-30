@@ -7,5 +7,10 @@
 **Status:** ready-for-agent
 
 - [ ] A request that explicitly opts in can build the selected scope under the session permission mode and receives a clear result if the build cannot finish.
-- [ ] The build does not bypass restore controls or start package downloads without separate consent.
+- [ ] The build has no implicit restore and cannot bypass separate consent for Workbench-managed SDK or package downloads.
+- [ ] The build requires a separate trust confirmation, even in Allow all, warning that MSBuild tasks can execute code, write files, and use the network, including downloading packages.
 - [ ] Public tool tests verify explicit build behavior and that ordinary diagnostics and navigation never invoke a build.
+
+Network enforcement for custom MSBuild tasks is out of scope. An explicitly
+approved build can run tasks with unrestricted network access under the user's
+account. This is an accepted risk and does not change the controls above.

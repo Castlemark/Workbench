@@ -89,7 +89,7 @@ export function createLanguageTool({ repo, languageAdapters = async () => ({}), 
             if (selected === dotnet) {
                 if (settings.dotnet !== true) return languageResult('unavailable', { reason: 'Enable the .NET adapter in Settings.' });
                 const position = positionOperations.has(operation) ? { line, column } : {};
-                return await analyzeDotnet(discovery ?? await discoverLanguages(repo),
+                return await analyzeDotnet(await discoverLanguages(repo),
                     { operation, file, ...position }, roslynDirectory, languageResult, {
                         loadScope: () => loadDotnetScope(dotnetScopeFile),
                         saveScope: choice => saveDotnetScope(dotnetScopeFile, choice),

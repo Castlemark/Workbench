@@ -54,7 +54,7 @@ async function analyzeWithRoslyn(tooling, directory, root, candidate, target, { 
     try {
         const dll = path.join(output, 'Diagnostics.dll');
         const reference = name => `-r:${name}`;
-        const sdkDependencies = ['Microsoft.Build', 'Microsoft.Build.Framework'];
+        const sdkDependencies = ['Microsoft.Build', 'Microsoft.Build.Framework', 'NuGet.Versioning'];
         const roslynDependencies = ['Microsoft.CodeAnalysis', 'Microsoft.CodeAnalysis.CSharp', 'Microsoft.CodeAnalysis.Workspaces',
             'Microsoft.CodeAnalysis.CSharp.Workspaces', 'System.Composition.Runtime'];
         // Compile only the bundled helper; never invoke MSBuild targets (even to prepare the helper).
@@ -62,8 +62,9 @@ async function analyzeWithRoslyn(tooling, directory, root, candidate, target, { 
             ...(await readdir(references)).filter(name => name.endsWith('.dll')).map(name => reference(path.join(references, name))),
             ...sdkDependencies.map(name => reference(path.join(sdk, `${name}.dll`))),
             ...roslynDependencies.map(name => reference(path.join(format, `${name}.dll`))), helper, navigationHelper], output, undefined, executable, signal);
-        // Evaluation needs NuGet's framework parser but must not load the SDK's NuGet resolver.
-        await copyFile(path.join(sdk, 'NuGet.Frameworks.dll'), path.join(output, 'NuGet.Frameworks.dll'));
+        // Use the SDK's NuGet parsers without installing its SDK resolver.
+        await Promise.all(['NuGet.Frameworks', 'NuGet.Versioning'].map(name =>
+            copyFile(path.join(sdk, `${name}.dll`), path.join(output, `${name}.dll`))));
         const restoreFile = path.join(output, 'restored.json');
         const analyze = async (activeSignal = signal) => {
             const { stdout } = await run(['exec', '--runtimeconfig', config, dll, format, sdk, packs, root, candidate,
@@ -91,8 +92,9 @@ async function analyzeWithRoslyn(tooling, directory, root, candidate, target, { 
                 return { reason: error.message };
             }
         };
-        const reload = async activeSignal => {
-            await writeFile(restoreFile, JSON.stringify(restored));
+        const reload = async (results, activeSignal) => {
+            activeSignal?.throwIfAborted();
+            await writeFile(restoreFile, JSON.stringify(results));
             const ready = await analyze(activeSignal);
             if (Object.keys(ready.restorePlans ?? {}).length)
                 ready.reason = 'NuGet package requirements changed during restore. Run .NET analysis again.';
@@ -111,27 +113,28 @@ async function analyzeWithRoslyn(tooling, directory, root, candidate, target, { 
                     source: nugetSource
                 }, async ({ signal: consentSignal, progress }) => {
                     const activeSignal = signal ? AbortSignal.any([signal, consentSignal]) : consentSignal;
+                    const staged = { ...restored };
                     progress('restoring');
-                    let failure;
                     for (const [key, plan] of missing) {
                         const outcome = await attempt(plan, activeSignal, host?.packageSource ?? nugetSource);
-                        restored[key] = outcome ?? { reason: 'Required packages were not found on nuget.org.' };
-                        failure ??= restored[key].reason;
+                        if (!outcome?.references) throw new Error(outcome?.reason ?? 'Required packages were not found on nuget.org.');
+                        staged[key] = outcome;
                     }
-                    if (failure) throw new Error(failure);
                     progress('verifying');
-                    const ready = await reload(activeSignal);
-                    if (!ready.projects || Object.keys(ready.restorePlans ?? {}).length)
-                        throw new Error(ready.reason ?? 'Roslyn could not reload after NuGet restore.');
+                    const ready = await reload(staged, activeSignal);
+                    const loaded = new Set(ready.projects);
+                    if (Object.keys(ready.restorePlans ?? {}).length ||
+                        missing.some(([, plan]) => plan.projects.some(project => !loaded.has(project))))
+                        throw new Error(`Roslyn could not reload the affected projects after NuGet restore.${ready.reason ? ` ${ready.reason}` : ''}`);
                     return ready;
                 });
             } catch (error) {
                 signal?.throwIfAborted();
-                for (const [key] of missing) restored[key] ??= { reason: error.message };
+                for (const [key] of missing) restored[key] = { reason: error.message };
             }
         }
         for (const [key] of missing) restored[key] ??= { reason: 'Required NuGet packages are not available locally; download consent requires an interactive chat.' };
-        return await reload(signal);
+        return await reload(restored, signal);
     } catch (error) {
         return { reason: signal?.aborted ? '.NET analysis was cancelled.'
             : `Roslyn helper could not run: ${(error.stderr || error.stdout || error.message).trim().slice(0, 1000)}` };
@@ -226,7 +229,7 @@ export async function analyzeDotnet(discovery, { operation, file, line, column }
     const { diagnostics = [], omittedProjects, navigation } = analysis;
     const truncated = analysis.truncated || [diagnostics, omittedFiles, omittedProjects].some(list => list.length > 100);
     return result(navigation?.reason ? 'unavailable'
-        : truncated || omittedFiles.length || omittedProjects.length ? 'partial' : 'complete', {
+        : analysis.partial || truncated || omittedFiles.length || omittedProjects.length ? 'partial' : 'complete', {
         scope: { language: dotnet, kind: 'configured', file: target, projects: analysis.projects,
             fileCount: operation === 'diagnostics' ? requested.filter(name => covered.has(name)).length : covered.size },
         diagnostics: diagnostics.slice(0, 100), omittedFiles: omittedFiles.slice(0, 100),

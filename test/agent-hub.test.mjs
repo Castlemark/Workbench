@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { writeFileSync } from 'node:fs';
 import { mkdtemp, mkdir, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -194,6 +195,36 @@ test('.NET local-only restore resumes analysis without download consent or proje
     assert.deepEqual((await readdir(fixture.repo)).sort(), ['Example.cs', 'Example.csproj']);
 });
 
+test('Roslyn reuses matching local compile assets for central and locked packages without running project targets', async t => {
+    const fixture = await restoreFixture(t);
+    if (!fixture) return;
+    const { analyze, events, repo, localPackages, feed } = fixture;
+    const project = path.join(repo, 'Example.csproj');
+    const original = await readFile(project, 'utf8');
+    const central = version => `<Project><PropertyGroup><ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+        </PropertyGroup><ItemGroup><PackageVersion Include="Workbench.Fixture" Version="${version}"/></ItemGroup></Project>`;
+    const props = path.join(repo, 'Directory.Packages.props');
+    const configured = original.replace(/<RestoreSources>.*<\/RestoreSources>/,
+        '<RestorePackagesWithLockFile>true</RestorePackagesWithLockFile><NuGetAudit>false</NuGetAudit>')
+        .replace(' Version="1.0.0"', '');
+    await writeFile(props, central('1.0.0'));
+    await writeFile(project, configured.replace(/<Target Name="Unexpected"[\s\S]*?<\/Target>/, ''));
+    await writeFile(path.join(feed, 'Workbench.Fixture.1.0.0.nupkg'), fixturePackage);
+    const restore = spawnSync('dotnet', ['restore', project, '--source', feed, '--packages', localPackages],
+        { cwd: repo, encoding: 'utf8' });
+    assert.equal(restore.status, 0, restore.stdout + restore.stderr);
+    await writeFile(project, configured.replace('</NuGetAudit>', '</NuGetAudit><RestoreLockedMode>true</RestoreLockedMode>'));
+    const result = await analyze();
+    assert.equal(result.outcome, 'complete', result.reason);
+    assert.equal(result.diagnostics[0]?.code, 'CS0029');
+    await writeFile(props, central('2.0.0'));
+    const stale = await analyze();
+    assert.equal(stale.outcome, 'unavailable');
+    assert.match(stale.reason, /central versions|lock files/);
+    assert.ok(!events.some(event => event.type === 'workbench.download'));
+    await assert.rejects(readFile(path.join(repo, 'executed.txt')), { code: 'ENOENT' });
+});
+
 test('.NET analysis restore does not make the selected scope build-ready', async t => {
     const fixture = await restoreFixture(t);
     if (!fixture) return;
@@ -280,6 +311,49 @@ test('.NET cancellation and failed package restore preserve analysis of other so
         assert.equal(result.diagnostics[0]?.code, 'CS0029');
         assert.ok(events.some(event => event.type === 'workbench.resolved' && event.data.requestId === requestId && event.data.outcome === outcome));
     }
+
+    await writeFile(path.join(fixture.feed, 'Workbench.Fixture.1.0.0.nupkg'), fixturePackage);
+    let cancel;
+    await hub.subscribe(sessionId, event => {
+        if (event.type === 'workbench.download-progress' && event.data.phase === 'verifying')
+            cancel = hub.respond(sessionId, { kind: 'download', requestId: event.data.requestId, decision: 'cancel' });
+    });
+    const call = analyze({ operation: 'diagnostics', language: 'dotnet' });
+    const { data: { requestId } } = await waitForEvent(events, 'workbench.download', data => data.requestId !== previous && !events.some(
+        event => event.type === 'workbench.resolved' && event.data.requestId === data.requestId), 1000);
+    await hub.respond(sessionId, { kind: 'download', requestId, decision: 'approve' });
+    const cancelled = await call;
+    assert.ok(cancel, 'Cancellation happened during verification');
+    await cancel;
+    assert.equal(cancelled.outcome, 'partial', cancelled.reason);
+    assert.match(cancelled.reason, /cancelled/i);
+    assert.deepEqual(cancelled.scope.projects, ['Healthy/Healthy.csproj']);
+    assert.deepEqual(cancelled.omittedProjects, ['Example.csproj']);
+});
+
+test('.NET restore verification fails if the package-dependent project disappears, even when another project loads', async t => {
+    const fixture = await restoreFixture(t);
+    if (!fixture) return;
+    const { analyze, hub, sessionId, events, repo, feed } = fixture;
+    await writeFile(path.join(feed, 'Workbench.Fixture.1.0.0.nupkg'), fixturePackage);
+    const project = name => path.join(repo, `${name}.csproj`);
+    const original = await readFile(project('Example'), 'utf8');
+    await writeFile(project('Healthy'), `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup>
+        <TargetFramework>net${dotnetSdk}.0</TargetFramework></PropertyGroup></Project>`);
+    await writeFile(path.join(repo, 'Example.slnx'), '<Solution><Project Path="Example.csproj"/><Project Path="Healthy.csproj"/></Solution>');
+
+    await hub.subscribe(sessionId, event => {
+        if (event.type === 'workbench.download-progress' && event.data.phase === 'verifying')
+            writeFileSync(project('Example'), '<Project>');
+    });
+    const call = analyze({ operation: 'diagnostics', language: 'dotnet' });
+    const { data: { requestId } } = await waitForEvent(events, 'workbench.download', undefined, 1000);
+    await hub.respond(sessionId, { kind: 'download', requestId, decision: 'approve' });
+    const result = await call;
+    assert.equal(result.outcome, 'partial', result.reason);
+    assert.deepEqual(result.scope.projects, ['Healthy.csproj']);
+    assert.deepEqual(result.omittedProjects, ['Example.csproj']);
+    assert.ok(events.some(event => event.type === 'workbench.resolved' && event.data.requestId === requestId && event.data.outcome === 'failed'));
 });
 
 test('choosing .NET scope does not grant SDK download consent, even in Allow all', async t => {
@@ -557,7 +631,11 @@ test('Roslyn reports saved C# diagnostics without building or restoring the acti
     assert.deepEqual(result.scope, { language: 'dotnet', kind: 'configured', file: 'Example.cs', projects: ['Example.csproj'], fileCount: 1 });
     assert.deepEqual(result.diagnostics.map(({ file, line, column, code }) => ({ file, line, column, code })),
         [{ file: 'Example.cs', line: 1, column: 30, code: 'CS0029' }]);
-    await writeFile(file, 'class Example { int Value => 1; }\n');
+    await writeFile(file, `#if NETCOREAPP3_1_OR_GREATER && NET${dotnetSdk}_0_OR_GREATER
+class Example { int Value => 1; }
+#else
+#error Missing SDK compatibility defines
+#endif\n`);
     const clean = await analyze();
     assert.equal(clean.outcome, 'complete');
     assert.deepEqual(clean.diagnostics, []);
@@ -586,6 +664,26 @@ async function csharpNavigationFixture(t, files) {
     const tool = client.sessions.get(sessionId).config.tools.find(tool => tool.name === 'workbench_language');
     return { repo, save, navigate: async args => JSON.parse(await tool.handler(args, { sessionId })) };
 }
+
+test('Roslyn reports incomplete analysis when a project references a source generator', async t => {
+    if (!(Number(dotnetSdk) >= 7)) return t.skip('Requires an installed .NET SDK (7 or newer)');
+    const { navigate } = await csharpNavigationFixture(t, {
+        'Example.csproj': `<Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup><TargetFramework>net${dotnetSdk}.0</TargetFramework></PropertyGroup>
+            <ItemGroup><ProjectReference Include="Generator.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" /></ItemGroup>
+            <Target Name="DoNotRun" BeforeTargets="Build;Restore;Compile;ResolveReferences;CoreCompile"><Error Text="Unexpected target"/></Target>
+            </Project>`,
+        'Example.slnx': '<Solution><Project Path="Example.csproj"/><Project Path="Generator.csproj"/></Solution>',
+        'Generator.csproj': `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup>
+            <TargetFramework>net${dotnetSdk}.0</TargetFramework><EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+            </PropertyGroup></Project>`,
+        'Use.cs': 'class Use { Generated Value => new(); }\n'
+    });
+    const result = await navigate({ operation: 'inspect', file: 'Use.cs', line: 1, column: 7 });
+    assert.equal(result.outcome, 'partial', result.reason);
+    assert.match(result.reason, /generated source/i);
+    assert.equal(result.symbol?.display, 'Use');
+});
 
 test('C# navigation finds a saved cross-file definition without building or restoring', async t => {
     if (!(Number(dotnetSdk) >= 7)) return t.skip('Requires an installed .NET SDK (7 or newer)');
@@ -728,7 +826,6 @@ test('Roslyn chooses a sole solution and flags omissions and truncation', async 
         'Example.slnx': '<Solution><Project Path="Example.csproj"/><Project Path="Missing.csproj"/></Solution>',
         'Example.csproj': `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net${dotnetSdk}.0</TargetFramework>
             <DefineConstants>SHOW_ERRORS</DefineConstants></PropertyGroup><ItemGroup><Compile Remove="Excluded.cs"/></ItemGroup></Project>`,
-        'Other.csproj': '<not-a-valid-project/>',
         'Excluded.cs': 'class Excluded { int Value => "not in the workspace"; }',
         'Example.cs': '#if SHOW_ERRORS\nclass Example {\n' +
             Array.from({ length: 110 }, (_, index) => `  int Value${index} => "invalid";`).join('\n') + '\n}\n#endif'
@@ -754,7 +851,10 @@ test('Roslyn chooses a sole solution and flags omissions and truncation', async 
     assert.deepEqual(excluded.diagnostics, []);
     assert.deepEqual(excluded.omittedFiles, ['Excluded.cs']);
     await writeFile(path.join(repo, 'Example.slnx'), '<Solution/>');
-    const unloadable = await analyze({ language: 'dotnet' });
+    const empty = await requestDotnetScope(hub, sessionId, () => analyze({ language: 'dotnet' }));
+    assert.deepEqual(empty.request.choices, ['Example.csproj', 'Example.slnx']);
+    await hub.respond(sessionId, { kind: 'input', requestId: empty.request.requestId, answer: 'Example.slnx' });
+    const unloadable = await empty.result;
     assert.equal(unloadable.outcome, 'unavailable');
     assert.equal(unloadable.scope, null);
 });
@@ -775,6 +875,29 @@ async function requestDotnetScope(hub, sessionId, analyze) {
         unsubscribe();
     }
 }
+
+test('.NET scope choices retain standalone projects and do not infer membership from malformed solutions', async t => {
+    const repo = await mkdtemp(path.join(import.meta.dirname, '.language-fixture-'));
+    t.after(() => rm(repo, { recursive: true, force: true }));
+    for (const name of ['SlnMember', 'Xml&Member', 'Standalone'])
+        await writeFile(path.join(repo, `${name}.csproj`), '<Project/>');
+    await writeFile(path.join(repo, 'Legacy.sln'), `Microsoft Visual Studio Solution File, Format Version 12.00
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Member", ".\\SlnMember.csproj", "{FEE00CC0-301F-11D3-BF4B-00C04F79EFBC}"
+EndProject
+Global
+EndGlobal
+`);
+    await writeFile(path.join(repo, 'Modern.slnx'), '<Solution><Folder Name="/src/"><Project Path="Xml&amp;Member.csproj"/></Folder></Solution>');
+    await writeFile(path.join(repo, 'Broken.slnx'), '<Solution><Project Path="Standalone.csproj"/>');
+    const { hub, client } = await hubFixture(t, { repo, languageAdapters: async () => ({ dotnet: true }) });
+    const { sessionId } = await hub.start({ settings, prompt: 'Check the project' });
+    const tool = client.sessions.get(sessionId).config.tools.find(tool => tool.name === 'workbench_language');
+    const { result, request } = await requestDotnetScope(hub, sessionId,
+        async () => JSON.parse(await tool.handler({ operation: 'diagnostics' }, { sessionId })));
+    assert.deepEqual(request.choices, ['Broken.slnx', 'Legacy.sln', 'Modern.slnx', 'Standalone.csproj']);
+    await hub.release(sessionId);
+    assert.equal((await result).outcome, 'unavailable');
+});
 
 test('ambiguous .NET navigation waits in the initiating chat and shares the selected scope with diagnostics', async t => {
     if (Number(dotnetSdk) < 7 || !dotnetSdk) return t.skip('Requires an installed .NET SDK (7 or newer)');

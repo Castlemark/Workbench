@@ -211,9 +211,11 @@ of unconfigured JS/TS sources, not a search across independent configurations.
 The adapter does not emit, load project plugins, read editor buffers, or
 install dependencies.
 
-The [.NET adapter](src/roslyn-diagnostics.mjs) selects the sole discovered
-`.sln`/`.slnx`, or the sole `.csproj` if there is no solution. With multiple
-candidates, it reuses a saved choice only if it is still a candidate.
+The [.NET adapter](src/roslyn-diagnostics.mjs) selects the sole candidate,
+if any. Candidates include `.sln`/`.slnx` files and `.csproj` files not
+listed in any readable, recognized solution. Malformed solutions do not hide
+project choices. With multiple candidates, the adapter reuses a saved choice
+only if it is still a candidate.
 Otherwise the initiating tool call waits on a choice-only input card in the
 attached chat. Dismissing or cancelling returns unavailable without saving a
 choice. The adapter checks the selected path again before saving it in
@@ -249,20 +251,28 @@ populate a fresh C# workspace from evaluated MSBuild items, local reference
 packs, and saved source. Only Workbench's helper is compiled, outside the
 active project. Project evaluation does not execute MSBuild targets, run
 analyzers or source generators, restore packages, or build. It also ignores
-generated NuGet imports. Unsupported project configurations and missing
-reference packs are omitted, not reported as clean.
+generated NuGet imports. It derives framework compatibility defines from the
+evaluated SDK framework list without running targets. Unsupported project
+configurations and missing reference packs are omitted, not reported as clean.
+When the adapter detects analyzer or generator inputs that it cannot run, it
+reports partial results rather than treating missing generated source as
+definitive.
 
-For single-target .NET 5+ C# projects with literal, pinned `PackageReference`
-versions and default asset metadata, evaluation returns a package plan.
+The adapter first checks for matching local compile assets, including for
+centrally managed or locked packages. That check does not restore packages
+or load analyzer assemblies. For single-target .NET 5+ C# projects without
+usable assets, evaluation can return a package plan for literal, pinned
+`PackageReference` versions and default asset metadata.
 [Analysis restore](src/dotnet-restore.mjs) uses only that plan in a generated
 project outside the repository. It runs the selected SDK's Restore target on
 the generated project, never the repository's targets. The first attempt
 uses only Workbench's package cache and the default local NuGet package
 folder, with package audit disabled. If packages are missing, the request
 can explicitly approve nuget.org; repository or user NuGet feed configuration
-is not consulted. Roslyn verifies and reloads the restored compile references
-before the original call resumes. Denial, cancellation, and failure leave
-affected projects omitted.
+is not consulted. Roslyn stages downloaded compile references and checks
+that each affected project reloads before returning a verified result.
+Denial, cancellation, and failure leave affected projects omitted without
+discarding usable local-only results.
 
 Analysis restore is not a full project restore. It does not create project
 `obj` assets or support private feeds, version ranges or floating versions,
@@ -276,7 +286,10 @@ the selected solution or project. It follows the session's tool permission
 mode and also requires a one-off chat approval, even in Allow all. The build
 approval reuses `runDownload`: MSBuild can execute project and dependency
 code, write files, and download packages from destinations Workbench cannot
-restrict. It is not a sandbox. Workbench invokes only the selected SDK's
+restrict. Unrestricted network access by custom MSBuild tasks is an accepted
+risk; enforcing network restrictions during the build is out of scope. This
+does not authorize Workbench-managed SDK or package downloads, which still
+require separate consent. Workbench invokes only the selected SDK's
 `Build` target, with no implicit restore or automatic MSBuild response files.
 It does not attempt a full restore on failure. Build results include
 `build.target`; success is `complete`, and failure is `unavailable` with
