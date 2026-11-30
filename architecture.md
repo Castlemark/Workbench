@@ -182,9 +182,9 @@ The tool accepts an `operation`, project-relative `file`, and optional
 `language` (`"javascript-typescript"` or `"dotnet"`). For `diagnostics`, omit
 `file` to analyze the project and specify `language` in mixed-language
 projects even if only one adapter is enabled. `.cs` files route to .NET.
-JavaScript/TypeScript `definition`, `references`, and `inspect` require
+For both adapters, `definition`, `references`, and `inspect` require
 `file` and one-based `line` and UTF-16 `column`; `file-symbols` only requires
-`file`. .NET supports only diagnostics for now.
+`file`.
 The handler returns JSON text with `outcome`, `scope`, `diagnostics`,
 `omittedFiles`, `omittedProjects`, `truncated`, and an optional `reason`.
 The shared `languageResult` helper constructs the envelope. `scope` is null
@@ -227,6 +227,11 @@ analyzers or source generators, restore packages, or build. This slice
 supports single-target .NET 5+ C# projects with locally resolvable references
 and no NuGet package references. Unsupported project configurations and
 missing reference packs are omitted, not reported as clean.
+The [Roslyn navigation helper](src/roslyn/SymbolNavigation.cs) uses the same
+workspace. Definition returns only saved source locations; references can
+span the loaded projects and exclude declarations. File symbols list named
+declarations from the requested file. Navigation lists are capped at 100
+entries and an empty partial result is inconclusive.
 
 ## Chat
 
