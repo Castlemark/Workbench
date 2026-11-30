@@ -21,10 +21,10 @@ static class Program
         var format = args[0];
         AssemblyLoadContext.Default.Resolving += (context, name) =>
         {
-            var file = Path.Combine(format, name.Name + ".dll");
-            if (File.Exists(file)) return context.LoadFromAssemblyPath(file);
-            return name.Name == "Microsoft.Build.Utilities.Core"
-                ? context.LoadFromAssemblyPath(Path.Combine(args[1], name.Name + ".dll")) : null;
+            var directory = name.Name is "Microsoft.Build" or "Microsoft.Build.Framework" or
+                "Microsoft.Build.Utilities.Core" or "Microsoft.NET.StringTools" ? args[1] : format;
+            var file = Path.Combine(directory, name.Name + ".dll");
+            return File.Exists(file) ? context.LoadFromAssemblyPath(file) : null;
         };
         try { Analyze(args); }
         catch (Exception error) { Write(new { reason = error.GetBaseException().Message }); }

@@ -50,19 +50,21 @@ async function analyzeWithRoslyn(tooling, directory, root, candidate, target) {
     try {
         const dll = path.join(output, 'Diagnostics.dll');
         const reference = name => `-r:${name}`;
-        const dependencies = ['Microsoft.Build', 'Microsoft.Build.Framework', 'Microsoft.CodeAnalysis',
-            'Microsoft.CodeAnalysis.CSharp', 'Microsoft.CodeAnalysis.Workspaces', 'Microsoft.CodeAnalysis.CSharp.Workspaces',
-            'System.Composition.Runtime'];
+        const sdkDependencies = ['Microsoft.Build', 'Microsoft.Build.Framework'];
+        const roslynDependencies = ['Microsoft.CodeAnalysis', 'Microsoft.CodeAnalysis.CSharp', 'Microsoft.CodeAnalysis.Workspaces',
+            'Microsoft.CodeAnalysis.CSharp.Workspaces', 'System.Composition.Runtime'];
         // Compile only the bundled helper; never invoke MSBuild targets (even to prepare the helper).
         await run([csc, '-nologo', '-noconfig', '-nostdlib+', `-out:${dll}`,
             ...(await readdir(references)).filter(name => name.endsWith('.dll')).map(name => reference(path.join(references, name))),
-            ...dependencies.map(name => reference(path.join(format, `${name}.dll`))), helper], output);
+            ...sdkDependencies.map(name => reference(path.join(sdk, `${name}.dll`))),
+            ...roslynDependencies.map(name => reference(path.join(format, `${name}.dll`))), helper], output);
         // Evaluation needs NuGet's framework parser but must not load the SDK's NuGet resolver.
         await copyFile(path.join(sdk, 'NuGet.Frameworks.dll'), path.join(output, 'NuGet.Frameworks.dll'));
         const { stdout } = await run(['exec', '--runtimeconfig', config, dll, format, sdk, packs, root, candidate, target ?? ''], output, {
             MSBUILD_EXE_PATH: dll,
             MSBuildExtensionsPath: sdk,
-            MSBuildSDKsPath: path.join(sdk, 'Sdks')
+            MSBuildSDKsPath: path.join(sdk, 'Sdks'),
+            RoslynTargetsPath: path.join(sdk, 'Roslyn')
         });
         return JSON.parse(stdout);
     } catch (error) {
