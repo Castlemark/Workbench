@@ -152,6 +152,12 @@ the draft. The chat supports:
   in the current session, such as `/analyzing-dotnet-performance` when .NET
   analysis is enabled in **Settings**. Disabling the adapter moves the skill
   back to the normal list. Recommendations do not install or run skills.
+- **.NET builds**: explicitly ask the agent to build the selected .NET solution
+  or project. Diagnostics and navigation never build. Workbench does not run
+  restore for a build; if build assets are missing, restore the scope separately
+  in a trusted environment. Approve the build card only if you trust the
+  project's MSBuild tasks to run code, write files, and use the network
+  (including downloading packages). This approval is required even in Allow all.
 - **Project file autocomplete**: type `<` in the message field and search by
   filename or project-relative path. Use Up and Down to move, Enter or click to
   attach the selected file without sending, and Escape to dismiss. Search covers

@@ -381,16 +381,18 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
         }
     }
 
-    async function runDownload({ sessionId, toolCallId, signal: invocationSignal } = {}, { title, reason, source }, perform) {
+    async function runDownload({ sessionId, toolCallId, signal: invocationSignal } = {}, { title, reason, source, action }, perform) {
         const entry = live.get(sessionId);
-        requireValue(entry && !entry.summarizing, 'Download consent requires an interactive chat.');
-        if (invocationSignal?.aborted) throw new Error('Download cancelled.');
+        const label = action === 'build' ? 'Build' : 'Download';
+        const context = action ? { action } : {};
+        requireValue(entry && !entry.summarizing, `${label} consent requires an interactive chat.`);
+        if (invocationSignal?.aborted) throw new Error(`${label} cancelled.`);
         const requestId = randomUUID();
         const controller = new AbortController();
         const { signal } = controller;
         const { promise, resolve } = Promise.withResolvers();
         const pending = {
-            kind: 'download', data: { requestId, title, reason, source, toolCallId },
+            kind: 'download', data: { requestId, title, reason, source, toolCallId, ...context },
             decide: resolve,
             cancel() {
                 controller.abort();
@@ -412,7 +414,7 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
             signal.throwIfAborted();
             if (decision === 'decline') {
                 outcome = 'declined';
-                throw new Error('Download declined.');
+                throw new Error(`${label} declined.`);
             }
             const verified = await perform({ signal, progress });
             signal.throwIfAborted();
@@ -421,13 +423,13 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
         } catch (error) {
             if (signal.aborted) {
                 outcome = 'cancelled';
-                throw new Error('Download cancelled.');
+                throw new Error(`${label} cancelled.`);
             }
             throw error;
         } finally {
             invocationSignal?.removeEventListener('abort', pending.cancel);
             entry.pending.delete(requestId);
-            downloadEvent(entry, 'resolved', { requestId, kind: 'download', outcome });
+            downloadEvent(entry, 'resolved', { requestId, kind: 'download', outcome, ...context });
         }
     }
 

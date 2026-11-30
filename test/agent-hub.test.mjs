@@ -194,6 +194,30 @@ test('.NET local-only restore resumes analysis without download consent or proje
     assert.deepEqual((await readdir(fixture.repo)).sort(), ['Example.cs', 'Example.csproj']);
 });
 
+test('.NET analysis restore does not make the selected scope build-ready', async t => {
+    const fixture = await restoreFixture(t);
+    if (!fixture) return;
+    const { analyze, hub, sessionId, events, repo, localPackages } = fixture;
+    await writeFile(path.join(localPackages, 'Workbench.Fixture.1.0.0.nupkg'), fixturePackage);
+    const project = path.join(repo, 'Example.csproj');
+    await writeFile(project, (await readFile(project, 'utf8'))
+        .replace('<RestoreSources>https://must-not-contact.invalid/v3/index.json</RestoreSources>', '')
+        .replace('<WriteLinesToFile File="executed.txt" Lines="unexpected" />',
+            '<Error Text="Unexpected project restore or completed build." />'));
+    await writeFile(path.join(repo, 'NuGet.Config'), '<configuration><packageSources><clear /></packageSources></configuration>');
+    assert.equal((await analyze()).outcome, 'complete');
+
+    const call = analyze({ operation: 'build' });
+    const { data: { requestId } } = await waitForEvent(events, 'workbench.download');
+    await hub.respond(sessionId, { kind: 'download', requestId, decision: 'approve' });
+    const result = await call;
+    assert.equal(result.outcome, 'unavailable');
+    assert.equal(result.build.target, 'Example.csproj');
+    assert.match(result.reason, /analysis restore does not prepare a build.*NETSDK1004/s);
+    await assert.rejects(readFile(path.join(repo, 'obj', 'project.assets.json')), { code: 'ENOENT' });
+    assert.ok(events.some(event => event.type === 'workbench.resolved' && event.data.requestId === requestId && event.data.outcome === 'failed'));
+});
+
 test('.NET package downloads require separate consent in Allow all and resume navigation after verification', async t => {
     const fixture = await restoreFixture(t);
     if (!fixture) return;
@@ -430,6 +454,76 @@ test('a tampered SDK archive is not installed; cancelling a transfer leaves no s
     await writeFile(path.join(repo, 'global.json'), '{"sdk":{"version":"8.0.100"}}');
     assert.match((await analyze()).reason, /Install a compatible .NET SDK yourself/);
     assert.equal(events.filter(event => event.type === 'workbench.download').length, 2);
+});
+
+test('only an explicit and separately approved .NET build runs the selected scope', async t => {
+    if (!(Number(dotnetSdk) >= 7)) return t.skip('Requires an installed .NET SDK (7 or newer)');
+    const root = await mkdtemp(path.join(import.meta.dirname, '.language-fixture-'));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const repo = path.join(root, 'project');
+    const selected = path.join(repo, 'Selected');
+    const other = path.join(repo, 'Other');
+    await Promise.all([selected, other].map(folder => mkdir(folder, { recursive: true })));
+    const project = `<Project Sdk="Microsoft.NET.Sdk">
+        <PropertyGroup><TargetFramework>net${dotnetSdk}.0</TargetFramework>
+            <EnableDefaultCompileItems>false</EnableDefaultCompileItems></PropertyGroup>
+        <ItemGroup><Compile Include="Example.cs"/></ItemGroup>
+        </Project>`;
+    const selectedProject = path.join(selected, 'Selected.csproj');
+    const artifact = path.join(selected, 'bin', 'Debug', `net${dotnetSdk}.0`, 'Selected.dll');
+    const buildMarker = path.join(selected, 'build-started.txt');
+    await writeFile(selectedProject, project);
+    await writeFile(path.join(other, 'Other.csproj'), project);
+    await writeFile(path.join(selected, 'Example.cs'), 'class Example {}');
+    const config = path.join(root, 'NuGet.Config');
+    await writeFile(config, '<configuration><packageSources><clear /></packageSources></configuration>');
+    const restore = spawnSync('dotnet', ['restore', selectedProject, '--configfile', config],
+        { cwd: selected, encoding: 'utf8', env: { ...process.env, DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE: 'true' } });
+    assert.equal(restore.status, 0, restore.stdout || restore.stderr);
+    await writeFile(selectedProject, project.replace('</Project>', `
+        <Target Name="NoRestore" BeforeTargets="Restore"><Error Text="Unexpected project restore." /></Target>
+        <Target Name="MarkBuild" BeforeTargets="PrepareForBuild"><WriteLinesToFile File="build-started.txt" Lines="started" /></Target>
+        </Project>`));
+
+    const { hub, client } = await hubFixture(t, {
+        repo, roslynDirectory: path.join(root, 'tooling'), dotnetScopeFile: path.join(root, 'scope.json'),
+        languageAdapters: async () => ({ dotnet: true })
+    });
+    const { sessionId } = await hub.start({ settings: { ...settings, permissionMode: 'allow-all' }, prompt: 'Check the project' });
+    const session = client.sessions.get(sessionId);
+    const tool = session.config.tools.find(tool => tool.name === 'workbench_language');
+    assert.equal(tool.skipPermission, false);
+    const events = [];
+    await hub.subscribe(sessionId, event => events.push(event));
+    const invoke = args => tool.handler(args, { sessionId }).then(JSON.parse);
+    const diagnostics = invoke({ operation: 'diagnostics', language: 'dotnet' });
+    const { data: choice } = await waitForEvent(events, 'workbench.input', data => data.dotnetScope);
+    await hub.respond(sessionId, { kind: 'input', requestId: choice.requestId, answer: 'Selected/Selected.csproj' });
+    assert.equal((await diagnostics).outcome, 'complete');
+    const navigation = await invoke({ operation: 'inspect', file: 'Selected/Example.cs', line: 1, column: 7 });
+    assert.equal(navigation.outcome, 'complete', JSON.stringify(navigation));
+    await assert.rejects(readFile(buildMarker), { code: 'ENOENT' });
+    assert.ok(!events.some(event => event.type === 'workbench.download'));
+
+    const build = () => invoke({ operation: 'build', language: 'dotnet' });
+    const declined = build();
+    const request = await Promise.race([declined, waitForEvent(events, 'workbench.download')]);
+    assert.match(request.data?.reason ?? request.reason, /Selected\/Selected\.csproj.*network/i);
+    const first = request.data.requestId;
+    await assert.rejects(readFile(buildMarker), { code: 'ENOENT' });
+    await hub.respond(sessionId, { kind: 'download', requestId: first, decision: 'decline' });
+    assert.match((await declined).reason, /build.*declined/i);
+    await assert.rejects(readFile(buildMarker), { code: 'ENOENT' });
+
+    const approved = build();
+    const { data: { requestId } } = await waitForEvent(events, 'workbench.download', data => data.requestId !== first);
+    await hub.respond(sessionId, { kind: 'download', requestId, decision: 'approve' });
+    const result = await approved;
+    assert.equal(result.outcome, 'complete', result.reason);
+    assert.equal(result.build.target, 'Selected/Selected.csproj');
+    assert.equal((await readFile(buildMarker, 'utf8')).trim(), 'started');
+    assert.ok((await readFile(artifact)).length);
+    assert.deepEqual((await readdir(other)), ['Other.csproj']);
 });
 
 test('Roslyn reports saved C# diagnostics without building or restoring the active project', async t => {

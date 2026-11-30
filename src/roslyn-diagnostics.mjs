@@ -140,6 +140,43 @@ async function analyzeWithRoslyn(tooling, directory, root, candidate, target, { 
     }
 }
 
+async function buildDotnet(tooling, root, candidate, result, download, signal) {
+    const build = { target: candidate };
+    const unavailable = reason => result('unavailable', { build, reason });
+    if (!download) return unavailable('.NET build approval requires an interactive chat.');
+    try {
+        await download({
+            action: 'build',
+            title: 'Run .NET build',
+            reason: `Build ${candidate} without automatic restore? MSBuild can run project and dependency code with your account’s access, including writing files. Approve only if you trust this scope and allow its tasks to access the network, including downloading packages.`,
+            source: 'Project and imported MSBuild tasks (network destinations are not restricted)'
+        }, async ({ signal: buildSignal, progress }) => {
+            const activeSignal = signal ? AbortSignal.any([signal, buildSignal]) : buildSignal;
+            activeSignal.throwIfAborted();
+            if (!await savedSource(root, candidate)) throw new Error('The selected .NET scope changed while chat was waiting.');
+            const project = path.join(root, candidate);
+            progress('building');
+            try {
+                // Invoke only Build, not the dotnet CLI's implicit Restore or an MSBuild response file.
+                await run(['exec', path.join(tooling.sdk, 'MSBuild.dll'), project, '-target:Build',
+                    '-noAutoResponse', '-nodeReuse:false', '-nologo', '-verbosity:minimal',
+                    '-property:UseSharedCompilation=false'], path.dirname(project),
+                { DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE: 'true' }, tooling.executable, activeSignal);
+            } catch (error) {
+                activeSignal.throwIfAborted();
+                if (error.killed) throw new Error('MSBuild timed out.');
+                const output = `${error.stdout ?? ''}\n${error.stderr ?? ''}`.trim();
+                const assets = /\bNETSDK(?:1004|1005|1047|1064)\b/.test(output)
+                    ? 'Build assets are missing or incomplete. Restore the selected scope separately in a trusted environment; analysis restore does not prepare a build. ' : '';
+                throw new Error(`${assets}${(output || error.message).slice(0, 4000)}`);
+            }
+        });
+        return result('complete', { build });
+    } catch (error) {
+        return unavailable(`.NET build could not finish: ${error.message}`);
+    }
+}
+
 export async function analyzeDotnet(discovery, { operation, file, line, column }, directory, result,
     { loadScope, saveScope, chooseScope, signal, host, download }) {
     const { root, candidates } = discovery;
@@ -175,6 +212,7 @@ export async function analyzeDotnet(discovery, { operation, file, line, column }
     if (!tooling || !directory) {
         return result('unavailable', { omittedProjects: [candidate], reason: 'A compatible local .NET SDK with Roslyn is required.' });
     }
+    if (operation === 'build') return buildDotnet(tooling, root, candidate, result, download, signal);
     const analysis = await analyzeWithRoslyn(tooling, directory, root, candidate, target, { operation, line, column, signal, host, download });
     if (!analysis.projects?.length) {
         return result('unavailable', { omittedProjects: (analysis.omittedProjects?.length ? analysis.omittedProjects : [candidate]).slice(0, 100),

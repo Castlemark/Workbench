@@ -41,12 +41,12 @@ export function createLanguageTool({ repo, languageAdapters = async () => ({}), 
     return {
         name: 'workbench_language',
         skipPermission: false,
-        description: 'Read-only analysis of saved source in the active Workbench project. Read the outcome and scope before interpreting results.',
+        description: 'Analyze saved source in the active Workbench project. Analysis is read-only. Only the explicit .NET build operation runs project tasks and can write build outputs; it requires separate chat approval and does not restore. Read the outcome and scope before interpreting results.',
         parameters: {
             type: 'object', additionalProperties: false, required: ['operation'],
             properties: {
-                operation: { type: 'string', description: 'diagnostics, definition, references, inspect, or file-symbols' },
-                file: { type: 'string', description: 'Project-relative source path; omit for project-wide diagnostics.' },
+                operation: { type: 'string', description: 'diagnostics, definition, references, inspect, file-symbols, or build (.NET scope only)' },
+                file: { type: 'string', description: 'Project-relative source path; omit for project-wide diagnostics and builds.' },
                 language: { type: 'string', description: 'dotnet or javascript-typescript. Required for project-wide diagnostics in mixed-language projects.' },
                 line: { type: 'integer', minimum: 1, description: 'One-based source line for position-based operations.' },
                 column: { type: 'integer', minimum: 1, description: 'One-based UTF-16 column for position-based operations.' }
@@ -59,11 +59,15 @@ export function createLanguageTool({ repo, languageAdapters = async () => ({}), 
     };
 
     async function analyze({ operation, file, language, line, column } = {}, invocation) {
+        const build = operation === 'build';
         const fileLanguage = typeof file === 'string' && (csharpFile.test(file) ? dotnet : jsTsFile.test(file) ? javascriptTypescript : null);
-        if ((operation !== 'diagnostics' && operation !== 'file-symbols' && !positionOperations.has(operation)) ||
+        if ((!build && operation !== 'diagnostics' && operation !== 'file-symbols' && !positionOperations.has(operation)) ||
             (language !== undefined && ![dotnet, javascriptTypescript].includes(language)) ||
             (file !== undefined && (!fileLanguage || (language !== undefined && language !== fileLanguage)))) {
             return languageResult('unsupported', { reason: 'Unsupported language or operation.' });
+        }
+        if (build && (file !== undefined || line !== undefined || column !== undefined || language === javascriptTypescript)) {
+            return languageResult('unsupported', { reason: 'Build is a .NET scope operation; omit the file and position.' });
         }
         if (operation === 'file-symbols' && !file) {
             return languageResult('unavailable', { reason: 'Provide a source file to list its symbols.' });
@@ -74,13 +78,13 @@ export function createLanguageTool({ repo, languageAdapters = async () => ({}), 
         }
         try {
             let discovery;
-            if (language === undefined && file === undefined) {
+            if (!build && language === undefined && file === undefined) {
                 discovery = await discoverLanguages(repo, { languagesOnly: true });
                 if (discovery.languages.size > 1) {
                     return languageResult('unsupported', { reason: 'Specify a language for project-wide diagnostics in a mixed-language project.' });
                 }
             }
-            const selected = language ?? (fileLanguage || discovery?.languages.values().next().value || javascriptTypescript);
+            const selected = build ? dotnet : language ?? (fileLanguage || discovery?.languages.values().next().value || javascriptTypescript);
             const settings = await languageAdapters();
             if (selected === dotnet) {
                 if (settings.dotnet !== true) return languageResult('unavailable', { reason: 'Enable the .NET adapter in Settings.' });

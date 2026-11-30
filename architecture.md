@@ -270,6 +270,19 @@ central versions, lock files, runtime identifiers, `PackageDownload`, package
 build/content/analyzer assets, or compile references inherited from another
 project's packages. An explicit build must not treat a successful analysis
 restore as permission to download or as project build-ready state.
+
+The explicit `.NET` `build` operation accepts no file or position and uses
+the selected solution or project. It follows the session's tool permission
+mode and also requires a one-off chat approval, even in Allow all. The build
+approval reuses `runDownload`: MSBuild can execute project and dependency
+code, write files, and download packages from destinations Workbench cannot
+restrict. It is not a sandbox. Workbench invokes only the selected SDK's
+`Build` target, with no implicit restore or automatic MSBuild response files.
+It does not attempt a full restore on failure. Build results include
+`build.target`; success is `complete`, and failure is `unavailable` with
+MSBuild output in `reason` when available. Diagnostics and navigation
+never run project build targets.
+
 The [Roslyn navigation helper](src/roslyn/SymbolNavigation.cs) uses the same
 workspace. Definition returns only saved source locations; references can
 span the loaded projects and exclude declarations. File symbols list named

@@ -1396,7 +1396,8 @@ export function createChat({ token, request }) {
     }
 
     const downloadPhases = {
-        downloading: 'Downloading…', installing: 'Installing…', verifying: 'Verifying…', restoring: 'Restoring…'
+        downloading: 'Downloading…', installing: 'Installing…', verifying: 'Verifying…', restoring: 'Restoring…',
+        building: 'Building…'
     };
     const downloadOutcomes = {
         ready: { label: 'Verified', tone: 'succeeded' },
@@ -1404,11 +1405,18 @@ export function createChat({ token, request }) {
         cancelled: { label: 'Download cancelled', tone: 'neutral' },
         failed: { label: 'Download failed', tone: 'failed' }
     };
+    const buildOutcomes = {
+        ready: { label: 'Build succeeded', tone: 'succeeded' },
+        declined: { label: 'Build declined', tone: 'neutral' },
+        cancelled: { label: 'Build cancelled', tone: 'neutral' },
+        failed: { label: 'Build failed', tone: 'failed' }
+    };
 
     function downloadCard(data) {
+        const build = data.action === 'build';
         const card = element('div', undefined, 'chat-card download');
         const heading = element('div', undefined, 'chat-request-heading');
-        heading.append(element('p', 'DOWNLOAD REQUEST', 'eyebrow'), element('h3', data.title));
+        heading.append(element('p', build ? 'BUILD APPROVAL' : 'DOWNLOAD REQUEST', 'eyebrow'), element('h3', data.title));
         const status = element('p', undefined, 'hint');
         status.setAttribute('role', 'status');
         const actions = element('div', undefined, 'dialog-actions');
@@ -1417,7 +1425,7 @@ export function createChat({ token, request }) {
             status.textContent = downloadPhases[phase] ?? '';
             if (phase) actions.replaceChildren(button('Cancel', 'quiet', () => answer('cancel')));
             else actions.replaceChildren(button('Decline', 'quiet', () => answer('decline')),
-                button('Download', 'primary', () => answer('approve')));
+                button(build ? 'Approve build and network access' : 'Download', 'primary', () => answer('approve')));
         };
         card.append(heading, element('p', data.reason, 'hint'), element('p', `Source: ${data.source}`, 'hint'), status, actions);
         card.setDownloadPhase(data.phase);
@@ -1504,7 +1512,7 @@ export function createChat({ token, request }) {
     }
 
     function answerOutcome(answer) {
-        if (answer.kind === 'download') return downloadOutcomes[answer.outcome];
+        if (answer.kind === 'download') return (answer.action === 'build' ? buildOutcomes : downloadOutcomes)[answer.outcome];
         return answer.kind === 'permission' ? permissionOutcomes[answer.decision]
             : answer.kind === 'input' ? answer.dismissed ? { label: 'Dismissed', tone: 'neutral' }
                 : { label: answer.answer, answer: answer.answer, tone: 'succeeded' }
