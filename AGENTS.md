@@ -24,6 +24,15 @@ For chevrons, inspect similar controls first and follow the
 When editing the README, use the [README goals](CONTRIBUTING.md#readme-goals)
 to decide what belongs on the landing page and what to link out to.
 
+## Commits
+
+When asked to commit, check `git status --short` for changes to repository
+tickets, specs, docs, ADRs, similar project records, and the dashboard's
+[state.json](.github/workbench-dashboard/state.json). Include these changes
+whether staged, unstaged, or newly untracked, even when other changes are
+already staged. Respect explicit exclusions and leave ignored files and other
+local runtime state out unless specifically requested.
+
 ## Agent skills
 
 ### Issue tracker
