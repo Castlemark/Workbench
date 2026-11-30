@@ -143,8 +143,8 @@ function modelListNotices(model) {
     };
 }
 
-export function createAgentHub({ repo, attachmentDirectory, createClient, agentBrowser, languageAdapters, loadTypeScript, readSavedHistory = savedSessionHistory, preferences = { load: async () => ({}), save: async () => {} }, log = () => {} }) {
-    const languageTool = createLanguageTool({ repo, languageAdapters, loadTypeScript });
+export function createAgentHub({ repo, attachmentDirectory, createClient, agentBrowser, languageAdapters, loadTypeScript, roslynDirectory, readSavedHistory = savedSessionHistory, preferences = { load: async () => ({}), save: async () => {} }, log = () => {} }) {
+    const languageTool = createLanguageTool({ repo, languageAdapters, loadTypeScript, roslynDirectory });
     let clientPromise;
     let catalogPromise;
     let fusionTier;

@@ -6,7 +6,7 @@ const panel = document.querySelector('#settings-menu');
 const status = document.querySelector('#settings-status');
 const zoom = document.querySelector('#settings-zoom');
 const zoomValue = document.querySelector('#settings-zoom-value');
-const javascriptTypescript = document.querySelector('#settings-javascript-typescript');
+const adapters = [...document.querySelectorAll('[data-language-adapter]')];
 let languageSave;
 const setupPanel = document.querySelector('#setup-panel');
 const setupHome = setupPanel.parentElement;
@@ -20,11 +20,15 @@ function renderZoom(factor) {
     zoomValue.value = `${Math.round(factor * 100)}%`;
 }
 
+function disableAdapters(disabled) {
+    for (const adapter of adapters) adapter.disabled = disabled;
+}
+
 panel.addEventListener('toggle', async event => {
     if (!setup) (event.newState === 'open' ? settingsSetup : setupHome).append(setupPanel);
     if (event.newState !== 'open') return;
     setup?.refresh();
-    javascriptTypescript.disabled = true;
+    disableAdapters(true);
     status.textContent = 'Loading settings\u2026';
     try {
         await languageSave;
@@ -34,26 +38,29 @@ panel.addEventListener('toggle', async event => {
         document.querySelector('#settings-dictation').textContent = settings.dictation ? 'Available' : 'Unavailable on this platform';
         zoom.hidden = settings.zoom === undefined;
         if (!zoom.hidden) renderZoom(settings.zoom);
-        javascriptTypescript.checked = settings.languageAdapters.javascriptTypescript;
-        javascriptTypescript.disabled = false;
+        for (const adapter of adapters) adapter.checked = settings.languageAdapters[adapter.dataset.languageAdapter];
+        disableAdapters(false);
         status.textContent = '';
     } catch (error) {
         status.textContent = `Could not load settings. ${error.message}`;
     }
 });
 
-javascriptTypescript.addEventListener('change', () => {
-    const enabled = javascriptTypescript.checked;
-    javascriptTypescript.disabled = true;
-    status.textContent = '';
-    languageSave = request('settings/language-adapters', { adapter: 'javascriptTypescript', enabled })
-        .then(settings => { javascriptTypescript.checked = settings.languageAdapters.javascriptTypescript; })
-        .catch(error => {
-            javascriptTypescript.checked = !enabled;
-            status.textContent = `Could not change language analysis. ${error.message}`;
-        })
-        .finally(() => { javascriptTypescript.disabled = false; });
-});
+for (const input of adapters) {
+    input.addEventListener('change', () => {
+        const enabled = input.checked;
+        const adapter = input.dataset.languageAdapter;
+        disableAdapters(true);
+        status.textContent = '';
+        languageSave = request('settings/language-adapters', { adapter, enabled })
+            .then(settings => { input.checked = settings.languageAdapters[adapter]; })
+            .catch(error => {
+                input.checked = !enabled;
+                status.textContent = `Could not change language analysis. ${error.message}`;
+            })
+            .finally(() => disableAdapters(false));
+    });
+}
 
 zoom.addEventListener('click', async event => {
     const button = event.target.closest('button[data-zoom]');

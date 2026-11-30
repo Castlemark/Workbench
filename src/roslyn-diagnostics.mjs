@@ -1,0 +1,109 @@
+import { execFile } from 'node:child_process';
+import { access, copyFile, mkdir, mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import { dotnet, savedSource } from './language-discovery.mjs';
+
+const exec = promisify(execFile);
+const helper = fileURLToPath(new URL('./roslyn/Diagnostics.cs', import.meta.url));
+const env = { ...process.env, DOTNET_CLI_TELEMETRY_OPTOUT: '1', DOTNET_NOLOGO: '1',
+    MSBuildEnableWorkloadResolver: 'false' };
+for (const key of Object.keys(env)) {
+    if (/^(?:MSBUILD|DOTNET_STARTUP_HOOKS|DOTNET_ADDITIONAL_DEPS)/i.test(key) &&
+        key !== 'MSBuildEnableWorkloadResolver') delete env[key];
+}
+const run = (args, cwd, extraEnv) => exec('dotnet', args, {
+    cwd, env: { ...env, ...extraEnv }, windowsHide: true, timeout: 45_000, maxBuffer: 8 * 1024 * 1024
+});
+
+export async function discoverRoslynSdk(directory) {
+    try {
+        const { stdout } = await run(['--version'], directory);
+        const version = stdout.trim();
+        const { stdout: installed } = await run(['--list-sdks'], directory);
+        const match = installed.split(/\r?\n/).map(line => /^(\S+) \[(.+)\]$/.exec(line))
+            .find(item => item?.[1] === version);
+        if (!match || Number(version.split('.')[0]) < 7) return null;
+        const sdk = path.join(match[2], version);
+        const format = path.join(sdk, 'DotnetTools', 'dotnet-format');
+        const csc = path.join(sdk, 'Roslyn', 'bincore', 'csc.dll');
+        const config = path.join(format, 'dotnet-format.runtimeconfig.json');
+        const packs = path.resolve(sdk, '..', '..', 'packs');
+        const runtime = JSON.parse(await readFile(config, 'utf8')).runtimeOptions;
+        const runtimeFamily = runtime.tfm.slice(3);
+        const referencePack = path.join(packs, 'Microsoft.NETCore.App.Ref');
+        const versions = (await readdir(referencePack)).filter(name => name.startsWith(`${runtimeFamily}.`));
+        versions.sort((a, b) => b.localeCompare(a, 'en', { numeric: true }));
+        const references = path.join(referencePack, versions[0], 'ref', runtime.tfm);
+        await Promise.all([access(csc), access(path.join(format, 'Microsoft.CodeAnalysis.CSharp.Workspaces.dll')), access(references)]);
+        return { sdk, format, csc, config, packs, references };
+    } catch {
+        return null;
+    }
+}
+
+async function analyzeWithRoslyn(tooling, directory, root, candidate, target) {
+    const { sdk, format, csc, config, packs, references } = tooling;
+    await mkdir(directory, { recursive: true });
+    const output = await mkdtemp(path.join(directory, 'request-'));
+    try {
+        const dll = path.join(output, 'Diagnostics.dll');
+        const reference = name => `-r:${name}`;
+        const dependencies = ['Microsoft.Build', 'Microsoft.Build.Framework', 'Microsoft.CodeAnalysis',
+            'Microsoft.CodeAnalysis.CSharp', 'Microsoft.CodeAnalysis.Workspaces', 'Microsoft.CodeAnalysis.CSharp.Workspaces',
+            'System.Composition.Runtime'];
+        // Compile only the bundled helper; never invoke MSBuild targets (even to prepare the helper).
+        await run([csc, '-nologo', '-noconfig', '-nostdlib+', `-out:${dll}`,
+            ...(await readdir(references)).filter(name => name.endsWith('.dll')).map(name => reference(path.join(references, name))),
+            ...dependencies.map(name => reference(path.join(format, `${name}.dll`))), helper], output);
+        // Evaluation needs NuGet's framework parser but must not load the SDK's NuGet resolver.
+        await copyFile(path.join(sdk, 'NuGet.Frameworks.dll'), path.join(output, 'NuGet.Frameworks.dll'));
+        const { stdout } = await run(['exec', '--runtimeconfig', config, dll, format, sdk, packs, root, candidate, target ?? ''], output, {
+            MSBUILD_EXE_PATH: dll,
+            MSBuildExtensionsPath: sdk,
+            MSBuildSDKsPath: path.join(sdk, 'Sdks')
+        });
+        return JSON.parse(stdout);
+    } catch (error) {
+        return { reason: `Roslyn helper could not run: ${(error.stderr || error.stdout || error.message).trim().slice(0, 1000)}` };
+    } finally {
+        await rm(output, { recursive: true, force: true });
+    }
+}
+
+export async function diagnoseDotnet(discovery, file, directory, result) {
+    const { root, candidates, sources, omittedFiles: undiscovered } = discovery;
+    const target = file === undefined ? null : await savedSource(root, file);
+    if (file !== undefined && !target) {
+        return result('unavailable', { reason: 'No saved C# source file at that path in the active project.' });
+    }
+    if (candidates.length !== 1) {
+        return result('unavailable', { omittedProjects: candidates.slice(0, 100), truncated: candidates.length > 100,
+            reason: candidates.length ? 'Multiple .NET solutions or projects were found; analysis did not choose one.'
+                : 'No .NET solution or C# project was found.' });
+    }
+    const [candidate] = candidates;
+    const tooling = await discoverRoslynSdk(path.dirname(path.join(root, candidate)));
+    if (!tooling || !directory) {
+        return result('unavailable', { omittedProjects: [candidate], reason: 'A compatible local .NET SDK with Roslyn is required.' });
+    }
+    const analysis = await analyzeWithRoslyn(tooling, directory, root, candidate, target);
+    if (!analysis.projects?.length) {
+        return result('unavailable', { omittedProjects: (analysis.omittedProjects?.length ? analysis.omittedProjects : [candidate]).slice(0, 100),
+            truncated: analysis.omittedProjects?.length > 100,
+            reason: analysis.reason ?? 'No C# projects in the selected scope could be loaded.' });
+    }
+    const covered = new Set(analysis.files);
+    const requested = target ? [target] : sources;
+    const omittedFiles = [...new Set(requested.filter(name => !covered.has(name))
+        .concat(analysis.omittedFiles, target ? [] : undiscovered))].sort();
+    const { diagnostics, omittedProjects } = analysis;
+    const truncated = analysis.truncated || [diagnostics, omittedFiles, omittedProjects].some(list => list.length > 100);
+    return result(truncated || omittedFiles.length || omittedProjects.length ? 'partial' : 'complete', {
+        scope: { language: dotnet, kind: 'configured', file: target, projects: analysis.projects,
+            fileCount: requested.filter(name => covered.has(name)).length },
+        diagnostics: diagnostics.slice(0, 100), omittedFiles: omittedFiles.slice(0, 100),
+        omittedProjects: omittedProjects.slice(0, 100), truncated, reason: analysis.reason
+    });
+}

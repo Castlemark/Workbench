@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -146,6 +147,111 @@ async function hubFixture(t, options) {
 
 const settings = { agent: 'planner', mode: 'plan', permissionMode: 'manual', model: 'smart', effort: 'high' };
 
+const dotnetSdk = spawnSync('dotnet', ['--version'], { encoding: 'utf8' }).stdout?.trim().match(/^(\d+)\./)?.[1];
+
+test('Roslyn reports saved C# diagnostics without building or restoring the active project', async t => {
+    if (Number(dotnetSdk) < 7 || !dotnetSdk) return t.skip('Requires an installed .NET SDK (7 or newer)');
+    const root = await mkdtemp(path.join(import.meta.dirname, '.language-fixture-'));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const repo = path.join(root, 'project');
+    await mkdir(repo);
+    await writeFile(path.join(repo, 'Example.csproj'), `<Project Sdk="Microsoft.NET.Sdk">
+      <PropertyGroup><TargetFramework>net${dotnetSdk}.0</TargetFramework></PropertyGroup>
+      <Target Name="DoNotRun" BeforeTargets="Build;Restore;Compile;ResolveReferences;CoreCompile">
+        <Error Text="Diagnostics must not execute targets." />
+      </Target>
+    </Project>`);
+    const file = path.join(repo, 'Example.cs');
+    await writeFile(file, 'class Example { int Value => "saved"; }\n');
+    let enabled = false;
+    const { hub, client } = await hubFixture(t, {
+        repo, roslynDirectory: path.join(root, 'tooling'), languageAdapters: async () => ({ dotnet: enabled })
+    });
+    const { sessionId } = await hub.start({ settings, prompt: 'Check the file' });
+    const session = client.sessions.get(sessionId);
+    const tool = session.config.tools.find(tool => tool.name === 'workbench_language');
+    const analyze = async () => JSON.parse(await tool.handler({ operation: 'diagnostics', file: 'Example.cs' }, { sessionId }));
+    assert.equal(session.config.permissionMode, 'manual');
+    assert.equal(tool.skipPermission, false);
+    assert.match((await analyze()).reason, /Enable the .NET adapter/);
+    enabled = true;
+    const result = await analyze();
+    assert.equal(result.outcome, 'complete', JSON.stringify(result));
+    assert.deepEqual(result.scope, { language: 'dotnet', kind: 'configured', file: 'Example.cs', projects: ['Example.csproj'], fileCount: 1 });
+    assert.deepEqual(result.diagnostics.map(({ file, line, column, code }) => ({ file, line, column, code })),
+        [{ file: 'Example.cs', line: 1, column: 30, code: 'CS0029' }]);
+    await writeFile(file, 'class Example { int Value => 1; }\n');
+    const clean = await analyze();
+    assert.equal(clean.outcome, 'complete');
+    assert.deepEqual(clean.diagnostics, []);
+    await assert.rejects(readFile(path.join(repo, 'obj', 'project.assets.json')), { code: 'ENOENT' });
+});
+
+test('mixed projects route file requests and never choose a language based on adapter opt-ins', async t => {
+    const repo = await mkdtemp(path.join(import.meta.dirname, '.language-fixture-'));
+    t.after(() => rm(repo, { recursive: true, force: true }));
+    await writeFile(path.join(repo, 'Example.cs'), 'class Example {}');
+    await writeFile(path.join(repo, 'Example.ts'), 'export const ok = true;');
+    let enabled = { dotnet: true };
+    const { hub, client } = await hubFixture(t, { repo, languageAdapters: async () => enabled });
+    const { sessionId } = await hub.start({ settings: { ...settings, permissionMode: 'allow-all' }, prompt: 'Check the project' });
+    const tool = client.sessions.get(sessionId).config.tools.find(tool => tool.name === 'workbench_language');
+    const analyze = async args => JSON.parse(await tool.handler({ operation: 'diagnostics', ...args }, { sessionId }));
+    assert.match((await analyze({})).reason, /Specify a language/);
+    assert.match((await analyze({ file: 'Example.ts' })).reason, /Enable the JavaScript\/TypeScript adapter/);
+    assert.match((await analyze({ file: 'Example.cs' })).reason, /No .NET solution/);
+    assert.equal((await analyze({ file: 'Example.cs', language: 'javascript-typescript' })).outcome, 'unsupported');
+    enabled = { javascriptTypescript: true };
+    assert.match((await analyze({})).reason, /Specify a language/);
+    assert.match((await analyze({ file: 'Example.cs' })).reason, /Enable the .NET adapter/);
+    assert.equal((await analyze({ file: 'Example.ts' })).outcome, 'complete');
+});
+
+test('Roslyn chooses a sole solution, flags omissions and truncation, and does not guess among solutions', async t => {
+    if (Number(dotnetSdk) < 7 || !dotnetSdk) return t.skip('Requires an installed .NET SDK (7 or newer)');
+    const root = await mkdtemp(path.join(import.meta.dirname, '.language-fixture-'));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const repo = path.join(root, 'project');
+    await mkdir(repo);
+    const fixture = {
+        'Example.slnx': '<Solution><Project Path="Example.csproj"/><Project Path="Missing.csproj"/></Solution>',
+        'Example.csproj': `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net${dotnetSdk}.0</TargetFramework>
+            <DefineConstants>SHOW_ERRORS</DefineConstants></PropertyGroup><ItemGroup><Compile Remove="Excluded.cs"/></ItemGroup></Project>`,
+        'Other.csproj': '<not-a-valid-project/>',
+        'Excluded.cs': 'class Excluded { int Value => "not in the workspace"; }',
+        'Example.cs': '#if SHOW_ERRORS\nclass Example {\n' +
+            Array.from({ length: 110 }, (_, index) => `  int Value${index} => "invalid";`).join('\n') + '\n}\n#endif'
+    };
+    await Promise.all(Object.entries(fixture).map(([file, text]) => writeFile(path.join(repo, file), text)));
+    const { hub, client } = await hubFixture(t, {
+        repo, roslynDirectory: path.join(root, 'tooling'), languageAdapters: async () => ({ dotnet: true })
+    });
+    const { sessionId } = await hub.start({ settings, prompt: 'Check the project' });
+    const tool = client.sessions.get(sessionId).config.tools.find(tool => tool.name === 'workbench_language');
+    const analyze = async args => JSON.parse(await tool.handler({ operation: 'diagnostics', ...args }, { sessionId }));
+    const result = await analyze({});
+    assert.equal(result.outcome, 'partial', JSON.stringify(result));
+    assert.deepEqual(result.scope, { language: 'dotnet', kind: 'configured', file: null, projects: ['Example.csproj'], fileCount: 1 });
+    assert.deepEqual(result.omittedFiles, ['Excluded.cs']);
+    assert.deepEqual(result.omittedProjects, ['Missing.csproj']);
+    assert.equal(result.truncated, true);
+    assert.equal(result.diagnostics.length, 100);
+    assert.ok(result.diagnostics.every(issue => issue.file === 'Example.cs' && issue.code === 'CS0029'));
+    const excluded = await analyze({ file: 'Excluded.cs' });
+    assert.equal(excluded.outcome, 'partial');
+    assert.equal(excluded.truncated, false);
+    assert.deepEqual(excluded.diagnostics, []);
+    assert.deepEqual(excluded.omittedFiles, ['Excluded.cs']);
+    await writeFile(path.join(repo, 'Other.slnx'), '<Solution/>');
+    const ambiguous = await analyze({ language: 'dotnet' });
+    assert.equal(ambiguous.outcome, 'unavailable');
+    assert.deepEqual(ambiguous.omittedProjects, ['Example.slnx', 'Other.slnx']);
+    await rm(path.join(repo, 'Example.slnx'));
+    const unloadable = await analyze({ language: 'dotnet' });
+    assert.equal(unloadable.outcome, 'unavailable');
+    assert.equal(unloadable.scope, null);
+});
+
 test('language analysis is opt-in and reports diagnostics from saved TypeScript on the next request', async t => {
     const repo = await mkdtemp(path.join(import.meta.dirname, '.language-fixture-'));
     t.after(() => rm(repo, { recursive: true, force: true }));
@@ -225,7 +331,7 @@ test('unavailable bundled tooling does not request installation and leaves unsup
     const analyze = async args => JSON.parse(await tool.handler(args, { sessionId }));
     assert.equal(session.config.permissionMode, 'manual');
     assert.notEqual(tool.skipPermission, true);
-    assert.equal((await analyze({ operation: 'diagnostics', file: 'example.cs' })).outcome, 'unsupported');
+    assert.equal((await analyze({ operation: 'diagnostics', file: 'example.rb' })).outcome, 'unsupported');
     assert.equal((await analyze({ operation: 'references', file: 'example.ts' })).outcome, 'unsupported');
     assert.equal(toolingAttempts, 0);
     const unavailable = await analyze({ operation: 'diagnostics', file: 'example.ts' });

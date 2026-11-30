@@ -107,14 +107,18 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
             })
         } : {})
     };
-    const adapterSettings = async () => ({ javascriptTypescript: (await languageAdapters?.load())?.javascriptTypescript === true });
+    const adapterKeys = ['javascriptTypescript', 'dotnet'];
+    const adapterSettings = async () => {
+        const settings = await languageAdapters?.load();
+        return Object.fromEntries(adapterKeys.map(key => [key, settings?.[key] === true]));
+    };
     const settingsRoutes = {
         ...(desktopZoom ? { '/api/settings/zoom': jsonRoute(input => {
             requireValue(['in', 'out', 'reset'].includes(input?.action), 'Choose Zoom in, Zoom out, or Reset.');
             return { zoom: desktopZoom(input.action) };
         }) } : {}),
         ...(languageAdapters ? { '/api/settings/language-adapters': jsonRoute(async input => {
-            requireValue(input?.adapter === 'javascriptTypescript' && typeof input.enabled === 'boolean', 'Choose a language adapter and enabled state.');
+            requireValue(adapterKeys.includes(input?.adapter) && typeof input.enabled === 'boolean', 'Choose a language adapter and enabled state.');
             await languageAdapters.set(input.adapter, input.enabled);
             return { languageAdapters: await adapterSettings() };
         }) } : {})

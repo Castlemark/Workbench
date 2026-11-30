@@ -212,6 +212,7 @@ async function prepareProject(repository, server) {
     const hub = createAgentHub({
         repo: repository, attachmentDirectory,
         languageAdapters: languageAdapters.load,
+        roslynDirectory: path.join(app.getPath('userData'), 'roslyn'),
         agentBrowser: createAgentBrowser({
             BrowserWindow, desktopCapturer, dialog, session, parent: () => window,
             desktopAccessibility: process.platform === 'win32' ? windowsAccessibility : undefined,

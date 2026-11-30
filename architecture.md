@@ -175,11 +175,14 @@ The host reads adapter opt-ins on every call; Settings and project hubs share
 the app-wide opt-ins in `language-adapters.json` in Workbench's data directory.
 The server exposes them under `GET /api/settings` as `languageAdapters` and
 updates them with `POST /api/settings/language-adapters` (`adapter`, `enabled`).
-The first adapter uses the Settings key `javascriptTypescript`.
+Both opt-ins default to off. The Settings keys are `javascriptTypescript`
+and `dotnet`.
 
 The tool accepts `operation: "diagnostics"`, an optional project-relative
-`file`, and an optional `language: "javascript-typescript"`. Omit `file` for
-project-wide diagnostics; specify `language` for a mixed-language project.
+`file`, and an optional `language` (`"javascript-typescript"` or `"dotnet"`).
+Omit `file` for project-wide diagnostics; specify `language` for a
+mixed-language project even if only one adapter is enabled. `.cs` files route
+to .NET.
 The handler returns JSON text with `outcome`, `scope`, `diagnostics`,
 `omittedFiles`, `omittedProjects`, `truncated`, and an optional `reason`.
 The shared `languageResult` helper constructs the envelope. `scope` is null
@@ -196,6 +199,23 @@ The [JavaScript/TypeScript adapter](src/typescript-diagnostics.mjs) discovers
 fresh TypeScript language services over disk snapshots. It reports configured,
 inferred, or mixed scope and caps diagnostics and omission lists. It does not
 emit, load project plugins, read editor buffers, or install dependencies.
+
+The [.NET adapter](src/roslyn-diagnostics.mjs) selects the sole discovered
+`.sln`/`.slnx`, or the sole `.csproj` if there is no solution. No selection is
+made when there are multiple candidates. [`discoverLanguages`](src/language-discovery.mjs)
+provides the candidate paths independently of selection or Settings;
+`discoverRoslynSdk` checks the SDK selected locally by `dotnet` for that
+scope, including `global.json`. These are the seams for scope selection and
+prerequisite handling.
+
+The [bundled helper](src/roslyn/Diagnostics.cs) uses SDK-local Roslyn to
+populate a fresh C# workspace from evaluated MSBuild items, local reference
+packs, and saved source. Only Workbench's helper is compiled, outside the
+active project. Project evaluation does not execute MSBuild targets, run
+analyzers or source generators, restore packages, or build. This slice
+supports single-target .NET 5+ C# projects with locally resolvable references
+and no NuGet package references. Unsupported project configurations and
+missing reference packs are omitted, not reported as clean.
 
 ## Chat
 

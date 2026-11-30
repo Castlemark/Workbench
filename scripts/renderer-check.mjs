@@ -345,8 +345,12 @@ async function checkHeaderSettings(contents, desktop, inProject) {
         document.querySelectorAll('#setup-panel').length
     ]`), [desktop ? 'Desktop app' : 'Browser / VS Code side tab', !desktop, 1]);
     const adapter = "document.querySelector('#settings-javascript-typescript')";
+    const dotnet = "document.querySelector('#settings-dotnet')";
     await until(`${adapter} && !${adapter}.disabled`);
     assert.equal(await contents.executeJavaScript(`${adapter}.checked`), false);
+    assert.equal(await contents.executeJavaScript(`${dotnet}?.checked`), false);
+    await contents.executeJavaScript(`${dotnet}.click()`);
+    await until(`!${dotnet}.disabled && ${dotnet}.checked && !${adapter}.checked`);
     for (const enabled of [true, false]) {
         await contents.executeJavaScript(`${adapter}.click()`);
         await until(`!${adapter}.disabled && ${adapter}.checked === ${enabled}`);
@@ -355,7 +359,10 @@ async function checkHeaderSettings(contents, desktop, inProject) {
         await contents.executeJavaScript(`document.querySelector('#settings-button').click()`);
         await until(`document.querySelector('#settings-menu:popover-open') && !${adapter}.disabled`);
         assert.equal(await contents.executeJavaScript(`${adapter}.checked`), enabled);
+        assert.equal(await contents.executeJavaScript(`${dotnet}.checked`), true);
     }
+    await contents.executeJavaScript(`${dotnet}.click()`);
+    await until(`!${dotnet}.disabled && !${dotnet}.checked && !${adapter}.checked`);
     await until(`document.querySelector('#settings-setup #setup-panel #welcome-copilot-status')?.textContent === 'Copilot signed in'
         && document.querySelector('#welcome-skills-status').textContent === 'Matt Pocock skills ready'`);
     if (inProject) assert.ok(await contents.executeJavaScript(`document.querySelector('#dashboard')

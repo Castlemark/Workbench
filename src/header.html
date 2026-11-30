@@ -49,8 +49,12 @@
                 <button class="quiet" type="button" data-zoom="in" aria-label="Zoom in">+</button>
             </div>
             <label>
-                <input id="settings-javascript-typescript" type="checkbox" disabled>
+                <input id="settings-javascript-typescript" data-language-adapter="javascriptTypescript" type="checkbox" disabled>
                 Enable JavaScript/TypeScript language analysis
+            </label>
+            <label>
+                <input id="settings-dotnet" data-language-adapter="dotnet" type="checkbox" disabled>
+                Enable .NET language analysis
             </label>
             <p id="settings-status" class="hint" role="status"></p>
             <div id="settings-setup"><!-- WORKBENCH_SETUP --></div>
