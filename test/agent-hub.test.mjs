@@ -207,6 +207,106 @@ test('language diagnostics use applicable JS/TS configuration for projects and m
     assert.deepEqual(excluded.diagnostics, []);
 });
 
+async function navigationFixture(t, files) {
+    const repo = await mkdtemp(path.join(import.meta.dirname, '.language-fixture-'));
+    t.after(() => rm(repo, { recursive: true, force: true }));
+    const save = (file, text) => writeFile(path.join(repo, file), text);
+    await Promise.all(Object.entries(files).map(([file, text]) => save(file, text)));
+    const { hub, client } = await hubFixture(t, { repo, languageAdapters: async () => ({ javascriptTypescript: true }) });
+    const { sessionId } = await hub.start({ settings, prompt: 'Navigate saved source' });
+    const tool = client.sessions.get(sessionId).config.tools.find(tool => tool.name === 'workbench_language');
+    return { save, navigate: async args => JSON.parse(await tool.handler(args, { sessionId })) };
+}
+
+test('language navigation follows a saved JavaScript import to its TypeScript definition', async t => {
+    const { navigate } = await navigationFixture(t, {
+        'tsconfig.json': '{"compilerOptions":{"allowJs":true,"types":[]},"include":["*.ts","*.mjs"]}',
+        'format.ts': 'export function format(value: number): string { return String(value); }\n',
+        'use.mjs': 'import { format } from "./format.js";\nformat(1);\n'
+    });
+    const result = await navigate({ operation: 'definition', file: 'use.mjs', line: 2, column: 1 });
+    assert.equal(result.outcome, 'complete', JSON.stringify(result));
+    assert.deepEqual(result.scope.projects, ['tsconfig.json']);
+    assert.equal(result.scope.fileCount, 2);
+    assert.deepEqual(result.definitions, [{ file: 'format.ts', line: 1, column: 17 }]);
+});
+
+test('semantic references exclude same-name locals and reflect saved edits', async t => {
+    const { navigate, save } = await navigationFixture(t, {
+        'format.ts': 'export function format() { return "message"; }\n',
+        'use.ts': 'import { format as display } from "./format";\ndisplay();\n',
+        'unrelated.cjs': 'function format() {}\nformat();\n'
+    });
+    const request = { operation: 'references', file: 'format.ts', line: 1, column: 17 };
+    const result = await navigate(request);
+    assert.equal(result.outcome, 'complete', JSON.stringify(result));
+    assert.equal(result.scope.kind, 'inferred');
+    assert.equal(result.scope.fileCount, 3);
+    assert.deepEqual(result.references, [
+        { file: 'use.ts', line: 1, column: 10 },
+        { file: 'use.ts', line: 2, column: 1 }
+    ]);
+    const fromUse = await navigate({ operation: 'references', file: 'use.ts', line: 2, column: 1 });
+    assert.equal(fromUse.outcome, 'complete', JSON.stringify(fromUse));
+    assert.deepEqual(fromUse.references, [{ file: 'use.ts', line: 2, column: 1 }]);
+    await save('use.ts', 'export {};\n');
+    const empty = await navigate(request);
+    assert.equal(empty.outcome, 'complete', JSON.stringify(empty));
+    assert.deepEqual(empty.references, []);
+});
+
+test('symbol inspection reads a CommonJS signature at a UTF-16 position', async t => {
+    const { navigate } = await navigationFixture(t, {
+        'common.cjs': [
+            '/** @param {string} name */',
+            'function greet(name) { return `Hello ${name}`; }',
+            'const label = "😀"; greet("World");'
+        ].join('\r\n')
+    });
+    const request = { operation: 'inspect', file: 'common.cjs', line: 3, column: 21 };
+    const result = await navigate(request);
+    assert.equal(result.outcome, 'complete', JSON.stringify(result));
+    assert.equal(result.symbol.display, 'function greet(name: string): string');
+    const { file, line, column } = result.symbol;
+    assert.deepEqual({ file, line, column }, { file: 'common.cjs', line: 3, column: 21 });
+    for (const invalid of [{ line: 1, column: 40 }, { column: 1.5 }, { column: undefined }]) {
+        const rejected = await navigate({ ...request, ...invalid });
+        assert.equal(rejected.outcome, 'unavailable', JSON.stringify(rejected));
+        assert.match(rejected.reason, /position|line and column/i);
+    }
+});
+
+test('file symbols locate named declarations and members in saved JavaScript', async t => {
+    const { navigate } = await navigationFixture(t, {
+        'geometry.mjs': 'export class Point {\n  distance() { return 0; }\n}\nexport const origin = new Point();\n'
+    });
+    const result = await navigate({ operation: 'file-symbols', file: 'geometry.mjs' });
+    assert.equal(result.outcome, 'complete', JSON.stringify(result));
+    assert.deepEqual(result.symbols, [
+        { name: 'Point', kind: 'class', file: 'geometry.mjs', line: 1, column: 14 },
+        { name: 'distance', kind: 'method', file: 'geometry.mjs', line: 2, column: 3 },
+        { name: 'origin', kind: 'const', file: 'geometry.mjs', line: 4, column: 14 }
+    ]);
+});
+
+test('navigation marks capped references and reports a requested file excluded from configuration', async t => {
+    const { navigate } = await navigationFixture(t, {
+        'tsconfig.json': '{"compilerOptions":{"types":[]},"files":["many.ts"]}',
+        'many.ts': 'function call() {}\n' + 'call();\n'.repeat(101),
+        'excluded.ts': 'export const excluded = true;\n'
+    });
+    const references = await navigate({ operation: 'references', file: 'many.ts', line: 1, column: 10 });
+    assert.equal(references.outcome, 'partial', JSON.stringify(references));
+    assert.equal(references.truncated, true);
+    assert.equal(references.references.length, 100);
+    assert.deepEqual(references.references.at(-1), { file: 'many.ts', line: 101, column: 1 });
+    const excluded = await navigate({ operation: 'file-symbols', file: 'excluded.ts' });
+    assert.equal(excluded.outcome, 'partial');
+    assert.deepEqual(excluded.scope.projects, ['tsconfig.json']);
+    assert.deepEqual(excluded.omittedFiles, ['excluded.ts']);
+    assert.deepEqual(excluded.symbols, []);
+});
+
 test('unavailable bundled tooling does not request installation and leaves unsupported queries distinct', async t => {
     const repo = await mkdtemp(path.join(import.meta.dirname, '.language-fixture-'));
     t.after(() => rm(repo, { recursive: true, force: true }));
@@ -226,7 +326,7 @@ test('unavailable bundled tooling does not request installation and leaves unsup
     assert.equal(session.config.permissionMode, 'manual');
     assert.notEqual(tool.skipPermission, true);
     assert.equal((await analyze({ operation: 'diagnostics', file: 'example.cs' })).outcome, 'unsupported');
-    assert.equal((await analyze({ operation: 'references', file: 'example.ts' })).outcome, 'unsupported');
+    assert.equal((await analyze({ operation: 'rename', file: 'example.ts' })).outcome, 'unsupported');
     assert.equal(toolingAttempts, 0);
     const unavailable = await analyze({ operation: 'diagnostics', file: 'example.ts' });
     assert.equal(unavailable.outcome, 'unavailable');

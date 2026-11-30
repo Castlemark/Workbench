@@ -42,7 +42,67 @@ function diagnostic(ts, root, item) {
     return result;
 }
 
-export function diagnoseJavaScriptTypeScript(ts, repo, { file, language }, result) {
+function sourceOffset(source, line, column) {
+    const starts = source.getLineStarts();
+    const start = starts[line - 1];
+    if (start === undefined) return null;
+    let end = starts[line] ?? source.text.length;
+    while (end > start && /[\r\n\u2028\u2029]/.test(source.text[end - 1])) end--;
+    const offset = start + column - 1;
+    return offset <= end ? offset : null;
+}
+
+function compareLocations(a, b) {
+    return a.file.localeCompare(b.file) || a.line - b.line || a.column - b.column;
+}
+
+function navigate(ts, service, source, { operation, line, column }, locate) {
+    const file = source.fileName;
+    if (operation === 'file-symbols') {
+        const symbols = [];
+        function visit(items) {
+            for (const item of items ?? []) {
+                const span = item.nameSpan ?? item.spans[0];
+                const location = span && locate(file, span.start);
+                if (location) symbols.push({ name: item.text, kind: item.kind, ...location });
+                visit(item.childItems);
+            }
+        }
+        visit(service.getNavigationTree(file).childItems);
+        return { symbols: symbols.sort(compareLocations) };
+    }
+
+    const offset = sourceOffset(source, line, column);
+    if (offset === null) return { reason: 'The position is outside the saved source file.' };
+    if (operation === 'definition') {
+        const definitions = (service.getDefinitionAtPosition(file, offset) ?? [])
+            .map(entry => locate(entry.fileName, entry.textSpan.start)).filter(Boolean);
+        return { definitions };
+    }
+    if (operation === 'inspect') {
+        const info = service.getQuickInfoAtPosition(file, offset);
+        return { symbol: info ? {
+            ...locate(file, info.textSpan.start), kind: info.kind,
+            display: ts.displayPartsToString(info.displayParts),
+            documentation: ts.displayPartsToString(info.documentation)
+        } : null };
+    }
+
+    const unique = new Map();
+    for (const { definition, references } of service.findReferences(file, offset) ?? []) {
+        for (const entry of references) {
+            // TypeScript does not set isDefinition for every reference group.
+            if (entry.isDefinition || (entry.fileName === definition.fileName &&
+                entry.textSpan.start === definition.textSpan.start)) continue;
+            const location = locate(entry.fileName, entry.textSpan.start);
+            if (location) unique.set(JSON.stringify(location), location);
+        }
+    }
+    return { references: [...unique.values()].sort(compareLocations) };
+}
+
+export function analyzeJavaScriptTypeScript(ts, repo, { operation = 'diagnostics', file, language, line, column }, result) {
+    const navigating = operation !== 'diagnostics';
     const root = ts.sys.realpath(path.resolve(repo));
     const target = file === undefined ? null : path.resolve(root, file);
     const normalize = name => ts.sys.useCaseSensitiveFileNames ? path.normalize(name) : path.normalize(name).toLowerCase();
@@ -96,6 +156,17 @@ export function diagnoseJavaScriptTypeScript(ts, repo, { file, language }, resul
     const source = target ? [target] : host.readDirectory(root, extensions, ignored).map(path.normalize).sort();
     const covered = new Set();
     const diagnostics = new Map();
+    let navigation = operation === 'definition' ? { definitions: [] } : operation === 'references' ? { references: [] }
+        : operation === 'inspect' ? { symbol: null } : operation === 'file-symbols' ? { symbols: [] } : {};
+    function locate(program, name, start) {
+        const source = program.getSourceFile(name);
+        if (!source || !projectPath(name) || !readable(name)) {
+            omittedFiles.add(projectPath(name) ? relative(root, name) : '(outside active project)');
+            return null;
+        }
+        const position = source.getLineAndCharacterOfPosition(start);
+        return { file: relative(root, name), line: position.line + 1, column: position.character + 1 };
+    }
     const record = item => {
         const entry = diagnostic(ts, root, item);
         diagnostics.set(JSON.stringify(entry), entry);
@@ -116,6 +187,19 @@ export function diagnoseJavaScriptTypeScript(ts, repo, { file, language }, resul
         });
         try {
             const optionErrors = service.getCompilerOptionsDiagnostics();
+            const optionIncomplete = optionErrors.some(item => item.category === ts.DiagnosticCategory.Error);
+            if (navigating) {
+                const program = service.getProgram();
+                const source = report.length && program?.getSourceFile(report[0]);
+                if (!source) return optionIncomplete;
+                for (const included of program.getSourceFiles()) {
+                    if (!program.isSourceFileDefaultLibrary(included) && projectPath(included.fileName) &&
+                        readable(included.fileName)) covered.add(normalize(included.fileName));
+                }
+                navigation = { ...navigation, ...navigate(ts, service, source, { operation, line, column },
+                    (name, start) => locate(program, name, start)) };
+                return optionIncomplete;
+            }
             optionErrors.forEach(record);
             for (const name of report) {
                 if (!service.getProgram()?.getSourceFile(name)) {
@@ -126,14 +210,14 @@ export function diagnoseJavaScriptTypeScript(ts, repo, { file, language }, resul
                 service.getSyntacticDiagnostics(name).forEach(record);
                 service.getSemanticDiagnostics(name).forEach(record);
             }
-            return optionErrors.some(item => item.category === ts.DiagnosticCategory.Error);
+            return optionIncomplete;
         } finally {
             service.dispose();
         }
     }
     for (const { config, parsed, errors } of selected) {
         const label = projectPath(config) ? relative(root, config) : '(outside active project)';
-        errors.forEach(record);
+        if (!navigating) errors.forEach(record);
         if (!parsed || errors.length) omittedProjects.add(label);
         if (!parsed) continue;
         const files = parsed.fileNames.map(path.normalize).filter(name => {
@@ -147,7 +231,11 @@ export function diagnoseJavaScriptTypeScript(ts, repo, { file, language }, resul
     }
     const inferred = source.filter(name => !covered.has(normalize(name)) &&
         !(target ? selected.length : projects.some(project => within(path.dirname(project.config), name))));
-    const inferredIncomplete = run(inferred, inferredOptions, inferred);
+    const inferredFiles = navigating && inferred.length
+        ? [...inferred, ...host.readDirectory(root, extensions, ignored).filter(name => normalize(name) !== normalize(target) &&
+            !projects.some(project => within(path.dirname(project.config), name)))]
+        : inferred;
+    const inferredIncomplete = run(inferredFiles, inferredOptions, inferred);
     for (const name of source) {
         if (!covered.has(normalize(name))) omittedFiles.add(relative(root, name));
     }
@@ -159,9 +247,14 @@ export function diagnoseJavaScriptTypeScript(ts, repo, { file, language }, resul
         fileCount: covered.size
     };
     const limit = 100;
-    const truncated = [diagnostics.size, omittedFiles.size, omittedProjects.size].some(count => count > limit);
-    return result(truncated || omittedFiles.size || omittedProjects.size || inferredIncomplete ? 'partial' : 'complete', {
-        scope, diagnostics: [...diagnostics.values()].slice(0, limit), truncated,
+    const lists = Object.keys(navigation).filter(key => Array.isArray(navigation[key]));
+    const truncated = [diagnostics.size, omittedFiles.size, omittedProjects.size, ...lists.map(key => navigation[key].length)]
+        .some(count => count > limit);
+    for (const key of lists) navigation[key] = navigation[key].slice(0, limit);
+    const outcome = navigation.reason ? 'unavailable'
+        : truncated || omittedFiles.size || omittedProjects.size || inferredIncomplete ? 'partial' : 'complete';
+    return result(outcome, {
+        scope, diagnostics: [...diagnostics.values()].slice(0, limit), truncated, ...navigation,
         omittedFiles: [...omittedFiles].sort().slice(0, limit), omittedProjects: [...omittedProjects].sort().slice(0, limit)
     });
 }
