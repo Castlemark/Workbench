@@ -223,7 +223,7 @@ export function createChat({ token, request }) {
     const showDiffPreview = installDiffPreview(dialog, log);
     const { append, markdown, nearBottom, stackSummary, createTranscript, appendPreviousStepDivider, withMotion, trackResize,
         appendMessageAttachments, appendResumed, groupFinishedSummaries, updateToolGroup, renderMessage, makeToolRow, finishToolRow,
-        linkDependentAction, describeRow, showProgress, clearProgress } =
+        linkDependentAction, describeRow, showProgress, clearProgress, stampMessage, stampSummary, syncStackTime } =
         createTranscriptRenderer({ log, showDiffPreview, summaryIcon, toolPreview, subagentStateLabels });
     const pendingRequests = $('#chat-pending-requests');
     const renderPendingRequests = createPendingRequests($('#chat-pending-reveal'), pendingRequests, {
@@ -1172,9 +1172,10 @@ export function createChat({ token, request }) {
 
     // Transcript -------------------------------------------------------------
 
-    function appendSessionAction(label) {
+    function appendSessionAction(label, timestamp) {
         const bubble = element('div', undefined, 'chat-message user');
         bubble.append(element('p', label, 'chat-tool-title'));
+        stampMessage(bubble, timestamp);
         append(bubble);
     }
 
@@ -1206,18 +1207,16 @@ export function createChat({ token, request }) {
         }
         const stack = row.parentElement;
         row.remove();
-        if (!stack.childElementCount) {
-            stack.remove();
-        }
+        syncStackTime(stack);
         view.tools.delete(toolCallId);
     }
 
-    function completeTool(data, transcript) {
+    function completeTool(data, transcript, timestamp) {
         const row = transcript.tools.get(data.toolCallId);
         if (!row) {
             return;
         }
-        finishToolRow(row, data);
+        finishToolRow(row, data, timestamp);
         const agent = transcript === view && view.subagents.get(data.toolCallId);
         if (agent) {
             const follow = nearBottom(agent.transcript.log);
@@ -1273,7 +1272,7 @@ export function createChat({ token, request }) {
         subagentPreview.refresh(agent, follow);
     }
 
-    function renderSubagentLaunch(agent) {
+    function renderSubagentLaunch(agent, timestamp) {
         const assignment = agent.assignment;
         const detail = agent.description && agent.description !== assignment ? `${assignment}\n\n${agent.description}` : assignment;
         let row = agent.launchRow;
@@ -1300,6 +1299,7 @@ export function createChat({ token, request }) {
         const previous = group && row.previousElementSibling;
         const next = group && row.nextElementSibling;
         trackResize(row);
+        stampSummary(row, timestamp);
         if (group) group.replaceWith(...row.parentElement.children);
 
         row.dataset.launchState = agent.state;
@@ -1319,6 +1319,7 @@ export function createChat({ token, request }) {
     function attachDispatch(agent, tool) {
         const stick = nearBottom();
         const parent = tool.parentElement;
+        const stack = tool.closest('.chat-summary-stack');
         trackResize(tool);
         agent.assignment = tool.dataset.summary || 'Subagent';
         tool.querySelector(':scope > summary > .chat-tool-summary:not(.chat-modified-files)')?.remove();
@@ -1332,9 +1333,8 @@ export function createChat({ token, request }) {
             } else {
                 updateToolGroup(group);
             }
-        } else if (parent?.classList.contains('chat-summary-stack') && !parent.childElementCount) {
-            parent.remove();
         }
+        syncStackTime(stack);
         renderSubagent(agent);
         if (agent.launchRow) renderSubagentLaunch(agent);
         if (stick) log.scrollTop = log.scrollHeight;
@@ -1346,17 +1346,17 @@ export function createChat({ token, request }) {
             ?? view.subagents.get(event.agentId);
     }
 
-    function renderTranscriptEvent(type, data, transcript) {
+    function renderTranscriptEvent({ type, data, timestamp }, transcript) {
         if (type === 'tool.execution_start') return toolRow(data, transcript);
-        if (type === 'tool.execution_complete') return completeTool(data, transcript);
+        if (type === 'tool.execution_complete') return completeTool(data, transcript, timestamp);
         if (type === 'user.message' && transcript === view) {
             session.acknowledge(data.clientTurnId);
             if (data.request?.kind === 'resume' || (!data.request && data.content === resumePrompt && !data.attachments?.length)) {
-                appendResumed(data.content);
+                appendResumed(data.content, timestamp);
                 return;
             }
         }
-        renderMessage(type, data, transcript);
+        renderMessage(type, data, transcript, timestamp);
     }
 
     function updateSubagentTime(agent) {
@@ -1372,13 +1372,14 @@ export function createChat({ token, request }) {
         }
     }
 
-    function cancelRunningSubagents(endedAt = Date.now()) {
+    function cancelRunningSubagents(timestamp) {
+        const endedAt = Date.parse(timestamp) || Date.now();
         for (const agent of view.subagents.values()) {
             if (agent.state !== 'running') continue;
             agent.state = 'cancelled';
             agent.durationMs = Math.max(0, endedAt - agent.startedAt);
             renderSubagent(agent);
-            renderSubagentLaunch(agent);
+            renderSubagentLaunch(agent, timestamp);
         }
     }
 
@@ -1549,7 +1550,7 @@ export function createChat({ token, request }) {
         groupFinishedSummaries(row, log, editGroup);
     }
 
-    function resolveCard(requestId, outcome, toolCallId) {
+    function resolveCard(requestId, outcome, toolCallId, timestamp) {
         const card = view.cards.get(requestId);
         if (view.pending.has(requestId)) {
             const index = requestId === view.selectedRequestId ? [...view.pending].indexOf(requestId) : 0;
@@ -1576,6 +1577,8 @@ export function createChat({ token, request }) {
             card.classList.add('resolved');
             compactCard(card, outcome);
         }
+        const summary = card?.closest('.chat-request');
+        if (summary) stampSummary(summary, timestamp);
         if (outcome && card?.request.kind === 'permission') {
             const callId = permissionToolCallId(card);
             const row = callId && view.tools.get(callId);
@@ -1593,7 +1596,8 @@ export function createChat({ token, request }) {
         try {
             showError(null);
             await request('agent/respond', { sessionId: context.sessionId, ...answer });
-            withMotion(() => resolveCard(answer.requestId, answerOutcome(answer)));
+            withMotion(() => resolveCard(answer.requestId, answerOutcome(answer), undefined,
+                card.classList.contains('resolved') ? undefined : Date.now()));
         } catch (error) {
             controls.forEach(control => { control.disabled = isReadOnly(); });
             showError(error.message);
@@ -1646,7 +1650,7 @@ export function createChat({ token, request }) {
                 break;
             case 'assistant.turn_start':
                 clearProgress();
-                if (data.resumed) appendResumed();
+                if (data.resumed) appendResumed(undefined, event.timestamp);
                 setStatus(sessionTurnStatus(view.status, event.type));
                 break;
             case 'assistant.turn_end':
@@ -1674,10 +1678,10 @@ export function createChat({ token, request }) {
                         && !context.starting && !context.readOnly) {
                         handoffDraft = readHandoffDraft(data.content) ?? handoffDraft;
                     }
-                    renderTranscriptEvent(event.type, data, view);
+                    renderTranscriptEvent(event, view);
                 } else if (agent) {
                     const follow = nearBottom(agent.transcript.log);
-                    renderTranscriptEvent(event.type, data, agent.transcript);
+                    renderTranscriptEvent(event, agent.transcript);
                     if (event.type === 'tool.execution_start') {
                         agent.activity = `${data.title}${data.summary ? `: ${data.summary}` : ''}`;
                         renderSubagent(agent, follow);
@@ -1715,7 +1719,9 @@ export function createChat({ token, request }) {
                 renderSubagent(agent);
                 const dispatch = view.tools.get(data.toolCallId);
                 if (dispatch && !existing) attachDispatch(agent, dispatch);
+                delete agent.launchRow?.dataset.finishedAt;
                 renderSubagentLaunch(agent);
+                syncStackTime(agent.launchRow.closest('.chat-summary-stack'));
                 syncWorkingIndicator();
                 break;
             }
@@ -1727,7 +1733,7 @@ export function createChat({ token, request }) {
                     agent.durationMs = data.durationMs ?? Date.now() - agent.startedAt;
                     agent.error = data.error;
                     renderSubagent(agent);
-                    renderSubagentLaunch(agent);
+                    renderSubagentLaunch(agent, event.timestamp);
                     syncWorkingIndicator();
                 }
                 break;
@@ -1742,7 +1748,7 @@ export function createChat({ token, request }) {
                 }
                 break;
             case 'permission.completed':
-                resolveCard(data.requestId, permissionOutcome(data.result), data.toolCallId);
+                resolveCard(data.requestId, permissionOutcome(data.result), data.toolCallId, event.timestamp);
                 break;
             case 'user_input.requested':
                 if (data.delegated) {
@@ -1752,7 +1758,7 @@ export function createChat({ token, request }) {
                         const row = card.closest('.chat-request');
                         const stack = row?.parentElement;
                         row?.remove();
-                        if (stack?.matches('.chat-summary-stack:empty')) stack.remove();
+                        syncStackTime(stack);
                         view.cards.delete(data.requestId);
                     }
                 } else {
@@ -1766,13 +1772,13 @@ export function createChat({ token, request }) {
             case 'workbench.input_history':
                 view.inputTools.set(data.requestId, data.toolCallId);
                 addCard('input', data);
-                resolveCard(data.requestId, answerOutcome({ kind: 'input', answer: data.answer }));
+                resolveCard(data.requestId, answerOutcome({ kind: 'input', answer: data.answer }), undefined, event.timestamp);
                 break;
             case 'workbench.plan':
                 addCard('plan', data);
                 break;
             case 'workbench.resolved':
-                resolveCard(data.requestId, data.kind ? answerOutcome(data) : null);
+                resolveCard(data.requestId, data.kind ? answerOutcome(data) : null, undefined, event.timestamp);
                 break;
             case 'session.error':
                 append(element('p', data.message, 'chat-error'));
@@ -1802,8 +1808,8 @@ export function createChat({ token, request }) {
             case 'abort':
             case 'session.idle': {
                 clearProgress();
-                if (event.type === 'abort') appendSessionAction('Session stopped');
-                cancelRunningSubagents(Date.parse(event.timestamp) || Date.now());
+                if (event.type === 'abort') appendSessionAction('Session stopped', event.timestamp);
+                cancelRunningSubagents(event.timestamp);
                 setStatus(sessionTurnStatus(view.status, event.type));
                 break;
             }
@@ -2024,6 +2030,7 @@ export function createChat({ token, request }) {
         const status = element('p', session === 'new' ? 'Starting session\u2026' : 'Sending skill request\u2026', 'chat-start-progress');
         status.setAttribute('role', 'status');
         bubble.append(skill, status);
+        stampMessage(bubble, Date.now());
         withMotion(() => append(bubble));
         return { bubble, status };
     }
@@ -2035,6 +2042,7 @@ export function createChat({ token, request }) {
         const status = element('p', resume ? 'Sending resume request\u2026' : 'Sending\u2026', 'chat-start-progress');
         status.setAttribute('role', 'status');
         bubble.append(status);
+        stampMessage(bubble, Date.now());
         withMotion(() => append(bubble));
         return { bubble, status };
     }
@@ -2562,7 +2570,7 @@ export function createChat({ token, request }) {
                 if (event.type === 'assistant.intent' && event.data.intent) reportProgress(event.data.intent);
                 if (['user.message', 'assistant.message', 'assistant.message_delta', 'assistant.reasoning',
                     'assistant.reasoning_delta', 'tool.execution_start', 'tool.execution_complete'].includes(event.type)) {
-                    renderTranscriptEvent(event.type, event.data, transcript);
+                    renderTranscriptEvent(event, transcript);
                 }
             },
             onError(message, { initialized, terminal }) {

@@ -1136,7 +1136,7 @@ async function checkChat(contents) {
         const log = document.querySelector('#chat-log');
         const limit = log.querySelector('.chat-summary-stack').getBoundingClientRect().width;
         const users = [...log.querySelectorAll('.chat-message.user')];
-        return users.some(bubble => bubble.textContent === 'Session stopped')
+        return users.some(bubble => bubble.querySelector('p')?.textContent === 'Session stopped')
             && users.every(bubble => bubble.getBoundingClientRect().width < limit);
     })()`), 'Plain messages, stop markers, and folded skill requests size to their content');
     await checkBubbleTails(contents);
@@ -1375,8 +1375,8 @@ async function checkChat(contents) {
             && closing > collapsed && closing < expanded && Math.abs(foldedAgain - collapsed) < 1
             && result.fixedRight, JSON.stringify(result));
     }
-    const emit = (type, data) => {
-        const next = event(type, data);
+    const emit = (type, data, timestamp = new Date().toISOString()) => {
+        const next = { type, data, timestamp };
         rows.push(next);
         publish(next);
     };
@@ -1424,7 +1424,76 @@ async function checkChat(contents) {
     assert.ok(Math.abs(joiningHeight - oldHeight) < 1, 'The bubble grows from its previous height');
     assert.equal(await contents.executeJavaScript(logScroll), 0, 'Joining a bubble does not scroll a reader back to the bottom');
     await contents.executeJavaScript(`${logScroll} = document.querySelector('#chat-log').scrollHeight`);
-    for (const id of ['motion-first', 'motion-second']) emit('tool.execution_complete', { toolCallId: id, success: true });
+    const latestCompletion = new Date(Date.now() - 70_000).toISOString();
+    const earlierCompletion = new Date(Date.now() - 180_000).toISOString();
+    const stackTime = `document.querySelector(${JSON.stringify(motionStack + ' > time')})`;
+    assert.equal(await contents.executeJavaScript(`${stackTime} === null`), true, 'Running-only summaries have no completion timestamp');
+    emit('tool.execution_complete', { toolCallId: 'motion-second', success: true }, earlierCompletion);
+    await until(`${stackTime}?.dateTime === ${JSON.stringify(earlierCompletion)}`);
+    emit('tool.execution_complete', { toolCallId: 'motion-first', success: true }, latestCompletion);
+    await until(`${stackTime}?.dateTime === ${JSON.stringify(latestCompletion)}`);
+    assert.ok(await contents.executeJavaScript(`(() => {
+        const time = ${stackTime};
+        const originalNow = Date.now;
+        try {
+            Date.now = () => Date.parse(time.dateTime) + 3600000;
+            document.dispatchEvent(new Event('visibilitychange'));
+            return time.firstElementChild.textContent === 'an hour ago';
+        } finally {
+            Date.now = originalNow;
+            document.dispatchEvent(new Event('visibilitychange'));
+        }
+    })()`), 'Relative time refreshes without changing the saved timestamp');
+    const timestampLayout = await contents.executeJavaScript(`(() => {
+        const time = ${stackTime};
+        const below = () => time.getBoundingClientRect().top >= time.parentElement.getBoundingClientRect().bottom;
+        const narrow = below();
+        const log = document.querySelector('#chat-log');
+        log.style.width = '820px';
+        const wide = below();
+        log.style.removeProperty('width');
+        time.focus({ preventScroll: true });
+        const [relative, exact] = time.children;
+        const fade = exact.getAnimations().find(animation => animation.transitionProperty === 'opacity');
+        if (fade) fade.finish();
+        const result = { narrow, wide, relative: relative.textContent, exact: exact.textContent,
+            animated: Boolean(fade), visible: Number(getComputedStyle(exact).opacity) };
+        time.blur();
+        return result;
+    })()`);
+    assert.ok(timestampLayout.narrow && timestampLayout.wide && timestampLayout.animated && timestampLayout.visible === 1,
+        JSON.stringify(timestampLayout));
+    assert.equal(timestampLayout.relative, 'a minute ago');
+    assert.match(timestampLayout.exact, /^\d{2}:\d{2}:\d{2} - \d{2}\/\d{2}\/\d{4}$/);
+    await pointer('mouseMoved', 1, 1);
+    await until(`getComputedStyle(${stackTime}).opacity === '0'`);
+    const hoverTimestamp = async expression => {
+        const [x, y] = await contents.executeJavaScript(`(() => {
+            const node = ${expression};
+            node.scrollIntoView({ block: 'center' });
+            const { left, top, width, height } = node.getBoundingClientRect();
+            return [left + width / 2, top + height / 2];
+        })()`);
+        await pointer('mouseMoved', x, y);
+    };
+    await hoverTimestamp(`${stackTime}.parentElement`);
+    await until(`getComputedStyle(${stackTime}).opacity === '1'`);
+    assert.equal(await contents.executeJavaScript(`getComputedStyle(${stackTime}.firstElementChild).opacity`), '1');
+    await hoverTimestamp(stackTime);
+    await until(`getComputedStyle(${stackTime}.lastElementChild).opacity === '1'`);
+    await pointer('mouseMoved', 1, 1);
+    await until(`getComputedStyle(${stackTime}).opacity === '0'`);
+    const userTimestamp = new Date(Date.now() - 86400_000).toISOString();
+    emit('user.message', { content: 'Timestamped user fixture' }, userTimestamp);
+    await until(`Array.from(document.querySelectorAll('#chat-log > .chat-message.user')).some(bubble =>
+        bubble.querySelector('p')?.textContent === 'Timestamped user fixture'
+        && bubble.querySelector('time')?.dateTime === ${JSON.stringify(userTimestamp)})`);
+    const assistantTimestamp = new Date(Date.now() - 31 * 86400_000).toISOString();
+    emit('assistant.message', { messageId: 'timestamp-message', content: 'Timestamped assistant fixture' }, assistantTimestamp);
+    await until(`document.querySelector('[data-text="Timestamped assistant fixture"] > time')?.dateTime === ${JSON.stringify(assistantTimestamp)}`);
+    assert.deepEqual(await contents.executeJavaScript(`Array.from(document.querySelectorAll('#chat-log > .chat-message > time'))
+        .filter(time => [${JSON.stringify(userTimestamp)}, ${JSON.stringify(assistantTimestamp)}].includes(time.dateTime))
+        .map(time => time.querySelector('.chat-timestamp-relative').textContent)`), ['a day ago', 'a month ago']);
 
     const delegate = (id, assignment = id) => {
         if (assignment) emit('tool.execution_start', { toolCallId: id, toolName: 'task', title: 'task', summary: assignment });
@@ -1513,7 +1582,7 @@ async function checkChat(contents) {
             const trigger = document.querySelector('.chat-subagent-name');
             const viewport = document.documentElement.clientHeight;
             const { x, width, height } = trigger.getBoundingClientRect();
-            trigger.getBoundingClientRect = () => new DOMRect(x, ${above} ? viewport - 40 : viewport * 0.57, width, height);
+            trigger.getBoundingClientRect = () => new DOMRect(x, ${above} ? viewport - 40 : viewport * 0.48, width, height);
             trigger.click();
         })()`);
         await until(`document.querySelector('#subagent-preview:popover-open')`);
@@ -1798,12 +1867,12 @@ async function checkChat(contents) {
     }
     emit('assistant.message', { messageId: 'progress-reply', content: 'Here is the result.' });
     await until(`document.querySelector('#chat-log > .chat-progress:last-child')?.textContent === 'Verifying the result'
-        && Array.from(document.querySelectorAll('#chat-log > .chat-message.assistant.markdown-body')).some(row => row.textContent.trim() === 'Checking the next file.')
-        && document.querySelector('#chat-log > .chat-progress').previousElementSibling?.textContent.trim() === 'Here is the result.'`);
+        && Array.from(document.querySelectorAll('#chat-log > .chat-message.assistant.markdown-body')).some(row => row.dataset.text === 'Checking the next file.')
+        && document.querySelector('#chat-log > .chat-progress').previousElementSibling?.dataset.text === 'Here is the result.'`);
     sessionStatus = 'idle';
     emit('assistant.turn_end', {});
     const finishedProgress = `!document.querySelector('#chat-log .chat-progress')
-        && Array.from(document.querySelectorAll('#chat-log > .chat-message.assistant')).some(row => row.textContent.trim() === 'Here is the result.')`;
+        && Array.from(document.querySelectorAll('#chat-log > .chat-message.assistant')).some(row => row.dataset.text === 'Here is the result.')`;
     const verifyNarration = async () => {
         await until(finishedProgress);
         assert.deepEqual(await contents.executeJavaScript(`(() => {
@@ -1823,7 +1892,7 @@ async function checkChat(contents) {
         'Thinking previews show only the first line without replacing the full details');
         assert.deepEqual(await contents.executeJavaScript(`(() => {
             const narration = Array.from(document.querySelectorAll('#chat-log > .chat-message.assistant.markdown-body'))
-                .find(row => row.textContent.trim() === 'Checking the next file.');
+                .find(row => row.dataset.text === 'Checking the next file.');
             return [narration?.previousElementSibling?.textContent.includes('Reading the setup'),
                 narration?.checkVisibility(), narration?.nextElementSibling?.textContent.includes('Verifying the setup')];
         })()`), [true, true, true]);
@@ -1941,6 +2010,14 @@ async function checkChat(contents) {
     await until(`document.querySelector('#chat-log').textContent.includes('Previous profile selected.')`);
     assert.equal(await contents.executeJavaScript(`document.querySelector('[data-text="Previous profile selected."]').getAnimations().length`), 0,
         'Live arrivals skip animation with reduced motion');
+    assert.deepEqual(await contents.executeJavaScript(`(() => {
+        const time = document.querySelector('[data-text="Previous profile selected."] > time');
+        time.focus({ preventScroll: true });
+        const exact = time.lastElementChild;
+        const result = [getComputedStyle(exact).opacity, exact.getAnimations().length];
+        time.blur();
+        return result;
+    })()`), ['1', 0], 'Reduced motion shows the exact time without fading');
     const agentPicker = `(() => {
         const select = document.querySelector('#chat-agent');
         const selected = select.selectedOptions[0];

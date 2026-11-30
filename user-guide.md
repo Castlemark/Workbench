@@ -243,6 +243,10 @@ streams messages, tool activity, and the agent's current intent, and replays its
 history after a reload. New messages and summaries ease into place, including
 when a summary joins an existing bubble. History replay and reduced-motion mode
 skip these animations. Picker choices are remembered between launches.
+Hover or focus a message or summary bubble to reveal its relative timestamp
+beneath it. A summary bubble shows the latest completion inside it, even when
+summaries finish out of order. Hover or focus the timestamp itself to see its
+exact local time and date.
 Press Escape or click outside a popup to dismiss it. While chat is open,
 scrolling stays inside chat rather than moving the dashboard behind it.
 When Copilot links an ask-user tool call to a question, the question replaces

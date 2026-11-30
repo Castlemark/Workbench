@@ -27,6 +27,29 @@ export function toolGroupTitle(title, count) {
 
 export const firstSummaryLine = text => (text ?? '').replace(/[*_`#>]/g, '').trim().split('\n')[0];
 
+const ageUnits = [
+    ['year', 365 * 86400], ['month', 30 * 86400], ['week', 7 * 86400],
+    ['day', 86400], ['hour', 3600], ['minute', 60]
+];
+
+export function relativeChatTime(timestamp, now = Date.now()) {
+    const seconds = (now - timestamp) / 1000;
+    for (const [unit, size] of ageUnits) {
+        const count = Math.floor(seconds / size);
+        if (count === 1) return `${unit === 'hour' ? 'an' : 'a'} ${unit} ago`;
+        if (count > 1) return `${count} ${unit}s ago`;
+    }
+    return 'just now';
+}
+
+function exactChatTime(date) {
+    const pad = value => String(value).padStart(2, '0');
+    return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
+        + ` - ${pad(date.getDate())}/${pad(date.getMonth() + 1)}/${date.getFullYear()}`;
+}
+
+const timestampValue = value => typeof value === 'number' ? value : Date.parse(value);
+
 export function createTranscriptRenderer({ log, showDiffPreview, summaryIcon, toolPreview, subagentStateLabels }) {
     const records = new WeakMap();
     const pairs = new WeakMap();
@@ -35,6 +58,63 @@ export function createTranscriptRenderer({ log, showDiffPreview, summaryIcon, to
     const following = new WeakMap();
     let changes;
     let progress;
+
+    function updateRelativeTime(time, value, now) {
+        const label = relativeChatTime(value, now);
+        if (time.firstElementChild.textContent !== label) time.firstElementChild.textContent = label;
+    }
+
+    function refreshRelativeTimes() {
+        if (document.hidden) return;
+        const now = Date.now();
+        for (const time of document.querySelectorAll('time.chat-timestamp')) {
+            updateRelativeTime(time, Date.parse(time.dateTime), now);
+        }
+    }
+    setInterval(refreshRelativeTimes, 5000);
+    document.addEventListener('visibilitychange', refreshRelativeTimes);
+
+    function stampMessage(bubble, timestamp, { once = false } = {}) {
+        const value = timestampValue(timestamp);
+        if (!Number.isFinite(value)) return;
+        let time = bubble.querySelector(':scope > .chat-timestamp');
+        if (time && once) return;
+        if (!time) {
+            time = element('time', undefined, 'chat-timestamp');
+            time.tabIndex = 0;
+            time.setAttribute('aria-live', 'off');
+            time.append(element('span', '', 'chat-timestamp-relative'), element('span', '', 'chat-timestamp-exact'));
+            time.lastElementChild.setAttribute('aria-hidden', 'true');
+            bubble.prepend(time);
+        }
+        const date = new Date(value);
+        if (time.dateTime !== date.toISOString()) {
+            time.dateTime = date.toISOString();
+            time.lastElementChild.textContent = exactChatTime(date);
+            time.setAttribute('aria-label', time.lastElementChild.textContent);
+        }
+        updateRelativeTime(time, value);
+    }
+
+    function syncStackTime(stack) {
+        if (!stack?.matches('.chat-summary-stack')) return;
+        const finished = stack.querySelectorAll('[data-finished-at]:not([hidden])');
+        let latest = -Infinity;
+        for (const row of finished) latest = Math.max(latest, Number(row.dataset.finishedAt));
+        if (Number.isFinite(latest)) {
+            stampMessage(stack, latest);
+        } else {
+            stack.querySelector(':scope > .chat-timestamp')?.remove();
+            if (!stack.childElementCount) stack.remove();
+        }
+    }
+
+    function stampSummary(row, timestamp) {
+        const value = timestampValue(timestamp);
+        if (!Number.isFinite(value)) return;
+        row.dataset.finishedAt = value;
+        syncStackTime(row.closest('.chat-summary-stack'));
+    }
 
     function withMotion(update) {
         if (changes || !matchMedia('(prefers-reduced-motion: no-preference)').matches) return update();
@@ -113,8 +193,9 @@ export function createTranscriptRenderer({ log, showDiffPreview, summaryIcon, to
         return row;
     }
 
-    function finishToolRow(row, data) {
+    function finishToolRow(row, data, timestamp) {
         track(row);
+        stampSummary(row, timestamp);
         row.classList.remove('running');
         row.classList.add(data.success ? 'succeeded' : 'failed');
         const output = row.lastElementChild;
@@ -168,17 +249,22 @@ export function createTranscriptRenderer({ log, showDiffPreview, summaryIcon, to
             track(before);
             before.append(...anchors, row);
             if (after?.classList.contains('chat-summary-stack')) {
-                before.append(...after.children);
+                before.append(...after.querySelectorAll(':scope > :not(.chat-timestamp)'));
                 after.remove();
             }
+            syncStackTime(before);
         } else if (after?.classList.contains('chat-summary-stack')) {
             track(after);
-            after.prepend(...anchors, row);
+            const time = after.querySelector(':scope > .chat-timestamp');
+            if (time) time.after(...anchors, row);
+            else after.prepend(...anchors, row);
+            syncStackTime(after);
         } else {
             const stack = element('div', undefined, 'chat-summary-stack');
             track(stack, row.parentElement, true);
             row.replaceWith(stack);
             stack.append(...anchors, row);
+            syncStackTime(stack);
         }
     }
 
@@ -222,7 +308,11 @@ export function createTranscriptRenderer({ log, showDiffPreview, summaryIcon, to
     function markdown(node, text, target = log) {
         const stick = nearBottom(target);
         track(node, target);
+        const time = node.querySelector(':scope > .chat-timestamp');
+        const timeFocused = time && document.activeElement === time;
         node.innerHTML = renderMarkdown(text, undefined, { hideHandoff: true });
+        if (time) node.prepend(time);
+        if (timeFocused) time.focus({ preventScroll: true });
         if (stick) {
             target.scrollTop = target.scrollHeight;
         }
@@ -256,20 +346,23 @@ export function createTranscriptRenderer({ log, showDiffPreview, summaryIcon, to
         return bubble;
     }
 
-    function appendResumed(prompt) {
+    function appendResumed(prompt, timestamp) {
         const previous = progress ? progress.previousElementSibling : log.lastElementChild;
         if (!prompt && previous?.dataset.resume === 'request') return;
         const bubble = prompt ? foldedRequest('Session resumed', prompt) : element('div', undefined, 'chat-message user');
         bubble.dataset.resume = prompt ? 'request' : 'marker';
         if (!prompt) bubble.append(element('p', 'Session resumed', 'chat-tool-title'));
         if (prompt && previous?.dataset.resume === 'marker') previous.remove();
+        stampMessage(bubble, timestamp);
         append(bubble);
     }
 
-    function userMessage(data, transcript) {
+    function userMessage(data, transcript, timestamp) {
         const request = data.request;
         if (request?.kind === 'summary' || (!request && data.content.startsWith('Write a short Markdown completion summary for the Workbench workflow "'))) {
-            append(foldedRequest(request?.label ?? 'Workflow summary request', data.content), transcript.log);
+            const bubble = foldedRequest(request?.label ?? 'Workflow summary request', data.content);
+            stampMessage(bubble, timestamp);
+            append(bubble, transcript.log);
             return;
         }
         const [, stepTitle, skill] = request ? [null, request.title, request.skill]
@@ -286,6 +379,7 @@ export function createTranscriptRenderer({ log, showDiffPreview, summaryIcon, to
             const prompt = noteStart === -1 ? data.content : data.content.slice(0, noteStart);
             const note = noteStart === -1 ? '' : (request ? data.content.slice(-request.noteLength) : data.content.slice(noteStart + noteMarker.length)).trim();
             const skillBubble = foldedRequest(request?.label ?? 'Skill request', prompt, skill ? `${stepTitle} \u00b7 /${skill}` : stepTitle);
+            stampMessage(skillBubble, timestamp);
             append(skillBubble, transcript.log);
             if (note) {
                 bubble.append(element('p', note));
@@ -295,6 +389,7 @@ export function createTranscriptRenderer({ log, showDiffPreview, summaryIcon, to
         }
         appendMessageAttachments(bubble, data.attachments);
         if (bubble.childElementCount) {
+            stampMessage(bubble, timestamp);
             append(bubble, transcript.log);
         }
     }
@@ -319,9 +414,7 @@ export function createTranscriptRenderer({ log, showDiffPreview, summaryIcon, to
             const stack = archived.parentElement;
             track(stack);
             archived.remove();
-            if (!stack.childElementCount) {
-                stack.remove();
-            }
+            syncStackTime(stack);
             for (const [alias, node] of transcript.reasoning) {
                 if (node === archived) {
                     transcript.reasoning.set(alias, streamed);
@@ -616,35 +709,39 @@ export function createTranscriptRenderer({ log, showDiffPreview, summaryIcon, to
         return true;
     }
 
-    function renderMessage(type, data, transcript) {
+    function renderMessage(type, data, transcript, timestamp) {
         const target = transcript.log;
         switch (type) {
             case 'user.message':
-                userMessage(data, transcript);
+                userMessage(data, transcript, timestamp);
                 break;
             case 'assistant.message_delta': {
                 const node = assistantMessage(data, transcript);
                 node.dataset.text += data.delta;
+                stampMessage(node, timestamp, { once: true });
                 markdown(node, node.dataset.text, target);
-                node.hidden = !node.hasChildNodes();
+                node.hidden = ![...node.childNodes].some(child => !child.matches?.('.chat-timestamp'));
                 break;
             }
             case 'assistant.message':
                 if (data.reasoningText) {
                     const block = reasoningBlock(`message:${data.messageId}`, data.apiCallId, transcript);
                     renderReasoning(block, data.reasoningText, target);
+                    stampSummary(block, timestamp);
                 }
                 if (data.content) {
                     const node = assistantMessage(data, transcript);
                     node.dataset.text = data.content;
+                    stampMessage(node, timestamp);
                     markdown(node, data.content, target);
-                    node.hidden = !node.hasChildNodes();
+                    node.hidden = ![...node.childNodes].some(child => !child.matches?.('.chat-timestamp'));
                 }
                 break;
             case 'assistant.reasoning_delta':
             case 'assistant.reasoning': {
                 const block = reasoningBlock(data.reasoningId, data.apiCallId, transcript);
                 renderReasoning(block, type === 'assistant.reasoning_delta' ? block.dataset.text + data.delta : data.content, target);
+                if (type === 'assistant.reasoning') stampSummary(block, timestamp);
                 break;
             }
         }
@@ -652,5 +749,5 @@ export function createTranscriptRenderer({ log, showDiffPreview, summaryIcon, to
 
     return { append, markdown, nearBottom, stackSummary, createTranscript, appendPreviousStepDivider, withMotion, trackResize: track,
         appendMessageAttachments, appendResumed, groupFinishedSummaries, updateToolGroup, renderMessage, makeToolRow, finishToolRow,
-        linkDependentAction, describeRow, showProgress, clearProgress };
+        linkDependentAction, describeRow, showProgress, clearProgress, stampMessage, stampSummary, syncStackTime };
 }
