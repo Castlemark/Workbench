@@ -39,7 +39,8 @@ Select `main` and enter a stable version higher than the current one, such as
 in the desktop manifest and lockfile, pushes that commit and its `v` tag
 together, then publishes a GitHub Release with:
 
-- Windows x64 ZIP (extract before launching `Workbench.exe`).
+- Windows x64 setup `.exe` (installs for the current user without administrator access).
+- Windows x64 portable ZIP (extract before launching `Workbench.exe`).
 - macOS DMGs for Apple Silicon and Intel.
 - Linux x64 AppImage (make it executable before launching).
 

@@ -27,7 +27,8 @@
     "asar": false,
     "icon": "assets/workbench-icon.png",
     "files": ["src/**/*", "assets/**/*", "LICENSE"],
-    "win": { "target": "zip" },
+    "win": { "target": ["zip", "nsis"] },
+    "nsis": { "artifactName": "${productName}-Setup-${version}-${os}-${arch}.${ext}" },
     "mac": { "target": "dmg", "identity": "-", "hardenedRuntime": false },
     "linux": { "target": "AppImage", "category": "Development" }
   },

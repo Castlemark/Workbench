@@ -87,6 +87,12 @@ jobs:
           name: desktop-${{ matrix.platform }}-${{ matrix.arch }}
           path: dist/Workbench-${{ inputs.version }}-*-${{ matrix.arch }}.${{ matrix.extension }}
           if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: matrix.platform == 'win'
+        with:
+          name: desktop-win-${{ matrix.arch }}-installer
+          path: dist/Workbench-Setup-${{ inputs.version }}-win-${{ matrix.arch }}.exe
+          if-no-files-found: error
 
   publish:
     needs: [verify, package]
