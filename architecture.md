@@ -42,11 +42,13 @@ Scrollbars on the desktop and in the VS Code side tab share one implementation.
 They keep their native gutters and drag behavior; thumbs appear during scrolling
 or interaction with the scrollbar and hide when idle. Reduced motion skips the
 fade, and forced colors keep the native appearance. Thumbs stay visible if the
-shared scrollbar module has not loaded. Workflow lists balance their gutters
-within the Work queue padding to keep card spacing even on both sides. Workflow
-lists and chat autocomplete share a scroll-linked fade that softens clipped
-rows without fading the scrollbar or the first and last edges when they are
-fully in view. Autocomplete matches its vertical padding to the gutter width.
+shared scrollbar module has not loaded. App-owned scroll panels share a
+scroll-linked content-edge fade on their scroll axis; native inputs and the
+page viewport (including its desktop scroll container) keep only the thumb
+behavior. The fade leaves native scrollbar
+gutters opaque and disappears at the corresponding end of the scroll range.
+Popover bodies scroll separately so their frames and shadows do not fade.
+Workflow lists balance their gutters within the Work queue padding. Autocomplete matches its vertical padding to the gutter width.
 
 Chat autocomplete and workflow previews share the preview panel and speech
 bubble wedge styles. Autocomplete keeps its options scrollable inside the
@@ -173,6 +175,8 @@ chat session controller in that module owns connection readiness, submission
 and recovery state, and tracks outgoing messages until their turns appear in
 the transcript. A transcript acknowledgment can confirm a send whose HTTP
 result was lost, without affecting a different chat's draft.
+Skill-start feedback also survives snapshot replay and is replaced when the
+matching generated request appears, not when the session connects.
 Modal chat and inline setup use the same mounted chat without reparenting it.
 [Pending request paging](src/chat-requests.mjs) and
 [composer attachments](src/chat-attachments.mjs) have separate interfaces.

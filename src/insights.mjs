@@ -119,8 +119,8 @@ export function workTimeline(work, workflow) {
             kind: 'inferred', ...transition(workflow, entry.stepId, entry.nextStepId),
             confirmedAt: null, notes: '', evidence: null
         })),
-        ...work.history.map(entry => ({
-            kind: 'confirmed', ...transition(workflow, entry.stepId, entry.nextStepId),
+        ...work.history.map((entry, historyIndex) => ({
+            kind: 'confirmed', historyIndex, ...transition(workflow, entry.stepId, entry.nextStepId),
             confirmedAt: entry.confirmedAt ?? null, notes: entry.notes ?? '', evidence: entry.evidence ?? null
         }))
     ];

@@ -153,8 +153,7 @@ function notesSection(work, references, actions) {
     const heading = element('div', undefined, 'context-heading');
     heading.append(element('h4', 'Notes & decisions'));
     section.append(heading);
-    const draft = drafts.get(work.id);
-    if (draft === undefined) {
+    if (!drafts.has(work.id)) {
         const notes = element('div', undefined, 'context markdown-body markdown-card notes');
         if (work.context.trim()) {
             notes.innerHTML = renderNotes(work.context, references);
@@ -172,32 +171,40 @@ function notesSection(work, references, actions) {
         section.append(notes);
         return section;
     }
+    appendNotesEditor(section, {
+        id: 'context-editor', key: work.id, references, saveNotes: actions.onSave,
+        restore: () => section.replaceWith(notesSection(work, references, actions)), rerender: actions.rerender
+    });
+    return section;
+}
+
+function appendNotesEditor(section, { id, key, references, saveNotes, restore, rerender }) {
     const label = element('label', references.jiraBase
         ? 'Notes (Markdown; recognized .scratch paths, commit SHAs, and Jira keys become links)'
         : 'Notes (Markdown; recognized .scratch paths and commit SHAs become links)');
-    label.htmlFor = 'context-editor';
+    label.htmlFor = id;
     const editor = element('textarea');
-    editor.id = 'context-editor';
+    editor.id = id;
     editor.rows = 8;
     editor.maxLength = 12000;
-    editor.value = draft;
-    editor.oninput = () => drafts.set(work.id, editor.value);
+    editor.value = drafts.get(key);
+    editor.oninput = () => drafts.set(key, editor.value);
     const buttons = element('div', undefined, 'actions');
     const save = element('button', 'Save notes', 'primary');
     save.type = 'button';
     save.onclick = async () => {
         const value = editor.value;
-        drafts.delete(work.id);
-        if (!await actions.onSave(value)) {
-            drafts.set(work.id, value);
-            actions.rerender();
+        drafts.delete(key);
+        if (!await saveNotes(value)) {
+            drafts.set(key, value);
+            rerender();
         }
     };
     const cancel = element('button', 'Cancel', 'quiet');
     cancel.type = 'button';
     cancel.onclick = () => {
-        drafts.delete(work.id);
-        section.replaceWith(notesSection(work, references, actions));
+        drafts.delete(key);
+        restore();
     };
     editor.onkeydown = event => {
         if (event.key === 'Escape') {
@@ -207,7 +214,6 @@ function notesSection(work, references, actions) {
     };
     buttons.append(save, cancel);
     section.append(label, editor, buttons);
-    return section;
 }
 
 function frontierSection(project) {
@@ -239,7 +245,38 @@ function frontierSection(project) {
     return section;
 }
 
-function timelineSection(work, workflow, references) {
+function outcomeNotes(work, entry, references, actions) {
+    const key = `${work.id}:outcome-notes:${entry.historyIndex}`;
+    const id = `outcome-editor-${entry.historyIndex}`;
+    const section = element('div', undefined, 'outcome-notes');
+    const restore = () => {
+        const replacement = outcomeNotes(work, entry, references, actions);
+        section.replaceWith(replacement);
+        return replacement;
+    };
+    if (drafts.has(key)) {
+        appendNotesEditor(section, {
+            id, key, references, saveNotes: notes => actions.onSaveOutcomeNotes(entry.historyIndex, notes),
+            restore: () => restore().querySelector('button').focus(), rerender: actions.rerender
+        });
+    } else {
+        if (entry.notes) {
+            const notes = element('div', undefined, 'markdown-body markdown-card timeline-notes');
+            notes.innerHTML = renderNotes(entry.notes, references);
+            section.append(notes);
+        }
+        const edit = element('button', entry.notes ? 'Edit notes' : 'Add notes', 'quiet');
+        edit.type = 'button';
+        edit.onclick = () => {
+            drafts.set(key, entry.notes);
+            restore().querySelector('textarea').focus();
+        };
+        section.append(edit);
+    }
+    return section;
+}
+
+function timelineSection(work, workflow, references, actions) {
     const section = element('section', undefined, 'context-section');
     section.append(element('h4', 'Outcome timeline'));
     const entries = workTimeline(work, workflow);
@@ -251,7 +288,7 @@ function timelineSection(work, workflow, references) {
     for (const [index, entry] of entries.entries()) {
         const item = element('li', undefined, entry.kind);
         const evidence = evidenceFields.filter(([key]) => entry.evidence?.[key]);
-        const hasDetails = Boolean(entry.notes || evidence.length);
+        const hasDetails = entry.kind === 'confirmed';
         const detail = hasDetails ? persistentDetails(`${work.id}:outcome:${index}`) : item;
         const heading = hasDetails ? detail.firstElementChild : element('p');
         heading.className = 'timeline-heading';
@@ -260,11 +297,7 @@ function timelineSection(work, workflow, references) {
             element('span', entry.kind === 'inferred' ? 'from artifacts'
                 : entry.confirmedAt ? new Date(entry.confirmedAt).toLocaleString() : 'confirmed', 'timeline-meta'));
         if (!hasDetails) item.append(heading);
-        if (entry.notes) {
-            const notes = element('div', undefined, 'markdown-body markdown-card timeline-notes');
-            notes.innerHTML = renderNotes(entry.notes, references);
-            detail.append(notes);
-        }
+        if (hasDetails) detail.append(outcomeNotes(work, entry, references, actions));
         if (evidence.length) {
             const list = element('dl', undefined, 'evidence');
             for (const [key, label] of evidence) {
@@ -359,7 +392,7 @@ export function renderContext(work, workflow, references, actions) {
     if (work.project?.tickets.length) {
         context.append(frontierSection(work.project));
     }
-    context.append(timelineSection(work, workflow, references), gitSection(work, actions.loadGit));
+    context.append(timelineSection(work, workflow, references, actions), gitSection(work, actions.loadGit));
     return context;
 }
 

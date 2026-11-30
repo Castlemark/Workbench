@@ -71,6 +71,10 @@ const board = {
         Object.assign(item, { status: 'ready', currentStepId: 'spec' });
         return getState();
     },
+    async updateOutcomeNotes({ workId, historyIndex, notes }) {
+        queue.find(item => item.id === workId).history[historyIndex].notes = notes;
+        return getState();
+    },
     async finishWorkflow({ workId, stepId }) {
         assert.deepEqual({ workId, stepId }, { workId: 'false-2', stepId: 'review' });
         if (rejectCompletion) {
@@ -93,7 +97,7 @@ Object.assign(queue.find(item => item.id === 'false-2'), {
     currentStepId: 'review', status: 'choosing', sessionId: work.sessionId,
     history: [{ stepId: 'review', nextStepId: 'fix' }, { stepId: 'fix', nextStepId: 'review' }]
 });
-const event = (type, data) => ({ type, data });
+const event = (type, data) => ({ type, data, timestamp: new Date().toISOString() });
 const rows = [
     event('user.message', { content: 'A plain message.' }),
     event('user.message', { content: 'The user clicked "Shape the idea" in Workbench, which invoked the "grilling" skill.' })
@@ -183,7 +187,8 @@ const hub = {
     async subscribe(id, write) {
         if (id === setupId) {
             write(event('workbench.snapshot', { events: [
-                event('user.message', { content: `The user clicked "Set up repository skills" in Workbench, which invoked the "${setupSkill}" skill.` }),
+                event('user.message', { content: `The user clicked "Set up repository skills" in Workbench, which invoked the "${setupSkill}" skill.`,
+                    request: { kind: 'setup', title: 'Set up repository skills', skill: setupSkill } }),
                 event('assistant.message', { messageId: 'setup-reply', content: 'Repository configuration is ready.' })
             ], pending: [], status: 'idle' }));
             return () => {};
@@ -813,6 +818,20 @@ async function checkDashboard(contents) {
         const viewport = document.querySelector('.graph-viewport');
         return [viewport.scrollLeft, document.activeElement === viewport];
     })()`), [graphScroll, true], 'A same-work redraw restores graph scroll and focus');
+    await until(`(() => {
+        const [left, right] = (${edgeFades})(document.querySelector('.graph-viewport'));
+        return left > 0 && right === 0;
+    })()`);
+    await contents.executeJavaScript(`document.querySelector('.graph-viewport').scrollLeft = Math.floor(${graphScroll} / 2)`);
+    await until(`(() => {
+        const [left, right] = (${edgeFades})(document.querySelector('.graph-viewport'));
+        return left > 0 && right > 0;
+    })()`);
+    await contents.executeJavaScript(`document.querySelector('.graph-viewport').scrollLeft = 0`);
+    await until(`(() => {
+        const [left, right] = (${edgeFades})(document.querySelector('.graph-viewport'));
+        return left === 0 && right > 0;
+    })()`);
     const refreshCenter = await contents.executeJavaScript(`(() => {
         document.querySelector('#refresh-status').textContent = '';
         const { left, top, width, height } = document.querySelector('#refresh').getBoundingClientRect();
@@ -933,6 +952,14 @@ async function checkChat(contents) {
     const transcript = () => contents.executeJavaScript(`Array.from(document.querySelector('#chat-log').children, row => row.textContent)`);
     await open();
     await until(`document.querySelector('#chat-pending-requests .permission h3')?.textContent === 'Update file'`);
+    const transcriptEdges = `(${edgeFades})(document.querySelector('#chat-log'))`;
+    await contents.executeJavaScript(`document.querySelector('#chat-log').scrollTop = 0`);
+    await until(`${transcriptEdges}.join() === '0,16'`);
+    await contents.executeJavaScript(`document.querySelector('#chat-log').scrollTop = 24`);
+    await until(`${transcriptEdges}.join() === '16,16'`);
+    await contents.executeJavaScript(`document.querySelector('#chat-log').scrollTop = document.querySelector('#chat-log').scrollHeight`);
+    await until(`${transcriptEdges}.join() === '16,0'`);
+    await until(`(${edgeFades})(document.querySelector('#chat-pending-requests')).join() === '0,0'`);
     assert.deepEqual(await contents.executeJavaScript(`(() => {
         const dialog = document.querySelector('#chat-dialog');
         const log = dialog.querySelector('.chat-log');
@@ -1130,6 +1157,7 @@ async function checkChat(contents) {
         features: [{ name: 'prefers-reduced-motion', value: 'reduce' }, { name: 'forced-colors', value: 'active' }]
     });
     await until(`matchMedia('(forced-colors: active)').matches`);
+    assert.equal(await contents.executeJavaScript(`getComputedStyle(document.querySelector('#chat-log')).maskImage`), 'none');
     assert.ok(await contents.executeJavaScript(`parseFloat(getComputedStyle(document.querySelector('#chat-log .chat-group')).borderInlineStartWidth) > 0`));
     assert.deepEqual(await contents.executeJavaScript(`[
         getComputedStyle(document.querySelector('.chat-header .pickaxe-tool')).animationName,
@@ -1274,7 +1302,8 @@ async function checkChat(contents) {
         features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }]
     });
     await contents.executeJavaScript(`document.querySelector('#chat-log [data-resume="request"] details').open = false`);
-    await until(`!document.querySelector('#chat-log [data-resume="request"]').getAnimations({ subtree: true }).length`);
+    await until(`!document.querySelector('#chat-log [data-resume="request"]').getAnimations({ subtree: true })
+        .some(animation => animation instanceof CSSTransition)`);
     await contents.executeJavaScript(`document.querySelector('#chat-log .chat-request-details pre').textContent +=
         ' Read the project context and clarify the constraints before writing the specification.'.repeat(4)`);
     const horizontal = await contents.executeJavaScript(`Array.from(
@@ -1285,7 +1314,8 @@ async function checkChat(contents) {
         summary.click();
         const opening = transition();
         if (!opening) return 'No opening width transition';
-        const openingAnimations = bubble.getAnimations({ subtree: true });
+        const openingAnimations = bubble.getAnimations({ subtree: true })
+            .filter(animation => animation instanceof CSSTransition);
         const seek = fraction => openingAnimations.forEach(animation => {
             animation.currentTime = animation.effect.getTiming().duration * fraction;
         });
@@ -1471,7 +1501,8 @@ async function checkChat(contents) {
     await pendingPage('plan', '');
     const resizedRequest = await contents.executeJavaScript(`(() => {
         const reveal = document.querySelector('#chat-pending-reveal');
-        const [resize, ...other] = reveal.getAnimations({ subtree: true });
+        const [resize, ...other] = reveal.getAnimations({ subtree: true })
+            .filter(animation => !(animation.timeline instanceof ScrollTimeline));
         if (!resize || other.length || !resize.effect.getKeyframes().every(frame => frame.blockSize)) return false;
         const height = fraction => {
             resize.currentTime = resize.effect.getTiming().duration * fraction;
@@ -1586,6 +1617,7 @@ async function checkChat(contents) {
         diffStats: { added: 1, removed: 1, patches: [{ name: 'fixture.md', text: '@@ -1 +1 @@\n-before\n+after', added: 1, removed: 1 }] }
     });
     await until(`document.querySelector('#chat-log .chat-diff-button')`);
+    assert.equal(await contents.executeJavaScript(`document.querySelector('#chat-log .chat-modified-files').textContent`), 'fixture.md');
     await contents.executeJavaScript(`document.querySelector('#chat-log .chat-diff-button').click()`);
     await until(`document.querySelector('#diff-preview:popover-open .file-change')`);
     assert.deepEqual(await contents.executeJavaScript(`(() => {
@@ -1596,6 +1628,27 @@ async function checkChat(contents) {
         'Captured diffs are previewed in Workbench only');
     await escape();
     await until(`!document.querySelector('#diff-preview:popover-open') && document.querySelector('#chat-dialog').open`);
+    const patches = Array.from({ length: 13 }, (_, index) => ({
+        name: `fixture-with-a-long-filename-${index}.md`, text: '@@ -1 +1 @@\n-before\n+after',
+        added: index === 12 ? 8 : 10, removed: index === 12 ? 3 : 5
+    }));
+    emit('tool.execution_start', { toolCallId: 'multi-diff-fixture', toolName: 'apply_patch', title: 'Update fixtures' });
+    emit('tool.execution_complete', {
+        toolCallId: 'multi-diff-fixture', success: true, modifiedFiles: patches.map(patch => patch.name),
+        diffStats: { added: 128, removed: 63, patches }
+    });
+    await until(`[...document.querySelectorAll('#chat-log .chat-modified-files')].some(item => item.textContent === '13 files changed')`);
+    assert.deepEqual(await contents.executeJavaScript(`(() => {
+        const [single, multiple] = [...document.querySelectorAll('#chat-log .chat-modified-files')].slice(-2)
+            .map(item => item.closest('summary'));
+        const totals = multiple.querySelectorAll('.chat-diff-button');
+        const height = element => Math.round(element.getBoundingClientRect().height);
+        const collapsedHeight = height(multiple);
+        multiple.click();
+        return [collapsedHeight, height(single), height(multiple),
+            totals.length, totals[0].getAttribute('aria-label'),
+            multiple.parentElement.querySelectorAll('.chat-file-changes .file-change').length];
+    })()`), [28, 28, 28, 1, '128 added, 63 removed', 13]);
     emit('assistant.turn_start', {});
     emit('assistant.intent', { intent: 'About to stop' });
     await until(`document.querySelector('#chat-log > .chat-progress')?.textContent === 'About to stop'`);
@@ -1637,7 +1690,23 @@ async function checkChat(contents) {
         document.querySelector('[data-work-id="false-0"] .item-select').click();
         document.querySelector('.workflow-graph .step.current').click();
     })()`);
+    assert.ok(await contents.executeJavaScript(`!document.querySelector('#chat-dialog #workbench-tooltip:not([hidden])')`),
+        `Opening chat must not show the previous-session tooltip (focused: ${await contents.executeJavaScript('document.activeElement.id')})`);
+    assert.ok(await contents.executeJavaScript(`(() => {
+        const previous = document.querySelector('#chat-session-title');
+        previous.focus();
+        const visible = document.querySelector('#chat-dialog #workbench-tooltip:not([hidden])')?.textContent.includes('previous conversation');
+        document.querySelector('#chat-close').focus();
+        return visible && !document.querySelector('#chat-dialog #workbench-tooltip:not([hidden])');
+    })()`), 'The previous-session tooltip still appears on deliberate focus and hides on blur');
     await until(`document.querySelector('#chat-dialog').open && !document.querySelector('#chat-send').disabled`);
+    const [previewVisible, previewDivider, headerDivider] = await contents.executeJavaScript(`(() => {
+        const preview = document.querySelector('#chat-start');
+        const header = document.querySelector('#chat-dialog .chat-header');
+        return [preview.checkVisibility(), ...[preview, header].map(element => getComputedStyle(element).borderBlockEnd)];
+    })()`);
+    assert.ok(previewVisible && parseFloat(previewDivider) > 0 && previewDivider === headerDivider,
+        'The skill request preview has a visible divider matching the chat header');
     const skillInput = `['input', 'dictate'].map(name => {
         const element = document.querySelector('#chat-' + name);
         return [element.checkVisibility(), element.disabled];
@@ -1649,6 +1718,8 @@ async function checkChat(contents) {
     const startOutcome = await until(`document.querySelector('#chat-log .chat-start-feedback .chat-error')?.textContent
         || (document.querySelector('#chat-start').hidden && 'started')`);
     assert.equal(startOutcome, 'started', 'A previous unavailable agent profile must not block starting the next step');
+    assert.equal(await contents.executeJavaScript(`document.querySelector('#chat-start').getClientRects().length`), 0,
+        'The preview and its divider no longer take up space after starting');
     assert.match(profileNotice, /Agent profile "unavailable-reviewer" is unavailable/);
     await until(`document.querySelector('#chat-log').getAttribute('aria-busy') === 'false'`);
     await contents.executeJavaScript(`(() => {
@@ -1667,33 +1738,41 @@ async function checkChat(contents) {
     })()`);
     await contents.insertText('/stop and compare the two approaches');
     assert.equal(await contents.executeJavaScript(`document.querySelector('#chat-skill-menu').matches(':popover-open')`), false);
+    const skillRequest = { kind: 'step', workId: 'false-1', stepId: work.currentStepId };
+    rows.push({ ...event('user.message', { content: 'Earlier attempt at the same step', request: skillRequest }),
+        timestamp: '2020-01-01T00:00:00.000Z' });
     await contents.executeJavaScript(`document.querySelector('#chat-send').click()`);
     await until(`document.querySelector('#chat-start').hidden`);
+    await until(`document.querySelector('#chat-log').getAttribute('aria-busy') === 'false'`);
+    assert.ok(await contents.executeJavaScript(`document.querySelector('#chat-log .chat-start-feedback .chat-start-progress')?.checkVisibility()`),
+        'The temporary skill request stays visible after the snapshot while its transcript entry is still pending');
     assert.deepEqual(stepStarts, [
         { session: 'continue', agent: null, note: undefined },
         { session: 'new', agent: 'reviewer', note: '/stop and compare the two approaches' }
     ]);
     emit('user.message', { content: 'Another workflow request', request: { kind: 'step', workId: work.id, stepId: work.currentStepId } });
-    const draft = note => `\`\`\`workbench-handoff\n${note}\n\`\`\``;
+    await until(`document.querySelector('#chat-log').textContent.includes('Another workflow request')`);
+    assert.ok(await contents.executeJavaScript(`document.querySelector('#chat-log .chat-start-feedback')?.checkVisibility()`),
+        'An unrelated transcript request does not dismiss the pending skill request');
+    const draft = note => `Decisions ready.\n\n\`\`\`workbench-handoff\n${note}\n\`\`\``;
     emit('assistant.message', { messageId: 'older-handoff', content: draft('A different work item.') });
-    await until(`document.querySelector('#chat-log').textContent.includes('A different work item.')`);
-    assert.equal(await contents.executeJavaScript(`document.querySelector('#chat-finish-notes').value`), '');
-    emit('user.message', { content: 'Shape the idea', request: { kind: 'step', workId: 'false-1', stepId: work.currentStepId } });
+    emit('user.message', { content: 'Shape the idea', request: skillRequest });
+    await until(`!document.querySelector('#chat-log .chat-start-feedback')
+        && document.querySelector('#chat-log').textContent.includes('Shape the idea')`);
     emit('assistant.turn_start', {});
-    const field = `document.querySelector('#chat-finish-notes')`;
     const note = '- Keep **saved files only**.';
     emit('assistant.message', { messageId: 'legitimate-handoff', content: draft(note) });
     sessionStatus = 'idle';
     emit('session.idle', {});
-    await until(`${field}.value === ${JSON.stringify(note)} && ${field}.checkVisibility()`);
-    const edited = `${note}\n- Verify references.`;
-    await contents.executeJavaScript(`${field}.value = ${JSON.stringify(edited)}; ${field}.dispatchEvent(new Event('input'))`);
-    emit('assistant.message', { messageId: 'newer-handoff', content: draft('Do not overwrite the edit.') });
-    await until(`document.querySelector('#chat-log').textContent.includes('Do not overwrite the edit.')`);
-    assert.equal(await contents.executeJavaScript(`${field}.value`), edited);
+    await until(`!document.querySelector('#chat-finish-complete').disabled
+        && document.querySelector('#chat-log').textContent.includes('Decisions ready.')`);
+    assert.ok(await contents.executeJavaScript(`document.querySelector('#chat-finish-details').inert
+        && !document.querySelector('#chat-log').textContent.includes('saved files only')
+        && !document.querySelector('#chat-log').textContent.includes('A different work item.')`));
     await contents.executeJavaScript(`document.querySelector('#chat-finish-complete').click()`);
     const disclosure = `document.querySelector('.timeline details')`;
-    await until(`${disclosure}?.querySelector('.timeline-notes').textContent.includes('Verify references.')`);
+    await until(`${disclosure}?.querySelector('.timeline-notes')?.textContent.includes('saved files only')`);
+    await contents.executeJavaScript(`document.querySelector('#chat-close').click()`);
     assert.deepEqual(await contents.executeJavaScript(`(() => {
         const detail = ${disclosure};
         const note = detail.querySelector('.timeline-notes');
@@ -1701,6 +1780,48 @@ async function checkChat(contents) {
         detail.querySelector('summary').click();
         return [before, detail.open, note.querySelector('strong').textContent];
     })()`), [true, true, 'saved files only']);
+    await contents.executeJavaScript(`${disclosure}.querySelector('.outcome-notes button').click()`);
+    const editor = `${disclosure}.querySelector('textarea')`;
+    assert.equal(await contents.executeJavaScript(`${editor}.value`), note);
+    await contents.executeJavaScript(`${editor}.value += '\\n- Verify references.'; ${editor}.dispatchEvent(new Event('input'));
+        ${disclosure}.querySelector('.outcome-notes button.primary').click()`);
+    await until(`${disclosure}?.querySelector('.timeline-notes')?.textContent.includes('Verify references.')`);
+
+    await contents.executeJavaScript(`document.querySelector('[data-work-id="fixture"] .item-select').click()`);
+    const showChat = `Array.from(document.querySelectorAll('button')).find(button => button.textContent === 'Open chat')`;
+    await until(`${showChat}?.checkVisibility()`);
+    const popupMotion = value => contents.debugger.sendCommand('Emulation.setEmulatedMedia', {
+        features: [{ name: 'prefers-reduced-motion', value }]
+    });
+    const popup = `document.querySelector('#chat-dialog')`;
+    const transitioning = `(() => {
+        const dialog = ${popup};
+        const style = getComputedStyle(dialog);
+        const visible = style.display === 'flex';
+        const properties = dialog.getAnimations().map(animation => animation.transitionProperty);
+        return visible && properties.includes('opacity') && properties.includes('transform');
+    })()`;
+    await popupMotion('no-preference');
+    for (const dismiss of [
+        () => contents.executeJavaScript(`document.querySelector('#chat-close').click()`),
+        escape,
+        () => clickAt(5, 5)
+    ]) {
+        assert.ok(await contents.executeJavaScript(`${showChat}.click(); ${popup}.open && ${transitioning}`),
+            'Opening the chat fades and slides it into view');
+        await until(`getComputedStyle(${popup}).opacity === '1'`);
+        await dismiss();
+        await until(`!${popup}.open && ${transitioning}`);
+        await until(`getComputedStyle(${popup}).display === 'none'`);
+    }
+    await popupMotion('reduce');
+    assert.deepEqual(await contents.executeJavaScript(`(() => {
+        ${showChat}.click();
+        const dialog = ${popup};
+        const open = [dialog.open, getComputedStyle(dialog).opacity];
+        document.querySelector('#chat-close').click();
+        return [...open, dialog.open, getComputedStyle(dialog).display];
+    })()`), [true, '1', false, 'none'], 'Reduced motion opens and closes immediately');
 }
 
 async function checkCompletion(contents) {

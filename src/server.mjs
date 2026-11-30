@@ -325,6 +325,7 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
                     })
                 } : {}),
                 '/api/close': jsonRoute(board.closeWork), '/api/context': jsonRoute(board.updateContext),
+                '/api/outcome-notes': jsonRoute(board.updateOutcomeNotes),
                 '/api/confirm': jsonRoute(board.confirmStep), '/api/retry': jsonRoute(board.allowRetry),
                 '/api/complete': jsonRoute(board.completeStep), '/api/choose': jsonRoute(board.choosePath),
                 '/api/finish-workflow': jsonRoute(board.finishWorkflow),

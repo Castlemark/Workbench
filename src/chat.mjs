@@ -210,8 +210,7 @@ export function createChat({ token, request }) {
     const completeButton = $('#chat-finish-complete');
     const outcomeNotes = $('#chat-finish-notes');
     let handoffStep = false;
-    let handoffEdited = false;
-    outcomeNotes.addEventListener('input', () => { handoffEdited = true; });
+    let handoffDraft = null;
     const completeLabel = completeButton.textContent;
     const intent = $('#chat-intent');
     const intentLabel = intent.querySelector('span');
@@ -365,12 +364,13 @@ export function createChat({ token, request }) {
         $('#chat-finish-hint').textContent = interrupted
             ? 'Delivery may have been interrupted. Check the chat, note what you verified under More, then complete the step or allow a retry.'
             : context?.setup ? 'Review the configuration, then finish setup to unlock workflows.'
-                : `Review the agent's work and any handoff notes, then complete this step${finish.choosesPath ? ' and pick the next path in the chart' : ''}.`;
+                : `Review the agent's work, then complete this step${finish.choosesPath ? ' and pick the next path in the chart' : ''}.`;
     }
 
     function resetFinish() {
         outcomeNotes.value = '';
-        handoffStep = handoffEdited = false;
+        handoffStep = false;
+        handoffDraft = null;
         evidence = evidenceInputs();
         $('#chat-finish-evidence').replaceChildren(evidence.element);
         setFoldable($('#chat-finish-more'), $('#chat-finish-details'), false);
@@ -1037,7 +1037,7 @@ export function createChat({ token, request }) {
         if (menuSelect) delete menuSelect.dataset.pickerOpen;
         menuSelect = select;
         const sections = [...group.querySelectorAll('select')].map(other => pickerSection(other, other === select));
-        pickerMenu.replaceChildren(...sections.flatMap((section, index) => index ? [element('hr'), section] : [section]));
+        pickerMenu.firstElementChild.replaceChildren(...sections.flatMap((section, index) => index ? [element('hr'), section] : [section]));
         // The popover returns focus to whatever was focused when it opened.
         select.focus({ preventScroll: true });
         pickerMenu.showPopover();
@@ -1602,8 +1602,10 @@ export function createChat({ token, request }) {
                 resetView(true);
                 handoffStep = false;
                 replay(past => handle(past, true));
-                if (!handoffEdited && outcomeNotes.value) setFoldable($('#chat-finish-more'), $('#chat-finish-details'), true);
-                session.replayPending(({ bubble }) => append(bubble));
+                session.replayPending(({ bubble, status }, key) => {
+                    if (key === pendingSkillTurn) status.textContent = 'Waiting for skill request\u2026';
+                    append(bubble);
+                });
                 if (data.settings?.mode) settings = { ...settings, ...data.settings };
                 syncPickers();
                 for (const card of view.cards.keys()) {
@@ -1636,16 +1638,17 @@ export function createChat({ token, request }) {
                 const delegated = event.agentId || data.parentToolCallId;
                 const agent = delegated ? subagentFor(event) : null;
                 if (!delegated) {
+                    if (event.type === 'user.message' && Date.parse(event.timestamp) >= context?.skillSubmittedAt
+                        && (context.setup ? data.request?.kind === 'setup'
+                            : data.request?.kind === 'step' && data.request.workId === context.workId && data.request.stepId === context.stepId)) {
+                        session.acknowledge(pendingSkillTurn);
+                    }
                     if (event.type === 'user.message' && data.request?.kind === 'step') {
                         handoffStep = data.request.workId === context?.workId && data.request.stepId === context?.stepId;
-                        if (!handoffEdited) outcomeNotes.value = '';
-                    } else if (event.type === 'assistant.message' && handoffStep && !handoffEdited && finish
+                        handoffDraft = null;
+                    } else if (event.type === 'assistant.message' && handoffStep && finish
                         && !context.starting && !context.readOnly) {
-                        const draft = readHandoffDraft(data.content);
-                        if (draft) {
-                            if (!replaying && !outcomeNotes.value) setFoldable($('#chat-finish-more'), $('#chat-finish-details'), true);
-                            outcomeNotes.value = draft;
-                        }
+                        handoffDraft = readHandoffDraft(data.content) ?? handoffDraft;
                     }
                     renderTranscriptEvent(event.type, data, view);
                 } else if (agent) {
@@ -1824,6 +1827,7 @@ export function createChat({ token, request }) {
             },
             onError(message, { terminal }) {
                 if (!terminal) return;
+                session.acknowledge(pendingSkillTurn, false);
                 log.querySelector('.chat-start-feedback')?.remove();
                 showError(message);
             }
@@ -1977,8 +1981,11 @@ export function createChat({ token, request }) {
         if (context === opening && dialog.open) connect();
     }
 
-    function connectStartedSession(sessionId) {
+    const pendingSkillTurn = Symbol();
+
+    function connectStartedSession(sessionId, pending) {
         Object.assign(context, { sessionId, starting: false });
+        session.trackPending(pendingSkillTurn, pending);
         void updateSkillMenu({ showMenu: false });
         $('#chat-start').hidden = true;
         $('#chat-session-choice').hidden = true;
@@ -2026,7 +2033,7 @@ export function createChat({ token, request }) {
                 pending.status.setAttribute('role', 'status');
                 pending.status.textContent = 'Loading session\u2026';
                 check.remove();
-                connectStartedSession(recovered.sessionId);
+                connectStartedSession(recovered.sessionId, pending);
                 clearSubmittedDraft();
             } catch (recoveryError) {
                 if (context === opening && dialog.open) {
@@ -2076,6 +2083,7 @@ export function createChat({ token, request }) {
         const commandOutput = command && !command.sendsMessage;
         hideSkillMenu();
         const pendingSkill = opening.starting ? showPendingSkill(opening.sessionChoice) : null;
+        if (pendingSkill) opening.skillSubmittedAt = Date.now();
         const clientTurnId = pendingSkill || commandOutput ? null : crypto.randomUUID();
         const pendingMessage = clientTurnId ? showPendingMessage(clientTurnId, message, files, resume) : null;
         const payload = files.map(({ size, ...item }) => item);
@@ -2095,7 +2103,7 @@ export function createChat({ token, request }) {
                     attachments: payload });
                 if (context !== opening || !dialog.open) return;
                 pendingSkill.status.textContent = 'Loading session\u2026';
-                connectStartedSession(sessionId);
+                connectStartedSession(sessionId, pendingSkill);
             } else {
                 const send = () => request('agent/send', {
                     sessionId: opening.sessionId, prompt: message, clientTurnId: clientTurnId ?? undefined,
@@ -2471,7 +2479,8 @@ export function createChat({ token, request }) {
         syncInteractionControls();
         showError(null);
         try {
-            if (await finish.complete({ notes, evidence: evidence.value() }) && context === completing && dialog.open) {
+            const savedNotes = [handoffDraft, notes.trim()].filter(Boolean).join('\n\n');
+            if (await finish.complete({ notes: savedNotes, evidence: evidence.value() }) && context === completing && dialog.open) {
                 animateCompletedChat();
                 session.disconnect();
             }

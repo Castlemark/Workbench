@@ -256,11 +256,9 @@ available details, without repeating identical text. The summary uses the reques
 color unless the pair is a file edit with a patch, a read request with a search,
 or a shell request with a shell command; those use the action color. Expand it to see each request
 and its indented action; both rows still open independently. Completed file
-edits show filenames and, when a diff is available, added and removed line counts. Open the row to see
-the changes under each filename, or click the counts for a preview.
-Multi-file summaries show counts beside each filename and a total on the right;
-single-file summaries show only the total. Each file's counts preview just that
-file's changes.
+edits show a filename or a count of changed files on one line, with total
+added and removed lines when a diff is available. Open the row to see changes
+under each filename, or click the line totals to open the diff preview.
 Expanded summary bodies share padding, borders, and backgrounds, with 10 px
 above and below their content and a shared 260 px scroll cap. Expanded rows
 inside groups use the same 8 px side insets as standalone rows. A chevron shows
@@ -294,7 +292,8 @@ to continuing restores it.
 Keep early feature planning in one session through
 ticket creation so the agent retains context. **View last chat** reopens the
 latest session as a read-only transcript with a **Closed** status and lock icon,
-as does **View previous chat**. Closing the popup itself does not change session
+as does **View previous chat**. The chat popup fades and slides in and out
+unless reduced motion is enabled. Closing the popup itself does not change session
 status. Only starting the selected next step or reopening its active session
 enables chat interaction.
 The dashboard never
@@ -543,10 +542,11 @@ The bar keeps the latest reply visible if you're already at the bottom of the ch
 a **Read-only** badge and the transcript stays open.
 Each workflow skill is asked to draft handoff notes with anything a fresh
 session needs: decisions, constraints, open questions, testing approach, and
-links to existing artifacts. Workbench prefills **More → Outcome notes** when
-the skill supplies a draft. Review, edit, or add missing details before
-confirming; use the other fields for optional verification evidence.
-Each confirmed step saves its own note and evidence. Later skill prompts
+links to existing artifacts. When you select **Complete step**, Workbench saves
+the handoff without showing it in chat. You can edit or add notes for each
+confirmed step in the dashboard's **Outcome timeline**. Use **More** in chat
+to add your own notes or optional verification evidence before completing.
+Later skill prompts
 receive the accumulated record, not just the previous note. The outcome
 timeline and copied handoff show the details in collapsed sections. If an
 important decision is still only in chat, add it to the notes or continue the

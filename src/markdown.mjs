@@ -7,10 +7,8 @@ notesMarkdown.core.ruler.after('linkify', 'workbench-references', linkReferences
 const renderFence = markdown.renderer.rules.fence;
 markdown.renderer.rules.fence = (tokens, index, options, environment, renderer) => {
     const token = tokens[index];
-    if (token.level !== 0 || token.info.trim() !== 'workbench-handoff') {
-        return renderFence(tokens, index, options, environment, renderer);
-    }
-    return `<details>\n<summary>Draft handoff notes</summary>\n<div>${notesMarkdown.render(token.content, {})}</div>\n</details>\n`;
+    return environment.hideHandoff && token.level === 0 && token.info.trim() === 'workbench-handoff'
+        ? '' : renderFence(tokens, index, options, environment, renderer);
 };
 
 function configure(markdown) {
@@ -149,6 +147,6 @@ export function renderNotes(contents, references) {
     return notesMarkdown.render(contents, { references });
 }
 
-export function renderMarkdown(contents, source) {
-    return markdown.render(contents, { source });
+export function renderMarkdown(contents, source, { hideHandoff = false } = {}) {
+    return markdown.render(contents, { source, hideHandoff });
 }

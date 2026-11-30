@@ -639,6 +639,7 @@ function renderActive(force = false) {
     }
     const context = renderContext(work, workflow, references, {
         onSave: context => update('context', { revision: state.revision, workId: work.id, context }),
+        onSaveOutcomeNotes: (historyIndex, notes) => update('outcome-notes', { revision: state.revision, workId: work.id, historyIndex, notes }),
         rerender: () => renderActive(true),
         loadGit: workId => request(`git?${new URLSearchParams({ workId })}`)
     });

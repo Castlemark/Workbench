@@ -74,7 +74,7 @@
                 </div>
             </div>
             <span id="chat-status" class="chat-status" role="status" aria-live="polite"></span>
-            <button id="chat-close" type="button" class="dialog-close" aria-label="Close chat"><span class="icon-plus icon-close" aria-hidden="true"></span></button>
+            <button id="chat-close" type="button" class="dialog-close" aria-label="Close chat" autofocus><span class="icon-plus icon-close" aria-hidden="true"></span></button>
         </div>
         <div id="chat-start" class="chat-start" hidden>
             <details class="chat-prompt-preview">
@@ -165,7 +165,9 @@
                         </select></label>
                     </div>
                 </div>
-                <div id="chat-picker-menu" class="chat-picker-menu picker-popover" popover role="dialog" aria-label="Chat settings"></div>
+                <div id="chat-picker-menu" class="chat-picker-menu picker-popover" popover role="dialog" aria-label="Chat settings">
+                    <div class="scroll-popover-body"></div>
+                </div>
                 <button id="chat-stop" type="button" class="chat-icon-button" hidden>Stop</button>
                 <button id="chat-info-button" type="button" popovertarget="chat-info" aria-label="Session info" title="Session info" hidden>
                     <span class="chat-info-pill">
@@ -178,6 +180,7 @@
                 </button>
                 <section id="chat-info" popover role="dialog" aria-labelledby="chat-info-title">
                     <span class="chat-info-wedge" aria-hidden="true"></span>
+                  <div class="scroll-popover-body">
                     <section id="chat-info-account" aria-labelledby="chat-info-plan" hidden>
                         <h2 id="chat-info-plan"></h2>
                         <div id="chat-info-quota">
@@ -219,6 +222,7 @@
                     </details>
                     <p id="chat-info-compact-status" role="status"></p>
                     <button id="chat-info-compact" type="button" class="quiet" disabled>Compact Conversation</button>
+                  </div>
                 </section>
                 <button id="chat-dictate" type="button" class="chat-icon-button" data-available="__DICTATION_AVAILABLE__" aria-label="Voice dictation" aria-pressed="false" title="Start dictation" hidden>
                     <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><rect x="6" y="1.5" width="4" height="8" rx="2"/><path d="M3.5 7.5a4.5 4.5 0 0 0 9 0M8 12v2.5m-2.5 0h5"/></svg>

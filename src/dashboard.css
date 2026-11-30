@@ -56,6 +56,8 @@
 .timeline-meta { margin-left: 8px; color: var(--muted); font-size: 11px; }
 .timeline .markdown-body { margin-top: 6px; padding: 8px 12px; font-size: 12px; line-height: 1.5; }
 .timeline .markdown-body p { margin: 4px 0; }
+.outcome-notes { margin-top: 6px; }
+.outcome-notes textarea { width: 100%; }
 .evidence { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 10px; margin: 6px 0 0; }
 .evidence dt { color: var(--muted); font-size: 11px; padding-top: 8px; }
 .evidence dd { margin: 0; }

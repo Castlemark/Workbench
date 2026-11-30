@@ -525,6 +525,23 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
         return getState();
     }
 
+    async function updateOutcomeNotes(input) {
+        object(input, ['revision', 'workId', 'historyIndex', 'notes']);
+        requireValue(text(input.workId, 100), 'A work item is required.');
+        requireValue(Number.isInteger(input.historyIndex) && input.historyIndex >= 0, 'A confirmed step is required.');
+        requireValue(text(input.notes, 12000, true), 'Notes must be text of at most 12000 characters.');
+        await mutate(input, state => {
+            const work = state.items.find(item => item.id === input.workId);
+            const entry = work?.history[input.historyIndex];
+            requireValue(entry, 'Confirmed step not found.', 'NOT_FOUND');
+            const notes = input.notes.trim();
+            if (notes) entry.notes = notes;
+            else delete entry.notes;
+            work.updatedAt = new Date().toISOString();
+        });
+        return getState();
+    }
+
     async function getGitActivity(input) {
         object(input, ['workId']);
         requireValue(text(input.workId, 100), 'A work item is required.');
@@ -589,5 +606,5 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
         return (await read()).items.some(work => work.sessionId === sessionId && !work.closed);
     }
 
-    return { initialize, ownsSession, getState, createWork, startStep, confirmStep, completeStep, choosePath, finishWorkflow, allowRetry, closeWork, getDocument, updateContext, getGitActivity, listProjectFiles, getProjectAttachment };
+    return { initialize, ownsSession, getState, createWork, startStep, confirmStep, completeStep, choosePath, finishWorkflow, allowRetry, closeWork, getDocument, updateContext, updateOutcomeNotes, getGitActivity, listProjectFiles, getProjectAttachment };
 }

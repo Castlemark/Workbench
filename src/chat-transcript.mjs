@@ -151,7 +151,7 @@ export function createTranscriptRenderer({ log, showDiffPreview, summaryIcon, to
 
     function markdown(node, text, target = log) {
         const stick = nearBottom(target);
-        node.innerHTML = renderMarkdown(text);
+        node.innerHTML = renderMarkdown(text, undefined, { hideHandoff: true });
         if (stick) {
             target.scrollTop = target.scrollHeight;
         }
@@ -293,32 +293,15 @@ export function createTranscriptRenderer({ log, showDiffPreview, summaryIcon, to
             summary.append(list);
         }
         list.classList.add('chat-modified-files');
-        const files = new Map();
+        const files = new Set();
         for (const edit of edits) {
-            for (const patch of edit.patches ?? edit.files.map(name => ({ name }))) {
-                if (!files.has(patch.name)) {
-                    files.set(patch.name, []);
-                }
-                if (patch.added !== undefined && patch.removed !== undefined) {
-                    files.get(patch.name).push({ ...patch, patches: [patch] });
-                }
-            }
+            for (const name of edit.patches?.map(patch => patch.name) ?? edit.files) files.add(name);
         }
-        list.replaceChildren();
-        list.title = [...files.keys()].join('\n');
-        for (const [name, changes] of files) {
-            const file = element('span', undefined, 'chat-file-summary');
-            const label = element('span', name, 'chat-file-name');
-            label.title = name;
-            file.append(label);
-            if (files.size > 1) {
-                renderDiffButton(file, changes, name);
-            }
-            list.append(file);
-        }
+        list.title = [...files].join('\n');
+        list.textContent = files.size > 1 ? `${files.size} files changed` : list.title;
     }
 
-    function renderDiffButton(summary, edits, filename) {
+    function renderDiffButton(summary, edits) {
         if (!edits.length) {
             return;
         }
@@ -332,8 +315,8 @@ export function createTranscriptRenderer({ log, showDiffPreview, summaryIcon, to
             button.setAttribute('aria-controls', 'diff-preview');
             summary.append(button);
         }
-        button.title = filename ? `Preview ${filename} changes` : 'Preview total changes';
-        button.setAttribute('aria-label', `${filename ? `${filename}: ` : ''}${added} added, ${removed} removed`);
+        button.title = 'Preview total changes';
+        button.setAttribute('aria-label', `${added} added, ${removed} removed`);
         button.replaceChildren(element('span', `+${added}`, 'diff-added'), element('span', `\u2212${removed}`, 'diff-removed'));
         button.onclick = event => {
             event.preventDefault();
@@ -568,6 +551,7 @@ export function createTranscriptRenderer({ log, showDiffPreview, summaryIcon, to
                 const node = assistantMessage(data, transcript);
                 node.dataset.text += data.delta;
                 markdown(node, node.dataset.text, target);
+                node.hidden = !node.hasChildNodes();
                 break;
             }
             case 'assistant.message':
@@ -579,6 +563,7 @@ export function createTranscriptRenderer({ log, showDiffPreview, summaryIcon, to
                     const node = assistantMessage(data, transcript);
                     node.dataset.text = data.content;
                     markdown(node, data.content, target);
+                    node.hidden = !node.hasChildNodes();
                 }
                 break;
             case 'assistant.reasoning_delta':

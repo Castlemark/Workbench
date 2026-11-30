@@ -22,17 +22,20 @@
             </button>
             <p id="refresh-status" class="surface-reveal" role="status"></p>
             <div id="project-menu" class="picker-popover" popover aria-labelledby="project-menu-heading">
+              <div class="scroll-popover-body">
                 <p id="project-menu-heading" class="eyebrow">PROJECTS</p>
                 <button id="project-home" class="project-option" type="button" hidden>Home screen</button>
                 <ul id="project-list"></ul>
                 <button id="project-add" type="button" class="project-add"><span class="icon-plus" aria-hidden="true"></span> Add project&hellip;</button>
                 <p id="project-status" class="hint" role="status"></p>
+              </div>
             </div>
         </div>
         <button id="settings-button" class="quiet" type="button" popovertarget="settings-menu" aria-label="Settings" title="Settings">
             <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M6.5 2h3l.4 1.7 1.2.7 1.7-.5 1.5 2.6L13 7.7v.6l1.3 1.2-1.5 2.6-1.7-.5-1.2.7L9.5 14h-3l-.4-1.7-1.2-.7-1.7.5-1.5-2.6L3 8.3v-.6L1.7 6.5l1.5-2.6 1.7.5 1.2-.7z"/><circle cx="8" cy="8" r="2"/></svg>
         </button>
         <section id="settings-menu" class="picker-popover" popover aria-labelledby="settings-heading">
+          <div class="scroll-popover-body">
             <h2 id="settings-heading">Settings</h2>
             <dl class="settings-details">
                 <dt>Workbench</dt><dd id="settings-version"></dd>
@@ -47,5 +50,6 @@
             </div>
             <p id="settings-status" class="hint" role="status"></p>
             <div id="settings-setup"><!-- WORKBENCH_SETUP --></div>
+          </div>
         </section>
     </header>

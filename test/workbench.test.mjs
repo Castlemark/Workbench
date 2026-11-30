@@ -1268,19 +1268,26 @@ test('confirmed outcomes keep notes and evidence per step and reach the next ski
     assert.match(prompt, /Screenshots: Docs\/perf\/load\.png/);
     assert.match(prompt, /<details>\n<summary>[^<]+<\/summary>\n\nBaseline:[\s\S]*\n<\/details>/);
     assert.match(prompt, /Do not commit, push/);
+    const originalEntry = work().history[0];
+    await assert.rejects(board.updateOutcomeNotes({ revision: state.revision, workId: work().id, historyIndex: 1, notes: 'Missing' }), { code: 'NOT_FOUND' });
+    await assert.rejects(board.updateOutcomeNotes({ revision: state.revision - 1, workId: work().id, historyIndex: 0, notes: 'Stale' }), { code: 'STALE_STATE' });
+    state = await board.updateOutcomeNotes({ revision: state.revision, workId: work().id, historyIndex: 0, notes: 'Corrected baseline.' });
+    assert.deepEqual(work().history[0], { ...originalEntry, notes: 'Corrected baseline.' });
+    assert.match(handoffPrompt(work(), workflow), /Corrected baseline\./);
+    assert.doesNotMatch(handoffPrompt(work(), workflow), /tournament load/);
     const reopened = createWorkbench(file, async () => assert.fail('Reopening must not dispatch'));
     assert.deepEqual((await reopened.initialize()).items, state.items);
 });
 
-test('only a complete final handoff fence yields a note, and its chat disclosure renders safe Markdown', () => {
+test('only a complete final handoff fence yields a note, and chat renders only the surrounding reply', () => {
     const note = '- Keep **saved files only**.\n- <img src=x onerror=alert(1)>';
     const response = `Review this decision.\n\n\`\`\`workbench-handoff\n${note}\n\`\`\``;
     assert.equal(readHandoffDraft(response.replaceAll('\n', '\r\n') + '\r\n'), note);
     assert.equal(readHandoffDraft(response.slice(0, -3)), null);
     assert.equal(readHandoffDraft(`${response}\n\nThis is not the final block.`), null);
     assert.equal(readHandoffDraft(`\`\`\`\`markdown\n${response}\n\`\`\`\``), null);
-    assert.match(renderMarkdown(response), /<details>\n<summary>Draft handoff notes<\/summary>[\s\S]*<strong>saved files only<\/strong>/);
-    assert.doesNotMatch(renderMarkdown(response), /<img/);
+    assert.equal(renderMarkdown(response, undefined, { hideHandoff: true }), '<p>Review this decision.</p>\n');
+    assert.match(renderMarkdown(response), /saved files only/);
 });
 
 test('editing context updates saved and discovered work, rejects stale or oversized edits, and stays editable when closed', async t => {

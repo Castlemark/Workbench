@@ -106,15 +106,16 @@ body:has(> #dashboard:not([hidden])) #refresh { display: grid; }
 .project-name { grid-column: 1; font-weight: 650; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .project-chevron { grid-column: 2; grid-row: 1 / span 2; width: 12px; height: 8px; background: var(--muted); clip-path: polygon(0 0, 50% 65%, 100% 0, 100% 35%, 50% 100%, 0 35%); rotate: 180deg; }
 #project-button:has(~ #project-menu:popover-open) .project-chevron { rotate: 0deg; }
-:is(#project-menu, #settings-menu) { --picker-popover-offset: -4px; inset: calc(anchor(--workbench-header bottom) + 8px) anchor(--settings-button right) auto 16px; margin: 0 0 0 auto; width: auto; max-width: 420px; padding: 14px; color: inherit; background: var(--popover-surface); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 18px 40px #0009; }
-#settings-menu { max-height: calc(100dvh - 76px); }
+:is(#project-menu, #settings-menu) { --picker-popover-offset: -4px; inset: calc(anchor(--workbench-header bottom) + 8px) anchor(--settings-button right) auto 16px; margin: 0 0 0 auto; width: auto; max-width: 420px; padding: 0; overflow: visible; color: inherit; background: var(--popover-surface); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 18px 40px #0009; }
+.scroll-popover-body { overflow: auto; border-radius: inherit; }
+:is(#project-menu, #settings-menu) > .scroll-popover-body { max-height: calc(100dvh - 78px); padding: 14px; }
 #settings-menu h2 { margin: 0; font-size: 16px; }
 .settings-details { display: grid; grid-template-columns: max-content 1fr; gap: 8px 16px; margin: 12px 0; font-size: 13px; }
 .settings-details dt { color: var(--muted); }
 .settings-details dd { margin: 0; }
 .settings-zoom:not([hidden]) { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 13px; }
 .settings-zoom span { margin-inline-end: auto; }
-#settings-menu > .hint { margin: 12px 0 0; font-size: 12px; }
+#settings-status { margin: 12px 0 0; font-size: 12px; }
 #settings-status:empty, #settings-setup:empty { display: none; }
 #settings-setup:not(:empty) { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); }
 #settings-setup .eyebrow { display: none; }
@@ -212,14 +213,28 @@ aside > .list-group:not(:has(> details[open])) { flex-grow: 0; }
 }
 @media (forced-colors: none) {
     @supports (animation-timeline: scroll(self block)) {
-        .scroll-edge-fade {
+        :where(.scroll-edge-fade, .chat-log, .chat-pending-requests, .chat-subagents ul, .completion-dialog form,
+            .chat-prompt-preview > pre, .chat-request-details > pre, .chat-card pre:not(.chat-summary-detail.permission pre),
+            .picker-section-list, .scroll-popover-body, dialog:modal:not(.chat-frame),
+            .item-preview-body, .node-tickets, .context, .document-preview > .markdown-body,
+            .graph-viewport, .file-change pre, .markdown-body pre:not(.chat-card pre), .markdown-body table) {
             --scroll-edge-fade-size: 16px;
+            --scroll-edge-axis: block;
+            --scroll-edge-direction: to bottom;
+            --scroll-edge-start-gutter: 0px;
             /* Keep the native scrollbar gutters opaque. */
-            mask-image: linear-gradient(to right, black var(--scrollbar-size), transparent var(--scrollbar-size) calc(100% - var(--scrollbar-size)), black calc(100% - var(--scrollbar-size))),
-                linear-gradient(to bottom, transparent, black var(--scroll-edge-fade-start) calc(100% - var(--scroll-edge-fade-end)), transparent);
+            --scroll-edge-gutters: linear-gradient(to right, black var(--scroll-edge-start-gutter), transparent var(--scroll-edge-start-gutter) calc(100% - var(--scrollbar-size)), black calc(100% - var(--scrollbar-size)));
+            mask-image: var(--scroll-edge-gutters),
+                linear-gradient(var(--scroll-edge-direction), transparent, black var(--scroll-edge-fade-start) calc(100% - var(--scroll-edge-fade-end)), transparent);
             animation: scroll-edge-fade-start linear both, scroll-edge-fade-end linear both;
-            animation-timeline: scroll(self block);
+            animation-timeline: scroll(self var(--scroll-edge-axis));
             animation-range: 0px var(--scroll-edge-fade-size), calc(100% - var(--scroll-edge-fade-size)) 100%;
+        }
+        :where(.scroll-edge-fade) { --scroll-edge-start-gutter: var(--scrollbar-size); }
+        :where(.graph-viewport, .file-change pre, .markdown-body pre:not(.chat-card pre), .markdown-body table) {
+            --scroll-edge-axis: inline;
+            --scroll-edge-direction: to right;
+            --scroll-edge-gutters: linear-gradient(to top, black var(--scrollbar-size), transparent var(--scrollbar-size));
         }
     }
 }
@@ -291,9 +306,13 @@ dialog.neutral-dialog.new-work-dialog { max-width: 520px; }
 @keyframes surface-dismiss {
     to { opacity: 0; transform: var(--surface-hidden-transform); }
 }
-.surface-reveal { --surface-hidden-transform: translateY(6px) scale(.98); transform-origin: top center; }
+:is(.surface-reveal, dialog.chat-dialog) {
+    --surface-hidden-transform: translateY(6px) scale(.98);
+    --surface-reveal-duration: 250ms;
+    transform-origin: top center;
+}
 @media (prefers-reduced-motion: no-preference) {
-    .surface-reveal { animation: surface-reveal .25s ease-out both; }
+    .surface-reveal { animation: surface-reveal var(--surface-reveal-duration) ease-out both; }
     .surface-reveal[data-leaving] { animation: surface-dismiss var(--fold-duration) ease-in both; }
     .project-chevron { transition: rotate var(--fold-duration) var(--fold-easing); }
     .picker-popover {

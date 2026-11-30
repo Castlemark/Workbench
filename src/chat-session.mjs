@@ -101,6 +101,10 @@ export function createChatSession(token, onChange, EventStream) {
         if (delivered) message.clearDraft?.();
     }
 
+    function trackPending(id, message) {
+        pending.set(id, message);
+    }
+
     return {
         get loading() { return loading; },
         get hasSnapshot() { return hasSnapshot; },
@@ -156,10 +160,11 @@ export function createChatSession(token, onChange, EventStream) {
             return result;
         },
         replayPending: render => pending.forEach(render),
+        trackPending,
         acknowledge,
         async deliver(id, message, send) {
             const expected = scope;
-            pending.set(id, message);
+            trackPending(id, message);
             try {
                 await send();
                 if (scope === expected && pending.has(id)) {
