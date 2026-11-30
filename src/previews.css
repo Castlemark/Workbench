@@ -19,7 +19,7 @@
 .document-preview[hidden] { display: none; }
 :is(#diff-preview, #subagent-preview) { inset: auto; margin: 0; color: inherit; }
 :is(#diff-preview, #subagent-preview):not(:popover-open) { display: none; }
-#subagent-preview { width: min(640px, calc(100vw - 16px)); max-height: min(45dvh, 320px); padding: 0; overflow: visible; }
+#subagent-preview { width: min(640px, calc(100vw - 16px)); max-height: none; padding: 0; overflow: visible; }
 .subagent-preview-body { display: flex; min-height: 0; }
 #subagent-preview .chat-log { padding: 10px 14px; overscroll-behavior: contain; }
 #subagent-preview .chat-log:empty::before { content: 'No messages or tool activity yet.'; color: var(--muted); font-size: 12px; }

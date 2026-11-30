@@ -55,8 +55,8 @@ function previewPanel(id) {
     return { panel, eyebrow, title, titleRow, meta, body };
 }
 
-function placePreview(panel, anchor) {
-    positionOverlay(panel, anchor, { sides: ['below', 'above'], gap, offset: gap + 6, fitHeight: true, align: 'near-start' });
+function placePreview(panel, anchor, options) {
+    return positionOverlay(panel, anchor, { sides: ['below', 'above'], gap, offset: gap + 6, fitHeight: true, align: 'near-start', ...options });
 }
 
 function previewTimers(hide) {
@@ -245,8 +245,14 @@ export function installSubagentPreview(dialog, chatIntent) {
 
     function place() {
         if (!active) return;
-        if (active.trigger.checkVisibility()) placePreview(panel, active.trigger);
-        else hide();
+        if (!active.trigger.checkVisibility()) {
+            hide();
+            return;
+        }
+        active.side = placePreview(panel, active.trigger, {
+            ...(active.side ? { sides: [active.side] } : {}),
+            fitHeight: 'available'
+        });
     }
 
     function refresh(agent, follow = false) {

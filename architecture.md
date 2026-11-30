@@ -53,6 +53,8 @@ Workflow lists balance their gutters within the Work queue padding. Autocomplete
 Chat autocomplete and workflow previews share the preview panel and speech
 bubble wedge styles. Autocomplete keeps its options scrollable inside the
 panel so its wedge remains visible and points back to the draft.
+Subagent previews keep the side chosen at opening and grow toward that
+viewport edge. Once they reach it, only the transcript scrolls.
 
 ### Chevrons
 

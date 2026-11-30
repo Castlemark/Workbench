@@ -951,6 +951,12 @@ async function checkChat(contents) {
     };
     const transcript = () => contents.executeJavaScript(`Array.from(document.querySelector('#chat-log').children, row => row.textContent)`);
     await open();
+    await until(`getComputedStyle(document.querySelector('#chat-dialog')).transform === 'none'`);
+    const popupGaps = await contents.executeJavaScript(`(() => {
+        const { top, bottom } = document.querySelector('#chat-dialog').getBoundingClientRect();
+        return [top, document.documentElement.clientHeight - bottom].map(Math.round);
+    })()`);
+    assert.deepEqual(popupGaps, [16, 16], 'The chat popup leaves 16px above and below');
     await until(`document.querySelector('#chat-pending-requests .permission h3')?.textContent === 'Update file'`);
     const transcriptEdges = `(${edgeFades})(document.querySelector('#chat-log'))`;
     await contents.executeJavaScript(`document.querySelector('#chat-log').scrollTop = 0`);
@@ -1388,6 +1394,50 @@ async function checkChat(contents) {
     ]);
     await contents.executeJavaScript(`document.querySelector('#chat-subagents').open = true`);
     await until(`document.querySelector('.chat-subagent-name').checkVisibility()`);
+    await pointer('mouseMoved', 1, 1);
+    const subagentBounds = `(() => {
+        const panel = document.querySelector('#subagent-preview');
+        const transcript = panel.querySelector('.chat-log');
+        const { top, bottom, height } = panel.getBoundingClientRect();
+        return { top, bottom, height, wedge: panel.dataset.wedge, overflowing: transcript.scrollHeight > transcript.clientHeight,
+            viewport: document.documentElement.clientHeight };
+    })()`;
+    for (const above of [false, true]) {
+        await contents.executeJavaScript(`(() => {
+            const trigger = document.querySelector('.chat-subagent-name');
+            const viewport = document.documentElement.clientHeight;
+            const { x, width, height } = trigger.getBoundingClientRect();
+            trigger.getBoundingClientRect = () => new DOMRect(x, ${above} ? viewport - 40 : viewport * 0.57, width, height);
+            trigger.click();
+        })()`);
+        await until(`document.querySelector('#subagent-preview:popover-open')`);
+        const short = await contents.executeJavaScript(subagentBounds);
+        assert.equal(short.wedge, above ? 'bottom' : 'top');
+        assert.equal(short.overflowing, false, 'A short subagent transcript does not need to scroll');
+        await contents.executeJavaScript(`(() => {
+            const filler = document.createElement('div');
+            filler.id = 'subagent-size-fixture';
+            filler.style.cssText = 'height: 200vh; flex: none';
+            document.querySelector('#subagent-preview .chat-log').append(filler);
+            document.querySelector('#chat-log').dispatchEvent(new Event('scroll'));
+        })()`);
+        const long = await contents.executeJavaScript(subagentBounds);
+        assert.equal(long.wedge, short.wedge, 'Growing does not flip the preview');
+        assert.ok(long.overflowing && long.height > short.height, JSON.stringify({ short, long }));
+        assert.ok(above
+            ? Math.abs(long.bottom - short.bottom) < 1 && Math.abs(long.top - 8) < 1
+            : Math.abs(long.top - short.top) < 1 && Math.abs(long.viewport - long.bottom - 8) < 1,
+        'The preview grows to the viewport margin without moving its anchored edge');
+        await contents.executeJavaScript(`document.querySelector('#subagent-preview .chat-log').scrollTop = 100`);
+        await until(`document.querySelector('#subagent-preview .chat-log[data-scrolling]')?.scrollTop > 0`);
+        await until(`!document.querySelector('#subagent-preview .chat-log').hasAttribute('data-scrolling')`);
+        await contents.executeJavaScript(`(() => {
+            document.querySelector('#subagent-size-fixture').remove();
+            delete document.querySelector('.chat-subagent-name').getBoundingClientRect;
+        })()`);
+        await escape();
+        await until(`!document.querySelector('#subagent-preview:popover-open')`);
+    }
     await contents.executeJavaScript(`document.querySelector('.chat-subagent-name').click()`);
     await until(`document.querySelector('#subagent-preview:popover-open')`);
     sessionStatus = 'stopped';

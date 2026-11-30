@@ -29,7 +29,7 @@
 .chat-log { background: var(--popover-surface); }
 html:has(dialog.chat-frame:modal) { overflow: hidden; }
 dialog.chat-frame { --chat-summary-padding-block: 10px; --chat-summary-max-height: 260px; padding: 0; border: 1px solid var(--overlay-border); border-top: 3px solid var(--accent, var(--pink)); display: none; flex-direction: column; overflow: hidden; }
-dialog.chat-dialog { max-width: 980px; width: calc(100% - 64px); height: calc(100% - 64px); max-height: 960px; }
+dialog.chat-dialog { max-width: 980px; width: calc(100% - 64px); height: calc(100% - 32px); max-height: 960px; }
 #chat-dialog { --accent: var(--pink); --chat-composer-inset: 16px; }
 dialog.chat-frame[open] { display: flex; }
 .project-skill-setup { display: flex; flex-direction: column; }
