@@ -50,7 +50,9 @@ export function createDesktopUpdateNotifications({
                     const tag = release.tag_name;
                     if (!tag.startsWith('v')) continue;
                     const candidate = tag.slice(1);
-                    if (isNewer(candidate, latest) && release.assets.some(asset => assetNames(candidate).includes(asset?.name))) {
+                    if (isNewer(candidate, latest) && release.assets.some(asset =>
+                        asset?.state === 'uploaded' && Number.isSafeInteger(asset.size) && asset.size > 0
+                        && assetNames(candidate).includes(asset.name))) {
                         latest = candidate;
                     }
                 }

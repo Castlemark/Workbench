@@ -4,7 +4,20 @@ import { createDesktopUpdateNotifications } from '../src/desktop-update-notifica
 
 const release = (tag_name, names, flags = {}) => ({
     tag_name, draft: false, prerelease: false, published_at: '2026-01-01T00:00:00Z',
-    assets: names.map(name => ({ name })), ...flags
+    assets: names.map(name => ({ name, state: 'uploaded', size: 1024 })), ...flags
+});
+
+test('a failed or empty upload does not hide an older available update', async () => {
+    const updates = createDesktopUpdateNotifications({
+        version: '1.0.0', platform: 'win32', arch: 'x64',
+        fetch: async () => Response.json([
+            release('v1.3.0', [], { assets: [{ name: 'Workbench-Setup-1.3.0-win-x64.exe', state: 'starter', size: 0 }] }),
+            release('v1.2.0', [], { assets: [{ name: 'Workbench-1.2.0-win-x64.zip', state: 'uploaded', size: 0 }] }),
+            release('v1.1.0', ['Workbench-Setup-1.1.0-win-x64.exe'])
+        ])
+    });
+    await updates.check();
+    assert.deepEqual(updates.state(), { status: 'available', version: '1.1.0', prompt: false });
 });
 
 test('a launch check offers the newest compatible stable release without fetching packages', async () => {

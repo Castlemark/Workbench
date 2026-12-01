@@ -450,7 +450,7 @@ async function openDashboard() {
             version: '1.0.0', platform: 'win32', arch: 'x64',
             fetch: async () => Response.json([{
                 tag_name: 'v1.1.0', draft: false, prerelease: false, published_at: '2026-01-01T00:00:00Z',
-                assets: [{ name: 'Workbench-Setup-1.1.0-win-x64.exe' }]
+                assets: [{ name: 'Workbench-Setup-1.1.0-win-x64.exe', state: 'uploaded', size: 1024 }]
             }]),
             openExternal: async url => openedReleases.push(url)
         });
@@ -3409,8 +3409,17 @@ async function checkCompletion(contents) {
 
 async function checkUpdateNotifications(contents) {
     const execute = source => contents.executeJavaScript(source);
+    const setReducedMotion = value => contents.debugger.sendCommand('Emulation.setEmulatedMedia', {
+        features: [{ name: 'prefers-reduced-motion', value }]
+    });
+    const animation = `getComputedStyle(document.querySelector('#update-dialog form')).animationName`;
+    await setReducedMotion('no-preference');
     await releaseNotifications.launch();
     await until(`document.querySelector('#update-dialog').open`);
+    assert.equal(await execute(animation), 'surface-reveal', 'The launch notification uses the shared reveal with full motion');
+    await setReducedMotion('reduce');
+    await until(`${animation} === 'none'`);
+    assert.ok(await execute(`document.querySelector('#update-dialog').open`));
     await execute(`document.querySelector('#update-dialog button[autofocus]').click()`);
     await until(`!document.querySelector('#update-dialog').open`);
     await until(`window.workbenchUpdates.state().then(state => !state.prompt)`);
