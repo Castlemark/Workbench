@@ -18,3 +18,17 @@ A published, stable Workbench release that is newer than the running version and
 
 **Deferred update**:
 An available update whose launch notification the user dismissed. The release remains available in Settings and can be offered again on the next launch.
+
+## Desktop computer use
+
+**Desktop computer use**:
+Copilot's ability to inspect and interact with desktop applications. It is separate from Workbench's isolated browser capability.
+
+**Application grant**:
+Permission for Copilot to access one desktop application through desktop computer use. It can cover multiple windows of that application, but does not authorize another application.
+
+**Saved application grant**:
+An application grant the user explicitly keeps for future sessions and can revoke.
+
+**Selected-window approval**:
+Permission for one requested desktop action in a window the user chooses. It does not authorize a sibling window or subsequent actions.
