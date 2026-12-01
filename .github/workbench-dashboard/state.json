@@ -1,7 +1,7 @@
 {
   "format": "workbench-dashboard",
   "version": 2,
-  "revision": 59,
+  "revision": 60,
   "items": [
     {
       "id": "6507286d-4dbe-4813-af45-c872ca1dee2e",
@@ -156,6 +156,18 @@
       "sessionId": "1be9885d-e3b8-4b97-8e9d-d97ec7baeba7",
       "trackerFolder": ".scratch/auto-updates",
       "completionSummary": ".scratch/auto-updates/issues/workflow-completion-summary.md"
+    },
+    {
+      "id": "5623aa45-ef1b-450f-9bf1-a3d8f6d4d430",
+      "workflow": "feature",
+      "title": "Integrate computer-use copilot plugin",
+      "context": "",
+      "currentStepId": "shape",
+      "history": [],
+      "status": "ready",
+      "messageId": null,
+      "error": null,
+      "updatedAt": "2026-12-01T21:17:51.385Z"
     }
   ]
 }
