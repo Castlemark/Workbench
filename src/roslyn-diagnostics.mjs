@@ -30,28 +30,39 @@ const within = (root, file) => {
     return !path.isAbsolute(relative) && relative !== '..' && !relative.startsWith(`..${path.sep}`);
 };
 
-async function installedDotnet(projectRoot) {
+async function* installedDotnet(projectRoot) {
     const filename = process.platform === 'win32' ? 'dotnet.exe' : 'dotnet';
     const project = await realpath(projectRoot);
+    const seen = new Set();
     for (const entry of (process.env.PATH ?? '').split(path.delimiter)) {
         const folder = entry.replace(/^"(.*)"$/, '$1');
         if (!path.isAbsolute(folder) || within(project, folder)) continue;
-        const host = await realpath(path.join(folder, filename)).catch(error => {
-            if (['ENOENT', 'ENOTDIR'].includes(error.code)) return null;
-            throw error;
-        });
-        if (host && !within(project, host)) return host;
+        try {
+            const host = await realpath(path.join(folder, filename));
+            if (seen.has(host) || within(project, host) || !(await stat(host)).isFile()) continue;
+            seen.add(host);
+            yield host;
+        } catch (error) {
+            if (!['ENOENT', 'ENOTDIR', 'EACCES', 'EPERM', 'ELOOP'].includes(error.code)) throw error;
+        }
     }
 }
 
 export async function discoverRoslynSdk(directory, executable, signal, selection, projectRoot = directory) {
+    if (executable) return probeSdk(await realpath(executable), {}, true, signal);
+    const settings = selection ?? await sdkSelection(directory) ?? {};
+    for await (const host of installedDotnet(projectRoot)) {
+        signal?.throwIfAborted();
+        const tooling = await probeSdk(host, settings, false, signal);
+        if (tooling) return tooling;
+    }
+    return null;
+}
+
+async function probeSdk(executable, settings, managed, signal) {
     let probe;
     try {
-        const managed = Boolean(executable);
-        executable = managed ? await realpath(executable) : await installedDotnet(projectRoot);
-        if (!executable) return null;
         probe = await mkdtemp(path.join(tmpdir(), 'workbench-sdk-'));
-        const settings = managed ? {} : (selection ?? await sdkSelection(directory) ?? {});
         const sdkSettings = Object.fromEntries(['version', 'rollForward', 'allowPrerelease']
             .filter(key => Object.hasOwn(settings, key)).map(key => [key, settings[key]]));
         await writeFile(path.join(probe, 'global.json'), JSON.stringify({ sdk: sdkSettings }));
@@ -84,6 +95,7 @@ export async function discoverRoslynSdk(directory, executable, signal, selection
         if (managed) await run([csc, '-version'], probe, undefined, executable, signal);
         return { sdk, format, csc, config, packs, references, version, executable };
     } catch {
+        signal?.throwIfAborted();
         return null;
     } finally {
         if (probe) await rm(probe, { recursive: true, force: true });
@@ -207,18 +219,23 @@ export async function analyzeDotnet(discovery, { operation, file, line, column }
     }
     if (signal?.aborted) return unavailable('.NET analysis was cancelled.');
     const { sources, omittedFiles: undiscovered } = discovery;
+    const requested = target ? [target] : sources;
+    const missingFiles = (covered = new Set(), additional = []) =>
+        [...new Set(requested.filter(name => !covered.has(name)).concat(additional, target ? [] : undiscovered))].sort();
+    const unavailableInScope = (reason, omittedProjects = [candidate], omittedFiles = missingFiles(), truncated = false) =>
+        result('unavailable', { omittedProjects, omittedFiles, truncated, reason });
     const scope = path.dirname(path.join(root, candidate));
     let tooling;
     try {
         const discover = host?.discover ?? ((folder, executable, signal, selection) =>
             discoverRoslynSdk(folder, executable, signal, selection, root));
-        tooling = await resolveDotnetPrerequisite(scope, candidate, directory, discover, download, host);
+        tooling = await resolveDotnetPrerequisite(scope, candidate, directory, discover, download, host, signal);
     } catch (error) {
-        return result('unavailable', { omittedProjects: [candidate], reason: error.message });
+        return unavailableInScope(signal?.aborted ? '.NET analysis was cancelled.' : error.message);
     }
     if (signal?.aborted) return unavailable('.NET analysis was cancelled.');
     if (!tooling || !directory) {
-        return result('unavailable', { omittedProjects: [candidate], reason: 'A compatible local .NET SDK with Roslyn is required.' });
+        return unavailableInScope('A compatible local .NET SDK with Roslyn is required.');
     }
     if (operation === 'build') {
         const { outcome, ...details } = await buildDotnet(tooling, root, candidate, { env, download, signal });
@@ -227,13 +244,11 @@ export async function analyzeDotnet(discovery, { operation, file, line, column }
     const analysis = await analyzeWithRoslyn(tooling, directory, root, candidate, target,
         { operation, line, column, signal, host, download, log });
     const covered = new Set(analysis.files);
-    const requested = target ? [target] : sources;
-    const omittedFiles = [...new Set(requested.filter(name => !covered.has(name))
-        .concat(analysis.omittedFiles ?? [], target ? [] : undiscovered))].sort();
+    const omittedFiles = missingFiles(covered, analysis.omittedFiles);
     if (!analysis.projects?.length) {
         const omittedProjects = analysis.omittedProjects?.length ? analysis.omittedProjects : [candidate];
-        return result('unavailable', { omittedProjects, omittedFiles, truncated: Boolean(analysis.truncated),
-            reason: analysis.reason ?? 'No C# projects in the selected scope could be loaded.' });
+        return unavailableInScope(analysis.reason ?? 'No C# projects in the selected scope could be loaded.',
+            omittedProjects, omittedFiles, Boolean(analysis.truncated));
     }
     const { diagnostics = [], omittedProjects, navigation } = analysis;
     return result(navigation?.reason ? 'unavailable' : 'complete', {

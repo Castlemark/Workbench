@@ -53,9 +53,12 @@ async function unpack(archive, directory, signal) {
     });
 }
 
-export async function resolveDotnetPrerequisite(scope, candidate, directory, discover, download, host) {
+export async function resolveDotnetPrerequisite(scope, candidate, directory, discover, download, host, signal) {
+    signal?.throwIfAborted();
     const selection = await sdkSelection(scope);
-    const local = await discover(scope, undefined, undefined, selection);
+    signal?.throwIfAborted();
+    const local = await discover(scope, undefined, signal, selection);
+    signal?.throwIfAborted();
     if (local) return local;
     if (!directory) throw new Error(manual);
     const required = selection?.version;
@@ -63,7 +66,8 @@ export async function resolveDotnetPrerequisite(scope, candidate, directory, dis
         throw new Error(`Workbench cannot use its managed SDK with this global.json. ${manual}`);
     const cache = path.join(directory, 'dotnet-sdk-10');
     const usable = tooling => tooling && sdk10.test(tooling.version) && (!required || tooling.version === required);
-    const cached = await probe(cache, discover);
+    const cached = await probe(cache, discover, signal);
+    signal?.throwIfAborted();
     if (usable(cached)) return cached;
     if (cached || !download || !platform || !['x64', 'arm64'].includes(process.arch) ||
         (!host?.extract && !(await access(tar).then(() => true, () => false)))) throw new Error(manual);

@@ -844,8 +844,62 @@ async function csharpNavigationFixture(t, files) {
     });
     const { sessionId } = await hub.start({ settings, prompt: 'Navigate saved C# source' });
     const tool = client.sessions.get(sessionId).config.tools.find(tool => tool.name === 'workbench_language');
-    return { repo, save, navigate: async args => JSON.parse(await tool.handler(args, { sessionId })) };
+    return { repo, save, hub, sessionId, navigate: async args => JSON.parse(await tool.handler(args, { sessionId })) };
 }
+
+test('cancelling .NET analysis stops local and cached SDK discovery', async t => {
+    for (const stage of ['local', 'cached']) {
+        await t.test(stage, async t => {
+            const repo = await mkdtemp(path.join(import.meta.dirname, '.language-fixture-'));
+            t.after(() => rm(repo, { recursive: true, force: true }));
+            const tooling = path.join(repo, 'tooling');
+            const cache = path.join(tooling, 'dotnet-sdk-10');
+            await mkdir(cache, { recursive: true });
+            await writeFile(path.join(cache, process.platform === 'win32' ? 'dotnet.exe' : 'dotnet'), '');
+            await writeFile(path.join(repo, 'Example.csproj'), '<Project />');
+            await writeFile(path.join(repo, 'Example.cs'), 'class Example {}');
+            const controller = new AbortController();
+            let interrupted = false;
+            const { hub, client } = await hubFixture(t, {
+                repo, roslynDirectory: tooling, languageAdapters: async () => ({ dotnet: true }),
+                dotnetHost: { async discover(_folder, executable, signal) {
+                    if (Boolean(executable) !== (stage === 'cached')) return null;
+                    controller.abort();
+                    interrupted = signal?.aborted === true;
+                    signal?.throwIfAborted();
+                    throw new Error('SDK probe continued after cancellation.');
+                } }
+            });
+            const { sessionId } = await hub.start({ settings, prompt: 'Check the file' });
+            const tool = client.sessions.get(sessionId).config.tools.find(tool => tool.name === 'workbench_language');
+            const reply = JSON.parse(await tool.handler({ operation: 'diagnostics', file: 'Example.cs' },
+                { sessionId, signal: controller.signal }));
+            assert.equal(reply.outcome, 'unavailable');
+            assert.match(reply.reason, /cancelled/i);
+            assert.ok(interrupted, `${stage} SDK probe did not see cancellation`);
+        });
+    }
+});
+
+test('Roslyn uses a later installed SDK when the first PATH candidate is unusable', async t => {
+    if (!dotnetSdk || Number(dotnetSdk) < 7) return t.skip('Requires .NET SDK 7+');
+    const unusable = await mkdtemp(path.join(os.tmpdir(), 'workbench-sdk-fixture-'));
+    const original = process.env.PATH;
+    t.after(async () => {
+        process.env.PATH = original;
+        await rm(unusable, { recursive: true, force: true });
+    });
+    await mkdir(path.join(unusable, process.platform === 'win32' ? 'dotnet.exe' : 'dotnet'));
+    process.env.PATH = `${unusable}${path.delimiter}${original}`;
+    const { hub, sessionId, navigate } = await csharpNavigationFixture(t, { 'Example.cs': 'class Example {}' });
+    await hub.subscribe(sessionId, event => {
+        if (event.type === 'workbench.download') return hub.respond(sessionId, {
+            kind: 'download', requestId: event.data.requestId, decision: 'decline'
+        });
+    });
+    const reply = await navigate({ operation: 'diagnostics', file: 'Example.cs' });
+    assert.equal(reply.outcome, 'complete', JSON.stringify(reply));
+});
 
 test('Roslyn rejects project-controlled SDK search paths without offering a download', async t => {
     if (!dotnetSdk || Number(dotnetSdk) < 7) return t.skip('Requires .NET SDK 7+');
@@ -856,6 +910,8 @@ test('Roslyn rejects project-controlled SDK search paths without offering a down
     const result = await navigate({ operation: 'diagnostics', file: 'Example.cs' });
     assert.equal(result.outcome, 'unavailable', JSON.stringify(result));
     assert.match(result.reason, /project-controlled SDK search paths/i);
+    assert.deepEqual(result.omittedFiles, ['Example.cs']);
+    assert.equal(result.truncated, false);
 });
 
 test('Roslyn reports omitted saved files when nothing loads', async t => {

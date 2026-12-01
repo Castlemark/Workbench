@@ -250,9 +250,11 @@ choice. The adapter checks the selected path again before saving it in
 Workbench's data directory under `dotnet-scopes`, keyed by Workbench project.
 [`discoverLanguages`](src/language-discovery.mjs) provides the candidate paths
 independently of selection or Settings; `discoverRoslynSdk` checks the SDK
-selected by an installed `dotnet` host outside the project. It probes from
-a temporary directory using only the version, roll-forward, and prerelease
-settings from `global.json`. Project-controlled SDK search paths are rejected.
+selected by an installed `dotnet` host outside the project. It checks eligible
+hosts on PATH until one provides a compatible SDK, probing from a temporary
+directory using only the version, roll-forward, and prerelease settings from
+`global.json`. Project-controlled SDK search paths are rejected. Cancelling
+the tool call interrupts local and cached SDK discovery.
 If none is compatible, the
 [prerequisite resolver](src/dotnet-prerequisite.mjs) checks the Workbench
 managed SDK before offering Microsoft's .NET 10 SDK archive. The resolver
