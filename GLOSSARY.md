@@ -10,3 +10,11 @@ _Avoid_: Plugin (for the built-in adapters)
 
 **Analysis scope**:
 The files and projects included in a language analysis result. It can cover less than the active Workbench project if some of its source could not be analyzed.
+
+## Desktop updates
+
+**Available update**:
+A published, stable Workbench release that is newer than the running version and has an update package for the current desktop distribution.
+
+**Deferred update**:
+An available update the user chose not to install during the launch prompt. It remains available in Settings and can be offered again on the next launch.

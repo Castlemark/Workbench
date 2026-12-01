@@ -1,7 +1,7 @@
 {
   "format": "workbench-dashboard",
   "version": 2,
-  "revision": 35,
+  "revision": 41,
   "items": [
     {
       "id": "6507286d-4dbe-4813-af45-c872ca1dee2e",
@@ -102,12 +102,28 @@
       "workflow": "feature",
       "title": "Auto-update functionality",
       "context": "I'd like to add an auto-update functionality so users don't need to update workbench manually.",
-      "currentStepId": "shape",
-      "history": [],
+      "currentStepId": "tickets",
+      "history": [
+        {
+          "stepId": "shape",
+          "nextStepId": "spec",
+          "confirmedAt": "2026-12-01T17:30:19.959Z",
+          "notes": "## Auto-update functionality — shape\nWork ID: `d17e00d6-70ac-4e3e-80e4-3a39ab29f2d2`. This is a design handoff, not implementation. Domain terms are in [GLOSSARY.md](GLOSSARY.md#desktop-updates). No spec or ticket was created.\n\n### Agreed\n- Standalone packaged Workbench only. Check official Castlemark/Workbench GitHub Releases once at launch without blocking startup. Offer only a strictly newer published stable release with an asset matching the current platform, architecture, and distribution. No prereleases, downgrades, development builds, browser view, or VS Code side tab.\n- The launch check opens a confirm/defer dialog. “Remind me later,” Esc, and closing the dialog defer until the next launch; Settings still offers the update. A manual “Check for updates” never opens the dialog on its own: it changes the Settings header button to existing warning colors, adds a small update icon in its top-left corner, and replaces the check action with “Update now,” which opens the same dialog. Launch check failures stay quiet; manual checks distinguish up-to-date from failure and allow retry.\n- Only after confirmation, download with progress, verify, then apply and restart as needed. No second update confirmation except Workbench’s existing active-session quit warning; canceling it leaves the update unapplied. On download, verification, or apply failure, keep the previous version usable and allow retry.\n- Target the Windows x64 per-user installer, Windows x64 portable ZIP, Linux x64 AppImage, and macOS ARM64. Preserve the portable ZIP format and extracted location, never convert it to an installer, and preserve files the updater does not own.\n- Use official GitHub Releases and artifact checksums without a separate signature requirement. A checksum from the same release detects corruption but does not independently authenticate the publisher; do not bypass OS trust checks.\n- **Supersedes unconditional all-format self-update:** keep current macOS ad-hoc signing. Research public examples and prove a reliable macOS upgrade without bypassing Gatekeeper. If no viable path is found, ship the other formats first; macOS still checks and notifies, with “Open release” instead of “Update now.”\n\n### Open engineering work and verification\n- Evaluate `electron-updater` for NSIS and AppImage. The portable ZIP needs a separate safe replacement path, reliable distinction from an installed copy, and recovery after interruption. The current macOS DMG is not the standard updater payload; the conventional Electron path requires a signed app and a matching update ZIP. No ad-hoc upgrade was proven during shaping. See [Electron updater docs](https://www.electronjs.org/docs/latest/api/auto-updater#macos) and [electron-builder’s updater guide](https://github.com/electron-userland/electron-builder/blob/master/website/docs/features/auto-update.md).\n- Start with [packaging config](package.json), the [release workflow](.github/workflows/release-desktop.yml), and [release docs](CONTRIBUTING.md#release-the-desktop-app). The current workflow does not publish updater metadata. Users of builds without an updater need a one-time manual installation of an update-capable baseline.\n- Reuse the [Settings popover](src/header.html), [shared warning and dialog styles](src/base.css), and [quit lifecycle](src/main.mjs). Keep update consent and progress logic separate from workflow dialogs and agent prerequisite downloads.\n- Proposed verification: simulated release and renderer tests for version/asset selection, failed checks, deferral, and consent; packaged baseline-to-next upgrade tests for each self-updating format, including quit cancellation, corrupt payload, interrupted apply, and portable file preservation. Verify the macOS “Open release” path if fallback is needed. No updater tests or packaged upgrades were run during shaping."
+        },
+        {
+          "stepId": "spec",
+          "nextStepId": "tickets",
+          "confirmedAt": "2026-12-01T17:33:58.328Z",
+          "notes": "## Auto-update functionality — spec\nWork ID: `d17e00d6-70ac-4e3e-80e4-3a39ab29f2d2`. The authoritative [local spec](.scratch/auto-updates/spec.md) is marked `ready-for-agent`; domain terms are in [GLOSSARY.md](GLOSSARY.md#desktop-updates). No implementation or child tickets were created.\n\nThe user approved the testing seams: reuse the existing Electron renderer harness, exercise release selection and failure behavior through one updater interface with simulated releases, and verify baseline-to-next upgrades with real packaged builds. No packaged upgrades have been verified yet.\n\nFor ticket breakdown, keep macOS feasibility distinct from the committed Windows installer, Windows portable ZIP, and Linux AppImage work. The shaped macOS fallback supersedes unconditional self-update on all distributions: keep ad-hoc signing and ship notification plus “Open release” if self-update cannot be proven without bypassing Gatekeeper. Updater library selection, release metadata layout, and interruption-safe portable replacement remain open. See the spec for scope, exclusions, failure behavior, and verification criteria."
+        }
+      ],
       "status": "ready",
       "messageId": null,
       "error": null,
-      "updatedAt": "2026-12-01T16:53:27.110Z"
+      "updatedAt": "2026-12-01T17:33:58.361Z",
+      "targetBranch": "main",
+      "workflowBranch": "feature/auto-updates",
+      "sessionId": "1be9885d-e3b8-4b97-8e9d-d97ec7baeba7"
     }
   ]
 }
