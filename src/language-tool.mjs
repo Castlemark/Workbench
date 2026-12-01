@@ -48,7 +48,7 @@ async function saveDotnetScope(file, choice) {
 }
 
 export function createLanguageTool({ repo, languageAdapters = async () => ({}), loadTypeScript = () => require('typescript'),
-    roslynDirectory, dotnetScopeFile, chooseDotnetScope, dotnetHost, runDownload }) {
+    roslynDirectory, dotnetScopeFile, chooseDotnetScope, dotnetHost, runDownload, log }) {
     return {
         name: 'workbench_language',
         skipPermission: false,
@@ -107,6 +107,7 @@ export function createLanguageTool({ repo, languageAdapters = async () => ({}), 
                         chooseScope: choices => chooseDotnetScope?.(choices, invocation),
                         signal: invocation?.signal,
                         host: dotnetHost,
+                        log,
                         download: runDownload && ((description, perform) => runDownload(invocation, description, perform))
                     });
             }

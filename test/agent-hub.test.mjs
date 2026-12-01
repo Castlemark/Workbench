@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { ChildProcess, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
-import { mkdtemp, mkdir, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readdir, readFile, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createAgentHub } from '../src/agent-hub.mjs';
@@ -773,6 +773,55 @@ class Example { int Value => 1; }
     assert.equal(clean.outcome, 'complete');
     assert.deepEqual(clean.diagnostics, []);
     await assert.rejects(readFile(path.join(repo, 'obj', 'project.assets.json')), { code: 'ENOENT' });
+});
+
+test('Roslyn reuses its bundled helper, repairs corruption, and separates SDK cache entries', async t => {
+    if (Number(dotnetSdk) < 7 || !dotnetSdk) return t.skip('Requires an installed .NET SDK (7 or newer)');
+    const root = await mkdtemp(path.join(import.meta.dirname, '.language-fixture-'));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const repo = path.join(root, 'project');
+    const roslynDirectory = path.join(root, 'tooling');
+    const cache = path.join(roslynDirectory, 'helper-cache');
+    await mkdir(repo);
+    await writeFile(path.join(repo, 'Example.csproj'),
+        `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net${dotnetSdk}.0</TargetFramework></PropertyGroup></Project>`);
+    const source = path.join(repo, 'Example.cs');
+    await writeFile(source, 'class Example { int Value => "saved"; }');
+    const installed = await discoverRoslynSdk(repo);
+    assert.ok(installed, 'Expected a usable Roslyn SDK');
+    let tooling = installed;
+    const logs = [];
+    const { hub, client } = await hubFixture(t, {
+        repo, roslynDirectory, languageAdapters: async () => ({ dotnet: true }),
+        dotnetHost: { discover: async () => tooling }, log: message => logs.push(message)
+    });
+    const { sessionId } = await hub.start({ settings, prompt: 'Check the file' });
+    const tool = client.sessions.get(sessionId).config.tools.find(tool => tool.name === 'workbench_language');
+    const analyze = async () => JSON.parse(await tool.handler({ operation: 'diagnostics', file: 'Example.cs' }, { sessionId }));
+    const [first, concurrent] = await Promise.all([analyze(), analyze()]);
+    assert.equal(first.outcome, 'complete', JSON.stringify(first));
+    assert.deepEqual(concurrent, first);
+    assert.deepEqual(first.diagnostics.map(({ code }) => code), ['CS0029']);
+    const entries = await readdir(cache);
+    assert.equal(entries.length, 1);
+    const entry = path.join(cache, entries[0]);
+    await utimes(entry, new Date(0), new Date(0));
+    const before = (await stat(entry)).mtimeMs;
+    await writeFile(source, 'class Example { int Value => 1; }');
+    const warm = await analyze();
+    assert.equal(warm.outcome, 'complete', JSON.stringify(warm));
+    assert.deepEqual(warm.diagnostics, []);
+    assert.equal((await stat(entry)).mtimeMs, before, 'A cache hit must not republish the helper');
+
+    await writeFile(entry, 'truncated cache entry');
+    assert.deepEqual(await analyze(), warm);
+    assert.ok(logs.some(message => /Roslyn helper cache failed its checksum/.test(message)));
+    assert.ok((await stat(entry)).size > 32);
+
+    tooling = { ...installed, version: `${installed.version}-other` };
+    assert.deepEqual(await analyze(), warm);
+    assert.equal((await readdir(cache)).length, 2);
+    assert.deepEqual(await readdir(roslynDirectory), ['helper-cache']);
 });
 
 async function csharpNavigationFixture(t, files) {

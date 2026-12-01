@@ -284,7 +284,11 @@ mode; it does not use a download card.
 The [bundled helper](src/roslyn/Diagnostics.cs) uses SDK-local Roslyn to
 populate a fresh C# workspace from evaluated MSBuild items, local reference
 packs, and saved source. Only Workbench's helper is compiled, outside the
-active project. Project evaluation does not execute MSBuild targets, run
+active project. Its binary is cached in Workbench's data directory, keyed by
+the bundled source bytes and the selected SDK's compiler and reference inputs.
+Cache entries are published atomically and checked for corruption before use.
+Project evaluation and source reads still run on every request; no project
+data is cached. Project evaluation does not execute MSBuild targets, run
 analyzers or source generators, restore packages, or build. It also ignores
 generated NuGet imports. It derives framework compatibility defines from the
 evaluated SDK framework list without running targets. Unsupported project

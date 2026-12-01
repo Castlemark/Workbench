@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
-import { access, copyFile, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { access, copyFile, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -10,8 +11,10 @@ import { resolveDotnetPrerequisite, sdkSelection } from './dotnet-prerequisite.m
 import { resolveAnalysisPackages } from './dotnet-restore.mjs';
 
 const exec = promisify(execFile);
-const helper = fileURLToPath(new URL('./roslyn/Diagnostics.cs', import.meta.url));
-const navigationHelper = fileURLToPath(new URL('./roslyn/SymbolNavigation.cs', import.meta.url));
+const helperSources = ['Diagnostics.cs', 'SymbolNavigation.cs'];
+const helperOptions = ['-nologo', '-noconfig', '-nostdlib+'];
+const digest = data => createHash('sha256').update(data).digest();
+const cacheAccessErrors = ['EACCES', 'EISDIR', 'ENOTDIR', 'EPERM', 'EROFS'];
 const env = { ...process.env, DOTNET_CLI_TELEMETRY_OPTOUT: '1', DOTNET_NOLOGO: '1',
     MSBuildEnableWorkloadResolver: 'false' };
 for (const key of Object.keys(env)) {
@@ -87,21 +90,71 @@ export async function discoverRoslynSdk(directory, executable, signal, selection
     }
 }
 
-async function analyzeWithRoslyn(tooling, directory, root, candidate, target, { operation, line, column, signal, host, download }) {
-    const { sdk, format, csc, config, packs, references, executable } = tooling;
+async function prepareHelper(tooling, directory, output, dll, signal, log) {
+    const { sdk, format, csc, config, references, executable, version } = tooling;
+    const sdkDependencies = ['Microsoft.Build', 'Microsoft.Build.Framework', 'NuGet.Versioning'];
+    const roslynDependencies = ['Microsoft.CodeAnalysis', 'Microsoft.CodeAnalysis.CSharp', 'Microsoft.CodeAnalysis.Workspaces',
+        'Microsoft.CodeAnalysis.CSharp.Workspaces', 'System.Composition.Runtime'];
+    const assemblies = [
+        ...(await readdir(references)).filter(name => name.endsWith('.dll')).sort().map(name => path.join(references, name)),
+        ...sdkDependencies.map(name => path.join(sdk, `${name}.dll`)),
+        ...roslynDependencies.map(name => path.join(format, `${name}.dll`))
+    ];
+    const [sources, inputs] = await Promise.all([
+        Promise.all(helperSources.map(name => readFile(fileURLToPath(new URL(`./roslyn/${name}`, import.meta.url))))),
+        Promise.all([executable, csc, config, ...assemblies].map(async file => {
+            const { size, mtimeMs, ctimeMs } = await stat(file);
+            return [file, size, mtimeMs, ctimeMs];
+        }))
+    ]);
+    const key = digest(JSON.stringify([version, helperOptions, inputs,
+        helperSources.map((name, i) => [name, digest(sources[i]).toString('hex')])])).toString('hex');
+    const cache = path.join(directory, 'helper-cache');
+    const entry = path.join(cache, `${key}.bin`);
+    const saved = await readFile(entry).catch(error => {
+        if (error.code === 'ENOENT') return null;
+        if (!cacheAccessErrors.includes(error.code)) throw error;
+        log(`Cannot read Roslyn helper cache: ${error.message}`);
+        return null;
+    });
+    signal?.throwIfAborted();
+    if (saved) {
+        // Keep the checksum and assembly in one file so publication is atomic.
+        const checksum = saved.subarray(0, 32);
+        const assembly = saved.subarray(32);
+        if (assembly.length && digest(assembly).equals(checksum)) {
+            await writeFile(dll, assembly);
+            return;
+        }
+        log('Roslyn helper cache failed its checksum; recompiling the bundled helper.');
+    }
+
+    // Compile the same bundled source bytes used in the key; never run MSBuild targets.
+    const sourceFiles = helperSources.map(name => path.join(output, name));
+    await Promise.all(sourceFiles.map((file, i) => writeFile(file, sources[i])));
+    await run([csc, ...helperOptions, `-out:${dll}`, ...assemblies.map(name => `-r:${name}`), ...sourceFiles],
+        output, undefined, executable, signal);
+    const assembly = await readFile(dll);
+    signal?.throwIfAborted();
+    try {
+        await mkdir(cache, { recursive: true, mode: 0o700 });
+        const staged = path.join(output, 'helper.bin');
+        await writeFile(staged, Buffer.concat([digest(assembly), assembly]), { mode: 0o600 });
+        signal?.throwIfAborted();
+        await rename(staged, entry);
+    } catch (error) {
+        if (![...cacheAccessErrors, 'ENOSPC', 'EBUSY'].includes(error.code)) throw error;
+        log(`Cannot publish Roslyn helper cache: ${error.message}`);
+    }
+}
+
+async function analyzeWithRoslyn(tooling, directory, root, candidate, target, { operation, line, column, signal, host, download, log }) {
+    const { sdk, format, config, packs, executable } = tooling;
     await mkdir(directory, { recursive: true });
     const output = await mkdtemp(path.join(directory, 'request-'));
     try {
         const dll = path.join(output, 'Diagnostics.dll');
-        const reference = name => `-r:${name}`;
-        const sdkDependencies = ['Microsoft.Build', 'Microsoft.Build.Framework', 'NuGet.Versioning'];
-        const roslynDependencies = ['Microsoft.CodeAnalysis', 'Microsoft.CodeAnalysis.CSharp', 'Microsoft.CodeAnalysis.Workspaces',
-            'Microsoft.CodeAnalysis.CSharp.Workspaces', 'System.Composition.Runtime'];
-        // Compile only the bundled helper; never invoke MSBuild targets (even to prepare the helper).
-        await run([csc, '-nologo', '-noconfig', '-nostdlib+', `-out:${dll}`,
-            ...(await readdir(references)).filter(name => name.endsWith('.dll')).map(name => reference(path.join(references, name))),
-            ...sdkDependencies.map(name => reference(path.join(sdk, `${name}.dll`))),
-            ...roslynDependencies.map(name => reference(path.join(format, `${name}.dll`))), helper, navigationHelper], output, undefined, executable, signal);
+        await prepareHelper(tooling, directory, output, dll, signal, log);
         // Use the SDK's NuGet parsers without installing its SDK resolver.
         await Promise.all(['NuGet.Frameworks', 'NuGet.Versioning'].map(name =>
             copyFile(path.join(sdk, `${name}.dll`), path.join(output, `${name}.dll`))));
@@ -133,7 +186,7 @@ async function analyzeWithRoslyn(tooling, directory, root, candidate, target, { 
 }
 
 export async function analyzeDotnet(discovery, { operation, file, line, column }, directory, result,
-    { loadScope, saveScope, chooseScope, signal, host, download }) {
+    { loadScope, saveScope, chooseScope, signal, host, download, log = console.warn }) {
     const { root, candidates } = discovery;
     const noSource = () => result('unavailable', { reason: 'No saved C# source file at that path in the active project.' });
     const unavailable = reason => result('unavailable', { omittedProjects: candidates, reason });
@@ -171,7 +224,8 @@ export async function analyzeDotnet(discovery, { operation, file, line, column }
         const { outcome, ...details } = await buildDotnet(tooling, root, candidate, { env, download, signal });
         return result(outcome, details);
     }
-    const analysis = await analyzeWithRoslyn(tooling, directory, root, candidate, target, { operation, line, column, signal, host, download });
+    const analysis = await analyzeWithRoslyn(tooling, directory, root, candidate, target,
+        { operation, line, column, signal, host, download, log });
     const covered = new Set(analysis.files);
     const requested = target ? [target] : sources;
     const omittedFiles = [...new Set(requested.filter(name => !covered.has(name))

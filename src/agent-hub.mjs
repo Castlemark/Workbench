@@ -146,7 +146,7 @@ function modelListNotices(model) {
 
 export function createAgentHub({ repo, attachmentDirectory, createClient, agentBrowser, languageAdapters, loadTypeScript, roslynDirectory, dotnetScopeFile, dotnetHost, readSavedHistory = savedSessionHistory, preferences = { load: async () => ({}), save: async () => {} }, log = () => {} }) {
     const languageTool = createLanguageTool({ repo, languageAdapters, loadTypeScript, roslynDirectory, dotnetScopeFile,
-        chooseDotnetScope, dotnetHost, runDownload });
+        chooseDotnetScope, dotnetHost, runDownload, log });
     let clientPromise;
     let catalogPromise;
     let pricingPromise;
