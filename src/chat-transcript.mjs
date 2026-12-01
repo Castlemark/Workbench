@@ -1,6 +1,6 @@
 import { renderMarkdown } from './markdown.mjs';
 import { renderFileChanges } from './preview.mjs';
-import { animateBlockSize, measureBlockSize } from './motion.mjs';
+import { measureBlockSize, prepareBlockSizeAnimation } from './motion.mjs';
 
 function element(tag, text, className) {
     const node = document.createElement(tag);
@@ -123,17 +123,24 @@ export function createTranscriptRenderer({ log, showDiffPreview, summaryIcon, to
             return update();
         } finally {
             changes = undefined;
-            for (const [target, { items, stick }] of transaction) {
-                const animations = [];
-                for (const [item, from] of items) {
-                    if (item.parentElement !== target || !item.checkVisibility()) continue;
-                    resizing.get(item)?.cancel();
-                    const animation = animateBlockSize(item, from, { reveal: true });
-                    if (animation) {
-                        resizing.set(item, animation);
-                        animations.push(animation);
-                    }
-                }
+            const targets = [...transaction].map(([target, { items, stick }]) => ({
+                target, stick, items: [...items].filter(([item]) => item.parentElement === target && item.checkVisibility())
+            }));
+            for (const { items } of targets) {
+                for (const [item] of items) resizing.get(item)?.cancel();
+            }
+            const prepared = targets.map(({ target, stick, items }) => ({
+                target, stick, plans: items.flatMap(([item, from]) => {
+                    const play = prepareBlockSizeAnimation(item, from, { reveal: true });
+                    return play ? [{ item, play }] : [];
+                })
+            }));
+            for (const { target, stick, plans } of prepared) {
+                const animations = plans.map(({ item, play }) => {
+                    const animation = play();
+                    resizing.set(item, animation);
+                    return animation;
+                });
                 if (stick && animations.length) followMotion(target, animations);
             }
         }
@@ -155,16 +162,22 @@ export function createTranscriptRenderer({ log, showDiffPreview, summaryIcon, to
         const previous = following.get(target);
         if (previous) cancelAnimationFrame(previous.frame);
         animations.push(...(previous?.animations ?? []).filter(animation => animation.pending || animation.playState === 'running'));
-        target.scrollTop = target.scrollHeight;
-        let top = target.scrollTop;
+        const bottom = () => Math.max(0, target.scrollHeight - target.clientHeight);
+        let top = bottom();
+        if (target.scrollTop !== top) target.scrollTop = top;
         const follow = () => {
-            if (!target.isConnected || (target.scrollTop < top - 1
-                && target.scrollHeight - target.clientHeight - target.scrollTop > 1)) {
+            if (!target.isConnected) {
                 following.delete(target);
                 return;
             }
-            target.scrollTop = target.scrollHeight;
-            top = target.scrollTop;
+            const scrollTop = target.scrollTop;
+            const next = bottom();
+            if (scrollTop < top - 1 && next - scrollTop > 1) {
+                following.delete(target);
+                return;
+            }
+            if (scrollTop !== next) target.scrollTop = next;
+            top = next;
             if (animations.some(animation => animation.pending || animation.playState === 'running')) {
                 following.set(target, { frame: requestAnimationFrame(follow), animations });
             } else {
@@ -415,6 +428,8 @@ export function createTranscriptRenderer({ log, showDiffPreview, summaryIcon, to
         return node;
     }
 
+    const deferredReasoningBodies = new WeakSet();
+
     function reasoningBlock(reasoningId, apiCallId, transcript) {
         const callKey = apiCallId ? `api-call:${apiCallId}` : null;
         const streamed = transcript.reasoning.get(reasoningId);
@@ -439,6 +454,16 @@ export function createTranscriptRenderer({ log, showDiffPreview, summaryIcon, to
                 element('span', 'Thinking', 'chat-tool-title'));
             block.append(summary, element('div', undefined, 'markdown-body chat-summary-detail'));
             block.dataset.text = '';
+            if (transcript.log === log) {
+                block.addEventListener('toggle', () => {
+                    if (!block.open || !log.contains(block) || !log.checkVisibility()) return;
+                    if (cancelQueuedRender(block)) {
+                        renderReasoning(block, log, true);
+                    } else if (deferredReasoningBodies.delete(block)) {
+                        markdown(block.lastElementChild, block.dataset.text, log);
+                    }
+                });
+            }
         }
         transcript.reasoning.set(reasoningId, block);
         if (callKey) {
@@ -447,9 +472,11 @@ export function createTranscriptRenderer({ log, showDiffPreview, summaryIcon, to
         return block;
     }
 
-    function renderReasoning(block, text, target) {
+    function renderReasoning(block, target, deferBody = false) {
+        const text = block.dataset.text;
+        const collapsed = deferBody && !block.open;
+        const stick = collapsed && nearBottom(target);
         track(block, target);
-        block.dataset.text = text;
         const summary = block.firstElementChild;
         const preview = summary.querySelector('.chat-tool-summary');
         const line = firstSummaryLine(text);
@@ -460,7 +487,24 @@ export function createTranscriptRenderer({ log, showDiffPreview, summaryIcon, to
         } else {
             preview?.remove();
         }
-        markdown(block.lastElementChild, text, target);
+        if (collapsed) {
+            deferredReasoningBodies.add(block);
+        } else {
+            deferredReasoningBodies.delete(block);
+            markdown(block.lastElementChild, text, target);
+        }
+        if (stick) target.scrollTop = target.scrollHeight;
+    }
+
+    function updateReasoning(block, text, target, streaming = false) {
+        block.dataset.text = text;
+        const live = target === log && !replaying;
+        if (live && streaming) {
+            queueTranscriptRender(block);
+        } else {
+            if (live) cancelQueuedRender(block);
+            renderReasoning(block, target, live);
+        }
     }
 
     function renderFileSummaries(summary, edits) {
@@ -721,6 +765,49 @@ export function createTranscriptRenderer({ log, showDiffPreview, summaryIcon, to
         return true;
     }
 
+    const pendingRenders = new Set();
+    let renderFrame;
+
+    function renderReply(node, target) {
+        markdown(node, node.dataset.text, target);
+        node.hidden = ![...node.childNodes].some(child => !child.matches?.('.chat-timestamp'));
+    }
+
+    function dropQueuedTranscriptRenders() {
+        if (renderFrame !== undefined) cancelAnimationFrame(renderFrame);
+        renderFrame = undefined;
+        pendingRenders.clear();
+    }
+
+    function cancelQueuedRender(node) {
+        if (!pendingRenders.delete(node)) return false;
+        if (!pendingRenders.size) dropQueuedTranscriptRenders();
+        return true;
+    }
+
+    function flushQueuedTranscriptRenders() {
+        if (!pendingRenders.size) return;
+        const nodes = [...pendingRenders];
+        dropQueuedTranscriptRenders();
+        withMotion(() => {
+            for (const node of nodes) {
+                if (node.matches('.chat-reasoning')) {
+                    if (log.contains(node)) renderReasoning(node, log, true);
+                } else if (node.parentElement === log) {
+                    renderReply(node, log);
+                }
+            }
+        });
+    }
+
+    function queueTranscriptRender(node) {
+        pendingRenders.add(node);
+        renderFrame ??= requestAnimationFrame(() => {
+            renderFrame = undefined;
+            flushQueuedTranscriptRenders();
+        });
+    }
+
     function renderMessage(type, data, transcript, timestamp) {
         const target = transcript.log;
         switch (type) {
@@ -731,28 +818,35 @@ export function createTranscriptRenderer({ log, showDiffPreview, summaryIcon, to
                 const node = assistantMessage(data, transcript);
                 node.dataset.text += data.delta;
                 stampMessage(node, timestamp, { once: true });
-                markdown(node, node.dataset.text, target);
-                node.hidden = ![...node.childNodes].some(child => !child.matches?.('.chat-timestamp'));
+                if (target === log && !replaying) {
+                    queueTranscriptRender(node);
+                } else {
+                    renderReply(node, target);
+                }
                 break;
             }
             case 'assistant.message':
                 if (data.reasoningText) {
                     const block = reasoningBlock(`message:${data.messageId}`, data.apiCallId, transcript);
-                    renderReasoning(block, data.reasoningText, target);
+                    updateReasoning(block, data.reasoningText, target);
                     stampSummary(block, timestamp);
                 }
                 if (data.content) {
                     const node = assistantMessage(data, transcript);
+                    if (!replaying) cancelQueuedRender(node);
                     node.dataset.text = data.content;
                     stampMessage(node, timestamp);
-                    markdown(node, data.content, target);
-                    node.hidden = ![...node.childNodes].some(child => !child.matches?.('.chat-timestamp'));
+                    renderReply(node, target);
+                } else if (target === log && !replaying) {
+                    const node = transcript.messages.get(data.messageId);
+                    if (cancelQueuedRender(node)) renderReply(node, target);
                 }
                 break;
             case 'assistant.reasoning_delta':
             case 'assistant.reasoning': {
                 const block = reasoningBlock(data.reasoningId, data.apiCallId, transcript);
-                renderReasoning(block, type === 'assistant.reasoning_delta' ? block.dataset.text + data.delta : data.content, target);
+                const streaming = type === 'assistant.reasoning_delta';
+                updateReasoning(block, streaming ? block.dataset.text + data.delta : data.content, target, streaming);
                 if (type === 'assistant.reasoning') stampSummary(block, timestamp);
                 break;
             }
@@ -762,5 +856,6 @@ export function createTranscriptRenderer({ log, showDiffPreview, summaryIcon, to
     return { append, markdown, nearBottom, duringReplay, isReplaying: () => replaying, stackSummary, createTranscript,
         appendPreviousStepDivider, withMotion, trackResize: track,
         appendMessageAttachments, appendResumed, groupFinishedSummaries, updateToolGroup, renderMessage, makeToolRow, finishToolRow,
-        linkDependentAction, describeRow, showProgress, clearProgress, stampMessage, stampSummary, syncStackTime };
+        linkDependentAction, describeRow, showProgress, clearProgress, stampMessage, stampSummary, syncStackTime,
+        dropQueuedTranscriptRenders, flushQueuedTranscriptRenders };
 }

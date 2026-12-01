@@ -1,7 +1,137 @@
 # Workbench runtime CPU audit
 
-This is a source audit, not a CPU profile. The rankings reflect how often work
-runs and what it scales with. No renderer tests or load benchmarks were run.
+This audit combines a source review with a controlled Windows idle baseline.
+The source findings below describe how often work runs and what it scales
+with; only the idle dashboard has been measured.
+
+## Measured idle baseline
+
+The probe ran the actual dashboard renderer, local server, and store in an
+isolated Electron window, without agents or renderer tests. The checkout
+had one tracker workflow and nine tickets. A separate synthetic Git repo
+had 40 workflows and 800 tickets. CPU percentages are cumulative CPU time
+across the probe's Electron processes divided by elapsed time: 100% is one
+logical core, not the entire machine. The GPU-process numbers are CPU time,
+not GPU utilization. Git subprocess CPU and the existing Workbench instance
+were not counted.
+
+| 21-second sample | State requests | Median request | Main CPU time | Renderer CPU time | GPU-process CPU time | Total, one core |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Checkout, visible | 7 | 43.9 ms | 73 ms | 1,583 ms | 5,039 ms | 31.9% |
+| Checkout, hidden | 0 | - | 28 ms | 17 ms | 8 ms | 0.25% |
+| Synthetic tracker, visible | 7 | 84.3 ms | 935 ms | 1,910 ms | 6,085 ms | 42.6% |
+| Synthetic tracker, hidden | 0 | - | 8 ms | 20 ms | 8 ms | 0.17% |
+
+In the same visible checkout window, temporarily pausing CSS animations
+reduced Electron CPU from **29.6% to 0.85%** of one core. Removing the
+override brought it back to **29.2%**. Each 21-second sample completed seven
+dashboard requests with median latency between 42 and 44 ms. Thus polling
+continued while most idle CPU work disappeared. No selected delivered
+session was present, so the 1.5-second activity poll was not exercised.
+
+The ready dashboard had two continuous animations: the next-step shadow
+pulse and the ready pickaxe. In a separate set of 12-second samples, pausing
+just the pulse reduced CPU from 27.6% to 19.0%; pausing just the pickaxe
+left it at 27.6%. Restoring both returned it to 28.3%. Neither single pause
+reproduced the near-idle result from pausing both.
+[Animation rules](../src/activity.css#L47),
+[shadow keyframes](../src/activity.css#L89).
+
+This isolates the idle load in the tested window. It does not show what
+caused a past fan spike or quantify active chat and test runs.
+
+### Optimizing the existing animation without changing the motion
+
+- **Hardware acceleration was active.** The initial Electron status looked
+  like a software fallback, but after `gpu-info-update` it reported both GPU
+  compositing and rasterization enabled. The adapter was NVIDIA via
+  ANGLE/D3D11. The early reading does not explain the sampled CPU load.
+  [Electron GPU status API](https://www.electronjs.org/docs/latest/api/app#appgetgpufeaturestatus).
+- **The card still repaints while it pulses.** A 3.3-second Chromium trace
+  recorded 790 paint events and 790 raster tasks, with paint events attributed
+  to the session card and the document. The pulse animates `box-shadow`,
+  which requires painting; a composited transform or opacity update can
+  reuse already-painted pixels. The trace counts describe repeated work,
+  not how much of the process CPU each operation explains.
+  [Pulse keyframes](../src/activity.css#L89),
+  [Chromium animation guidance](https://web.dev/articles/animations-guide#avoid-properties-that-trigger-layout-or-paint).
+- **Layer hints alone did not remove the load.** In one sequence of
+  12-second samples with both original animations still looping, the
+  baseline was 27.6% of one logical core. Adding `will-change: transform`
+  to the SVG tool was 29.3%; hinting both the tool and the card was 25.8%;
+  removing both hints was 27.9%. Each sample had four state requests.
+  These short samples do not establish a worthwhile improvement.
+
+### Shared shadow optimization trial
+
+The trial kept the original keyframes, easing, and loop durations for
+both `up-next-pulse` and `candidate-glow`. It compared an independent
+shadow layer and a layer hint on the original element, using the real
+dashboard renderer in ready and choosing states. Each 12-second sample
+had four state requests.
+
+| State and variant | Original CPU | Variant CPU | Restored CPU |
+| --- | ---: | ---: | ---: |
+| Ready, independent shadow layer | 27.4% | 25.6% | 31.0% |
+| Choosing, independent shadow layer | 45.7% | 42.9% | 46.1% |
+| Ready, hint on original element | 28.1% | 27.5% | 29.2% |
+| Choosing, hint on original element | 43.2% | 43.4% | 45.8% |
+
+Neither variant produced pixel-identical captures at the four sampled
+animation phases. The separate layer changed up to 170 pixels in the ready
+capture and 1,188 in the choosing capture (about 1.03 million pixels each).
+It also continued to animate `box-shadow`, so it did not remove the need
+to repaint. The short CPU samples do not justify trading away visual
+equivalence. Neither variant was applied to the application.
+
+### Offscreen animation and transcript changes
+
+The workflow graph now pauses loops outside the visible scroll area and
+resumes them from the same phase. In a separate probe, the ready card
+stayed at the same offscreen position for all three 15-second samples.
+Electron used **0.43%** of one logical core with the pause enabled, **8.02%**
+with both animations forced to run, and **0.49%** after restoring the pause.
+Each sample completed five state polls. This measures offscreen motion
+only; the visible animations were not changed.
+
+Transcript resize updates now measure affected rows before starting their
+animations. Scroll-follow reads the scroll metrics before writing and
+skips the write when already at the bottom. The renderer journeys verify
+pinned and unpinned behavior; the CPU effect was not measured separately.
+
+### Repeatable renderer probe
+
+Run the existing dashboard and chat renderer fixtures with motion profiling
+enabled. In PowerShell:
+
+```powershell
+$env:WORKBENCH_MOTION_PROFILE = '1'
+npm.cmd run test:renderer -- dashboard chat
+Remove-Item Env:\WORKBENCH_MOTION_PROFILE
+```
+
+The `Motion profile` records include elapsed time and Electron process CPU
+as percentages of one logical core. They cover visible and offscreen dashboard
+idle, offscreen chat shimmer paused and forced to run, and a synthetic
+reply stream. The streaming sample reports DOM mutations as a proxy for
+message rendering, not Markdown parse time. Compare runs on the same
+machine and window settings; these are not CI thresholds or production
+session measurements.
+
+In one run, pausing a single offscreen chat shimmer did not reduce total
+Electron CPU measurably (2.3% paused versus 2.1% forced to run). The 120-chunk
+streaming fixture took 1.87 seconds before render coalescing and 1.90 seconds
+after. Average renderer CPU went from 71.4% to 3.7% of one logical core, and
+message DOM mutations fell from 243 to 5. The fixture uses a hidden Electron
+window, so its animation-frame cadence and savings are not representative of
+a visible window. The chat tests also verify that the final reply renders
+without waiting for a frame, scroll-follow is preserved, and closing chat
+discards pending renders.
+
+Live reasoning in the main transcript now uses the same frame queue.
+Collapsed blocks render only the summary; opening a block renders the
+latest body. The renderer test verifies these boundaries directly.
+Reasoning CPU savings have not been measured separately.
 
 ## What runs while idle
 
@@ -38,20 +168,17 @@ the working indicator has active subagents, not on a normal idle dashboard.
   [Tool handler](../src/language-tool.mjs#L39),
   [language service creation](../src/typescript-diagnostics.mjs#L176).
 
-## What to measure or change first
+## What to change or measure next
 
-1. Compare one visible dashboard, a hidden dashboard, and Workbench closed,
-   with tests stopped and no active agents. Use the same repository and repeat
-   with a large tracker. Measure CPU time by process (Electron renderer, main
-   process, Git children, Copilot), request count, and time spent in the tracker
-   scan and snapshot render. This separates recurring app work from renderer
-   tests or an active agent.
-2. If polling is the main cost, first avoid sending and rendering unchanged
-   snapshots, and reuse unchanged tracker parses. An unchanged dashboard
+1. Keep the existing shadow animations. Do not copy the tested layer
+   changes to other animations. If profiling continues, isolate the moving
+   pickaxe from the static SVG artwork and check for a measurable benefit
+   without changing the appearance, timing, or looping.
+2. Measure tracker scanning and Git separately if large repositories still
+   show meaningful idle load after the motion change. Avoiding unchanged
+   snapshots and reusing unchanged tracker parses are candidates. A dashboard
    revision alone is insufficient: tickets and the checked-out branch can
-   change outside Workbench. Keep manual refresh and timely ticket updates
-   during implementation.
-3. If profiles point to active chat instead, coalesce Markdown delta renders
-   to at most one per frame and verify that the final reply and scroll behavior
-   stay the same. Treat timestamp scans and session activity polling as
-   separate optimizations if they show up in the idle profile.
+   change outside Workbench.
+3. Measure the streaming improvement in a visible window, separately from
+   long chat opening. The existing streaming probe is useful as a controlled
+   comparison, not a foreground CPU estimate.

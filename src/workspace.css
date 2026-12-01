@@ -11,6 +11,7 @@
 .graph-edge > .graph-choice-flow { stroke: oklch(from currentColor 0.42 0.13 calc(h + 180)); stroke-width: 2; stroke-dasharray: 8 20; }
 @media (prefers-reduced-motion: no-preference) {
     .graph-choice-flow { animation: graph-choice-flow 1s linear infinite; }
+    .graph-choice-flow[data-motion-offscreen] { animation-play-state: paused; }
 }
 @keyframes graph-choice-flow { to { stroke-dashoffset: -28; } }
 .graph-arrow > path { fill: currentColor; }

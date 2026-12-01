@@ -1,4 +1,4 @@
-import { graphRenderKey, paintSessionActivity, renderGraph } from './graph.mjs';
+import { graphRenderKey, observeWorkflowMotion, paintSessionActivity, renderGraph } from './graph.mjs';
 import { skillPrompt, transitionsFor } from './workflows.mjs';
 import { hasStepDelivery, isStepDeliveryRejected, isStepDeliveryUncertain } from './step-state.mjs';
 import { createChat } from './chat.mjs';
@@ -601,10 +601,12 @@ function renderActive(force = false) {
     const oldGraph = sameWork && active.querySelector(':scope > .graph-viewport');
     const oldDelivery = sameWork && active.querySelector('.workflow-delivery');
     const graphKey = work && graphRenderKey(workflow, work);
-    const reuseGraph = oldGraph && activeView.graphKey === graphKey;
+    const reuseGraph = !state.skillSetup && oldGraph && activeView.graphKey === graphKey;
     const scroll = oldGraph ? [oldGraph.scrollLeft, oldGraph.scrollTop] : null;
     const focused = oldGraph?.contains?.(document.activeElement) ? document.activeElement : null;
-    activeView = { key, graphKey, workId: work?.id };
+    const stopGraphMotion = reuseGraph ? activeView.stopGraphMotion : undefined;
+    if (!reuseGraph) activeView?.stopGraphMotion?.();
+    activeView = { key, graphKey, workId: work?.id, stopGraphMotion };
     if (state.skillSetup) {
         showProjectSetup(active);
         return;
@@ -648,6 +650,7 @@ function renderActive(force = false) {
         }
     });
     active.append(flow);
+    if (!reuseGraph) activeView.stopGraphMotion = observeWorkflowMotion(flow);
     if (scroll) flow.scrollTo(...scroll);
     if (focused) {
         const stepId = focused.dataset.stepId;

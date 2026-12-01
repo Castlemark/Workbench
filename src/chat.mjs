@@ -12,6 +12,7 @@ import { createPendingRequests } from './chat-requests.mjs';
 import { createComposerAttachments } from './chat-attachments.mjs';
 import { acceptsStepSkillInput } from './workflows.mjs';
 import { readHandoffDraft } from './markdown.mjs';
+import { createMotionVisibilityObserver } from './motion.mjs';
 
 const $ = selector => document.querySelector(selector);
 const resumePrompt = 'Continue where you left off. If applicable, restart cancelled subagents so they may continue their work';
@@ -202,8 +203,40 @@ function toolIconKind(toolName = '') {
     return toolKind(toolName);
 }
 
+function observeChatMotion(...dialogs) {
+    const selector = '.chat-tool > summary, .chat-subagent';
+    const visibility = createMotionVisibilityObserver();
+    const inChat = node => dialogs.some(dialog => dialog.contains(node));
+    const visit = (root, callback) => {
+        if (!(root instanceof Element)) return;
+        if (root.matches(selector) || root.hasAttribute('data-motion-offscreen')) callback(root);
+        for (const target of root.querySelectorAll(selector)) callback(target);
+    };
+    const changes = new MutationObserver(records => {
+        const added = new Set();
+        const removed = new Set();
+        for (const record of records) {
+            for (const node of record.addedNodes) visit(node, target => added.add(target));
+            for (const node of record.removedNodes) visit(node, target => removed.add(target));
+        }
+        for (const target of removed) {
+            if (inChat(target)) continue;
+            visibility.unobserve(target);
+            target.removeAttribute('data-motion-offscreen');
+        }
+        for (const target of added) {
+            if (inChat(target)) visibility.observe(target);
+        }
+    });
+    for (const dialog of dialogs) {
+        visit(dialog, target => visibility.observe(target));
+        changes.observe(dialog, { childList: true, subtree: true });
+    }
+}
+
 export function createChat({ token, request }) {
     const dialog = $('#chat-dialog');
+    observeChatMotion(dialog, $('#complete-workflow-dialog'));
     const log = $('#chat-log');
     const loading = $('#chat-loading');
     const readOnlyBadge = $('#chat-read-only');
@@ -233,7 +266,8 @@ export function createChat({ token, request }) {
     const showDiffPreview = installDiffPreview(dialog, log);
     const { append: appendToTranscript, markdown, nearBottom: transcriptNearBottom, duringReplay, isReplaying, stackSummary, createTranscript, appendPreviousStepDivider, withMotion, trackResize,
         appendMessageAttachments, appendResumed, groupFinishedSummaries, updateToolGroup, renderMessage, makeToolRow, finishToolRow,
-        linkDependentAction, describeRow, showProgress, clearProgress, stampMessage, stampSummary, syncStackTime } =
+        linkDependentAction, describeRow, showProgress, clearProgress, stampMessage, stampSummary, syncStackTime,
+        dropQueuedTranscriptRenders, flushQueuedTranscriptRenders } =
         createTranscriptRenderer({ log, showDiffPreview, summaryIcon, toolPreview, subagentStateLabels });
     const pendingRequests = $('#chat-pending-requests');
     const updatePendingRequests = createPendingRequests($('#chat-pending-reveal'), pendingRequests, {
@@ -412,6 +446,7 @@ export function createChat({ token, request }) {
     }
 
     function resetView(preserveDisclosure = false) {
+        dropQueuedTranscriptRenders();
         stopHistoryPaging?.();
         subagentPreview.hide();
         $('#diff-preview:popover-open')?.hidePopover();
@@ -1768,6 +1803,7 @@ export function createChat({ token, request }) {
                 setStatus(sessionTurnStatus(view.status, event.type));
                 break;
             case 'assistant.turn_end':
+                if (!renderingOlderHistory && !replaying) flushQueuedTranscriptRenders();
                 if (!renderingOlderHistory) clearProgress();
                 break;
             case 'user.message':
@@ -1925,6 +1961,7 @@ export function createChat({ token, request }) {
                 break;
             case 'abort':
             case 'session.idle': {
+                if (!renderingOlderHistory && !replaying) flushQueuedTranscriptRenders();
                 if (!renderingOlderHistory) clearProgress();
                 if (event.type === 'abort') appendSessionAction('Session stopped', event.timestamp);
                 cancelRunningSubagents(event.timestamp);
@@ -1933,6 +1970,7 @@ export function createChat({ token, request }) {
             }
             case 'workbench.released':
                 if (renderingOlderHistory) break;
+                if (!replaying) flushQueuedTranscriptRenders();
                 if (context.completing) {
                     context.completing.released = true;
                 } else {
@@ -2797,6 +2835,7 @@ export function createChat({ token, request }) {
     function teardown() {
         if (chatTornDown) return;
         chatTornDown = true;
+        dropQueuedTranscriptRenders();
         stopHistoryPaging?.();
         dictation.cancel();
         hideSkillMenu();

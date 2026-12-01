@@ -16,7 +16,7 @@ const work = {
         source: '.scratch/fixture/spec.md', status: 'ready',
         tickets: Array.from({ length: 10 }, (_, index) => ({
             source: `.scratch/fixture/issues/${index + 1}-ticket.md`, title: `Ticket ${index + 1}`, status: 'ready',
-            number: index + 1, ...(index === 1 ? { blockedBy: [1] } : {})
+            number: index + 1, ...([1, 3].includes(index) ? { blockedBy: [1] } : {})
         }))
     }
 };
@@ -42,6 +42,22 @@ const completionDocumentGate = Promise.withResolvers();
 let rejectCompletion = true;
 const setupSkill = 'mattpocock-skills:setup-matt-pocock-skills';
 const journey = process.argv[2];
+const motionProfile = process.env.WORKBENCH_MOTION_PROFILE === '1';
+
+async function sampleMotion(label, workload = () => delay(9000)) {
+    if (!motionProfile) return;
+    const before = new Map(app.getAppMetrics().map(process => [process.pid, process.cpu.cumulativeCPUUsage]));
+    const start = performance.now();
+    const details = await workload();
+    const elapsedMs = performance.now() - start;
+    const cpu = app.getAppMetrics().flatMap(process => {
+        const previous = before.get(process.pid);
+        const current = process.cpu.cumulativeCPUUsage;
+        if (previous === undefined || current === undefined) return [];
+        return [{ type: process.type, percentOfOneCore: +(100_000 * (current - previous) / elapsedMs).toFixed(2) }];
+    });
+    console.log('Motion profile:', JSON.stringify({ label, elapsedMs: Math.round(elapsedMs), cpu, ...details }));
+}
 const adapters = {};
 let performanceSkillAvailable = true;
 let skillInstalls = 0;
@@ -664,6 +680,17 @@ async function checkWorkflowListScrollbar(contents) {
     }
 }
 
+const arrowEndLengths = `path => {
+    const segments = [...path.getAttribute('d').matchAll(/[MLQ] ([^MLQ]+)/g)]
+        .map(([, coordinates]) => coordinates.trim().split(/\\s+/).map(Number));
+    const [start, firstBend] = segments;
+    const lastBend = segments.at(-2);
+    const end = segments.at(-1);
+    const marker = document.getElementById(path.getAttribute('marker-end').slice(5, -1));
+    const tip = marker.firstElementChild.getBBox();
+    return [firstBend[0] - start[0], end[0] + tip.x + tip.width - Number(marker.getAttribute('refX')) - lastBend.at(-2)];
+}`;
+
 async function checkDashboard(contents) {
     await until(`document.querySelector('#project-list .project-option[aria-current="true"]')`);
     await checkDashboardFit(contents);
@@ -988,6 +1015,12 @@ async function checkDashboard(contents) {
             && edges.querySelector('[data-from="implement"][data-to="implement"] path').getTotalLength() > 0
             && tickets.clientHeight > 0 && tickets.scrollHeight > tickets.clientHeight;
     })()`), true);
+    const dashboardArrowEnds = await contents.executeJavaScript(`(() => {
+        const path = document.querySelector('#active .graph-edge[data-from="tickets"][data-to="implement-spec"] > path');
+        return (${arrowEndLengths})(path);
+    })()`);
+    assert.ok(dashboardArrowEnds[0] > 0 && Math.abs(dashboardArrowEnds[0] - dashboardArrowEnds[1]) < 0.1,
+        `Bent dashboard arrow ends have equal visible lengths: ${dashboardArrowEnds}`);
     await contents.executeJavaScript(`document.querySelector('[data-work-id="false-0"] .item-select').click()`);
     await until(`document.querySelector('.workflow-graph .step.skipped[data-step-id="implement"]')`);
     assert.ok(await contents.executeJavaScript(`(() => {
@@ -1071,6 +1104,35 @@ async function checkDashboard(contents) {
     live.setProject(board, hub, workflowSelection('fixture'));
     await window.loadURL(live.url);
     await selectedWorkflow('fixture');
+    work.status = 'ready';
+    await contents.debugger.sendCommand('Emulation.setEmulatedMedia', {
+        features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }]
+    });
+    await contents.executeJavaScript(`document.querySelector('#refresh').click()`);
+    const readyNode = `document.querySelector('#active > .graph-viewport .session-node:has(.session-head[data-state="next"])')`;
+    await until(readyNode);
+    await contents.executeJavaScript(`${readyNode}.scrollIntoView({ block: 'center', inline: 'center' })`);
+    await until(`${readyNode}.getAnimations().some(animation => animation.animationName === 'up-next-pulse' && animation.playState === 'running')`);
+    await sampleMotion('dashboard visible idle');
+    await contents.executeJavaScript(`(() => {
+        const node = ${readyNode};
+        window.readyPulse = node.getAnimations().find(animation => animation.animationName === 'up-next-pulse');
+        const viewport = node.closest('.graph-viewport');
+        viewport.scrollLeft = viewport.scrollWidth;
+    })()`);
+    await until(`window.readyPulse.playState === 'paused' && !window.readyPulse.pending`);
+    await sampleMotion('dashboard offscreen idle');
+    const pausedAt = await contents.executeJavaScript('window.readyPulse.currentTime');
+    await delay(80);
+    assert.equal(await contents.executeJavaScript('window.readyPulse.currentTime'), pausedAt,
+        'The offscreen ready pulse keeps the same animation phase');
+    assert.ok(await contents.executeJavaScript(`${readyNode}.getAnimations({ subtree: true })
+        .some(animation => animation.animationName === 'pickaxe-ready' && animation.playState === 'paused')`),
+    'The offscreen pickaxe pauses with its card');
+    await contents.executeJavaScript(`${readyNode}.scrollIntoView({ block: 'nearest', inline: 'center' })`);
+    await until(`window.readyPulse.playState === 'running' && window.readyPulse.currentTime > ${pausedAt}`);
+    assert.ok(await contents.executeJavaScript(`${readyNode}.getAnimations().includes(window.readyPulse)`),
+        'Returning to view resumes the same animation');
 }
 
 async function checkSkillRecommendations(contents) {
@@ -1625,6 +1687,13 @@ async function checkChat(contents) {
     assert.ok(Math.abs(joiningHeight - oldHeight) < 1, 'The bubble grows from its previous height');
     assert.equal(await contents.executeJavaScript(logScroll), 0, 'Joining a bubble does not scroll a reader back to the bottom');
     await contents.executeJavaScript(`${logScroll} = document.querySelector('#chat-log').scrollHeight`);
+    const pinnedMessage = '#chat-log > .chat-message.assistant[data-text="Pinned transcript fixture"]';
+    await measureArrival(pinnedMessage,
+        () => emit('assistant.message', { messageId: 'pinned-message', content: 'Pinned transcript fixture' }), 'Pinned message');
+    await until(`(() => {
+        const log = document.querySelector('#chat-log');
+        return log.scrollHeight - log.clientHeight - log.scrollTop <= 1;
+    })()`);
     const latestCompletion = new Date(Date.now() - 70_000).toISOString();
     const earlierCompletion = new Date(Date.now() - 180_000).toISOString();
     const stackTime = `document.querySelector(${JSON.stringify(motionStack + ' > time')})`;
@@ -1766,10 +1835,55 @@ async function checkChat(contents) {
         await contents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [feature] });
         assert.deepEqual(await contents.executeJavaScript(`${runningTitles}.map(title =>
             [getComputedStyle(title).backgroundImage, getComputedStyle(title).animationName])`), [['none', 'none'], ['none', 'none']]);
+        if (feature.name === 'prefers-reduced-motion') {
+            assert.deepEqual(await contents.executeJavaScript(`(() => {
+                const indicator = getComputedStyle(document.querySelector('.chat-subagent-indicator'));
+                return [indicator.animationName, parseFloat(indicator.borderTopWidth) > 0];
+            })()`), ['none', true], 'The running subagent keeps a static indicator with reduced motion');
+        }
     }
     await contents.debugger.sendCommand('Emulation.setEmulatedMedia', {
         features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }]
     });
+    const checkOffscreenShimmer = async selector => {
+        const title = `document.querySelector(${JSON.stringify(selector)})`;
+        await contents.executeJavaScript(`${title}.scrollIntoView({ block: 'center' })`);
+        await until(`${title}.getAnimations().some(animation => animation.animationName === 'chat-shimmer' && animation.playState === 'running')`);
+        await contents.executeJavaScript(`(() => {
+            const title = ${title};
+            const log = title.closest('.chat-log');
+            window.shimmerProbe = {
+                animation: title.getAnimations().find(animation => animation.animationName === 'chat-shimmer'),
+                filler: document.createElement('div')
+            };
+            window.shimmerProbe.filler.style.cssText = 'height: 200vh; flex: none';
+            log.append(window.shimmerProbe.filler);
+            log.scrollTop = log.scrollHeight;
+        })()`);
+        await until(`window.shimmerProbe.animation.playState === 'paused' && !window.shimmerProbe.animation.pending`);
+        const phase = await contents.executeJavaScript('window.shimmerProbe.animation.currentTime');
+        if (motionProfile && selector.startsWith('#chat-log')) {
+            await sampleMotion('chat offscreen shimmer paused');
+            const css = await contents.insertCSS(`.chat-tool > summary[data-motion-offscreen] > .chat-tool-title {
+                animation-play-state: running !important;
+            }`);
+            await until(`window.shimmerProbe.animation.playState === 'running'`);
+            await sampleMotion('chat offscreen shimmer forced running');
+            await contents.removeInsertedCSS(css);
+        } else {
+            await delay(80);
+            assert.equal(await contents.executeJavaScript('window.shimmerProbe.animation.currentTime'), phase);
+        }
+        await contents.executeJavaScript(`(() => {
+            window.shimmerProbe.filler.remove();
+            ${title}.scrollIntoView({ block: 'center' });
+        })()`);
+        await until(`${title}.getAnimations().includes(window.shimmerProbe.animation)
+            && window.shimmerProbe.animation.playState === 'running'`);
+        assert.ok(await contents.executeJavaScript(`window.shimmerProbe.animation.currentTime >= ${phase}`),
+            'An offscreen shimmer resumes without restarting');
+    };
+    await checkOffscreenShimmer('#chat-log [data-launch-state="running"] > summary > .chat-tool-title');
     await pointer('mouseMoved', 1, 1);
     const subagentBounds = `(() => {
         const panel = document.querySelector('#subagent-preview');
@@ -1816,6 +1930,13 @@ async function checkChat(contents) {
     }
     await contents.executeJavaScript(`document.querySelector('.chat-subagent-name').click()`);
     await until(`document.querySelector('#subagent-preview:popover-open')`);
+    await contents.executeJavaScript(`(() => {
+        const row = document.querySelector('#chat-log [data-launch-state="running"]').cloneNode(true);
+        row.dataset.motionFixture = '';
+        document.querySelector('#subagent-preview .chat-log').prepend(row);
+    })()`);
+    await checkOffscreenShimmer('#subagent-preview [data-motion-fixture] > summary > .chat-tool-title');
+    await contents.executeJavaScript(`document.querySelector('#subagent-preview [data-motion-fixture]').remove()`);
     sessionStatus = 'stopped';
     emit('abort', {});
     await activeDelegates(0, []);
@@ -2151,10 +2272,18 @@ async function checkChat(contents) {
             });
         })()`), [['Which tracker?', 'Local Markdown'], ['Use default labels?', 'Yes']],
         'Consecutive questions share a group and keep their separate answers in order');
-        assert.deepEqual(await contents.executeJavaScript(`(() => {
+        assert.deepEqual(await contents.executeJavaScript(`(async () => {
             const preview = Array.from(document.querySelectorAll('#chat-log .chat-reasoning > summary .chat-tool-summary'))
                 .find(node => node.textContent === 'Readable reasoning fixture.');
-            return [preview.title, preview.closest('details').lastElementChild.lastElementChild.textContent];
+            const details = preview.closest('details');
+            if (!details.open) {
+                const toggled = new Promise(resolve => details.addEventListener('toggle', resolve, { once: true }));
+                details.open = true;
+                await toggled;
+            }
+            const result = [preview.title, details.lastElementChild.lastElementChild.textContent];
+            details.open = false;
+            return result;
         })()`), ['Readable reasoning fixture.', 'More detail here.'],
         'Thinking previews show only the first line without replacing the full details');
         assert.deepEqual(await contents.executeJavaScript(`(() => {
@@ -2322,6 +2451,48 @@ async function checkChat(contents) {
         return [tickets.open, graph.querySelectorAll('.ticket-graph-node').length, Boolean(edge),
             ${firstTicket}.dataset.state];
     })()`), [true, 10, true, 'ready'], 'Implementation opens the dependency graph with every ticket');
+    const ticketArrowEnds = await contents.executeJavaScript(`(() => {
+        const path = document.querySelector('#chat-tickets .graph-edge[data-to=".scratch/fixture/issues/4-ticket.md"] > path');
+        return (${arrowEndLengths})(path);
+    })()`);
+    assert.ok(ticketArrowEnds[0] > 0 && Math.abs(ticketArrowEnds[0] - ticketArrowEnds[1]) < 0.1,
+        `Bent ticket arrow ends have equal visible lengths: ${ticketArrowEnds}`);
+    assert.equal(await contents.executeJavaScript(`(() => {
+        const first = ${firstTicket};
+        const next = first.parentElement.querySelector('[data-ticket-source=".scratch/fixture/issues/3-ticket.md"]');
+        return next.offsetTop - first.offsetTop - first.offsetHeight;
+    })()`), 26, 'Adjacent tickets in a column have a 26px vertical gap');
+    const graphSizes = await contents.executeJavaScript(`(() => {
+        const dialog = document.querySelector('#chat-dialog');
+        const tickets = document.querySelector('#chat-tickets');
+        const viewport = tickets.querySelector('.ticket-graph-viewport');
+        const send = document.querySelector('#chat-send');
+        const measure = () => {
+            const bottom = dialog.getBoundingClientRect().bottom;
+            const canReachSend = send.getBoundingClientRect().bottom <= bottom ||
+                getComputedStyle(dialog).overflowY === 'auto';
+            send.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+            const result = {
+                chat: dialog.clientHeight,
+                section: tickets.offsetHeight,
+                scrolls: viewport.scrollHeight > viewport.clientHeight,
+                sendReachable: canReachSend && send.getBoundingClientRect().bottom <= bottom,
+            };
+            dialog.scrollTop = 0;
+            return result;
+        };
+        const normal = measure();
+        dialog.style.height = '480px';
+        const compact = measure();
+        dialog.style.removeProperty('height');
+        return { normal, compact };
+    })()`);
+    assert.ok(graphSizes.compact.chat < graphSizes.normal.chat, 'The fixture measures two different chat heights');
+    for (const { chat, section, sendReachable } of Object.values(graphSizes)) {
+        assert.ok(Math.abs(section * 2 - chat) <= 1, `The ${section}px Tickets section occupies half the ${chat}px chat`);
+        assert.ok(sendReachable, `The send button is reachable in the ${chat}px chat`);
+    }
+    assert.ok(graphSizes.compact.scrolls, 'The graph still scrolls when the tickets do not fit');
     const [previewVisible, previewDivider, headerDivider] = await contents.executeJavaScript(`(() => {
         const preview = document.querySelector('#chat-start');
         const header = document.querySelector('#chat-dialog .chat-header');
@@ -2375,7 +2546,13 @@ async function checkChat(contents) {
     emit('subagent.completed', { toolCallId: 'ticket-agent' });
     await until(`document.querySelector('#chat-log [data-launch-state="done"]')?.textContent.includes('Implement fixture ticket') ||
         [...document.querySelectorAll('#chat-log [data-launch-state="done"]')].some(row => row.textContent.includes('Implement fixture ticket'))`);
-    await contents.executeJavaScript(`(${firstTicket}).dispatchEvent(new PointerEvent('pointerenter', { pointerType: 'mouse' }))`);
+    const ticketCenter = await contents.executeJavaScript(`(() => {
+        const node = ${firstTicket};
+        node.scrollIntoView({ block: 'center', inline: 'center' });
+        const { left, top, width, height } = node.getBoundingClientRect();
+        return { x: left + width / 2, y: top + height / 2 };
+    })()`);
+    await contents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', ...ticketCenter });
     await until(`document.querySelector('#subagent-preview:popover-open')?.textContent.includes('Ticket agent result')`);
     await contents.debugger.sendCommand('Emulation.setEmulatedMedia', {
         features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }]
@@ -2537,6 +2714,116 @@ async function checkChat(contents) {
     assert.ok(await contents.executeJavaScript(`document.querySelector('#chat-log').textContent.includes('Earliest fixture message')
         && document.querySelector('#chat-log .chat-tool-result').textContent === 'Earlier result'
         && document.querySelector('#chat-input').value === 'Unsent paging draft'`));
+    await sampleMotion('chat streaming', async () => {
+        const chunk = '\n- **Animation profile**: parse and display this chunk.';
+        const chunks = 120;
+        await contents.executeJavaScript(`(() => {
+            window.profileRenders = 0;
+            const observer = new MutationObserver(records => {
+                for (const { target } of records) {
+                    if (target.matches?.('.chat-message.assistant[data-text*="Animation profile"]')) window.profileRenders++;
+                }
+            });
+            observer.observe(document.querySelector('#chat-log'), { subtree: true, childList: true });
+        })()`);
+        for (let index = 0; index < chunks; index++) {
+            emit('assistant.message_delta', { messageId: 'motion-profile', delta: chunk });
+            await delay(8);
+        }
+        const content = chunk.repeat(chunks);
+        emit('assistant.message', { messageId: 'motion-profile', content });
+        await until(`(() => {
+            const message = [...document.querySelectorAll('#chat-log .chat-message.assistant')]
+                .find(node => node.dataset.text === ${JSON.stringify(content)});
+            return message?.querySelectorAll('li').length === ${chunks};
+        })()`);
+        return { chunks, messageMutations: await contents.executeJavaScript('window.profileRenders') };
+    });
+    await contents.executeJavaScript(`(() => {
+        const request = window.requestAnimationFrame, cancel = window.cancelAnimationFrame;
+        const frames = new Map();
+        let id = 0;
+        window.requestAnimationFrame = callback => { frames.set(--id, callback); return id; };
+        window.cancelAnimationFrame = id => id < 0 ? frames.delete(id) : cancel.call(window, id);
+        window.runReplyFrame = () => {
+            const callbacks = [...frames.values()];
+            frames.clear();
+            for (const callback of callbacks) callback(performance.now());
+        };
+        window.restoreReplyFrames = () => {
+            window.requestAnimationFrame = request;
+            window.cancelAnimationFrame = cancel;
+            delete window.runReplyFrame;
+            delete window.restoreReplyFrames;
+        };
+    })()`);
+    const reply = prefix => `document.querySelector('#chat-log [data-text^="${prefix}"]')`;
+    const delta = (messageId, text) => publish(event('assistant.message_delta', { messageId, delta: text }));
+    try {
+        await contents.executeJavaScript(`${logScroll} = 0`);
+        delta('frame-test', 'Batch fixture');
+        delta('frame-test', ' **latest**');
+        await until(`${reply('Batch fixture')}?.dataset.text === 'Batch fixture **latest**'`);
+        assert.equal(await contents.executeJavaScript(`${reply('Batch fixture')}.querySelector('strong')`), null,
+            'The stream accumulates text before painting a frame');
+        await contents.executeJavaScript('window.runReplyFrame()');
+        assert.equal(await contents.executeJavaScript(`${reply('Batch fixture')}.querySelector('strong')?.textContent`), 'latest');
+        assert.equal(await contents.executeJavaScript(logScroll), 0, 'A batched reply does not move an unpinned reader');
+
+        await contents.executeJavaScript(`${logScroll} = document.querySelector('#chat-log').scrollHeight`);
+        delta('frame-test', ' not final');
+        await until(`${reply('Batch fixture')}.dataset.text.endsWith('not final')`);
+        publish(event('assistant.message', { messageId: 'frame-test', content: 'Batch fixture **final**' }));
+        await until(`${reply('Batch fixture')}.querySelector('strong')?.textContent === 'final'`);
+        await contents.executeJavaScript('window.runReplyFrame()');
+        assert.equal(await contents.executeJavaScript(`${reply('Batch fixture')}.querySelector('strong')?.textContent`), 'final',
+            'A final event paints immediately and supersedes queued text');
+        assert.ok(await contents.executeJavaScript(`(() => {
+            const log = document.querySelector('#chat-log');
+            return log.scrollHeight - log.clientHeight - log.scrollTop <= 1;
+        })()`), 'A batched reply keeps a pinned reader at the bottom');
+
+        delta('end-test', 'Turn end fixture **retained**');
+        await until(reply('Turn end fixture'));
+        publish(event('assistant.turn_end', {}));
+        await until(`${reply('Turn end fixture')}.querySelector('strong')?.textContent === 'retained'`);
+
+        const reasoning = reply('Reasoning batch fixture');
+        const reasoningDelta = text => publish(event('assistant.reasoning_delta', { reasoningId: 'reasoning-batch', delta: text }));
+        reasoningDelta('Reasoning batch fixture');
+        reasoningDelta(' ready\n\n**Deferred** body');
+        await until(`${reasoning}?.dataset.text.endsWith('body')`);
+        assert.equal(await contents.executeJavaScript(`${reasoning}.querySelector('.chat-tool-summary') !== null`), false,
+            'Reasoning chunks wait for the same frame queue as replies');
+        await contents.executeJavaScript('window.runReplyFrame()');
+        assert.deepEqual(await contents.executeJavaScript(`[${reasoning}.querySelector('.chat-tool-summary').textContent,
+            ${reasoning}.lastElementChild.childElementCount]`), ['Reasoning batch fixture ready', 0],
+        'The collapsed block renders only its latest summary');
+        await contents.executeJavaScript(`${reasoning}.open = true`);
+        await until(`${reasoning}.lastElementChild.querySelector('strong')?.textContent === 'Deferred'`);
+        reasoningDelta(' first');
+        reasoningDelta(' second');
+        await until(`${reasoning}.dataset.text.endsWith('first second')`);
+        assert.equal(await contents.executeJavaScript(`${reasoning}.lastElementChild.textContent.includes('first second')`), false);
+        await contents.executeJavaScript('window.runReplyFrame()');
+        assert.equal(await contents.executeJavaScript(`${reasoning}.lastElementChild.textContent.includes('first second')`), true);
+        reasoningDelta(' obsolete');
+        await until(`${reasoning}.dataset.text.endsWith('obsolete')`);
+        publish(event('assistant.reasoning', { reasoningId: 'reasoning-batch', content: 'Reasoning batch fixture final\n\n**Final** body' }));
+        await until(`${reasoning}.lastElementChild.querySelector('strong')?.textContent === 'Final'`);
+        await contents.executeJavaScript('window.runReplyFrame()');
+        assert.equal(await contents.executeJavaScript(`${reasoning}.lastElementChild.textContent.includes('obsolete')`), false,
+            'Final reasoning replaces queued content immediately');
+
+        delta('close-test', 'Closed fixture **not painted**');
+        await until(reply('Closed fixture'));
+        await contents.executeJavaScript(`window.closedReply = ${reply('Closed fixture')}; document.querySelector('#chat-close').click()`);
+        await contents.executeJavaScript('window.runReplyFrame()');
+        assert.equal(await contents.executeJavaScript(`window.closedReply.querySelector('strong')`), null,
+            'Closing discards queued renders');
+    } finally {
+        await contents.executeJavaScript('window.restoreReplyFrames(); delete window.closedReply');
+    }
 }
 
 async function checkCompletion(contents) {

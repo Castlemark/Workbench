@@ -1,11 +1,14 @@
 import { hasStepDelivery } from './step-state.mjs';
 import { blockerText, isDoneStatus, ticketLabel, ticketStatuses } from './insights.mjs';
+import { createMotionVisibilityObserver } from './motion.mjs';
 
 const width = 148;
 const height = 82;
 const columnGap = 48;
 const rowGap = 52;
 const arrowheadInset = 8;
+const arrowheadRefX = 4;
+const arrowheadTipX = 10.75;
 const ticketRowHeight = 30;
 const ticketListHeight = 180;
 const sessionHeadHeight = 54;
@@ -65,7 +68,7 @@ function reachable(workflow, start) {
     return reached;
 }
 
-function connectorPath(waypoints) {
+function connectorPath(waypoints, cornerLimit = 20) {
     const [targetX, targetY] = waypoints.at(-1);
     const [beforeX, beforeY] = waypoints.at(-2);
     // End the shaft inside the marker's base, leaving room for its tip before the node.
@@ -78,7 +81,7 @@ function connectorPath(waypoints) {
         const [x, y] = points[index];
         const [beforeX, beforeY] = points[index - 1];
         const [afterX, afterY] = points[index + 1];
-        const radius = Math.min(20, Math.hypot(beforeX - x, beforeY - y) / 2, Math.hypot(afterX - x, afterY - y) / 2);
+        const radius = Math.min(cornerLimit, Math.hypot(beforeX - x, beforeY - y) / 2, Math.hypot(afterX - x, afterY - y) / 2);
         commands.push(`L ${x + Math.sign(beforeX - x) * radius} ${y + Math.sign(beforeY - y) * radius}`,
             `Q ${x} ${y} ${x + Math.sign(afterX - x) * radius} ${y + Math.sign(afterY - y) * radius}`);
     }
@@ -107,12 +110,17 @@ function route(from, to, self, bottom) {
     const portOffset = direction * 24;
     const sourceY = from.y + height / 2 + portOffset;
     const targetY = to.y + height / 2 - portOffset;
-    const channel = to.x - 30 - direction * 14;
+    const bentForward = direction !== 0 && to.x > right;
+    const shaftEnd = to.x - arrowheadInset;
+    const tip = shaftEnd + arrowheadTipX - arrowheadRefX;
+    const channel = bentForward ? (right + tip) / 2 : to.x - 30 - direction * 14;
+    // Both bends must use the same radius, even though the incoming shaft stops short of the tip.
+    const cornerLimit = bentForward ? Math.min(20, (shaftEnd - channel) / 2) : undefined;
     const adjacentBend = direction !== 0 && to.column - from.column === 1;
     const lower = direction > 0 ? to : from;
     return {
-        d: connectorPath(direction ? [[right, sourceY], [channel, sourceY], [channel, targetY], [to.x, targetY]]
-            : [[right, sourceY], [to.x, targetY]]),
+        d: direction ? connectorPath([[right, sourceY], [channel, sourceY], [channel, targetY], [to.x, targetY]], cornerLimit)
+            : connectorPath([[right, sourceY], [to.x, targetY]]),
         x: (right + to.x) / 2,
         y: adjacentBend ? (lower.top ?? lower.y) - rowGap / 2 + 3
             : direction ? sourceY - 12 : Math.max(from.y + from.height, to.y + to.height) + 24,
@@ -200,7 +208,7 @@ export function paintSessionActivity(root, activity) {
     }
 }
 
-function layoutGraph(nodes, { headed, nodeWidth, extraHeight, topPadding = 64, bottomPadding = 80 }) {
+function layoutGraph(nodes, { headed, nodeWidth, extraHeight, verticalGap = rowGap, topPadding = 64, bottomPadding = 80 }) {
     const columns = [];
     const rows = [];
     // The session box's header sits above its step, so that row is pushed down to keep step buttons aligned.
@@ -212,7 +220,7 @@ function layoutGraph(nodes, { headed, nodeWidth, extraHeight, topPadding = 64, b
             rowPads[step.row] = sessionHeadHeight;
         }
     }
-    const rowTop = row => topPadding + Array.from({ length: row }, (_, index) => (rows[index] ?? height) + (rowPads[index] ?? 0) + rowGap)
+    const rowTop = row => topPadding + Array.from({ length: row }, (_, index) => (rows[index] ?? height) + (rowPads[index] ?? 0) + verticalGap)
         .reduce((sum, size) => sum + size, 0);
     // `top` includes the session header so edge labels above the session box stay clear of it.
     const positions = new Map(nodes.map(step => [step.id, {
@@ -314,11 +322,11 @@ function graphCanvas({ graphWidth, graphHeight, edges }, accessibleName, onChoos
     const markerId = style => `workbench-graph-${graphId}-${style}-arrow`;
     for (const style of ['forward', 'descending', 'repeat', 'taken', 'skipped']) {
         const marker = svgElement('marker', {
-            id: markerId(style), class: `graph-arrow ${style}`, viewBox: '0 0 12 12', refX: 4, refY: 6,
+            id: markerId(style), class: `graph-arrow ${style}`, viewBox: '0 0 12 12', refX: arrowheadRefX, refY: 6,
             markerWidth: 12, markerHeight: 12, markerUnits: 'userSpaceOnUse', orient: 'auto'
         });
         marker.append(svgElement('path', {
-            d: 'M 2 2.5 Q 2 0.75 3.5 1.65 L 10 5.2 Q 11.5 6 10 6.8 L 3.5 10.35 Q 2 11.25 2 9.5 Z'
+            d: `M 2 2.5 Q 2 0.75 3.5 1.65 L 10 5.2 Q ${2 * arrowheadTipX - 10} 6 10 6.8 L 3.5 10.35 Q 2 11.25 2 9.5 Z`
         }));
         defs.append(marker);
     }
@@ -380,7 +388,10 @@ function ticketLayout(tickets) {
         rows.set(column, row + 1);
         return { id, column, row };
     });
-    const layout = layoutGraph(nodes, { headed: () => false, nodeWidth: () => 190, extraHeight: () => 0, topPadding: 16, bottomPadding: 20 });
+    const layout = layoutGraph(nodes, {
+        headed: () => false, nodeWidth: () => 190, extraHeight: () => 0,
+        verticalGap: rowGap / 2, topPadding: 16, bottomPadding: 20
+    });
     const edges = tickets.flatMap(({ source: to, blockedBy = [] }) => blockedBy.flatMap(number => {
         const from = numbers.get(number);
         if (!from) return [];
@@ -460,6 +471,14 @@ export function createTicketGraph(panel, attachPreview) {
             if (worktree.title !== location) worktree.textContent = worktree.title = location;
         }
     };
+}
+
+export function observeWorkflowMotion(viewport) {
+    const targets = viewport.querySelectorAll('.session-node, .step.candidate, .graph-end.candidate, .graph-choice-flow');
+    if (!targets.length) return undefined;
+    const observer = createMotionVisibilityObserver({ margin: '24px' });
+    for (const target of targets) observer.observe(target);
+    return () => observer.disconnect();
 }
 
 export function renderGraph(workflow, work, { onStart, onResume, onChoose, activity, center = true } = {}) {

@@ -1,8 +1,20 @@
+export function createMotionVisibilityObserver({ margin = '0px' } = {}) {
+    return new IntersectionObserver(entries => {
+        for (const { target, isIntersecting } of entries) {
+            target.toggleAttribute('data-motion-offscreen', !isIntersecting);
+        }
+    }, { rootMargin: margin, scrollMargin: margin });
+}
+
 export function measureBlockSize(node) {
     return matchMedia('(prefers-reduced-motion: no-preference)').matches ? node.getBoundingClientRect().height : 0;
 }
 
 export function animateBlockSize(node, from, { reveal = false } = {}) {
+    return prepareBlockSizeAnimation(node, from, { reveal })?.();
+}
+
+export function prepareBlockSizeAnimation(node, from, { reveal = false } = {}) {
     if (!from && !reveal) return;
     const to = node.getBoundingClientRect().height;
     if (Math.abs(to - from) <= 0.5) return;
@@ -16,8 +28,9 @@ export function animateBlockSize(node, from, { reveal = false } = {}) {
             frames[1].opacity = 1;
         }
     }
-    return node.animate(frames, {
+    const options = {
         duration: parseFloat(duration) * (duration.endsWith('ms') ? 1 : 1000),
         easing: style.getPropertyValue('--fold-easing').trim()
-    });
+    };
+    return () => node.animate(frames, options);
 }

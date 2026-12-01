@@ -337,9 +337,19 @@ dialog.completion-dialog:has(.completion-progress:not([hidden])) { height: min(5
 .chat-activity { flex: none; margin: 8px 20px 0; color: var(--muted); font-size: 12px; }
 .chat-activity:not(:has(.chat-intent:not([hidden]), .chat-subagents:not([hidden]))) { display: none; }
 .chat-subagents > summary { display: flex; align-items: center; gap: 8px; width: fit-content; max-width: 100%; list-style: none; }
-.chat-tickets:not([hidden]) { flex: none; border-top: 1px solid var(--line); padding-inline: 20px; }
-.chat-tickets > summary { display: flex; align-items: center; gap: 8px; width: fit-content; min-height: 28px; font-size: 12px; }
-.chat-tickets > .ticket-graph-viewport { max-height: min(154px, 24dvh); overflow: auto; margin: 0 0 6px; }
+#chat-dialog:has(> .chat-tickets[open]:not([hidden])) { overflow-y: auto; }
+.chat-tickets {
+    --tickets-border: 1px;
+    --tickets-summary-height: 28px;
+    --tickets-bottom-gap: 6px;
+}
+.chat-tickets:not([hidden]) { flex: none; border-block-start: var(--tickets-border) solid var(--line); padding-inline: 20px; }
+.chat-tickets > summary { display: flex; align-items: center; gap: 8px; width: fit-content; block-size: var(--tickets-summary-height); font-size: 12px; }
+.chat-tickets > .ticket-graph-viewport {
+    block-size: calc(50cqb - var(--tickets-border) - var(--tickets-summary-height) - var(--tickets-bottom-gap));
+    overflow: auto;
+    margin: 0 0 var(--tickets-bottom-gap);
+}
 .ticket-graph-node > a { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: inherit; font-size: 12px; font-weight: 650; }
 .ticket-graph-node > small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-subagents > summary:has(.chat-intent:not([hidden])) > #chat-delegated-count::before { content: '\00b7'; margin-inline-end: 8px; }
@@ -356,7 +366,9 @@ dialog.completion-dialog:has(.completion-progress:not([hidden])) { height: min(5
 .chat-subagent-indicator,
 .chat-summary-stack > [data-launch-state="running"] > summary::after { border: 2px solid var(--info-border); border-top-color: var(--accent); border-radius: 50%; animation: spin 1.4s linear infinite; }
 .chat-summary-stack > [data-launch-state="running"] > summary::after { content: ''; box-sizing: border-box; flex: none; width: 14px; height: 14px; margin-inline-start: auto; }
-@media (prefers-reduced-motion: reduce) { .chat-summary-stack > [data-launch-state="running"] > summary::after { animation: none; } }
+@media (prefers-reduced-motion: reduce) {
+    .chat-subagent-indicator, .chat-summary-stack > [data-launch-state="running"] > summary::after { animation: none; }
+}
 .chat-intent { display: flex; min-width: 0; align-items: center; gap: 8px; }
 .chat-intent[hidden] { display: none; }
 .chat-intent .pickaxe { position: static; flex: none; width: 22px; height: 20px; }
@@ -377,6 +389,9 @@ dialog.completion-dialog:has(.completion-progress:not([hidden])) { height: min(5
         animation: chat-shimmer 2.8s linear infinite;
     }
 }
+.chat-tool > summary[data-motion-offscreen]::after,
+.chat-tool > summary[data-motion-offscreen] > .chat-tool-title,
+.chat-subagent[data-motion-offscreen] :is(.chat-subagent-indicator, .chat-subagent-name) { animation-play-state: paused; }
 .chat-composer { container: composer / inline-size; margin: 0 var(--chat-composer-inset) var(--chat-composer-inset); padding: 10px; border: 1px solid var(--control-border); border-radius: 12px; background: var(--canvas); }
 .chat-dialog[data-read-only="true"] .chat-composer { position: relative; }
 .chat-pending-reveal:has(.chat-card) + .chat-composer,

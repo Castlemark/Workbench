@@ -38,6 +38,18 @@ surface transitions. Use [the block-size helper](src/motion.mjs) when switching
 between two measured layouts; native disclosures and state-driven grid
 transitions stay in CSS.
 
+The workflow graph pauses looping motion outside the visible scroll area and
+resumes the same animation when it returns. Chat tool summaries and running
+subagent rows use the same visibility check, including inside preview
+transcripts. These pauses affect presentation, not agent activity. Transcript
+resize animation transactions measure their rows before starting the animations.
+Live reply and reasoning chunks in the main transcript update the accumulated
+text immediately and batch rendering by animation frame. Collapsed reasoning
+updates its summary but defers Markdown for the body until it opens. Final
+events and turn end flush pending visible content without waiting for a frame;
+closing or rebuilding the transcript discards queued renders. History replay
+and auxiliary transcripts still render synchronously.
+
 Scrollbars on the desktop and in the VS Code side tab share one implementation.
 They keep their native gutters and drag behavior; thumbs appear during scrolling
 or interaction with the scrollbar and hide when idle. Reduced motion skips the
