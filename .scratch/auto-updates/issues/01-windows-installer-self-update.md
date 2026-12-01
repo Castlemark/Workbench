@@ -14,3 +14,9 @@ Worktree: C:\Users\Marc\Git\workbench-update-01
 - [ ] Download, verification, and apply failures leave the previous version usable and allow retry. Do not bypass OS trust enforcement.
 - [ ] Evaluate `electron-updater` for NSIS without assuming it meets the failure and quit requirements. Produce matching metadata and installer assets together through the release workflow.
 - [ ] Exercise the shared updater interface with simulated releases and the existing Electron renderer harness for the user journey. Show a real per-user baseline-to-next upgrade, including quit cancellation, corrupt payload rejection, and interrupted apply recovery.
+
+## Comments
+
+- Packaged validation on the approved Windows test PC proved temporary per-user installation, corrupt download rejection, cancellation at the native quit warning followed by ordinary quit, and that interrupted staging left the baseline usable. Completing staging and activating it manually launched the next version. The test install and profile were removed.
+- Automatic baseline-to-next upgrade remains blocked. The Windows shell stalled before starting the locally built installer marked as downloaded from the Internet. The same locally built installer without that mark staged successfully; this narrows the failure to the Windows trust-handling path but does not establish a specific denial or prompt. Do not remove the mark or bypass trust checks to make the test pass.
+- The candidate and timeout handling are committed on `feature/auto-updates-ticket-01` at `2905090`, not merged. Keep this ticket claimed and its dependents blocked pending verification. The recorded worktree is retained because its changes have not landed.
