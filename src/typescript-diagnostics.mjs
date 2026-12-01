@@ -144,11 +144,9 @@ export function analyzeJavaScriptTypeScript(ts, repo, { operation = 'diagnostics
     }
     const configs = host.readDirectory(root, ['.json'], ignored, ['**/tsconfig.json', '**/jsconfig.json']).map(path.normalize).sort();
     const projects = readProjects(ts, host, configs);
-    const candidates = projects.filter(project => !target || within(path.dirname(project.config), target))
-        .sort((a, b) => path.dirname(b.config).length - path.dirname(a.config).length ||
-            Number(path.basename(a.config) !== 'tsconfig.json') - Number(path.basename(b.config) !== 'tsconfig.json'));
     const selected = [];
-    const source = target ? [target] : host.readDirectory(root, extensions, ignored).map(path.normalize).sort();
+    const scanSource = () => host.readDirectory(root, extensions, ignored).map(path.normalize).sort();
+    const outsideConfigs = name => !projects.some(project => within(path.dirname(project.config), name));
     const covered = new Set();
     const diagnostics = new Map();
     let navigation = operation === 'definition' ? { definitions: [] } : operation === 'references' ? { references: [] }
@@ -166,9 +164,8 @@ export function analyzeJavaScriptTypeScript(ts, repo, { operation = 'diagnostics
         const entry = diagnostic(ts, root, item);
         diagnostics.set(JSON.stringify(entry), entry);
     };
-    function run(files, options, report, projectReferences, requireTarget = false) {
-        if (!files.length) return requireTarget ? null : false;
-        const service = ts.createLanguageService({
+    function openProgram(files, options, projectReferences) {
+        return files.length ? ts.createLanguageService({
             ...host,
             getCompilationSettings: () => ({ ...options, noEmit: true }),
             getScriptFileNames: () => files,
@@ -179,61 +176,150 @@ export function analyzeJavaScriptTypeScript(ts, repo, { operation = 'diagnostics
                 const text = host.readFile(name);
                 return text === undefined ? undefined : ts.ScriptSnapshot.fromString(text);
             }
-        });
+        }) : null;
+    }
+
+    function reportOptions(service) {
+        const errors = service?.getCompilerOptionsDiagnostics() ?? [];
+        if (!navigating) errors.forEach(record);
+        return errors.some(item => item.category === ts.DiagnosticCategory.Error);
+    }
+
+    function reportDiagnostics(service, files) {
+        for (const name of files) {
+            covered.add(normalize(name));
+            service.getSyntacticDiagnostics(name).forEach(record);
+            service.getSemanticDiagnostics(name).forEach(record);
+        }
+    }
+
+    function analyzeTarget(service, program, source) {
+        if (!navigating) {
+            reportDiagnostics(service, [target]);
+            return;
+        }
+        for (const included of program.getSourceFiles()) {
+            if (!program.isSourceFileDefaultLibrary(included) && projectPath(included.fileName) &&
+                readable(included.fileName)) covered.add(normalize(included.fileName));
+        }
+        navigation = { ...navigation, ...navigate(ts, service, source, { operation, line, column },
+            (name, start) => locate(program, name, start)) };
+    }
+
+    function openProject(project) {
+        const { parsed } = project;
+        const roots = new Set();
+        const missing = [];
+        for (const name of parsed?.fileNames ?? []) {
+            const file = path.normalize(name);
+            if (projectPath(file) && host.fileExists(file)) roots.add(file);
+            else missing.push(name);
+        }
+        const files = [...roots];
+        return { project, roots: files, missing, service: openProgram(files, parsed?.options, parsed?.projectReferences) };
+    }
+
+    function reportProject({ project: { config, parsed, errors }, missing }, incomplete) {
+        const label = projectPath(config) ? relative(root, config) : '(outside active project)';
+        selected.push(config);
+        if (!navigating) errors.forEach(record);
+        if (!parsed || errors.length || incomplete) omittedProjects.add(label);
+        for (const name of missing) {
+            if (projectPath(name)) omittedFiles.add(relative(root, name));
+            else omittedProjects.add(label);
+        }
+    }
+
+    function analyzeConfiguredTarget() {
+        const enclosing = [];
+        const others = [];
+        for (const project of projects)
+            (within(path.dirname(project.config), target) ? enclosing : others).push(project);
+        enclosing.sort((a, b) => path.dirname(b.config).length - path.dirname(a.config).length ||
+            Number(path.basename(a.config) !== 'tsconfig.json') - Number(path.basename(b.config) !== 'tsconfig.json'));
+        const nearest = enclosing[0];
+        const targetKey = normalize(target);
+        const explicit = [];
+        const possibleImports = [];
+        for (const project of [...enclosing, ...others]) {
+            const isRoot = project.parsed?.fileNames.some(name => normalize(name) === targetKey);
+            (isRoot ? explicit : possibleImports).push(project);
+        }
+
+        let fallback;
+        try {
+            for (const project of [...explicit, ...possibleImports]) {
+                const loaded = openProject(project);
+                // Keep the nearest program for reporting an excluded file without reopening it.
+                if (project === nearest) fallback = loaded;
+                try {
+                    const program = loaded.service?.getProgram();
+                    const source = program?.getSourceFile(target);
+                    if (!source) continue;
+                    const incomplete = reportOptions(loaded.service);
+                    analyzeTarget(loaded.service, program, source);
+                    reportProject(loaded, incomplete);
+                    return true;
+                } finally {
+                    if (loaded !== fallback) loaded.service?.dispose();
+                }
+            }
+            if (!fallback) return false;
+            reportProject(fallback, reportOptions(fallback.service));
+            return true;
+        } finally {
+            fallback?.service?.dispose();
+        }
+    }
+
+    function analyzeConfiguredProject(project, scanned) {
+        const loaded = openProject(project);
+        const { roots, service } = loaded;
+        try {
+            const program = service?.getProgram();
+            const incomplete = reportOptions(service);
+            if (program) {
+                const rootKeys = new Set(roots.map(normalize));
+                const imports = program.getSourceFiles().map(({ fileName }) => {
+                    const key = normalize(fileName);
+                    return rootKeys.has(key) ? undefined : scanned.get(key);
+                }).filter(Boolean).sort();
+                reportDiagnostics(service, [...roots.filter(name => program.getSourceFile(name)), ...imports]);
+            }
+            reportProject(loaded, incomplete);
+        } finally {
+            service?.dispose();
+        }
+    }
+
+    const source = target ? [target] : scanSource();
+    let inferred;
+    if (target) {
+        inferred = analyzeConfiguredTarget() ? [] : source;
+    } else {
+        const scanned = new Map(source.map(name => [normalize(name), name]));
+        for (const project of projects) analyzeConfiguredProject(project, scanned);
+        inferred = source.filter(name => !covered.has(normalize(name)) && outsideConfigs(name));
+    }
+    let inferredIncomplete = false;
+    if (inferred.length) {
+        const files = navigating
+            ? [...inferred, ...scanSource().filter(name => normalize(name) !== normalize(target) && outsideConfigs(name))]
+            : inferred;
+        const service = openProgram(files, inferredOptions);
         try {
             const program = service.getProgram();
-            if (requireTarget && !program?.getSourceFile(target)) return null;
-            const optionErrors = service.getCompilerOptionsDiagnostics();
-            const optionIncomplete = optionErrors.some(item => item.category === ts.DiagnosticCategory.Error);
+            inferredIncomplete = reportOptions(service);
             if (navigating) {
-                const source = report.length && program?.getSourceFile(report[0]);
-                if (!source) return optionIncomplete;
-                for (const included of program.getSourceFiles()) {
-                    if (!program.isSourceFileDefaultLibrary(included) && projectPath(included.fileName) &&
-                        readable(included.fileName)) covered.add(normalize(included.fileName));
-                }
-                navigation = { ...navigation, ...navigate(ts, service, source, { operation, line, column },
-                    (name, start) => locate(program, name, start)) };
-                return optionIncomplete;
+                const document = program?.getSourceFile(target);
+                if (document) analyzeTarget(service, program, document);
+            } else {
+                reportDiagnostics(service, inferred.filter(name => program?.getSourceFile(name)));
             }
-            optionErrors.forEach(record);
-            for (const name of report) {
-                if (!program?.getSourceFile(name)) continue;
-                covered.add(normalize(name));
-                service.getSyntacticDiagnostics(name).forEach(record);
-                service.getSemanticDiagnostics(name).forEach(record);
-            }
-            return optionIncomplete;
         } finally {
             service.dispose();
         }
     }
-    function runProject(project, requireTarget) {
-        const { config, parsed, errors } = project;
-        const label = projectPath(config) ? relative(root, config) : '(outside active project)';
-        const files = parsed?.fileNames.map(path.normalize).filter(name => projectPath(name) && host.fileExists(name)) ?? [];
-        const incomplete = run(files, parsed?.options, source, parsed?.projectReferences, requireTarget);
-        if (incomplete === null) return false;
-        selected.push(project);
-        if (!navigating) errors.forEach(record);
-        if (!parsed || errors.length || incomplete) omittedProjects.add(label);
-        for (const name of parsed?.fileNames ?? []) {
-            if (projectPath(name) && host.fileExists(name)) continue;
-            if (projectPath(name)) omittedFiles.add(relative(root, name));
-            else omittedProjects.add(label);
-        }
-        return true;
-    }
-    if (!target) projects.forEach(project => runProject(project, false));
-    else if (![...candidates, ...projects.filter(project => !candidates.includes(project))]
-        .some(project => runProject(project, true)) && candidates.length) runProject(candidates[0], false);
-    const inferred = source.filter(name => !covered.has(normalize(name)) &&
-        !(target ? selected.length : projects.some(project => within(path.dirname(project.config), name))));
-    const inferredFiles = navigating && inferred.length
-        ? [...inferred, ...host.readDirectory(root, extensions, ignored).filter(name => normalize(name) !== normalize(target) &&
-            !projects.some(project => within(path.dirname(project.config), name)))]
-        : inferred;
-    const inferredIncomplete = run(inferredFiles, inferredOptions, inferred);
     for (const name of source) {
         if (!covered.has(normalize(name))) omittedFiles.add(relative(root, name));
     }
@@ -241,7 +327,7 @@ export function analyzeJavaScriptTypeScript(ts, repo, { operation = 'diagnostics
         language: javascriptTypescript,
         kind: selected.length ? (inferred.length ? 'mixed' : 'configured') : 'inferred',
         file: target ? relative(root, target) : null,
-        projects: selected.filter(({ config }) => projectPath(config)).map(({ config }) => relative(root, config)).sort(),
+        projects: selected.filter(projectPath).map(config => relative(root, config)).sort(),
         fileCount: covered.size
     };
     return result(navigation.reason ? 'unavailable' : 'complete', {

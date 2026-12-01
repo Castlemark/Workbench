@@ -228,8 +228,14 @@ The [JavaScript/TypeScript adapter](src/typescript-diagnostics.mjs) discovers
 `tsconfig.json`, `jsconfig.json` and their project references and constructs
 fresh TypeScript language services over disk snapshots. It reports configured,
 inferred, or mixed scope and caps result and omission lists at 100 entries
-each. Navigation uses the applicable configured program or an inferred program
-of unconfigured JS/TS sources, not a search across independent configurations.
+each. For a file request, explicit config roots take precedence over programs that
+import the file. The adapter checks loaded program membership before analyzing
+the file; a file excluded by its enclosing config is reported as omitted
+rather than analyzed with inferred settings. Project-wide diagnostics use
+loaded program membership to select files instead of checking the full
+source scan against each program. Navigation uses the applicable configured
+program or an inferred program of unconfigured JS/TS sources, not a search
+across independent configurations.
 The adapter does not emit, load project plugins, read editor buffers, or
 install dependencies.
 

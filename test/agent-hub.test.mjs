@@ -1266,16 +1266,34 @@ test('language diagnostics use applicable JS/TS configuration for projects and m
     assert.deepEqual(excluded.diagnostics, []);
 });
 
-async function navigationFixture(t, files) {
+async function navigationFixture(t, files, { loadTypeScript } = {}) {
     const repo = await mkdtemp(path.join(import.meta.dirname, '.language-fixture-'));
     t.after(() => rm(repo, { recursive: true, force: true }));
-    const save = (file, text) => writeFile(path.join(repo, file), text);
+    const save = async (file, text) => {
+        await mkdir(path.dirname(path.join(repo, file)), { recursive: true });
+        await writeFile(path.join(repo, file), text);
+    };
     await Promise.all(Object.entries(files).map(([file, text]) => save(file, text)));
-    const { hub, client } = await hubFixture(t, { repo, languageAdapters: async () => ({ javascriptTypescript: true }) });
+    const { hub, client } = await hubFixture(t, { repo, loadTypeScript, languageAdapters: async () => ({ javascriptTypescript: true }) });
     const { sessionId } = await hub.start({ settings, prompt: 'Navigate saved source' });
     const tool = client.sessions.get(sessionId).config.tools.find(tool => tool.name === 'workbench_language');
     return { save, navigate: async args => JSON.parse(await tool.handler(args, { sessionId })) };
 }
+
+test('language diagnostics prefer explicit config roots and include configured files outside the default scan', async t => {
+    const { navigate } = await navigationFixture(t, {
+        'tsconfig.json': JSON.stringify({ compilerOptions: { strict: true, types: [] }, files: ['dist/source.ts', 'node_modules/local/explicit.ts'] }),
+        'dist/tsconfig.json': JSON.stringify({ compilerOptions: { strict: false, types: [] }, files: ['entry.ts'] }),
+        'dist/entry.ts': 'import "./source";\n',
+        'dist/source.ts': 'export const value: number = null;\n',
+        'node_modules/local/explicit.ts': 'export const value: number = null;\n'
+    });
+    const file = await navigate({ operation: 'diagnostics', file: 'dist/source.ts' });
+    assert.deepEqual(file.scope.projects, ['tsconfig.json']);
+    assert.ok(file.diagnostics.some(item => item.code === 2322));
+    const project = await navigate({ operation: 'diagnostics' });
+    assert.ok(project.diagnostics.some(item => item.file === 'node_modules/local/explicit.ts' && item.code === 2322));
+});
 
 test('language diagnostics apply the importing configuration to a saved non-root file', async t => {
     const { navigate } = await navigationFixture(t, {
@@ -1289,6 +1307,27 @@ test('language diagnostics apply the importing configuration to a saved non-root
         assert.deepEqual(result.scope.projects, ['tsconfig.json']);
         assert.deepEqual(result.diagnostics.map(({ file, code }) => [file, code]), [['imported.ts', 2322]]);
     }
+});
+
+test('language diagnostics do not reopen the enclosing program for an excluded file', async t => {
+    const { default: ts } = await import('typescript');
+    let services = 0;
+    const { navigate } = await navigationFixture(t, {
+        'app/tsconfig.json': '{"files":["entry.ts"]}',
+        'app/entry.ts': 'export const entry = true;',
+        'app/excluded.ts': 'export const excluded: number = "wrong";',
+        'other/tsconfig.json': '{"files":["entry.ts"]}',
+        'other/entry.ts': 'export const other = true;'
+    }, { loadTypeScript: () => ({ ...ts, createLanguageService(...args) {
+        services++;
+        return ts.createLanguageService(...args);
+    } }) });
+    const reply = await navigate({ operation: 'diagnostics', file: 'app/excluded.ts' });
+    assert.equal(reply.outcome, 'partial', JSON.stringify(reply));
+    assert.deepEqual(reply.scope.projects, ['app/tsconfig.json']);
+    assert.deepEqual(reply.omittedFiles, ['app/excluded.ts']);
+    assert.deepEqual(reply.diagnostics, []);
+    assert.equal(services, 2, 'Probe each candidate only once');
 });
 
 test('language navigation follows a saved JavaScript import to its TypeScript definition', async t => {
