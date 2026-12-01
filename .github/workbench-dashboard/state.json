@@ -1,7 +1,7 @@
 {
   "format": "workbench-dashboard",
   "version": 2,
-  "revision": 41,
+  "revision": 44,
   "items": [
     {
       "id": "6507286d-4dbe-4813-af45-c872ca1dee2e",
@@ -117,13 +117,17 @@
           "notes": "## Auto-update functionality — spec\nWork ID: `d17e00d6-70ac-4e3e-80e4-3a39ab29f2d2`. The authoritative [local spec](.scratch/auto-updates/spec.md) is marked `ready-for-agent`; domain terms are in [GLOSSARY.md](GLOSSARY.md#desktop-updates). No implementation or child tickets were created.\n\nThe user approved the testing seams: reuse the existing Electron renderer harness, exercise release selection and failure behavior through one updater interface with simulated releases, and verify baseline-to-next upgrades with real packaged builds. No packaged upgrades have been verified yet.\n\nFor ticket breakdown, keep macOS feasibility distinct from the committed Windows installer, Windows portable ZIP, and Linux AppImage work. The shaped macOS fallback supersedes unconditional self-update on all distributions: keep ad-hoc signing and ship notification plus “Open release” if self-update cannot be proven without bypassing Gatekeeper. Updater library selection, release metadata layout, and interruption-safe portable replacement remain open. See the spec for scope, exclusions, failure behavior, and verification criteria."
         }
       ],
-      "status": "ready",
+      "status": "choosing",
       "messageId": null,
       "error": null,
-      "updatedAt": "2026-12-01T17:33:58.361Z",
+      "updatedAt": "2026-12-01T18:01:40.504Z",
       "targetBranch": "main",
       "workflowBranch": "feature/auto-updates",
-      "sessionId": "1be9885d-e3b8-4b97-8e9d-d97ec7baeba7"
+      "sessionId": "1be9885d-e3b8-4b97-8e9d-d97ec7baeba7",
+      "pendingOutcome": {
+        "confirmedAt": "2026-12-01T18:01:40.471Z",
+        "notes": "## Auto-update functionality — tickets\nWork ID: `d17e00d6-70ac-4e3e-80e4-3a39ab29f2d2`. The user approved six tracer-bullet tickets under [issues](.scratch/auto-updates/issues). The [spec](.scratch/auto-updates/spec.md) remains authoritative.\n\n- Start with [01 — Windows installer](.scratch/auto-updates/issues/01-windows-installer-self-update.md), which proves the shared flow end to end. [02 — macOS feasibility](.scratch/auto-updates/issues/02-macos-self-update-feasibility.md) can start independently.\n- [03 — Windows portable ZIP](.scratch/auto-updates/issues/03-windows-portable-zip-self-update.md), [04 — Linux AppImage](.scratch/auto-updates/issues/04-linux-appimage-self-update.md), and [05 — macOS release notification](.scratch/auto-updates/issues/05-macos-release-notification.md) depend only on 01.\n- [06 — Conditional macOS self-update](.scratch/auto-updates/issues/06-macos-conditional-self-update.md) depends on 02 and 05. Start it only if 02 proves an ad-hoc-signed upgrade under normal Gatekeeper enforcement. Otherwise 05 is the v1 macOS outcome; Windows and Linux do not wait.\n\nEach ticket includes verification criteria. The agreed test seams are simulated releases through the shared updater interface, the existing Electron renderer harness, and real packaged baseline-to-next upgrades. No implementation or packaged verification was performed in this step."
+      }
     }
   ]
 }
