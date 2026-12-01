@@ -140,6 +140,7 @@ const board = {
             return { commit: 'abc1234' };
         }
         assert.deepEqual(input, { revision: 1, workId: 'false-2', action: 'merge', confirmed: true });
+        assert.equal(workflowCommitCalls, 1, 'Completion records are committed before merge');
         workflowDeliveryCalls += 1;
         fixtureBranch = 'main';
         return { merged: true };
@@ -152,6 +153,7 @@ const board = {
 };
 Object.assign(queue.find(item => item.id === 'false-2'), {
     currentStepId: 'review', status: 'choosing', sessionId: work.sessionId,
+    ...(journey === 'completion' ? { workflowBranch: 'workflow/fixture', targetBranch: 'main' } : {}),
     history: [{ stepId: 'review', nextStepId: 'fix' }, { stepId: 'fix', nextStepId: 'review' }]
 });
 const event = (type, data) => ({ type, data, timestamp: new Date().toISOString() });
@@ -3176,6 +3178,14 @@ async function checkCompletion(contents) {
     await contents.executeJavaScript(`document.querySelector('button.graph-end').click()`);
     const completionDialog = '#complete-workflow-dialog';
     await until(`document.querySelector('${completionDialog}').open`);
+    await until(`document.activeElement.id === 'finish-and-deliver'`);
+    assert.ok(await contents.executeJavaScript(`(() => {
+        const icon = document.querySelector('#finish-and-deliver .git-branch-icon');
+        return icon.getBoundingClientRect().width === 16 && icon.querySelector('use').getBBox().width > 0;
+    })()`), 'Finish and deliver displays the shared Git branch icon');
+    await until(`document.querySelector('#workbench-tooltip:not([hidden])')?.textContent.includes('fast-forward main')`);
+    await contents.executeJavaScript(`document.querySelector('#finish-workflow-only').focus()`);
+    await until(`document.querySelector('#workbench-tooltip:not([hidden])')?.textContent.includes('stay on the workflow branch')`);
     assert.ok(await contents.executeJavaScript(`(() => {
         const dialog = document.querySelector('${completionDialog}');
         const chat = document.querySelector('#chat-dialog');
@@ -3204,7 +3214,7 @@ async function checkCompletion(contents) {
     await contents.executeJavaScript(`document.querySelector('button.graph-end').click()`);
     assert.ok(await contents.executeJavaScript(`(() => {
         const dialog = document.querySelector('${completionDialog}');
-        dialog.querySelector('button[type="submit"]').click();
+        dialog.querySelector('#finish-workflow-only').click();
         return dialog.getAnimations().length === 0
             && Math.abs(dialog.getBoundingClientRect().height - Math.min(540, innerHeight - 24)) <= 1;
     })()`), 'Reduced motion shows the expanded transcript immediately');
@@ -3221,10 +3231,11 @@ async function checkCompletion(contents) {
     await until(`!document.querySelector('${completionDialog}').open`);
     await setCompletionMotion('no-preference');
     await contents.executeJavaScript(`document.querySelector('button.graph-end').click()`);
+    await until(`document.activeElement.id === 'finish-and-deliver'`);
     assert.ok(await contents.executeJavaScript(`(() => {
         const dialog = document.querySelector('${completionDialog}');
         const compact = dialog.getBoundingClientRect().height;
-        dialog.querySelector('button[type="submit"]').click();
+        dialog.querySelector('#finish-and-deliver').click();
         const expansion = dialog.getAnimations().find(animation =>
             animation.effect.getKeyframes().some(frame => 'blockSize' in frame));
         if (!expansion) return false;
@@ -3265,7 +3276,7 @@ async function checkCompletion(contents) {
         const status = dialog.querySelector('.completion-status');
         let savedAt;
         const observer = new MutationObserver(() => {
-            if (status.textContent.startsWith('Workflow summary saved.') && savedAt === undefined) savedAt = performance.now();
+            if (status.textContent.startsWith('Merged locally') && savedAt === undefined) savedAt = performance.now();
             if (!dialog.open) {
                 dialog.dataset.completionDelay = String(performance.now() - savedAt);
                 observer.disconnect();
@@ -3345,7 +3356,7 @@ async function checkCompletion(contents) {
     await contents.executeJavaScript(`document.querySelector('${summaryPanel} > summary').click()`);
     await until(`document.querySelector('${summaryPanel}').getBoundingClientRect().height >= ${expandedHeight - 1}`);
     await checkChevron(true);
-    await until(`document.querySelector('#project-branch:not([hidden]) #project-branch-name')?.textContent === 'workflow/fixture'`);
+    await until(`document.querySelector('#project-branch:not([hidden]) #project-branch-name')?.textContent === 'main'`);
     assert.ok(await contents.executeJavaScript(`(() => {
         const branch = document.querySelector('#project-branch').getBoundingClientRect();
         const picker = document.querySelector('#project-button').getBoundingClientRect();
@@ -3363,48 +3374,26 @@ async function checkCompletion(contents) {
     await contents.executeJavaScript(`document.querySelector('#settings-button').click()`);
     await until(`document.querySelector('#active .workflow-delivery button')?.textContent === 'Merge directly (local only)'`);
     await until(`document.querySelector('#active .workflow-delivery').textContent.includes('Requires a clean checkout')`);
-    assert.equal(workflowCommitCalls, 0, 'Finishing does not commit automatically');
-    await contents.executeJavaScript(`(() => {
-        const original = window.confirm;
-        try {
-            window.confirm = text => text.includes('shared dashboard file') && text.includes('workflow/fixture');
-            [...document.querySelectorAll('#active .workflow-delivery button')]
-                .find(button => button.textContent === 'Commit completion records').click();
-        } finally {
-            window.confirm = original;
-        }
-    })()`);
-    await until(`document.querySelector('#active').textContent.includes('Completion records committed as abc1234.')`);
     assert.equal(workflowCommitCalls, 1);
-    assert.equal(workflowDeliveryCalls, 0, 'Committing records does not deliver');
-    await contents.executeJavaScript(`(() => {
-        const original = window.confirm;
-        try {
-            window.confirm = () => false;
-            document.querySelector('#active .workflow-delivery button').click();
-        } finally {
-            window.confirm = original;
-        }
-    })()`);
-    assert.equal(workflowDeliveryCalls, 0, 'Declining confirmation does not merge');
-    await contents.executeJavaScript(`(() => {
-        const original = window.confirm;
-        try {
-            window.confirm = text => text.includes('workflow/fixture into main') && text.includes('Nothing will be pushed');
-            document.querySelector('#active .workflow-delivery button').click();
-        } finally {
-            window.confirm = original;
-        }
-    })()`);
-    await until(`document.querySelector('#active').textContent.includes('Merged locally into main. Nothing was pushed.')`);
     assert.equal(workflowDeliveryCalls, 1);
     await contents.executeJavaScript(`document.querySelector('#refresh-status').textContent = ''; document.querySelector('#refresh').click()`);
     await until(`document.querySelector('#refresh-status').textContent === 'Dashboard refreshed.'`);
     await until(`document.querySelector('#project-branch:not([hidden]) #project-branch-name')?.textContent === 'main'`);
-    assert.ok(await contents.executeJavaScript(`document.querySelector('#active').textContent.includes('Merged locally into main. Nothing was pushed.')`));
     fixtureBranch = null;
     await contents.executeJavaScript(`document.querySelector('#refresh').click()`);
     await until(`document.querySelector('#project-branch-name').textContent === 'Detached HEAD'`);
+    const completed = queue.find(item => item.id === 'false-2');
+    Object.assign(completed, { currentStepId: 'review', status: 'choosing', completionSummary: undefined });
+    fixtureBranch = 'workflow/fixture';
+    await contents.executeJavaScript(`document.querySelector('#refresh').click()`);
+    await until(`document.querySelector('button.graph-end:not([disabled])')`);
+    await contents.executeJavaScript(`document.querySelector('button.graph-end').click()`);
+    await until(`document.activeElement.id === 'finish-and-deliver'`);
+    await contents.executeJavaScript(`document.querySelector('#finish-workflow-only').click()`);
+    await until(`!document.querySelector('${completionDialog}').open`);
+    assert.equal(workflowCommitCalls, 2, 'Finish only also commits completion records');
+    assert.equal(workflowDeliveryCalls, 1, 'Finish only does not deliver');
+    assert.equal(fixtureBranch, 'workflow/fixture');
 }
 
 async function checkUpdateNotifications(contents) {

@@ -482,11 +482,11 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
             requireValue(isProjectFilePath(dashboard), 'The dashboard file must be inside the project.');
             const records = [dashboard];
             if (work.completionSummary) records.push(work.completionSummary);
+            if (input.action !== 'pr' && work.completionSummary) {
+                requireValue(await readCompletionSummary(projectRoot, work.completionSummary),
+                    'The workflow completion summary is missing. Restore it before committing.');
+            }
             if (input.action === 'commit') {
-                if (work.completionSummary) {
-                    requireValue(await readCompletionSummary(projectRoot, work.completionSummary),
-                        'The workflow completion summary is missing. Restore it before committing.');
-                }
                 return commitWorkflowRecords(projectRoot, work.workflowBranch, records);
             }
             return deliverWorkflowBranch(projectRoot, work.workflowBranch, work.targetBranch, input.action, records);

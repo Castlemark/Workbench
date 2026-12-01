@@ -73,13 +73,13 @@ export async function createWorkflowBranch(root, name, dashboardFile) {
 
 export async function deliverWorkflowBranch(root, source, target, action, records) {
     requireValue(source !== target, 'The workflow and destination branches must be different.');
-    if (records?.length) {
+    if (action === 'pr' && records?.length) {
         requireValue(!(await workflowStatus(root, records)).length,
             'Commit the workflow completion records before delivering. Use Commit completion records or commit them manually.');
     }
     const sourceRef = `refs/heads/${source}`;
     const targetRef = `refs/heads/${target}`;
-    const tip = await workflowGit(root, ['rev-parse', '--verify', '--end-of-options', `${sourceRef}^{commit}`], 'Cannot find the workflow branch.');
+    let tip = await workflowGit(root, ['rev-parse', '--verify', '--end-of-options', `${sourceRef}^{commit}`], 'Cannot find the workflow branch.');
     if (action === 'pr') {
         const remote = await workflowGit(root, ['config', '--get', 'remote.origin.url'], 'A GitHub origin is required.');
         const url = URL.parse(webUrl(remote) ?? '');
@@ -96,11 +96,15 @@ export async function deliverWorkflowBranch(root, source, target, action, record
         requireValue(refs.get(targetRef) !== tip, 'Both remote branches already point to the same commit.');
         return { url: `${url.origin}${url.pathname.replace(/\/$/, '')}/compare/${encodeURIComponent(target)}...${encodeURIComponent(source)}?expand=1` };
     }
-    await requireClean(root);
     const current = await currentWorkflowBranch(root);
     requireValue(current === source || current === target, `Check out ${source} or ${target} before merging.`);
     const base = await workflowGit(root, ['rev-parse', '--verify', '--end-of-options', `${targetRef}^{commit}`], 'Cannot find the destination branch.');
     await workflowGit(root, ['merge-base', '--is-ancestor', base, tip], 'A fast-forward is not possible. Integrate the destination changes on the workflow branch first.');
+    if (records?.length && (await workflowStatus(root, records)).length) {
+        await commitWorkflowRecords(root, source, records);
+        tip = await workflowGit(root, ['rev-parse', '--verify', '--end-of-options', `${sourceRef}^{commit}`], 'Cannot find the workflow branch.');
+    }
+    await requireClean(root);
     if (current !== target) await workflowGit(root, ['switch', '--no-overwrite-ignore', '--', target], 'Cannot switch to the destination branch.');
     requireValue(await currentWorkflowBranch(root) === target, `Check out ${target} before merging.`);
     await workflowGit(root, ['merge', '--ff-only', '--no-autostash', '--no-overwrite-ignore', '--', tip],

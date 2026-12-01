@@ -136,6 +136,7 @@ dialog.completion-dialog:has(.completion-progress:not([hidden])) { height: min(5
 .completion-dialog .completion-error { margin: 8px 20px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; overflow-wrap: anywhere; }
 .completion-dialog .dialog-actions { flex: none; flex-wrap: wrap; margin: 0; padding: 10px 20px; border-top: 1px solid var(--line); }
 .completion-dialog .dialog-actions button { min-height: 34px; margin: 0; }
+#finish-and-deliver:not([hidden]) { display: inline-flex; align-items: center; gap: 6px; }
 @container workbench-motion style(--motion: reduced) { :is(.chat-loading, .chat-start-progress, #chat-finish-complete)::before { animation: none; } }
 .chat-message.user { align-self: flex-end; min-width: 40px; max-width: var(--chat-bubble-width); padding: var(--chat-summary-padding-block) 10px; background: #262636; border: 1px solid var(--line); border-radius: 20px 20px 0 20px; font-size: 14px; line-height: 1.6em; }
 .chat-message.user p { margin: 0; line-height: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }

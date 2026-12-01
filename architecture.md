@@ -165,6 +165,13 @@ It matches the work summary card's background and padding, uses compact typograp
 and hides the leading Markdown H1 so the work title is not repeated. The saved
 document is unchanged.
 
+For a branch-backed workflow, both finish actions commit completion records
+after acceptance. The default **Finish and deliver** then runs the configured
+delivery action; **Finish only** stops after the commit. A later commit or
+delivery failure leaves acceptance intact and can be retried on the completed
+item. Local merge commits pending completion records before fast-forwarding;
+pull request delivery never pushes.
+
 [Step delivery rules](src/step-state.mjs) are shared by the store, dashboard,
 graph, and chat. Live session activity is separate: an acknowledged step can
 have an idle or stopped session without changing workflow progress. The

@@ -1,7 +1,7 @@
 {
   "format": "workbench-dashboard",
   "version": 2,
-  "revision": 44,
+  "revision": 59,
   "items": [
     {
       "id": "6507286d-4dbe-4813-af45-c872ca1dee2e",
@@ -102,7 +102,7 @@
       "workflow": "feature",
       "title": "Auto-update functionality",
       "context": "I'd like to add an auto-update functionality so users don't need to update workbench manually.",
-      "currentStepId": "tickets",
+      "currentStepId": null,
       "history": [
         {
           "stepId": "shape",
@@ -115,19 +115,47 @@
           "nextStepId": "tickets",
           "confirmedAt": "2026-12-01T17:33:58.328Z",
           "notes": "## Auto-update functionality — spec\nWork ID: `d17e00d6-70ac-4e3e-80e4-3a39ab29f2d2`. The authoritative [local spec](.scratch/auto-updates/spec.md) is marked `ready-for-agent`; domain terms are in [GLOSSARY.md](GLOSSARY.md#desktop-updates). No implementation or child tickets were created.\n\nThe user approved the testing seams: reuse the existing Electron renderer harness, exercise release selection and failure behavior through one updater interface with simulated releases, and verify baseline-to-next upgrades with real packaged builds. No packaged upgrades have been verified yet.\n\nFor ticket breakdown, keep macOS feasibility distinct from the committed Windows installer, Windows portable ZIP, and Linux AppImage work. The shaped macOS fallback supersedes unconditional self-update on all distributions: keep ad-hoc signing and ship notification plus “Open release” if self-update cannot be proven without bypassing Gatekeeper. Updater library selection, release metadata layout, and interruption-safe portable replacement remain open. See the spec for scope, exclusions, failure behavior, and verification criteria."
+        },
+        {
+          "stepId": "tickets",
+          "nextStepId": "implement-spec",
+          "confirmedAt": "2026-12-01T18:01:40.471Z",
+          "notes": "## Auto-update functionality — tickets\nWork ID: `d17e00d6-70ac-4e3e-80e4-3a39ab29f2d2`. The user approved six tracer-bullet tickets under [issues](.scratch/auto-updates/issues). The [spec](.scratch/auto-updates/spec.md) remains authoritative.\n\n- Start with [01 — Windows installer](.scratch/auto-updates/issues/01-windows-installer-self-update.md), which proves the shared flow end to end. [02 — macOS feasibility](.scratch/auto-updates/issues/02-macos-self-update-feasibility.md) can start independently.\n- [03 — Windows portable ZIP](.scratch/auto-updates/issues/03-windows-portable-zip-self-update.md), [04 — Linux AppImage](.scratch/auto-updates/issues/04-linux-appimage-self-update.md), and [05 — macOS release notification](.scratch/auto-updates/issues/05-macos-release-notification.md) depend only on 01.\n- [06 — Conditional macOS self-update](.scratch/auto-updates/issues/06-macos-conditional-self-update.md) depends on 02 and 05. Start it only if 02 proves an ad-hoc-signed upgrade under normal Gatekeeper enforcement. Otherwise 05 is the v1 macOS outcome; Windows and Linux do not wait.\n\nEach ticket includes verification criteria. The agreed test seams are simulated releases through the shared updater interface, the existing Electron renderer harness, and real packaged baseline-to-next upgrades. No implementation or packaged verification was performed in this step."
+        },
+        {
+          "stepId": "implement-spec",
+          "nextStepId": "review",
+          "confirmedAt": "2026-12-01T20:20:04.747Z",
+          "notes": "## Desktop update notifications — implementation complete\nWork ID: `d17e00d6-70ac-4e3e-80e4-3a39ab29f2d2`. Local commit `112d18e` on `feature/auto-updates` implements the [revised notifications-only spec](.scratch/auto-updates/spec.md#revised-scope-notifications-only). [Ticket 05](.scratch/auto-updates/issues/05-macos-release-notification.md) is resolved. Automatic installation and signing are out of scope on all platforms.\n\nFour focused tests and the Electron `update-notifications` journey passed with simulated releases. No fresh packaged smoke test was run.\n\nThe superseded installer candidate remains unmerged at `2905090` in `C:\\Users\\Marc\\Git\\workbench-update-01`. The worktree was retained because it contains unmerged work. Do not merge it. Nothing was pushed, and dashboard state was excluded from the commit."
+        },
+        {
+          "stepId": "review",
+          "nextStepId": "fix",
+          "confirmedAt": "2026-12-01T20:33:35.205Z",
+          "notes": "Reviewed `112d18e` against its parent `0f270f4` on `feature/auto-updates`. Recommend fix and re-review. No files or dashboard progress changed; no review commit.\n- Spec: require an uploaded, nonempty compatible asset in `src/desktop-update-notifications.mjs`. A simulated zero-byte `starter` asset produced an `available` result. Add a regression case that still selects an older compatible release when the newer one has only a failed upload.\n- Standards: apply the shared reveal animation to the launch dialog in `src/header.html`, respecting reduced motion.\n- Four focused Node tests and the `update-notifications` Electron journey passed. No packaged smoke test was run.\n- The [revised spec](.scratch/auto-updates/spec.md#revised-scope-notifications-only) and [ticket 05](.scratch/auto-updates/issues/05-macos-release-notification.md) govern the fix. Installation and signing remain out of scope; do not merge the superseded installer candidate."
+        },
+        {
+          "stepId": "fix",
+          "nextStepId": "review",
+          "confirmedAt": "2026-12-01T20:35:21.334Z",
+          "notes": "Fix commit: `02e4643a0ba3a7e4d6cfea963d7958cca2c6b65f` on `feature/auto-updates`. The previous review base was `0f270f4`.\n\n- Release selection now requires a compatible asset with `state: uploaded` and a positive integer size. The regression test failed before the fix and now confirms that failed or empty uploads do not hide an older compatible release.\n- The launch dialog form uses the shared reveal animation without replacing the dialog's scroll-edge fades. The Electron journey verifies reveal with full motion and that the dialog stays open without animation under reduced motion.\n- Five focused notification tests and the `update-notifications` Electron journey passed. No packaged smoke test was run.\n\nThe [revised spec](.scratch/auto-updates/spec.md#revised-scope-notifications-only) and [ticket 05](.scratch/auto-updates/issues/05-macos-release-notification.md) remain authoritative. Automatic installation and signing are out of scope. Dashboard state was excluded from the commit; nothing was pushed."
+        },
+        {
+          "stepId": "review",
+          "nextStepId": null,
+          "confirmedAt": "2026-12-01T20:35:58.137Z",
+          "notes": "Recommended outcome: Accepted. Re-reviewed `02e4643` against `0f270f4` on `feature/auto-updates`. Both prior findings are resolved: failed or empty uploads do not hide an older compatible release, and the launch dialog uses the shared reveal animation while respecting reduced motion. Five focused tests and the Electron notification journey passed; no packaged smoke test was run.\n\nThe [revised notifications-only spec](.scratch/auto-updates/spec.md#revised-scope-notifications-only) and [ticket 05](.scratch/auto-updates/issues/05-macos-release-notification.md) remain authoritative. Do not merge the superseded installer candidate. No files or dashboard progress changed; no review commit was created."
         }
       ],
-      "status": "choosing",
+      "status": "ready",
       "messageId": null,
       "error": null,
-      "updatedAt": "2026-12-01T18:01:40.504Z",
+      "updatedAt": "2026-12-01T20:36:45.029Z",
       "targetBranch": "main",
       "workflowBranch": "feature/auto-updates",
       "sessionId": "1be9885d-e3b8-4b97-8e9d-d97ec7baeba7",
-      "pendingOutcome": {
-        "confirmedAt": "2026-12-01T18:01:40.471Z",
-        "notes": "## Auto-update functionality — tickets\nWork ID: `d17e00d6-70ac-4e3e-80e4-3a39ab29f2d2`. The user approved six tracer-bullet tickets under [issues](.scratch/auto-updates/issues). The [spec](.scratch/auto-updates/spec.md) remains authoritative.\n\n- Start with [01 — Windows installer](.scratch/auto-updates/issues/01-windows-installer-self-update.md), which proves the shared flow end to end. [02 — macOS feasibility](.scratch/auto-updates/issues/02-macos-self-update-feasibility.md) can start independently.\n- [03 — Windows portable ZIP](.scratch/auto-updates/issues/03-windows-portable-zip-self-update.md), [04 — Linux AppImage](.scratch/auto-updates/issues/04-linux-appimage-self-update.md), and [05 — macOS release notification](.scratch/auto-updates/issues/05-macos-release-notification.md) depend only on 01.\n- [06 — Conditional macOS self-update](.scratch/auto-updates/issues/06-macos-conditional-self-update.md) depends on 02 and 05. Start it only if 02 proves an ad-hoc-signed upgrade under normal Gatekeeper enforcement. Otherwise 05 is the v1 macOS outcome; Windows and Linux do not wait.\n\nEach ticket includes verification criteria. The agreed test seams are simulated releases through the shared updater interface, the existing Electron renderer harness, and real packaged baseline-to-next upgrades. No implementation or packaged verification was performed in this step."
-      }
+      "trackerFolder": ".scratch/auto-updates",
+      "completionSummary": ".scratch/auto-updates/issues/workflow-completion-summary.md"
     }
   ]
 }

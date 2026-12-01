@@ -281,7 +281,11 @@
             <p class="completion-error chat-error" role="alert" hidden></p>
             <div class="dialog-actions">
                 <button type="button" class="quiet" autofocus>Cancel</button>
-                <button type="submit" class="primary">Finish workflow</button>
+                <button type="submit" value="only" class="quiet" id="finish-workflow-only">Finish only</button>
+                <button type="submit" value="deliver" class="primary" id="finish-and-deliver" hidden>
+                    <svg class="git-branch-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><use href="#git-branch-icon"/></svg>
+                    Finish and deliver
+                </button>
             </div>
         </form>
     </dialog>

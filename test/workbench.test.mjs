@@ -1596,7 +1596,7 @@ test('the first skill creates a checked-out workflow branch and records its dest
     assert.equal(pending.items[0].status, 'awaiting-confirmation');
 });
 
-test('completed workflow records can be committed separately before local delivery', async t => {
+test('local delivery commits pending workflow records without committing unrelated files', async t => {
     const root = await mkdtemp(path.join(os.tmpdir(), 'workbench-completion-delivery-'));
     t.after(() => rm(root, { recursive: true, force: true }));
     const git = (...args) => promisify(execFile)('git', args, { cwd: root });
@@ -1624,20 +1624,19 @@ test('completed workflow records can be committed separately before local delive
     assert.equal(state.currentBranch, 'workflow');
     assert.equal((await git('rev-parse', 'HEAD')).stdout, base, 'Finishing alone does not commit');
     await assert.rejects(deliver('commit', false), /Confirm a workflow delivery action/);
-    for (const action of ['merge', 'pr']) {
-        await assert.rejects(deliver(action), /Commit the workflow completion records before delivering/);
-    }
+    await assert.rejects(deliver('pr'), /Commit the workflow completion records before delivering/);
 
     await writeFile(path.join(root, 'unrelated.txt'), 'Keep staged');
     await git('add', 'unrelated.txt');
-    assert.match((await deliver('commit')).commit, /^[\da-f]+$/);
+    await assert.rejects(deliver('merge'), /Commit or set aside local changes/);
     const committed = (await git('diff-tree', '--no-commit-id', '--name-only', '-r', 'HEAD')).stdout.trim().split(/\r?\n/);
     assert.deepEqual(committed.sort(), [dashboard, summary].sort());
     assert.equal((await git('diff', '--cached', '--name-only')).stdout.trim(), 'unrelated.txt');
     assert.deepEqual(await deliver('commit'), { commit: null });
-    await assert.rejects(deliver('merge'), /Commit or set aside local changes/);
     await git('commit', '-qm', 'Unrelated work');
+    await writeFile(path.join(root, summary), '## Updated completion summary\n');
     assert.deepEqual(await deliver('merge'), { merged: true });
+    assert.equal((await git('show', `main:${summary}`)).stdout, '## Updated completion summary\n');
     assert.equal((await git('branch', '--show-current')).stdout.trim(), 'main');
     assert.equal((await git('rev-parse', 'main')).stdout, (await git('rev-parse', 'workflow')).stdout);
     await assert.rejects(deliver('commit'), /Check out workflow/);

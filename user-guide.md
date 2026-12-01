@@ -589,22 +589,25 @@ fix** → `tdd` → **Re-review**. Review runs can repeat until accepted. These 
 alternative paths, not parallel prerequisites: only the chosen path is unlocked.
 
 When you choose **Finish: Accepted** for a workflow with a linked tracker and a
-last session, select **Finish workflow** in the confirmation dialog to watch
-the agent write
+last session, either finish action lets you watch the agent write
 `issues/workflow-completion-summary.md` next to the tickets. Tool permissions
 are set to Allow all only for this turn. After the file is saved, the workflow
 is marked complete and shows the Markdown summary above the chart. If summary
 generation fails, the workflow stays open so you can retry.
-Finishing does not commit, merge, or switch branches. For workflows with a
-saved branch, use **Commit completion records** in the completed view or
-commit them manually before delivery. The confirmed action commits the
-summary (if present) and the shared dashboard file on the workflow branch.
-It includes other updates in that dashboard file but no unrelated files.
+For workflows with a saved branch, both finish actions commit the summary
+(if present) and the shared dashboard file, including other updates in that file
+but no unrelated files. **Finish only** stays on the workflow branch.
+**Finish and deliver** is the default when an automatic delivery method is
+configured. It commits the records first, then tries the configured action.
+If the commit or delivery fails after the workflow is completed, use
+**Deliver workflow** on the completed item to retry. You can also deliver later
+from there. Neither finish action pushes.
 Set the repository's default delivery method in **Settings > Workflow
 delivery**. **Open pull request** opens GitHub's form after you push the branch
-yourself; it does not create or merge a PR. **Merge directly** requires a
-clean checkout, switches to the destination branch, and fast-forwards it
-without pushing.
+yourself; it does not create or merge a PR. If finishing creates a new commit,
+push it yourself and retry PR delivery. **Merge directly** commits pending
+completion records first, requires an otherwise clean checkout, then switches
+to the destination branch and fast-forwards it without pushing.
 If the completion endpoint is missing after an update, restart Workbench
 itself; reloading the side tab does not restart its server.
 
