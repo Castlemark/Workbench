@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
-import { app, BrowserWindow } from 'electron';
+import { app, BrowserWindow, ipcMain } from 'electron';
+import { fileURLToPath } from 'node:url';
+import { bindDesktopUpdateNotifications, createDesktopUpdateNotifications } from '../src/desktop-update-notifications.mjs';
 import { setTimeout as delay } from 'node:timers/promises';
 import { validateSettings } from '../src/agent-hub.mjs';
 import { WorkbenchError } from '../src/errors.mjs';
@@ -213,6 +215,8 @@ rows.push(event('abort', {}));
 let attached = false;
 let live;
 let window;
+let releaseNotifications;
+const openedReleases = [];
 let publish;
 let snapshotPending = [];
 let sessionStatus = 'stopped';
@@ -438,7 +442,20 @@ async function openDashboard() {
             titleBarStyle: 'hidden',
             titleBarOverlay: process.platform === 'darwin' ? true : { color: '#101119', symbolColor: '#eeedf5', height: 36 }
         } : {}),
-        webPreferences: { partition: 'workbench-renderer-test', backgroundThrottling: false, zoomFactor } });
+        webPreferences: { partition: 'workbench-renderer-test', backgroundThrottling: false, zoomFactor,
+            ...(journey === 'update-notifications'
+                ? { preload: fileURLToPath(new URL('../src/desktop-update-preload.cjs', import.meta.url)) } : {}) } });
+    if (journey === 'update-notifications') {
+        releaseNotifications = createDesktopUpdateNotifications({
+            version: '1.0.0', platform: 'win32', arch: 'x64',
+            fetch: async () => Response.json([{
+                tag_name: 'v1.1.0', draft: false, prerelease: false, published_at: '2026-01-01T00:00:00Z',
+                assets: [{ name: 'Workbench-Setup-1.1.0-win-x64.exe' }]
+            }]),
+            openExternal: async url => openedReleases.push(url)
+        });
+        bindDesktopUpdateNotifications(ipcMain, window, releaseNotifications, () => new URL(live.url).origin);
+    }
     const contents = window.webContents;
     await window.loadURL(live.url);
     assert.ok(Math.abs(contents.getZoomFactor() - zoomFactor) < 0.001, 'The starting window zoom applies on first load');
@@ -3390,9 +3407,27 @@ async function checkCompletion(contents) {
     await until(`document.querySelector('#project-branch-name').textContent === 'Detached HEAD'`);
 }
 
+async function checkUpdateNotifications(contents) {
+    const execute = source => contents.executeJavaScript(source);
+    await releaseNotifications.launch();
+    await until(`document.querySelector('#update-dialog').open`);
+    await execute(`document.querySelector('#update-dialog button[autofocus]').click()`);
+    await until(`!document.querySelector('#update-dialog').open`);
+    await until(`window.workbenchUpdates.state().then(state => !state.prompt)`);
+    assert.ok(await execute(`document.querySelector('#settings-button').hasAttribute('data-update-available')`));
+    assert.equal(await execute(`getComputedStyle(document.querySelector('#settings-update-icon')).display`), 'block');
+    await window.loadURL(live.url);
+    await until(`document.querySelector('#settings-update-action').textContent === 'Open release'`);
+    assert.equal(await execute(`document.querySelector('#update-dialog').open`), false);
+    await execute(`document.querySelector('#settings-button').click(); document.querySelector('#settings-update-action').click()`);
+    await until(`document.querySelector('#settings-menu').matches(':popover-open')`);
+    for (let attempt = 0; !openedReleases.length && attempt < 50; attempt++) await delay(20);
+    assert.deepEqual(openedReleases, ['https://github.com/Castlemark/Workbench/releases/tag/v1.1.0']);
+}
+
 app.whenReady().then(async () => {
     const check = { setup: checkSetup, dashboard: checkDashboard, chat: checkChat, completion: checkCompletion,
-        'skill-recommendations': checkSkillRecommendations }[journey];
+        'skill-recommendations': checkSkillRecommendations, 'update-notifications': checkUpdateNotifications }[journey];
     if (!check) throw new Error(`Unknown renderer journey: ${journey}`);
     const contents = await openDashboard();
     if (journey !== 'setup') await until(`document.querySelector('.workflow-graph .step.current')`);

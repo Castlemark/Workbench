@@ -4,6 +4,7 @@ import { setMotionPreference } from './motion.mjs';
 
 const request = createRequest(document.querySelector('meta[name="workbench-token"]').content);
 const panel = document.querySelector('#settings-menu');
+if (window.workbenchUpdates) setupUpdates(window.workbenchUpdates);
 const status = document.querySelector('#settings-status');
 const languageStatus = document.querySelector('#settings-language-status');
 const zoom = document.querySelector('#settings-zoom');
@@ -129,3 +130,66 @@ zoom.addEventListener('click', async event => {
         zoom.removeAttribute('aria-busy');
     }
 });
+
+function setupUpdates(updates) {
+    const row = document.querySelector('#settings-updates');
+    const settingsButton = document.querySelector('#settings-button');
+    const action = document.querySelector('#settings-update-action');
+    const status = document.querySelector('#settings-update-status');
+    const dialog = document.querySelector('#update-dialog');
+    const description = document.querySelector('#update-description');
+    const dialogStatus = document.querySelector('#update-dialog-status');
+    let update;
+
+    function render(next) {
+        update = next;
+        const { status: phase, version, prompt } = next;
+        row.hidden = phase === 'unsupported';
+        settingsButton.toggleAttribute('data-update-available', Boolean(version));
+        settingsButton.setAttribute('aria-label', version ? 'Settings: Workbench update available' : 'Settings');
+        action.disabled = phase === 'checking';
+        action.textContent = version ? 'Open release' : 'Check for updates';
+        status.textContent = phase === 'checking' ? 'Checking for updates…'
+            : phase === 'current' ? "You're up to date."
+                : phase === 'check-error' ? "Couldn't check for updates."
+                    : version ? `Workbench ${version} is available.` : '';
+        if (prompt && !dialog.open) {
+            description.textContent = `Workbench ${version} is available. Open the release to download and install it manually.`;
+            dialogStatus.textContent = '';
+            if (panel.matches(':popover-open')) panel.hidePopover();
+            dialog.showModal();
+        } else if (!prompt && dialog.open) {
+            dialog.close();
+        }
+    }
+
+    async function openRelease(feedback) {
+        try {
+            await updates.openRelease();
+        } catch {
+            feedback.textContent = "Couldn't open the release page.";
+        }
+    }
+
+    updates.subscribe(render);
+    void updates.state().then(state => {
+        if (!update) render(state);
+    }).catch(() => {
+        row.hidden = false;
+        status.textContent = "Couldn't reach the desktop update check.";
+    });
+    action.onclick = async () => {
+        if (update?.version) return openRelease(status);
+        try {
+            render(await updates.check());
+        } catch {
+            status.textContent = "Couldn't check for updates.";
+        }
+    };
+    document.querySelector('#update-open-release').onclick = () => openRelease(dialogStatus);
+    dialog.addEventListener('close', () => {
+        if (update?.prompt && !dialog.open) void updates.dismiss().catch(() => {
+            status.textContent = "Couldn't dismiss the update reminder.";
+        });
+    });
+}

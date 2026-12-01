@@ -3,6 +3,8 @@
 Status: resolved
 Type: research
 
+Historical research only. Its result does not gate [05: Notify desktop users and link to the release](05-macos-release-notification.md) under the revised notifications-only scope.
+
 **What to build:** Establish whether an Apple Silicon Workbench user can self-update under current ad-hoc signing and normal Gatekeeper behavior. Record the evidence and recommendation for the conditional macOS path in the [approved spec](../spec.md).
 
 **Blocked by:** None (can start immediately).

@@ -86,6 +86,15 @@ If opening a repository fails, you can retry or choose another one. Hover over
 or tab to the warning below the button to see the error details, including
 the error code when available.
 
+### Desktop updates
+
+Packaged Workbench checks GitHub Releases at launch. Choose **Open release**
+to download and install a newer version yourself, or **Remind me later** to
+dismiss the notice until your next launch. You can also **Check for updates**
+in Settings. When an update is available, the Settings button shows an
+update badge and Settings offers **Open release**. Workbench never downloads
+or installs an update for you.
+
 ## Projects
 
 The **Project** selector in the header lists every repository you have added. Pick

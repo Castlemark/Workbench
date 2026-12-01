@@ -96,7 +96,12 @@ body:has(> #dashboard:not([hidden])) #refresh { display: grid; }
 #project-branch:not([hidden]) { order: -1; display: flex; align-items: center; gap: 4px; min-width: 0; max-width: 24vw; color: var(--muted); font-size: 13px; }
 #project-branch svg { flex: none; }
 #project-branch-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#settings-button { anchor-name: --settings-button; }
+#settings-button { anchor-name: --settings-button; position: relative; }
+#settings-button[data-update-available],
+#settings-button[data-update-available]:has(+ #settings-menu:popover-open) { color: var(--gold); border-color: var(--gold); }
+#settings-button #settings-update-icon { display: none; position: absolute; top: 1px; left: 1px; width: 10px; height: 10px; }
+#settings-button[data-update-available] #settings-update-icon { display: block; }
+:is(#settings-update-status, #update-dialog-status):empty { display: none; }
 #project-picker[hidden] + #settings-button { margin-inline-start: auto; }
 @container workbench-motion style(--motion: full) {
     #refresh[data-spinning] svg { animation: spin .45s linear infinite; }

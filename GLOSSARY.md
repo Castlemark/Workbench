@@ -14,7 +14,7 @@ The files and projects included in a language analysis result. It can cover less
 ## Desktop updates
 
 **Available update**:
-A published, stable Workbench release that is newer than the running version and has an update package for the current desktop distribution.
+A published, stable Workbench release that is newer than the running version and has a desktop download for the current platform and architecture.
 
 **Deferred update**:
-An available update the user chose not to install during the launch prompt. It remains available in Settings and can be offered again on the next launch.
+An available update whose launch notification the user dismissed. The release remains available in Settings and can be offered again on the next launch.

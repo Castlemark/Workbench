@@ -1,4 +1,4 @@
-import { app, BrowserWindow, desktopCapturer, dialog, Menu, session, shell } from 'electron';
+import { app, BrowserWindow, desktopCapturer, dialog, ipcMain, Menu, session, shell } from 'electron';
 import { mkdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
@@ -15,12 +15,17 @@ import { createProjects } from './projects.mjs';
 import { activateProject } from './project-activation.mjs';
 import { createProjectSkillSetup } from './project-skill-setup.mjs';
 import { repositoryJiraUrl } from './git.mjs';
+import { bindDesktopUpdateNotifications, createDesktopUpdateNotifications } from './desktop-update-notifications.mjs';
 import { createSetupActions, inspectSetup, installMattPocockSkills, requireSetup, signInToCopilot } from './setup.mjs';
 
 const prefsFile = () => path.join(app.getPath('userData'), 'prefs.json');
 const languagePrefsFile = () => path.join(app.getPath('userData'), 'language-adapters.json');
 const restartSideTab = process.argv.includes('--restart-side-tab');
 const sideTab = restartSideTab || process.argv.includes('--side-tab');
+const updates = app.isPackaged && !sideTab ? createDesktopUpdateNotifications({
+    version: app.getVersion(), platform: process.platform, arch: process.arch,
+    openExternal: url => shell.openExternal(url), reportError
+}) : undefined;
 let window;
 let running;
 let quitPending = false;
@@ -331,8 +336,10 @@ function createWindow() {
         titleBarStyle: 'hidden',
         titleBarOverlay: process.platform === 'darwin' ? true : { color: '#101119', symbolColor: '#eeedf5', height: 36 },
         autoHideMenuBar: true,
-        webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: true, zoomFactor: 1.2 }
+        webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: true, zoomFactor: 1.2,
+            ...(updates ? { preload: fileURLToPath(new URL('./desktop-update-preload.cjs', import.meta.url)) } : {}) }
     });
+    if (updates) bindDesktopUpdateNotifications(ipcMain, window, updates, () => new URL(running.server.url).origin);
     window.on('close', event => {
         if (!readyToQuit && (quitPending || activeSessionCount())) {
             event.preventDefault();
@@ -362,6 +369,7 @@ async function startWorkbench() {
     }
     const repository = await projects.startupProject();
     await startServer();
+    void updates?.launch();
     await (repository ? switchProject(repository) : window?.loadURL(running.server.url));
     if (sideTab) {
         console.log(`Workbench: ${running.server.url}`);

@@ -37,6 +37,7 @@
         </div>
         <button id="settings-button" class="quiet" type="button" popovertarget="settings-menu" aria-label="Settings" title="Settings">
             <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M6.5 2h3l.4 1.7 1.2.7 1.7-.5 1.5 2.6L13 7.7v.6l1.3 1.2-1.5 2.6-1.7-.5-1.2.7L9.5 14h-3l-.4-1.7-1.2-.7-1.7.5-1.5-2.6L3 8.3v-.6L1.7 6.5l1.5-2.6 1.7.5 1.2-.7z"/><circle cx="8" cy="8" r="2"/></svg>
+            <svg id="settings-update-icon" viewBox="0 0 12 12" aria-hidden="true" focusable="false"><path d="M6 9V2m-3 3 3-3 3 3"/></svg>
         </button>
         <section id="settings-menu" class="picker-popover" popover aria-labelledby="settings-heading">
           <div class="scroll-popover-body">
@@ -46,6 +47,10 @@
                 <dt>Running in</dt><dd id="settings-runtime"></dd>
                 <dt>Local dictation</dt><dd id="settings-dictation"></dd>
             </dl>
+            <div id="settings-updates" class="surface-reveal" hidden>
+                <button id="settings-update-action" class="quiet" type="button">Check for updates</button>
+                <p id="settings-update-status" class="hint" role="status"></p>
+            </div>
             <div id="settings-zoom" class="settings-zoom" role="group" aria-label="Desktop zoom" hidden>
                 <span>Desktop zoom: <output id="settings-zoom-value" aria-live="polite"></output></span>
                 <button class="quiet" type="button" data-zoom="out" aria-label="Zoom out">&minus;</button>
@@ -89,3 +94,17 @@
           </div>
         </section>
     </header>
+    <dialog id="update-dialog" class="neutral-dialog new-work-dialog" closedby="any" aria-labelledby="update-heading" aria-describedby="update-description">
+        <form method="dialog">
+            <div class="dialog-header">
+                <h2 id="update-heading">Workbench update available</h2>
+                <button type="submit" class="dialog-close" aria-label="Close update"><span class="icon-plus icon-close" aria-hidden="true"></span></button>
+            </div>
+            <p id="update-description"></p>
+            <div class="dialog-actions">
+                <button class="quiet" type="submit" autofocus>Remind me later</button>
+                <button id="update-open-release" class="primary" type="button">Open release</button>
+            </div>
+            <p id="update-dialog-status" class="hint" role="status"></p>
+        </form>
+    </dialog>

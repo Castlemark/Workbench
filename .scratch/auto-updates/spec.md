@@ -2,6 +2,17 @@
 
 Status: ready-for-agent
 
+## Revised scope: notifications only
+
+This decision supersedes self-update on all platforms, including conditional macOS self-update. The original spec below is retained for historical context, not as implementation requirements.
+
+- Standalone packaged Workbench checks official GitHub Releases once at launch without blocking startup. Offer the newest published stable version newer than the running version with a compatible download: Windows x64 installer or ZIP, macOS Apple Silicon DMG, or Linux x64 AppImage.
+- At launch, offer “Open release” and “Remind me later.” Esc, closing, and deferral dismiss the prompt until the next launch, while retaining the offer in Settings. A manual check does not open a dialog; it shows up-to-date or retryable failure, or sets the warning color and top-left update badge on the Settings button and replaces the check action with “Open release.”
+- “Open release” opens the official release in the default browser. Workbench never downloads, verifies, stages, or installs a package, never restarts for an update, and makes no signing or packaging changes. Browser, side-tab, and development builds do not check for desktop updates.
+- Verify with simulated GitHub releases through the notification interface and an Electron renderer journey for launch, deferral, badge, and opening the release. Previous upgrade tests and signing blockers do not gate this scope.
+
+## Original spec (superseded)
+
 ## Problem Statement
 
 Workbench desktop users have to discover new versions on GitHub, choose the correct download, and replace or reinstall the app themselves. It is easy to miss releases or grab an asset for the wrong distribution. Updating should not unexpectedly interrupt a work session or risk leaving the user without a working copy.
