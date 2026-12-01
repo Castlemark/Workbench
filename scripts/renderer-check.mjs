@@ -2042,6 +2042,12 @@ async function checkChat(contents) {
         emit('workbench.download-progress', { ...sdkOffer, phase });
         await until(`document.querySelector('${sdkCard} [role=status]')?.textContent.startsWith('${label}')`);
         assert.deepEqual(await contents.executeJavaScript(sdkButtons), ['Cancel']);
+        if (phase === 'downloading') {
+            await contents.executeJavaScript(`document.querySelector('${sdkCard} button').focus()`);
+        } else {
+            assert.equal(await contents.executeJavaScript(`document.activeElement === document.querySelector('${sdkCard} button')`),
+                true, 'Progress updates preserve keyboard focus on Cancel');
+        }
     }
     assert.equal(responses.at(-1)?.decision, 'approve');
     await contents.executeJavaScript(`document.querySelector('${sdkCard} button').click()`);

@@ -18,3 +18,9 @@ account. This is an accepted risk and does not change the controls above.
 ## Comments
 
 Implemented in `50f5de1`; the accepted scope limitation is documented in `77305e3`. Tool tests verify explicit approval, no implicit restore, and build-free ordinary analysis.
+
+On Windows, Workbench starts MSBuild inside a kill-on-close Job Object so
+cancellation can stop descendants even after MSBuild exits. Workbench waits
+up to one second for the launcher and output pipes to close after stopping the
+build. If termination cannot be confirmed, it closes its pipe readers and
+returns; a process may still be running.

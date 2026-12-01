@@ -1,10 +1,11 @@
-import { execFile, spawn } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { access, copyFile, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { discoverLanguages, dotnet, savedSource } from './language-discovery.mjs';
+import { buildDotnet } from './dotnet-build.mjs';
 import { resolveDotnetPrerequisite, sdkSelection } from './dotnet-prerequisite.mjs';
 import { nugetSource, restorePackages } from './dotnet-restore.mjs';
 
@@ -182,93 +183,11 @@ async function analyzeWithRoslyn(tooling, directory, root, candidate, target, { 
     }
 }
 
-async function runBuild(tooling, project, signal) {
-    signal.throwIfAborted();
-    const windows = process.platform === 'win32';
-    const child = spawn(tooling.executable ?? 'dotnet', ['exec', path.join(tooling.sdk, 'MSBuild.dll'), project,
-        '-target:Build', '-noAutoResponse', '-nodeReuse:false', '-nologo', '-verbosity:minimal',
-        '-property:UseSharedCompilation=false'], {
-        cwd: path.dirname(project), env: { ...env, DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE: 'true' },
-        detached: !windows, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe']
-    });
-    let output = '';
-    for (const stream of [child.stdout, child.stderr]) {
-        stream.setEncoding('utf8');
-        stream.on('data', text => { output = (output + text).slice(-4000); });
-    }
-    let termination;
-    let timedOut = false;
-    const stop = () => {
-        termination ??= (async () => {
-            if (!child.pid) return;
-            if (windows) {
-                if (child.exitCode !== null || child.signalCode !== null) return;
-                const taskkill = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'taskkill.exe');
-                await exec(taskkill, ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true, timeout: 5000 });
-            } else {
-                try { process.kill(-child.pid, 'SIGKILL'); }
-                catch (error) { if (error.code !== 'ESRCH') throw error; }
-            }
-        })().then(() => null, error => error);
-    };
-    const timer = setTimeout(() => { timedOut = true; stop(); }, 45_000);
-    signal.addEventListener('abort', stop, { once: true });
-    try {
-        const code = await new Promise((resolve, reject) => {
-            child.once('error', reject);
-            child.once('close', resolve);
-        });
-        const stopError = await termination;
-        if (stopError && code !== 0) throw new Error(`Could not stop the MSBuild process tree: ${stopError.message}`);
-        if (timedOut) throw new Error('MSBuild timed out.');
-        signal.throwIfAborted();
-        if (code !== 0) throw new Error(output.trim() || `MSBuild exited with status ${code}.`);
-    } finally {
-        clearTimeout(timer);
-        signal.removeEventListener('abort', stop);
-    }
-}
-
-async function buildDotnet(tooling, root, candidate, result, download, signal) {
-    const build = { target: candidate };
-    const unavailable = reason => result('unavailable', { build, reason });
-    if (!download) return unavailable('.NET build approval requires an interactive chat.');
-    try {
-        await download({
-            action: 'build',
-            title: 'Run .NET build',
-            reason: `Build ${candidate} without automatic restore? MSBuild can run project and dependency code with your account’s access, including writing files. Approve only if you trust this scope and allow its tasks to access the network, including downloading packages.`,
-            source: 'Project and imported MSBuild tasks (network destinations are not restricted)'
-        }, async ({ signal: buildSignal, progress }) => {
-            const activeSignal = signal ? AbortSignal.any([signal, buildSignal]) : buildSignal;
-            activeSignal.throwIfAborted();
-            if (!await savedSource(root, candidate)) throw new Error('The selected .NET scope changed while chat was waiting.');
-            const project = path.join(root, candidate);
-            progress('building');
-            try {
-                // Invoke only Build, not the dotnet CLI's implicit Restore or an MSBuild response file.
-                await runBuild(tooling, project, activeSignal);
-            } catch (error) {
-                activeSignal.throwIfAborted();
-                const output = error.message;
-                const assets = /\bNETSDK(?:1004|1005|1047|1064)\b/.test(output)
-                    ? 'Build assets are missing or incomplete. Restore the selected scope separately in a trusted environment; analysis restore does not prepare a build. ' : '';
-                throw new Error(`${assets}${output.slice(0, 4000)}`);
-            }
-        });
-        return result('complete', { build });
-    } catch (error) {
-        return unavailable(`.NET build could not finish: ${error.message}`);
-    }
-}
-
 export async function analyzeDotnet(discovery, { operation, file, line, column }, directory, result,
     { loadScope, saveScope, chooseScope, signal, host, download }) {
     const { root, candidates } = discovery;
     const noSource = () => result('unavailable', { reason: 'No saved C# source file at that path in the active project.' });
-    const unavailable = reason => result('unavailable', {
-        omittedProjects: candidates.slice(0, 100), truncated: candidates.length > 100, reason
-    });
+    const unavailable = reason => result('unavailable', { omittedProjects: candidates, reason });
     let target = file === undefined ? null : await savedSource(root, file);
     if (file !== undefined && !target) return noSource();
     if (!candidates.length) return unavailable('No .NET solution or C# project was found.');
@@ -299,7 +218,10 @@ export async function analyzeDotnet(discovery, { operation, file, line, column }
     if (!tooling || !directory) {
         return result('unavailable', { omittedProjects: [candidate], reason: 'A compatible local .NET SDK with Roslyn is required.' });
     }
-    if (operation === 'build') return buildDotnet(tooling, root, candidate, result, download, signal);
+    if (operation === 'build') {
+        const { outcome, ...details } = await buildDotnet(tooling, root, candidate, { env, download, signal });
+        return result(outcome, details);
+    }
     const analysis = await analyzeWithRoslyn(tooling, directory, root, candidate, target, { operation, line, column, signal, host, download });
     const covered = new Set(analysis.files);
     const requested = target ? [target] : sources;
@@ -307,17 +229,14 @@ export async function analyzeDotnet(discovery, { operation, file, line, column }
         .concat(analysis.omittedFiles ?? [], target ? [] : undiscovered))].sort();
     if (!analysis.projects?.length) {
         const omittedProjects = analysis.omittedProjects?.length ? analysis.omittedProjects : [candidate];
-        return result('unavailable', { omittedProjects: omittedProjects.slice(0, 100), omittedFiles: omittedFiles.slice(0, 100),
-            truncated: Boolean(analysis.truncated || omittedProjects.length > 100 || omittedFiles.length > 100),
+        return result('unavailable', { omittedProjects, omittedFiles, truncated: Boolean(analysis.truncated),
             reason: analysis.reason ?? 'No C# projects in the selected scope could be loaded.' });
     }
     const { diagnostics = [], omittedProjects, navigation } = analysis;
-    const truncated = analysis.truncated || [diagnostics, omittedFiles, omittedProjects].some(list => list.length > 100);
-    return result(navigation?.reason ? 'unavailable'
-        : analysis.partial || truncated || omittedFiles.length || omittedProjects.length ? 'partial' : 'complete', {
+    return result(navigation?.reason ? 'unavailable' : 'complete', {
         scope: { language: dotnet, kind: 'configured', file: target, projects: analysis.projects,
             fileCount: operation === 'diagnostics' ? requested.filter(name => covered.has(name)).length : covered.size },
-        diagnostics: diagnostics.slice(0, 100), omittedFiles: omittedFiles.slice(0, 100),
-        omittedProjects: omittedProjects.slice(0, 100), truncated, ...navigation, reason: analysis.reason ?? navigation?.reason
+        diagnostics, omittedFiles, omittedProjects, truncated: analysis.truncated, partial: analysis.partial,
+        ...navigation, reason: analysis.reason ?? navigation?.reason
     });
 }

@@ -203,7 +203,11 @@ For both adapters, `definition`, `references`, and `inspect` require
 `file`.
 The handler returns JSON text with `outcome`, `scope`, `diagnostics`,
 `omittedFiles`, `omittedProjects`, `truncated`, and an optional `reason`.
-The shared `languageResult` helper constructs the envelope. `scope` is null
+The [language tool](src/language-tool.mjs) owns language routing and normalizes
+results from both adapters. Its `languageResult` helper caps diagnostic,
+omission, and navigation lists and marks a completed analysis partial when
+coverage is incomplete. Roslyn also caps diagnostic and navigation results
+before sending them across the subprocess seam. `scope` is null
 if analysis couldn't start; otherwise it describes the adapter language,
 requested `file` (null for project-wide), scope `kind`, configuration
 `projects`, and analyzed `fileCount`. Diagnostics use project-relative file
@@ -258,7 +262,8 @@ Only one explicit approval runs `perform({signal, progress})`; it must honor
 cancellation and finish verification and any reload before returning. Report
 `downloading`, `installing` (or `restoring`), and `verifying` through `progress`.
 The card stays in the existing request area while work is pending and folds
-into the transcript when settled. Decline, cancel, or failure rejects the
+into the transcript when settled. Once Cancel appears, progress updates keep
+the same button and keyboard focus. Decline, cancel, or failure rejects the
 operation so its adapter can return an appropriate analysis outcome.
 The .NET adapter uses this seam for package downloads. Local-only restore
 runs under the original language tool invocation and its session permission
@@ -300,7 +305,9 @@ project's packages. An explicit build must not treat a successful analysis
 restore as permission to download or as project build-ready state.
 
 The explicit `.NET` `build` operation accepts no file or position and uses
-the selected solution or project. It follows the session's tool permission
+the selected solution or project. After scope and SDK selection, the
+[build runner](src/dotnet-build.mjs) handles approval and execution separately
+from Roslyn analysis and analysis restore. It follows the session's tool permission
 mode and also requires a one-off chat approval, even in Allow all. The build
 approval reuses `runDownload`: MSBuild can execute project and dependency
 code, write files, and download packages from destinations Workbench cannot

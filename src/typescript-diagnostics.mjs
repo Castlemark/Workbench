@@ -101,7 +101,7 @@ function navigate(ts, service, source, { operation, line, column }, locate) {
     return { references: [...unique.values()].sort(compareLocations) };
 }
 
-export function analyzeJavaScriptTypeScript(ts, repo, { operation = 'diagnostics', file, language, line, column }, result) {
+export function analyzeJavaScriptTypeScript(ts, repo, { operation = 'diagnostics', file, line, column }, result) {
     const navigating = operation !== 'diagnostics';
     const root = ts.sys.realpath(path.resolve(repo));
     const target = file === undefined ? null : path.resolve(root, file);
@@ -143,9 +143,6 @@ export function analyzeJavaScriptTypeScript(ts, repo, { operation = 'diagnostics
         return result('unavailable', { reason: 'No saved source file at that path in the active project.' });
     }
     const configs = host.readDirectory(root, ['.json'], ignored, ['**/tsconfig.json', '**/jsconfig.json']).map(path.normalize).sort();
-    if (!target && language === undefined && host.readDirectory(root, ['.cs'], ignored).length) {
-        return result('unsupported', { reason: 'Specify a language for project-wide diagnostics in a mixed-language project.' });
-    }
     const projects = readProjects(ts, host, configs);
     const candidates = projects.filter(project => !target || within(path.dirname(project.config), target))
         .sort((a, b) => path.dirname(b.config).length - path.dirname(a.config).length ||
@@ -247,15 +244,8 @@ export function analyzeJavaScriptTypeScript(ts, repo, { operation = 'diagnostics
         projects: selected.filter(({ config }) => projectPath(config)).map(({ config }) => relative(root, config)).sort(),
         fileCount: covered.size
     };
-    const limit = 100;
-    const lists = Object.keys(navigation).filter(key => Array.isArray(navigation[key]));
-    const truncated = [diagnostics.size, omittedFiles.size, omittedProjects.size, ...lists.map(key => navigation[key].length)]
-        .some(count => count > limit);
-    for (const key of lists) navigation[key] = navigation[key].slice(0, limit);
-    const outcome = navigation.reason ? 'unavailable'
-        : truncated || omittedFiles.size || omittedProjects.size || inferredIncomplete ? 'partial' : 'complete';
-    return result(outcome, {
-        scope, diagnostics: [...diagnostics.values()].slice(0, limit), truncated, ...navigation,
-        omittedFiles: [...omittedFiles].sort().slice(0, limit), omittedProjects: [...omittedProjects].sort().slice(0, limit)
+    return result(navigation.reason ? 'unavailable' : 'complete', {
+        scope, diagnostics: [...diagnostics.values()], partial: inferredIncomplete, ...navigation,
+        omittedFiles: [...omittedFiles].sort(), omittedProjects: [...omittedProjects].sort()
     });
 }

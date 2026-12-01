@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { ChildProcess, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
 import { mkdtemp, mkdir, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
@@ -641,6 +641,96 @@ test('only an explicit and separately approved .NET build runs the selected scop
     assert.match((await cancelling).reason, /cancelled/i);
     await new Promise(resolve => setTimeout(resolve, 3100));
     await assert.rejects(readFile(path.join(selected, 'child-finished.txt')), { code: 'ENOENT' });
+});
+
+async function checkWindowsBuildCancellation(t, { failKill = false } = {}) {
+    if (process.platform !== 'win32' || !(Number(dotnetSdk) >= 7)) return t.skip('Requires Windows and .NET SDK 7+');
+    const repo = await mkdtemp(path.join(import.meta.dirname, '.windows-build-'));
+    let survivor;
+    t.after(async () => {
+        if (survivor && alive(survivor)) process.kill(survivor);
+        await rm(repo, { recursive: true, force: true, maxRetries: 10 });
+    });
+    await writeFile(path.join(repo, 'child.cjs'), `
+        const fs = require('node:fs');
+        fs.writeFileSync('ready.txt', String(process.pid));
+        setTimeout(() => fs.writeFileSync('finished.txt', ''), 6500);
+    `);
+    await writeFile(path.join(repo, 'Example.csproj'), `<Project>
+        <UsingTask TaskName="StartChild" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)\\Microsoft.Build.Tasks.Core.dll">
+            <Task><Code Type="Fragment" Language="cs"><![CDATA[
+                System.IO.File.WriteAllText("parent.txt", System.Diagnostics.Process.GetCurrentProcess().Id.ToString());
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(
+                    @"${process.execPath}", "child.cjs") { UseShellExecute = false }).Dispose();
+            ]]></Code></Task>
+        </UsingTask>
+        <Target Name="Build"><StartChild /></Target>
+    </Project>`);
+    const { hub, client } = await hubFixture(t, {
+        repo, roslynDirectory: path.join(repo, 'tooling'), languageAdapters: async () => ({ dotnet: true })
+    });
+    const { sessionId } = await hub.start({ settings: { ...settings, permissionMode: 'allow-all' }, prompt: 'Build the project' });
+    const events = [];
+    await hub.subscribe(sessionId, event => events.push(event));
+    const tool = client.sessions.get(sessionId).config.tools.find(tool => tool.name === 'workbench_language');
+    const build = tool.handler({ operation: 'build', language: 'dotnet' }, { sessionId }).then(JSON.parse);
+    const { data: { requestId } } = await waitForEvent(events, 'workbench.download');
+    await hub.respond(sessionId, { kind: 'download', requestId, decision: 'approve' });
+
+    const readMarker = file => readFile(path.join(repo, file), 'utf8').catch(error => {
+        if (error.code !== 'ENOENT') throw error;
+    });
+    const alive = pid => {
+        try { process.kill(pid, 0); return true; }
+        catch (error) { if (error.code === 'ESRCH') return false; throw error; }
+    };
+    const waitFor = async (probe, message) => {
+        for (let attempt = 0; attempt < 400; attempt++) {
+            const value = await probe();
+            if (value) return value;
+            await new Promise(resolve => setTimeout(resolve, 20));
+        }
+        assert.fail(message);
+    };
+    survivor = Number(await waitFor(() => readMarker('ready.txt'), 'Build child did not start'));
+    const parent = Number(await readMarker('parent.txt'));
+    await waitFor(() => !alive(parent), 'MSBuild did not exit before cancellation');
+    assert.ok(alive(survivor), 'The child should still hold output pipes');
+
+    if (failKill) {
+        // Simulate the OS declining to terminate a live process, leaving the pipes open.
+        t.mock.method(ChildProcess.prototype, 'kill', () => false);
+    }
+    let deadline;
+    try {
+        await hub.respond(sessionId, { kind: 'download', requestId, decision: 'cancel' });
+        const result = await Promise.race([build, new Promise((_, reject) => {
+            deadline = setTimeout(() => reject(new Error('Cancellation waited on open build pipes')), 3000);
+        })]);
+        assert.equal(result.outcome, 'unavailable');
+        assert.match(result.reason, /cancelled/i);
+        if (failKill) {
+            assert.match(result.reason, /could not confirm Windows build cleanup.*may still be running/i);
+            assert.ok(events.some(event => event.type === 'workbench.resolved' &&
+                event.data.requestId === requestId && event.data.outcome === 'cancelled'));
+        } else {
+            assert.doesNotMatch(result.reason, /may still be running/i);
+        }
+    } finally {
+        clearTimeout(deadline);
+    }
+    if (failKill) return;
+
+    assert.equal(await readMarker('finished.txt'), undefined, 'The child ran to completion after cancellation');
+    await waitFor(() => !alive(survivor), 'The child survived cancellation');
+}
+
+test('Windows build cancellation stops a child holding output pipes after MSBuild exits', async t => {
+    await checkWindowsBuildCancellation(t);
+});
+
+test('Windows build cancellation returns even when process termination fails', async t => {
+    await checkWindowsBuildCancellation(t, { failKill: true });
 });
 
 test('Roslyn reports saved C# diagnostics without building or restoring the active project', async t => {

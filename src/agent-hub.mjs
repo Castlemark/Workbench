@@ -445,6 +445,8 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
         } catch (error) {
             if (signal.aborted) {
                 outcome = 'cancelled';
+                if (action === 'build' && error.code === 'BUILD_CLEANUP_UNCONFIRMED')
+                    throw new Error(`${label} cancelled. ${error.message}`);
                 throw new Error(`${label} cancelled.`);
             }
             throw error;

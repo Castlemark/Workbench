@@ -8,10 +8,21 @@ import { analyzeDotnet } from './roslyn-diagnostics.mjs';
 
 const require = createRequire(import.meta.url);
 const positionOperations = new Set(['definition', 'references', 'inspect']);
+const resultLimit = 100;
+const navigationLists = ['definitions', 'references', 'symbols'];
 
 export function languageResult(outcome, { scope = null, diagnostics = [], omittedFiles = [], omittedProjects = [],
-    truncated = false, reason, ...navigation } = {}) {
-    return { outcome, scope, diagnostics, omittedFiles, omittedProjects, truncated, ...(reason ? { reason } : {}), ...navigation };
+    truncated = false, partial = false, reason, ...details } = {}) {
+    const lists = [diagnostics, omittedFiles, omittedProjects];
+    for (const key of navigationLists) {
+        if (!Array.isArray(details[key])) continue;
+        lists.push(details[key]);
+        details[key] = details[key].slice(0, resultLimit);
+    }
+    truncated = truncated || lists.some(list => list.length > resultLimit);
+    if (outcome === 'complete' && (partial || truncated || omittedFiles.length || omittedProjects.length)) outcome = 'partial';
+    return { outcome, scope, diagnostics: diagnostics.slice(0, resultLimit), omittedFiles: omittedFiles.slice(0, resultLimit),
+        omittedProjects: omittedProjects.slice(0, resultLimit), truncated, ...(reason ? { reason } : {}), ...details };
 }
 
 async function loadDotnetScope(file) {
@@ -106,7 +117,7 @@ export function createLanguageTool({ repo, languageAdapters = async () => ({}), 
             if (!ts?.createLanguageService) {
                 return languageResult('unavailable', { reason: 'Bundled TypeScript tooling is unavailable.' });
             }
-            return analyzeJavaScriptTypeScript(ts, repo, { operation, file, language: selected, line, column }, languageResult);
+            return analyzeJavaScriptTypeScript(ts, repo, { operation, file, line, column }, languageResult);
         } catch (error) {
             return languageResult('unavailable', {
                 reason: error.code === 'MODULE_NOT_FOUND' ? 'Bundled TypeScript tooling is unavailable.' : `Analysis could not run: ${error.message}`

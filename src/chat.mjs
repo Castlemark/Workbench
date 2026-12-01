@@ -1533,11 +1533,13 @@ export function createChat({ token, request }) {
         status.setAttribute('role', 'status');
         const actions = element('div', undefined, 'dialog-actions');
         const answer = decision => respond(card, { kind: 'download', requestId: data.requestId, decision });
+        const cancel = button('Cancel', 'quiet', () => answer('cancel'));
+        const decline = button('Decline', 'quiet', () => answer('decline'));
+        const approve = button(build ? 'Approve build and network access' : 'Download', 'primary', () => answer('approve'));
         card.setDownloadPhase = phase => {
             status.textContent = downloadPhases[phase] ?? '';
-            if (phase) actions.replaceChildren(button('Cancel', 'quiet', () => answer('cancel')));
-            else actions.replaceChildren(button('Decline', 'quiet', () => answer('decline')),
-                button(build ? 'Approve build and network access' : 'Download', 'primary', () => answer('approve')));
+            if (phase && actions.firstChild !== cancel) actions.replaceChildren(cancel);
+            else if (!phase && actions.firstChild !== decline) actions.replaceChildren(decline, approve);
         };
         card.append(heading, element('p', data.reason, 'hint'), element('p', `Source: ${data.source}`, 'hint'), status, actions);
         card.setDownloadPhase(data.phase);
