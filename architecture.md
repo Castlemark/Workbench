@@ -442,13 +442,19 @@ transcript width without a background, border, or tail.
   their own row, including rows inside groups. Panels share a dark background,
   a border, 8 px corners, 10 px inner padding, and a 260 px scroll cap. Trim
   extra spacing at the first and last content edges rather than removing
-  spacing between content blocks. The group wrapper holds rows, not output;
-  it does not add its own padding or scroll area.
+  spacing between content blocks. Assistant replies also trim outer Markdown
+  margins so their spacing follows the shared transcript row gap. The group
+  wrapper holds rows, not output; it does not add its own padding or scroll area.
 - Expanded prose uses 12 px text with a 1.6 line height. **Choices** and
   **Full plan** use the same bold header style in resolved cards, with a
   compact 6 px gap to nearby content. Folded **Choices** shows a single
   ellipsized line; opening it replaces the preview with a wrapping list in
   the same muted style. The answer follows `Answer:` inline.
+- The chat ticket graph shares the dashboard graph's node styles, connectors,
+  and viewport. Tracker dependencies determine its layout; dashboard
+  refreshes update ticket status and worktree text without replacing nodes.
+  Subagent previews use explicit ticket paths from dispatch events in that
+  chat, not inferred matches against assignment prose.
 - Long folded titles and plain previews ellipsize. Tool preview tooltips show
   the full preview text, even when a group abbreviates it for display.
   File-edit headers can wrap across filenames while individual filenames

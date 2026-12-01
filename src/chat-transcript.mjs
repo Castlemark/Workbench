@@ -184,6 +184,7 @@ export function createTranscriptRenderer({ log, showDiffPreview, summaryIcon, to
         row.dataset.icon = icon;
         if (data.toolName === 'ask_user') row.dataset.inputTool = '';
         if (data.summary) row.dataset.summary = data.summary;
+        if (data.ticketSource) row.dataset.ticketSource = data.ticketSource;
         const summary = element('summary', undefined, 'transcript-summary');
         summary.append(summaryIcon(icon), element('span', data.title, 'chat-tool-title'));
         if (preview) summary.append(toolPreview(preview));

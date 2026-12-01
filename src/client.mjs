@@ -598,7 +598,7 @@ function renderActive(force = false) {
     const key = JSON.stringify([work, workflow, references && { ...references, documents: [...references.documents] }, state.skillSetup, state.currentBranch]);
     if (!force && key === activeView?.key) return;
     const sameWork = work && activeView?.workId === work.id;
-    const oldGraph = sameWork && active.querySelector('.graph-viewport');
+    const oldGraph = sameWork && active.querySelector(':scope > .graph-viewport');
     const oldDelivery = sameWork && active.querySelector('.workflow-delivery');
     const graphKey = work && graphRenderKey(workflow, work);
     const reuseGraph = oldGraph && activeView.graphKey === graphKey;
@@ -787,6 +787,7 @@ function applySnapshot(next, { background = false } = {}) {
         selected = next.items.find(work => work.id === next.lastOpenWorkflow && !finished(work))?.id;
     }
     state = next;
+    chat.updateTickets(next.items);
     const branch = $('#project-branch');
     const branchName = next.currentBranch ?? 'Detached HEAD';
     branch.hidden = !Object.hasOwn(next, 'currentBranch');

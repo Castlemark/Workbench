@@ -1223,13 +1223,14 @@ test('ticket frontier follows blocking edges, triage labels, and done or dropped
         '02-next.md': '# Next\n\n**Status:** ready-for-agent\n**Blocked by:** 01: Base\n',
         '03-later.md': '# Later\n\n**Status:** ready-for-agent\n**Blocked by:** 01: Base; 02: Next\n',
         '04-triage.md': '# Triage\n\n**Status:** needs-info\n**Blocked by:** None\n',
-        '05-active.md': '# Active\n\nStatus: in-progress\n',
+        '05-active.md': '# Active\n\nStatus: in-progress\n**Worktree:** ../frontier-ticket-05\n',
         '06-dropped.md': '# Dropped\n\nStatus: wontfix\n\n## Notes\n**Blocked by:** 99\n'
     });
     const board = createWorkbench(file, () => assert.fail('Scanning must not dispatch'), { projectRoot: root });
     const tickets = (await board.getState()).projectWorkflows[0].tickets;
     assert.deepEqual(tickets.map(ticket => [ticket.number, ticket.blockedBy]),
         [[1, []], [2, [1]], [3, [1, 2]], [4, []], [5, []], [6, []]]);
+    assert.equal(tickets[4].worktree, '../frontier-ticket-05');
     const groups = ticketGroups(tickets);
     const numbers = key => groups[key].map(ticket => ticket.number);
     assert.deepEqual([numbers('ready'), numbers('active'), numbers('blocked'), numbers('done'), numbers('dropped')],

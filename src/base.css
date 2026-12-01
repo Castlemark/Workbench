@@ -340,7 +340,7 @@ details > summary::before, .picker-section-chevron {
 details[open] > summary::before,
 details[open] > summary > .picker-section-chevron,
 [aria-expanded="true"] > .picker-section-chevron { transform: var(--fold-chevron-open); }
-:is(.chat-subagents, .workflow-completion-summary) > summary::before {
+:is(.chat-subagents, .chat-tickets, .workflow-completion-summary) > summary::before {
     --fold-chevron-closed: translateY(-2px) rotate(45deg);
     --fold-chevron-open: translateY(2px) rotate(225deg);
     order: 1;

@@ -15,7 +15,8 @@ const work = {
     project: {
         source: '.scratch/fixture/spec.md', status: 'ready',
         tickets: Array.from({ length: 10 }, (_, index) => ({
-            source: `.scratch/fixture/issues/${index + 1}.md`, title: `Ticket ${index + 1}`, status: 'ready'
+            source: `.scratch/fixture/issues/${index + 1}-ticket.md`, title: `Ticket ${index + 1}`, status: 'ready',
+            number: index + 1, ...(index === 1 ? { blockedBy: [1] } : {})
         }))
     }
 };
@@ -137,7 +138,7 @@ rows.push(
     event('tool.execution_complete', { toolCallId: 'search', success: true, result: 'One match' })
 );
 rows.push(event('assistant.message', {
-    messageId: 'answer', content: 'Finished checking the files.\n\n> See [details](https://example.com) in `example.md`.'
+    messageId: 'answer', content: '### Results\n\nFinished checking the files.\n\n> See [details](https://example.com) in `example.md`.'
 }));
 const readPair = (id, late = false) => {
     const requestId = `${id}-access`;
@@ -503,6 +504,7 @@ async function checkDashboardFit(contents) {
 
 async function checkSetup(contents) {
     await until(`document.querySelector('#active > #chat-dialog[open]') && !document.querySelector('#chat-send').disabled`);
+    assert.ok(await contents.executeJavaScript(`document.querySelector('#chat-tickets').hidden`));
     assert.deepEqual(await contents.executeJavaScript(`(() => {
         const header = getComputedStyle(document.querySelector('body > header'));
         const dashboard = getComputedStyle(document.querySelector('#dashboard'));
@@ -1146,6 +1148,20 @@ async function checkChat(contents) {
     };
     const transcript = () => contents.executeJavaScript(`Array.from(document.querySelector('#chat-log').children, row => row.textContent)`);
     await open();
+    assert.ok(await contents.executeJavaScript(`(() => {
+        const tickets = document.querySelector('#chat-tickets');
+        return !tickets.hidden && !tickets.open;
+    })()`), 'Ticket graph starts folded outside implementation');
+    const replySpacing = await contents.executeJavaScript(`(() => {
+        const reply = document.querySelector('#chat-log > .chat-message.assistant');
+        const [heading, paragraph, quote] = [...reply.children]
+            .filter(child => !child.matches('.chat-timestamp')).map(child => child.getBoundingClientRect());
+        const { top, bottom } = reply.getBoundingClientRect();
+        return { outer: [heading.top - top, bottom - quote.bottom].map(Math.round),
+            inner: [paragraph.top - heading.bottom, quote.top - paragraph.bottom] };
+    })()`);
+    assert.deepEqual(replySpacing.outer, [0, 0], 'Only the transcript row gap separates agent Markdown from neighboring rows');
+    assert.ok(replySpacing.inner.every(gap => gap > 0), 'Agent Markdown keeps spacing between blocks');
     assert.ok(!(await transcript()).some(text => text.includes('Provisional fixture history')));
     assert.ok(await contents.executeJavaScript(`performance.getEntriesByName('workbench.chat.authoritative.dom').length > 0`));
     chatCatalog.resolve();
@@ -2286,7 +2302,7 @@ async function checkChat(contents) {
     await contents.executeJavaScript(`(() => {
         document.querySelector('#chat-close').click();
         document.querySelector('[data-work-id="false-0"] .item-select').click();
-        document.querySelector('.workflow-graph .step.current').click();
+        document.querySelector('#active > .graph-viewport .step.current').click();
     })()`);
     assert.ok(await contents.executeJavaScript(`!document.querySelector('#chat-dialog #workbench-tooltip:not([hidden])')`),
         `Opening chat must not show the previous-session tooltip (focused: ${await contents.executeJavaScript('document.activeElement.id')})`);
@@ -2298,6 +2314,14 @@ async function checkChat(contents) {
         return visible && !document.querySelector('#chat-dialog #workbench-tooltip:not([hidden])');
     })()`), 'The previous-session tooltip still appears on deliberate focus and hides on blur');
     await until(`document.querySelector('#chat-dialog').open && !document.querySelector('#chat-send').disabled`);
+    const firstTicket = `document.querySelector('#chat-tickets [data-ticket-source=".scratch/fixture/issues/1-ticket.md"]')`;
+    assert.deepEqual(await contents.executeJavaScript(`(() => {
+        const tickets = document.querySelector('#chat-tickets');
+        const graph = tickets.querySelector('.workflow-graph');
+        const edge = graph.querySelector('.graph-edge[data-from=".scratch/fixture/issues/1-ticket.md"][data-to=".scratch/fixture/issues/2-ticket.md"]');
+        return [tickets.open, graph.querySelectorAll('.ticket-graph-node').length, Boolean(edge),
+            ${firstTicket}.dataset.state];
+    })()`), [true, 10, true, 'ready'], 'Implementation opens the dependency graph with every ticket');
     const [previewVisible, previewDivider, headerDivider] = await contents.executeJavaScript(`(() => {
         const preview = document.querySelector('#chat-start');
         const header = document.querySelector('#chat-dialog .chat-header');
@@ -2334,10 +2358,51 @@ async function checkChat(contents) {
         'The preview and its divider no longer take up space after starting');
     assert.match(profileNotice, /Agent profile "unavailable-reviewer" is unavailable/);
     await until(`document.querySelector('#chat-log').getAttribute('aria-busy') === 'false'`);
+    const tickets = queue.find(item => item.id === 'false-0').project.tickets;
+    await contents.executeJavaScript(`(${firstTicket}).dataset.testIdentity = 'original'; document.querySelector('#chat-tickets').open = false`);
+    tickets[0] = { ...tickets[0], status: 'claimed', worktree: 'fixture-ticket-worktree' };
+    await contents.executeJavaScript(`document.querySelector('#refresh').click()`);
+    await until(`(${firstTicket})?.dataset.state === 'active'`);
+    assert.deepEqual(await contents.executeJavaScript(`[
+        (${firstTicket}).dataset.testIdentity, (${firstTicket}).textContent.includes('Worktree: fixture-ticket-worktree'),
+        document.querySelector('#chat-tickets').open
+    ]`), ['original', true, false], 'Tracker refresh updates the same node without reopening the section');
+    await contents.executeJavaScript(`document.querySelector('#chat-tickets').open = true`);
+    emit('tool.execution_start', { toolCallId: 'ticket-agent', toolName: 'task', summary: 'Implement fixture ticket',
+        ticketSource: tickets[0].source });
+    emit('subagent.started', { toolCallId: 'ticket-agent', name: 'runtime-profile' });
+    emit('assistant.message', { parentToolCallId: 'ticket-agent', messageId: 'ticket-agent-reply', content: 'Ticket agent result' });
+    emit('subagent.completed', { toolCallId: 'ticket-agent' });
+    await until(`document.querySelector('#chat-log [data-launch-state="done"]')?.textContent.includes('Implement fixture ticket') ||
+        [...document.querySelectorAll('#chat-log [data-launch-state="done"]')].some(row => row.textContent.includes('Implement fixture ticket'))`);
+    await contents.executeJavaScript(`(${firstTicket}).dispatchEvent(new PointerEvent('pointerenter', { pointerType: 'mouse' }))`);
+    await until(`document.querySelector('#subagent-preview:popover-open')?.textContent.includes('Ticket agent result')`);
+    await contents.debugger.sendCommand('Emulation.setEmulatedMedia', {
+        features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }]
+    });
+    tickets[0] = { ...tickets[0], status: 'resolved', worktree: undefined };
+    const animated = await contents.executeJavaScript(`new Promise(resolve => {
+        const node = ${firstTicket};
+        const observer = new MutationObserver(() => {
+            if (node.dataset.state !== 'done') return;
+            observer.disconnect();
+            clearTimeout(timeout);
+            resolve(node.getAnimations().length > 0);
+        });
+        const timeout = setTimeout(() => { observer.disconnect(); resolve(false); }, 2500);
+        observer.observe(node, { attributes: true, attributeFilter: ['data-state'] });
+        document.querySelector('#refresh').click();
+    })`);
+    assert.equal(animated, true, 'An open ticket graph animates status changes during implementation');
+    await contents.debugger.sendCommand('Emulation.setEmulatedMedia', {
+        features: [{ name: 'prefers-reduced-motion', value: 'reduce' }]
+    });
+    await contents.executeJavaScript(`document.querySelector('#chat-tickets').open = false`);
+    await until(`!document.querySelector('#subagent-preview:popover-open')`);
     await contents.executeJavaScript(`(() => {
         document.querySelector('#chat-close').click();
         document.querySelector('[data-work-id="false-1"] .item-select').click();
-        document.querySelector('.workflow-graph .step.current').click();
+        document.querySelector('#active > .graph-viewport .step.current').click();
     })()`);
     await until(`document.querySelector('#chat-dialog').open && !document.querySelector('#chat-send').disabled`);
     const defaultAgent = await contents.executeJavaScript(agentPicker);

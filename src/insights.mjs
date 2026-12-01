@@ -23,7 +23,7 @@ export function ticketLabel(number) {
     return `#${String(number).padStart(2, '0')}`;
 }
 
-function ticketStatuses(tickets) {
+export function ticketStatuses(tickets) {
     const byNumber = new Map(tickets.filter(ticket => Number.isInteger(ticket.number)).map(ticket => [ticket.number, ticket]));
     return tickets.map(ticket => {
         if (isDoneStatus(ticket.status)) {

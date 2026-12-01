@@ -134,10 +134,15 @@ export function normalizeEvent(event, fusionRoutingIds) {
             const agentAction = data.toolName === 'write_agent' ? 'Writing to subagent'
                 : data.toolName === 'read_agent' ? 'Reading from subagent' : null;
             const targetAgentId = agentAction && data.arguments?.agent_id;
+            const prompt = data.arguments?.prompt;
+            const ticketSource = data.toolName === 'task' && typeof prompt === 'string'
+                ? /^Ticket:[ \t]*(\.scratch\/[^/\r\n]+\/issues\/\d+-[^/\r\n]+\.md)[ \t]*$/m.exec(prompt)?.[1]
+                : undefined;
             return { ...base, data: {
                 toolCallId: data.toolCallId, toolName: data.toolName, parentToolCallId: data.parentToolCallId ?? null,
                 title: agentAction ?? data.toolTitle ?? data.mcpToolName ?? data.toolName,
                 summary: toolSummary(data.toolName, data.arguments),
+                ...(ticketSource ? { ticketSource } : {}),
                 ...(typeof targetAgentId === 'string' && targetAgentId ? { targetAgentId } : {})
             } };
         }

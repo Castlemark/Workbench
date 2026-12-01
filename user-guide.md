@@ -556,6 +556,15 @@ Every **implementation choice** branches to either:
 - `implement-spec`: orchestrate the entire ticket graph; no ticket self-loop.
   It merges into the same review node.
 
+The chat's **Tickets** section shows the workflow's ticket dependencies and
+tracker statuses. It opens by default during implementation and is hidden when
+there are no tickets. While implementing, status changes update as Workbench
+refreshes the tracker. If a ticket has a `Worktree:` header, its node shows that
+value; Workbench does not inspect or manage worktrees. Hover or focus a ticket
+node to preview a current or finished subagent whose dispatch in this chat
+included `Ticket: <repo-relative ticket Markdown path>`. Older dispatches become
+available as their chat history loads.
+
 Every **code review** branches to **Accepted** (workflow complete), or **Findings to
 fix** → `tdd` → **Re-review**. Review runs can repeat until accepted. These are
 alternative paths, not parallel prerequisites: only the chosen path is unlocked.

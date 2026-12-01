@@ -2,7 +2,7 @@ import { createTranscriptRenderer, firstSummaryLine } from './chat-transcript.mj
 export { toolGroupTitle } from './chat-transcript.mjs';
 import { evidenceInputs } from './context.mjs';
 import { attachTip, hideTip } from './tooltip.mjs';
-import { pickaxe } from './graph.mjs';
+import { createTicketGraph, pickaxe } from './graph.mjs';
 import { installDiffPreview, installSubagentPreview } from './preview.mjs';
 import { installDictation } from './dictation.mjs';
 import { sessionFinishPanel, sessionTurnStatus } from './session-status.mjs';
@@ -220,6 +220,16 @@ export function createChat({ token, request }) {
     const delegatedCount = $('#chat-delegated-count');
     const subagentList = subagents.querySelector('ul');
     const subagentPreview = installSubagentPreview(dialog, intent);
+    const ticketPanel = $('#chat-tickets');
+    const renderTickets = createTicketGraph(ticketPanel, (source, node) => {
+        subagentPreview.attach(() => {
+            let latest;
+            for (const agent of view.subagents.values()) {
+                if (agent.ticketSource === source && (!latest || agent.startedAt >= latest.startedAt)) latest = agent;
+            }
+            return latest;
+        }, node, { focusPreview: true });
+    });
     const showDiffPreview = installDiffPreview(dialog, log);
     const { append: appendToTranscript, markdown, nearBottom: transcriptNearBottom, duringReplay, isReplaying, stackSummary, createTranscript, appendPreviousStepDivider, withMotion, trackResize,
         appendMessageAttachments, appendResumed, groupFinishedSummaries, updateToolGroup, renderMessage, makeToolRow, finishToolRow,
@@ -1365,6 +1375,7 @@ export function createChat({ token, request }) {
         const stack = tool.closest('.chat-summary-stack');
         trackResize(tool);
         agent.assignment = tool.dataset.summary || 'Subagent';
+        agent.ticketSource = tool.dataset.ticketSource;
         tool.querySelector(':scope > summary > .chat-tool-summary:not(.chat-modified-files)')?.remove();
         tool.querySelector('.chat-tool-title').textContent = 'Dispatch details';
         tool.hidden = tool.classList.contains('running');
@@ -2130,10 +2141,27 @@ export function createChat({ token, request }) {
         renderSkillHighlight();
         showError(null);
         resetView();
+        context.liveTickets = isTicketImplementation();
+        ticketPanel.open = context.liveTickets;
+        renderTickets(work.project?.tickets ?? []);
         clearSessionInfo();
         $('#chat-start .workflow-branch-question')?.remove();
         renderSessionInfo();
         resetFinish();
+    }
+
+    function isTicketImplementation() {
+        return !context.readOnly && ['implement', 'implement-spec'].includes(context.stepId);
+    }
+
+    function updateTickets(items) {
+        if (!dialog.open || context?.setup) return;
+        const work = items.find(item => item.id === context.workId);
+        const live = isTicketImplementation() && !work?.closed && (context.starting || work?.currentStepId === context.stepId);
+        if (context.liveTickets !== live) ticketPanel.open = live;
+        context.liveTickets = live;
+        renderTickets(work?.project?.tickets ?? [], live);
+        subagentPreview.place();
     }
 
     async function show(opening) {
@@ -2888,7 +2916,7 @@ export function createChat({ token, request }) {
     }
 
     return {
-        openStart, openLive, openSetup, close, watchCompletion, showError, isOpen: () => dialog.open,
+        openStart, openLive, openSetup, close, updateTickets, watchCompletion, showError, isOpen: () => dialog.open,
         keepsSetupOpen: sessionId => dialog.open && context?.setup
             && (!sessionId || context.sessionId === sessionId || session.submitting || session.deliveryUncertain),
         async leaveSetup() {

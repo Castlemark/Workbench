@@ -2397,6 +2397,16 @@ test('delegated tool summaries describe the assignment without runtime labels', 
     assert.equal(summary({ agent_type: 'explore', name: 'Runtime name' }), '');
 });
 
+test('subagent dispatches identify a ticket only through an explicit tracker reference', () => {
+    const source = '.scratch/example/issues/04-example.md';
+    const normalize = prompt => normalizeEvent({
+        type: 'tool.execution_start',
+        data: { toolName: 'task', toolCallId: 'delegation', arguments: { description: 'Implement a ticket', prompt } }
+    }).data.ticketSource;
+    assert.equal(normalize(`${'Context '.repeat(60)}\r\nTicket: ${source}\r\nVerify the result.`), source);
+    assert.equal(normalize(`Read ${source} before starting.`), undefined);
+});
+
 test('PowerShell output reads summarize the first line of the associated command', () => {
     const normalizeLive = eventNormalizer();
     const normalizeSaved = replayNormalizer(undefined, normalizeLive);

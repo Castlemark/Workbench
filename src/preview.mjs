@@ -152,7 +152,7 @@ export function installDocumentPreviews(requestDocument) {
 
     function linkFrom(target) {
         const link = target instanceof Element ? target.closest('a[href]') : null;
-        if (!link || panel.contains(link)) {
+        if (!link || link.hasAttribute('data-no-document-preview') || panel.contains(link)) {
             return null;
         }
         const source = previewSource(link);
@@ -282,7 +282,11 @@ export function installSubagentPreview(dialog, chatIntent) {
         return panel.contains(target) || dialog.querySelector('#diff-preview:popover-open')?.contains(target);
     }
 
-    function attach(agent, trigger, { activate = false } = {}) {
+    function attach(agent, trigger, { activate = false, focusPreview = false } = {}) {
+        const reveal = () => {
+            const target = typeof agent === 'function' ? agent() : agent;
+            if (target) show(target, trigger);
+        };
         if (activate) {
             agent.transcript.log.tabIndex = 0;
             agent.transcript.log.setAttribute('role', 'log');
@@ -297,8 +301,9 @@ export function installSubagentPreview(dialog, chatIntent) {
         }
         trigger.addEventListener('pointerenter', event => {
             if (event.pointerType === 'touch') return;
-            timers.open(() => show(agent, trigger));
+            timers.open(reveal);
         });
+        if (focusPreview) trigger.addEventListener('focusin', () => timers.open(reveal));
         trigger.addEventListener('pointerleave', event => {
             if (!insidePreview(event.relatedTarget) && !insidePreview(document.activeElement)) timers.close();
         });

@@ -28,10 +28,12 @@ function metadata(contents, fallback) {
 
 function ticketMetadata(contents, fallback, source) {
     const header = contents.split(/^## /m, 1)[0];
+    const worktree = header.match(/^(?:\*\*)?Worktree:(?:\*\*)?[ \t]*(.+?)[ \t]*$/mi)?.[1].trim();
     return {
         ...metadata(contents, fallback),
         number: ticketNumber(source),
-        blockedBy: parseBlockers(header.match(/^(?:\*\*)?Blocked by:(?:\*\*)?\s*(.+?)\s*$/mi)?.[1])
+        blockedBy: parseBlockers(header.match(/^(?:\*\*)?Blocked by:(?:\*\*)?\s*(.+?)\s*$/mi)?.[1]),
+        ...(worktree ? { worktree } : {})
     };
 }
 

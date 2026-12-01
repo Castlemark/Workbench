@@ -1,5 +1,5 @@
 import { hasStepDelivery } from './step-state.mjs';
-import { isDoneStatus } from './insights.mjs';
+import { blockerText, isDoneStatus, ticketLabel, ticketStatuses } from './insights.mjs';
 
 const width = 148;
 const height = 82;
@@ -200,7 +200,7 @@ export function paintSessionActivity(root, activity) {
     }
 }
 
-function layoutGraph(nodes, { headed, nodeWidth, extraHeight }) {
+function layoutGraph(nodes, { headed, nodeWidth, extraHeight, topPadding = 64, bottomPadding = 80 }) {
     const columns = [];
     const rows = [];
     // The session box's header sits above its step, so that row is pushed down to keep step buttons aligned.
@@ -212,7 +212,7 @@ function layoutGraph(nodes, { headed, nodeWidth, extraHeight }) {
             rowPads[step.row] = sessionHeadHeight;
         }
     }
-    const rowTop = row => 64 + Array.from({ length: row }, (_, index) => (rows[index] ?? height) + (rowPads[index] ?? 0) + rowGap)
+    const rowTop = row => topPadding + Array.from({ length: row }, (_, index) => (rows[index] ?? height) + (rowPads[index] ?? 0) + rowGap)
         .reduce((sum, size) => sum + size, 0);
     // `top` includes the session header so edge labels above the session box stay clear of it.
     const positions = new Map(nodes.map(step => [step.id, {
@@ -223,7 +223,7 @@ function layoutGraph(nodes, { headed, nodeWidth, extraHeight }) {
         height: height + extraHeight(step), column: step.column
     }]));
     const graphWidth = Math.max(...[...positions.values()].map(point => point.x + point.width)) + 20;
-    const graphHeight = Math.max(...[...positions.values()].map(point => point.y + point.height)) + 80;
+    const graphHeight = Math.max(...[...positions.values()].map(point => point.y + point.height)) + bottomPadding;
     return { positions, graphWidth, graphHeight };
 }
 
@@ -293,13 +293,13 @@ export function projectGraph(workflow, work) {
     };
 }
 
-export function renderGraph(workflow, work, { onStart, onResume, onChoose, activity, center = true } = {}) {
-    const { graphWidth, graphHeight, edges, steps, tickets, specSource, choosing, current: currentPoint, end: endNode } = projectGraph(workflow, work);
+let graphSequence = 0;
+function graphCanvas({ graphWidth, graphHeight, edges }, accessibleName, onChoose) {
     const viewport = document.createElement('div');
     viewport.className = 'graph-viewport';
     viewport.tabIndex = 0;
     viewport.setAttribute('role', 'group');
-    viewport.setAttribute('aria-label', `${workflow.title} workflow chart; scroll horizontally to inspect branches and loops`);
+    viewport.setAttribute('aria-label', accessibleName);
     const graph = document.createElement('div');
     graph.className = 'workflow-graph';
     graph.style.setProperty('--step-width', `${width}px`);
@@ -310,7 +310,8 @@ export function renderGraph(workflow, work, { onStart, onResume, onChoose, activ
     graph.style.height = `${graphHeight}px`;
     const svg = svgElement('svg', { width: graphWidth, height: graphHeight, 'aria-hidden': 'true', class: 'graph-edges' });
     const defs = svgElement('defs', {});
-    const markerId = style => `${workflow.id}-${style}-arrow`;
+    const graphId = ++graphSequence;
+    const markerId = style => `workbench-graph-${graphId}-${style}-arrow`;
     for (const style of ['forward', 'descending', 'repeat', 'taken', 'skipped']) {
         const marker = svgElement('marker', {
             id: markerId(style), class: `graph-arrow ${style}`, viewBox: '0 0 12 12', refX: 4, refY: 6,
@@ -352,6 +353,119 @@ export function renderGraph(workflow, work, { onStart, onResume, onChoose, activ
         svg.append(group);
     }
     graph.append(svg);
+    return { viewport, graph };
+}
+
+function ticketLayout(tickets) {
+    const numbers = new Map(tickets.filter(ticket => Number.isInteger(ticket.number)).map(ticket => [ticket.number, ticket.source]));
+    const pending = new Map(tickets.map(ticket => [ticket.source, (ticket.blockedBy ?? []).map(number => numbers.get(number)).filter(Boolean)]));
+    const columns = new Map();
+    while (pending.size) {
+        const ready = [...pending].filter(([, blockers]) => blockers.every(blocker => columns.has(blocker)));
+        if (!ready.length) {
+            // Cycles still need visible nodes and links; do not treat them as ready to implement.
+            const column = Math.max(-1, ...columns.values()) + 1;
+            for (const id of pending.keys()) columns.set(id, column);
+            break;
+        }
+        for (const [id, blockers] of ready) {
+            columns.set(id, Math.max(-1, ...blockers.map(blocker => columns.get(blocker))) + 1);
+            pending.delete(id);
+        }
+    }
+    const rows = new Map();
+    const nodes = tickets.map(({ source: id }) => {
+        const column = columns.get(id);
+        const row = rows.get(column) ?? 0;
+        rows.set(column, row + 1);
+        return { id, column, row };
+    });
+    const layout = layoutGraph(nodes, { headed: () => false, nodeWidth: () => 190, extraHeight: () => 0, topPadding: 16, bottomPadding: 20 });
+    const edges = tickets.flatMap(({ source: to, blockedBy = [] }) => blockedBy.flatMap(number => {
+        const from = numbers.get(number);
+        if (!from) return [];
+        const a = layout.positions.get(from);
+        const b = layout.positions.get(to);
+        const right = a.x + a.width;
+        const start = a.y + height / 2;
+        const end = b.y + height / 2 + (from === to ? 22 : 0);
+        const line = a.column === b.column ? {
+            d: connectorPath([[right, start], [right + 14, start], [right + 14, end], [right, end]]), style: 'repeat'
+        } : route(a, b, false, layout.graphHeight - 8);
+        return [{ from, to, line, style: line.style }];
+    }));
+    return { ...layout, edges };
+}
+
+export function createTicketGraph(panel, attachPreview) {
+    const count = panel.querySelector('summary span');
+    let structure;
+    let viewport;
+    const nodes = new Map();
+    return (tickets, live = false) => {
+        panel.hidden = !tickets.length;
+        const summary = `Tickets (${tickets.length})`;
+        if (count.textContent !== summary) count.textContent = summary;
+        const key = JSON.stringify(tickets.map(ticket => [ticket.source, ticket.number, ticket.blockedBy]));
+        if (key !== structure) {
+            structure = key;
+            const scroll = [viewport?.scrollLeft ?? 0, viewport?.scrollTop ?? 0];
+            viewport?.remove();
+            nodes.clear();
+            if (!tickets.length) {
+                viewport = undefined;
+                return;
+            }
+            const model = ticketLayout(tickets);
+            const canvas = graphCanvas(model, 'Ticket dependencies; scroll to inspect all tickets');
+            viewport = canvas.viewport;
+            viewport.classList.add('ticket-graph-viewport');
+            viewport.append(canvas.graph);
+            for (const ticket of tickets) {
+                const { source } = ticket;
+                const point = model.positions.get(source);
+                const node = document.createElement('div');
+                node.className = 'step graph-node ticket-graph-node';
+                node.dataset.ticketSource = source;
+                Object.assign(node.style, { left: `${point.x}px`, top: `${point.y}px`, width: `${point.width}px` });
+                const link = documentLink(ticket);
+                link.dataset.noDocumentPreview = '';
+                const status = document.createElement('small');
+                const worktree = document.createElement('small');
+                node.append(link, status, worktree);
+                canvas.graph.append(node);
+                attachPreview(source, node);
+                nodes.set(source, { node, link, status, worktree });
+            }
+            panel.append(viewport);
+            viewport.scrollTo(...scroll);
+        }
+        for (const { ticket, status: state, waitingOn } of ticketStatuses(tickets)) {
+            const { node, link, status, worktree } = nodes.get(ticket.source);
+            const previous = node.dataset.state;
+            if (previous !== state) {
+                node.dataset.state = state;
+                node.classList.toggle('current', state === 'active');
+                node.classList.toggle('done', state === 'done' || state === 'dropped');
+                node.classList.toggle('locked', !['active', 'done', 'dropped'].includes(state));
+                status.textContent = { ready: 'To do', blocked: 'To do (blocked)', active: 'Doing', done: 'Done', dropped: 'Closed' }[state];
+                if (live && panel.open && previous && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+                    node.animate([{ opacity: .55 }, { opacity: 1 }], { duration: 220, easing: 'ease-out' });
+                }
+            }
+            const title = `${Number.isInteger(ticket.number) ? `${ticketLabel(ticket.number)} ` : ''}${ticket.title}`;
+            if (link.title !== title) link.textContent = link.title = title;
+            status.title = state === 'blocked' ? blockerText({ ...ticket, waitingOn }) : ticket.status;
+            const location = ticket.worktree ? `Worktree: ${ticket.worktree}` : 'Worktree: Not recorded';
+            if (worktree.title !== location) worktree.textContent = worktree.title = location;
+        }
+    };
+}
+
+export function renderGraph(workflow, work, { onStart, onResume, onChoose, activity, center = true } = {}) {
+    const model = projectGraph(workflow, work);
+    const { steps, tickets, specSource, choosing, current: currentPoint, end: endNode } = model;
+    const { viewport, graph } = graphCanvas(model, `${workflow.title} workflow chart; scroll horizontally to inspect branches and loops`, onChoose);
     const place = ({ headed, next, point }, element) => {
         if (!headed) {
             graph.append(element);

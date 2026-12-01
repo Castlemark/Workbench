@@ -155,6 +155,12 @@ dialog.completion-dialog:has(.completion-progress:not([hidden])) { height: min(5
 .chat-card.question.resolved > .markdown-body p:not(:last-child) { margin-bottom: .5em; }
 .chat-message.assistant p + *,
 .chat-card.question.resolved > .markdown-body p + * { margin-top: .5em; }
+.chat-message.assistant :nth-child(1 of :not(.chat-timestamp)):not(:where(
+    .chat-message.assistant :not(:nth-child(1 of :not(.chat-timestamp))) *
+)) { margin-block-start: 0; }
+.chat-message.assistant :nth-last-child(1 of :not(.chat-timestamp)):not(:where(
+    .chat-message.assistant :not(:nth-last-child(1 of :not(.chat-timestamp))) *
+)) { margin-block-end: 0; }
 .chat-reasoning, .chat-tool, .chat-question-choices, .chat-card.resolved > .chat-plan { border-top: 0; padding-top: 0; }
 .chat-summary-stack { --chat-stack-surface: #171722; flex: none; align-self: flex-start; width: var(--chat-bubble-width); border-radius: 14px 14px 14px 0; background: var(--chat-stack-surface); }
 .chat-summary-stack > details { --chat-stack-edge: color-mix(in srgb, var(--tool-tint, var(--line)) 60%, var(--line)); border-inline: 1px solid var(--chat-stack-edge); }
@@ -331,6 +337,11 @@ dialog.completion-dialog:has(.completion-progress:not([hidden])) { height: min(5
 .chat-activity { flex: none; margin: 8px 20px 0; color: var(--muted); font-size: 12px; }
 .chat-activity:not(:has(.chat-intent:not([hidden]), .chat-subagents:not([hidden]))) { display: none; }
 .chat-subagents > summary { display: flex; align-items: center; gap: 8px; width: fit-content; max-width: 100%; list-style: none; }
+.chat-tickets:not([hidden]) { flex: none; border-top: 1px solid var(--line); padding-inline: 20px; }
+.chat-tickets > summary { display: flex; align-items: center; gap: 8px; width: fit-content; min-height: 28px; font-size: 12px; }
+.chat-tickets > .ticket-graph-viewport { max-height: min(154px, 24dvh); overflow: auto; margin: 0 0 6px; }
+.ticket-graph-node > a { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: inherit; font-size: 12px; font-weight: 650; }
+.ticket-graph-node > small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-subagents > summary:has(.chat-intent:not([hidden])) > #chat-delegated-count::before { content: '\00b7'; margin-inline-end: 8px; }
 .chat-subagents ul { list-style: none; margin: 6px 0 0; padding: 0 10px; max-height: min(220px, 30vh); overflow-y: auto; border: 1px solid var(--line); border-radius: 10px; background: #15151e; }
 .chat-subagent { display: grid; grid-template-columns: 14px fit-content(45%) minmax(0, 1fr) auto auto; align-items: center; gap: 8px; padding: 8px 2px; }
