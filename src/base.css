@@ -133,14 +133,15 @@ body:has(> #dashboard:not([hidden])) #refresh { display: grid; }
 .settings-language-option:has(input:focus-visible) { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .settings-language-option input { position: absolute; inset-inline-end: 10px; width: 48px; height: 24px; margin: 0; padding: 0; opacity: 0; cursor: inherit; }
 .settings-language-switch {
+    --switch-thumb: 12px; --switch-inset: 4px;
     position: relative; flex: none; display: flex; align-items: center; justify-content: end;
     width: 48px; height: 24px; padding-inline: 5px; border: 1px solid var(--control-border);
     border-radius: 20px; background: var(--canvas); color: var(--muted); font-size: 10px; font-weight: 650;
 }
-.settings-language-switch::before { content: ''; position: absolute; inset-inline-start: 4px; width: 12px; height: 12px; border-radius: 50%; background: currentColor; }
+.settings-language-switch::before { content: ''; position: absolute; inset-inline-start: var(--switch-inset); width: var(--switch-thumb); height: var(--switch-thumb); border-radius: 50%; background: currentColor; }
 .settings-language-switch::after { content: 'Off'; }
 .settings-language-option input:checked + .settings-language-switch { justify-content: start; border-color: var(--pink); color: var(--pink); }
-.settings-language-option input:checked + .settings-language-switch::before { inset-inline-start: 30px; }
+.settings-language-option input:checked + .settings-language-switch::before { inset-inline-start: calc(100% - var(--switch-inset) - var(--switch-thumb)); }
 .settings-language-option input:checked + .settings-language-switch::after { content: 'On'; }
 @media (prefers-reduced-motion: no-preference) {
     .settings-language-switch::before { transition: inset-inline-start var(--fold-duration) var(--fold-easing); }

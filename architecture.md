@@ -192,7 +192,9 @@ the app-wide opt-ins in `language-adapters.json` in Workbench's data directory.
 The server exposes them under `GET /api/settings` as `languageAdapters` and
 updates them with `POST /api/settings/language-adapters` (`adapter`, `enabled`).
 Both opt-ins default to off. The Settings keys are `javascriptTypescript`
-and `dotnet`.
+and `dotnet`. Settings serializes opt-in saves and reloads, keeps both
+switches disabled while either is pending, and restores the last confirmed
+values after a failed save.
 
 The tool accepts an `operation`, project-relative `file`, and optional
 `language` (`"javascript-typescript"` or `"dotnet"`). For `diagnostics`, omit
@@ -265,6 +267,10 @@ The card stays in the existing request area while work is pending and folds
 into the transcript when settled. Once Cancel appears, progress updates keep
 the same button and keyboard focus. Decline, cancel, or failure rejects the
 operation so its adapter can return an appropriate analysis outcome.
+Scope choices, downloads, and builds share request registration and settlement
+without changing their consent rules or saved event formats. Their cards also
+share the pending-request panel and its reveal and resize motion. Long scope
+paths and build actions wrap within the panel.
 The .NET adapter uses this seam for package downloads. Local-only restore
 runs under the original language tool invocation and its session permission
 mode; it does not use a download card.

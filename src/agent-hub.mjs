@@ -275,7 +275,7 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
         if (previousStatus === 'stopped' && status === 'busy') entry.summary = null;
         entry.status = status;
         entry.summary = activitySummary(raw) ?? entry.summary;
-        if (raw.type === 'abort') cancelDownloads(entry);
+        if (raw.type === 'abort') cancelInteractions(entry);
         if (raw.type === 'permission.requested') {
             if (raw.data.assisted?.recommendation === 'approve' && entry.session) {
                 approveAssisted(entry, raw);
@@ -335,6 +335,30 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
         }
     }
 
+    function interactionEvent(entry, type, data) {
+        emit(entry, { type: `workbench.${type}`, id: randomUUID(), timestamp: new Date().toISOString(), data });
+    }
+
+    function registerInteraction(entry, kind, data, { resolve, decide, cancel } = {}, requestId = randomUUID()) {
+        const pending = { kind, data: { requestId, ...data }, resolve, decide };
+        if (cancel) pending.cancel = () => cancel(pending);
+        entry.pending.set(requestId, pending);
+        interactionEvent(entry, kind, pending.data);
+        return pending;
+    }
+
+    function settleInteraction(entry, pending, outcome, answer) {
+        const { kind, data: { requestId } } = pending;
+        if (entry.pending.get(requestId) !== pending) return;
+        entry.pending.delete(requestId);
+        pending.resolve?.(answer);
+        interactionEvent(entry, 'resolved', { requestId, kind, ...outcome });
+    }
+
+    function cancelInteractions(entry) {
+        for (const pending of entry.pending.values()) pending.cancel?.();
+    }
+
     function interaction(kind, toData, toResult) {
         return (request, invocation) => {
             const entry = live.get(invocation.sessionId);
@@ -342,10 +366,9 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
                 throw new AgentError('NOT_FOUND', 'Session is not attached.');
             }
             requireValue(!entry.summarizing, 'This completion-summary turn does not accept interactive requests.', 'SESSION_BUSY');
-            const requestId = request.requestId ?? randomUUID();
             return new Promise(resolve => {
-                entry.pending.set(requestId, { kind, data: { requestId, ...toData(request) }, resolve: answer => resolve(toResult(answer)) });
-                emit(entry, { type: `workbench.${kind}`, id: randomUUID(), timestamp: new Date().toISOString(), data: { requestId, ...toData(request) } });
+                registerInteraction(entry, kind, toData(request),
+                    { resolve: answer => resolve(toResult(answer)) }, request.requestId ?? undefined);
             });
         };
     }
@@ -353,39 +376,25 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
     const onUserInputRequest = interaction('input',
         request => ({ question: request.question, choices: request.choices ?? [], allowFreeform: request.allowFreeform !== false }),
         answer => ({ answer: answer.answer, wasFreeform: answer.wasFreeform }));
-    const requestDotnetScope = interaction('input',
-        ({ choices }) => ({ question: 'Choose a .NET solution or project to analyze.', choices, allowFreeform: false, dotnetScope: true }),
-        answer => answer.dismissed ? null : answer.answer);
-
     async function chooseDotnetScope(choices, invocation) {
         const entry = live.get(invocation?.sessionId);
         const signal = invocation?.signal;
         if (!entry || entry.summarizing || signal?.aborted) return null;
-        const requestId = randomUUID();
-        const cancel = () => {
-            if (entry.pending.has(requestId)) settleDotnetScope(entry, requestId, { dismissed: true });
-        };
-        signal?.addEventListener('abort', cancel, { once: true });
+        const { promise, resolve } = Promise.withResolvers();
+        const pending = registerInteraction(entry, 'input',
+            { question: 'Choose a .NET solution or project to analyze.', choices, allowFreeform: false, dotnetScope: true }, {
+                resolve: answer => resolve(answer.dismissed ? null : answer.answer),
+                cancel: request => {
+                    const outcome = { dismissed: true };
+                    settleInteraction(entry, request, outcome, outcome);
+                }
+            });
+        signal?.addEventListener('abort', pending.cancel, { once: true });
         try {
-            const result = requestDotnetScope({ choices, requestId }, invocation);
-            if (signal?.aborted) cancel();
-            return await result;
+            if (signal?.aborted) pending.cancel();
+            return await promise;
         } finally {
-            signal?.removeEventListener('abort', cancel);
-        }
-    }
-
-    function settleDotnetScope(entry, requestId, outcome) {
-        const pending = entry.pending.get(requestId);
-        entry.pending.delete(requestId);
-        pending.resolve(outcome);
-        emit(entry, { type: 'workbench.resolved', id: randomUUID(), timestamp: new Date().toISOString(),
-            data: { requestId, kind: 'input', ...outcome } });
-    }
-
-    function dismissDotnetScopes(entry) {
-        for (const [requestId, pending] of entry.pending) {
-            if (pending.data.dotnetScope) settleDotnetScope(entry, requestId, { dismissed: true });
+            signal?.removeEventListener('abort', pending.cancel);
         }
     }
 
@@ -393,45 +402,32 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
         request => ({ summary: request.summary, plan: clip(request.planContent ?? '', 20000), actions: request.actions ?? [], recommendedAction: request.recommendedAction ?? null }),
         answer => answer);
 
-    function downloadEvent(entry, type, data) {
-        emit(entry, { type: `workbench.${type}`, id: randomUUID(), timestamp: new Date().toISOString(), data });
-    }
-
-    function cancelDownloads(entry) {
-        for (const pending of entry.pending.values()) {
-            if (pending.kind === 'download') pending.cancel();
-        }
-    }
-
     async function runDownload({ sessionId, toolCallId, signal: invocationSignal } = {}, { title, reason, source, action }, perform) {
         const entry = live.get(sessionId);
         const label = action === 'build' ? 'Build' : 'Download';
         const context = action ? { action } : {};
         requireValue(entry && !entry.summarizing, `${label} consent requires an interactive chat.`);
         if (invocationSignal?.aborted) throw new Error(`${label} cancelled.`);
-        const requestId = randomUUID();
         const controller = new AbortController();
         const { signal } = controller;
         const { promise, resolve } = Promise.withResolvers();
-        const pending = {
-            kind: 'download', data: { requestId, title, reason, source, toolCallId, ...context },
+        const pending = registerInteraction(entry, 'download', { title, reason, source, toolCallId, ...context }, {
             decide: resolve,
             cancel() {
                 controller.abort();
                 resolve('cancel');
             }
-        };
+        });
         const progress = phase => {
             signal.throwIfAborted();
             if (pending.data.phase === phase) return;
             pending.data = { ...pending.data, phase };
-            downloadEvent(entry, 'download-progress', pending.data);
+            interactionEvent(entry, 'download-progress', pending.data);
         };
-        entry.pending.set(requestId, pending);
         invocationSignal?.addEventListener('abort', pending.cancel, { once: true });
-        downloadEvent(entry, 'download', pending.data);
         let outcome = 'failed';
         try {
+            if (invocationSignal?.aborted) pending.cancel();
             const decision = await promise;
             signal.throwIfAborted();
             if (decision === 'decline') {
@@ -452,8 +448,7 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
             throw error;
         } finally {
             invocationSignal?.removeEventListener('abort', pending.cancel);
-            entry.pending.delete(requestId);
-            downloadEvent(entry, 'resolved', { requestId, kind: 'download', outcome, ...context });
+            settleInteraction(entry, pending, { outcome, ...context });
         }
     }
 
@@ -961,26 +956,24 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
             if (pending.data.dotnetScope) {
                 requireValue(answer.dismissed === true ? answer.answer === undefined : pending.data.choices.includes(answer.answer),
                     'Choose one of the listed .NET scopes or dismiss the request.');
-                settleDotnetScope(entry, requestId, answer.dismissed === true ? { dismissed: true } : { answer: answer.answer });
+                const outcome = answer.dismissed === true ? { dismissed: true } : { answer: answer.answer };
+                settleInteraction(entry, pending, outcome, outcome);
                 return { ok: true };
             }
             requireValue(typeof answer.answer === 'string' && answer.answer.trim() && answer.answer.length <= 12000, 'An answer is required.');
-            pending.resolve({ answer: answer.answer, wasFreeform: !pending.data.choices.includes(answer.answer) });
+            settleInteraction(entry, pending, { answer: clip(answer.answer, 500) },
+                { answer: answer.answer, wasFreeform: !pending.data.choices.includes(answer.answer) });
         } else if (kind === 'plan') {
             requireValue(typeof answer.approved === 'boolean', 'Approve or reject the plan.');
             requireValue(answer.selectedAction === undefined || pending.data.actions.includes(answer.selectedAction), 'Unknown plan action.');
-            pending.resolve({
-                approved: answer.approved,
-                ...(answer.selectedAction ? { selectedAction: answer.selectedAction } : {}),
+            const outcome = { approved: answer.approved, ...(answer.selectedAction ? { selectedAction: answer.selectedAction } : {}) };
+            settleInteraction(entry, pending, outcome, {
+                ...outcome,
                 ...(answer.feedback ? { feedback: clip(answer.feedback, 12000) } : {})
             });
         } else {
             requireValue(false, 'Unknown request kind.');
         }
-        entry.pending.delete(requestId);
-        const outcome = kind === 'input' ? { answer: clip(answer.answer, 500) }
-            : { approved: answer.approved, ...(answer.selectedAction ? { selectedAction: answer.selectedAction } : {}) };
-        emit(entry, { type: 'workbench.resolved', id: randomUUID(), timestamp: new Date().toISOString(), data: { requestId, kind, ...outcome } });
         return { ok: true };
     }
 
@@ -1215,8 +1208,7 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
         const entry = await attach(sessionId);
         requireValue(!entry.summarizing, 'Wait for the workflow summary to finish.', 'SESSION_BUSY');
         agentBrowser?.close(sessionId);
-        cancelDownloads(entry);
-        dismissDotnetScopes(entry);
+        cancelInteractions(entry);
         await entry.session.abort();
         return { ok: true };
     }
@@ -1229,8 +1221,7 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
         live.delete(sessionId);
         savedStatuses.delete(sessionId);
         agentBrowser?.close(sessionId);
-        cancelDownloads(entry);
-        dismissDotnetScopes(entry);
+        cancelInteractions(entry);
         for (const pending of entry.pending.values()) {
             pending.resolve?.({ answer: 'The user closed this session.', wasFreeform: true, approved: false });
         }

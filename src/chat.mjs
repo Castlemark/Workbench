@@ -1743,7 +1743,9 @@ export function createChat({ token, request }) {
     }
 
     function addCard(kind, data) {
-        if (view.cards.has(data.requestId)) {
+        const existing = view.cards.get(data.requestId);
+        if (existing) {
+            if (kind === 'download' && view.pending.has(data.requestId) && data.phase) existing.setDownloadPhase(data.phase);
             return;
         }
         const card = kind === 'download' ? downloadCard(data)
@@ -1926,8 +1928,7 @@ export function createChat({ token, request }) {
                 break;
             case 'workbench.download':
             case 'workbench.download-progress':
-                if (!view.cards.has(data.requestId)) addCard('download', data);
-                else view.cards.get(data.requestId).setDownloadPhase(data.phase);
+                addCard('download', data);
                 break;
             case 'workbench.resolved':
                 resolveCard(data.requestId, data.kind ? answerOutcome(data) : null, undefined, event.timestamp);

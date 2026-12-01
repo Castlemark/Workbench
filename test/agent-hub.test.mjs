@@ -1167,8 +1167,16 @@ test('dismissing a .NET scope request leaves no choice and stale replies cannot 
 
     const next = await requestDotnetScope(hub, sessionId, analyze);
     await assert.rejects(hub.respond(sessionId, { kind: 'input', requestId: first.request.requestId, answer: 'First.slnx' }), { code: 'NOT_FOUND' });
-    await hub.respond(sessionId, { kind: 'input', requestId: next.request.requestId, dismissed: true });
+    const resolutions = [];
+    await hub.subscribe(sessionId, event => {
+        if (event.type === 'workbench.resolved' && event.data.requestId === next.request.requestId) resolutions.push(event.data);
+    });
+    const session = client.sessions.get(sessionId);
+    session.emit('abort');
+    session.emit('abort');
+    assert.deepEqual(resolutions, [{ requestId: next.request.requestId, kind: 'input', dismissed: true }]);
     assert.equal((await next.result).outcome, 'unavailable');
+    await assert.rejects(hub.respond(sessionId, { kind: 'input', requestId: next.request.requestId, dismissed: true }), { code: 'NOT_FOUND' });
 });
 
 test('a .NET scope removed while chat is waiting cannot be selected or remembered', async t => {

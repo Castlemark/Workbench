@@ -8,7 +8,8 @@ const languageStatus = document.querySelector('#settings-language-status');
 const zoom = document.querySelector('#settings-zoom');
 const zoomValue = document.querySelector('#settings-zoom-value');
 const adapters = [...document.querySelectorAll('[data-language-adapter]')];
-let languageSave;
+let languageTask;
+let confirmedAdapters;
 const delivery = document.querySelector('#settings-workflow-delivery');
 const deliveryMode = delivery.querySelector('select');
 const setupPanel = document.querySelector('#setup-panel');
@@ -23,49 +24,60 @@ function renderZoom(factor) {
     zoomValue.value = `${Math.round(factor * 100)}%`;
 }
 
-function disableAdapters(disabled) {
-    for (const adapter of adapters) adapter.disabled = disabled;
+function renderAdapters() {
+    for (const adapter of adapters) {
+        if (confirmedAdapters) adapter.checked = confirmedAdapters[adapter.dataset.languageAdapter];
+        adapter.disabled = Boolean(languageTask) || !confirmedAdapters;
+    }
 }
 
-panel.addEventListener('toggle', async event => {
+function queueLanguageTask(update) {
+    const task = (languageTask ?? Promise.resolve()).then(update).finally(() => {
+        if (languageTask === task) languageTask = undefined;
+        renderAdapters();
+    });
+    languageTask = task;
+    for (const adapter of adapters) adapter.disabled = true;
+}
+
+panel.addEventListener('toggle', event => {
     if (!setup) (event.newState === 'open' ? settingsSetup : setupHome).append(setupPanel);
     if (event.newState !== 'open') return;
     setup?.refresh();
-    disableAdapters(true);
     status.textContent = 'Loading settings\u2026';
-    try {
-        await languageSave;
-        const settings = await request('settings');
-        document.querySelector('#settings-version').textContent = settings.version;
-        document.querySelector('#settings-runtime').textContent = settings.desktop ? 'Desktop app' : 'Browser / VS Code side tab';
-        document.querySelector('#settings-dictation').textContent = settings.dictation ? 'Available' : 'Unavailable on this platform';
-        zoom.hidden = settings.zoom === undefined;
-        if (!zoom.hidden) renderZoom(settings.zoom);
-        for (const adapter of adapters) adapter.checked = settings.languageAdapters[adapter.dataset.languageAdapter];
-        disableAdapters(false);
-        if (settings.workflowDelivery) {
-            deliveryMode.value = settings.workflowDelivery;
-            delivery.hidden = false;
+    queueLanguageTask(async () => {
+        try {
+            const settings = await request('settings');
+            confirmedAdapters = settings.languageAdapters;
+            document.querySelector('#settings-version').textContent = settings.version;
+            document.querySelector('#settings-runtime').textContent = settings.desktop ? 'Desktop app' : 'Browser / VS Code side tab';
+            document.querySelector('#settings-dictation').textContent = settings.dictation ? 'Available' : 'Unavailable on this platform';
+            zoom.hidden = settings.zoom === undefined;
+            if (!zoom.hidden) renderZoom(settings.zoom);
+            if (settings.workflowDelivery) {
+                deliveryMode.value = settings.workflowDelivery;
+                delivery.hidden = false;
+            }
+            status.textContent = '';
+        } catch (error) {
+            confirmedAdapters = undefined;
+            status.textContent = `Could not load settings. ${error.message}`;
         }
-        status.textContent = '';
-    } catch (error) {
-        status.textContent = `Could not load settings. ${error.message}`;
-    }
+    });
 });
 
 for (const input of adapters) {
     input.addEventListener('change', () => {
         const enabled = input.checked;
         const adapter = input.dataset.languageAdapter;
-        disableAdapters(true);
         languageStatus.textContent = '';
-        languageSave = request('settings/language-adapters', { adapter, enabled })
-            .then(settings => { input.checked = settings.languageAdapters[adapter]; })
-            .catch(error => {
-                input.checked = !enabled;
+        queueLanguageTask(async () => {
+            try {
+                confirmedAdapters = (await request('settings/language-adapters', { adapter, enabled })).languageAdapters;
+            } catch (error) {
                 languageStatus.textContent = `Could not change language analysis. ${error.message}`;
-            })
-            .finally(() => disableAdapters(false));
+            }
+        });
     });
 }
 

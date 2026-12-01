@@ -59,6 +59,9 @@ async function sampleMotion(label, workload = () => delay(9000)) {
     console.log('Motion profile:', JSON.stringify({ label, elapsedMs: Math.round(elapsedMs), cpu, ...details }));
 }
 const adapters = {};
+let adapterSaveGate;
+let adapterReloadGate;
+let rejectAdapterSave = false;
 let performanceSkillAvailable = true;
 let skillInstalls = 0;
 const rememberedWorkflows = new Map();
@@ -203,6 +206,7 @@ let attached = false;
 let live;
 let window;
 let publish;
+let snapshotPending = [];
 let sessionStatus = 'stopped';
 const sent = [];
 const responses = [];
@@ -296,7 +300,7 @@ const hub = {
             await chatSnapshot.promise;
         }
         const replayCount = attached || journey === 'completion' ? rows.length : journey === 'chat' ? 1 : 0;
-        write(event('workbench.snapshot', { events: rows.slice(0, replayCount), pending: [], status: sessionStatus,
+        write(event('workbench.snapshot', { events: rows.slice(0, replayCount), pending: snapshotPending, status: sessionStatus,
             ...(journey === 'chat' ? { settings: { mode: 'interactive', model: 'large' } } : {}) }));
         if (!attached && journey !== 'completion') {
             rows.slice(replayCount).forEach(write);
@@ -387,8 +391,27 @@ async function openDashboard() {
         desktopWindow,
         ...(journey === 'skill-recommendations' ? { installSkills: async () => { skillInstalls += 1; } } : {}),
         languageAdapters: {
-            load: async () => ({ ...adapters }),
-            set: async (key, enabled) => { adapters[key] = enabled; }
+            load: async () => {
+                if (adapterReloadGate && adapterReloadGate.skip-- === 0) {
+                    const { started, release } = adapterReloadGate;
+                    adapterReloadGate = undefined;
+                    started.resolve();
+                    await release.promise;
+                }
+                return { ...adapters };
+            },
+            set: async (key, enabled) => {
+                if (adapterSaveGate) {
+                    const gate = adapterSaveGate;
+                    adapterSaveGate = undefined;
+                    await gate.promise;
+                }
+                if (rejectAdapterSave) {
+                    rejectAdapterSave = false;
+                    throw new WorkbenchError('INVALID_INPUT', 'Fixture settings save rejected.');
+                }
+                adapters[key] = enabled;
+            }
         },
         desktopZoom: desktopWindow ? action => {
             if (action) window.webContents.setZoomFactor(action === 'reset' ? 1 : 1.3);
@@ -491,6 +514,28 @@ async function checkHeaderSettings(contents, desktop, inProject) {
     }
     await contents.executeJavaScript(`${dotnet}.click()`);
     await until(`!${dotnet}.disabled && !${dotnet}.checked && !${adapter}.checked`);
+    const save = adapterSaveGate = Promise.withResolvers();
+    const reload = adapterReloadGate = { skip: 1, started: Promise.withResolvers(), release: Promise.withResolvers() };
+    try {
+        await contents.executeJavaScript(`${dotnet}.click(); document.querySelector('#settings-button').click()`);
+        await until(`!document.querySelector('#settings-menu').matches(':popover-open')`);
+        await contents.executeJavaScript(`document.querySelector('#settings-button').click()`);
+        await until(`document.querySelector('#settings-status').textContent.startsWith('Loading settings')`);
+        save.resolve();
+        await reload.started.promise;
+        assert.ok(await contents.executeJavaScript(`${dotnet}.disabled && ${adapter}.disabled`),
+            'Reopening during a save keeps both switches disabled until the queued load finishes');
+    } finally {
+        save.resolve();
+        reload.release.resolve();
+    }
+    await until(`!${dotnet}.disabled && ${dotnet}.checked && !${adapter}.checked`);
+    rejectAdapterSave = true;
+    await contents.executeJavaScript(`${dotnet}.click()`);
+    await until(`!${dotnet}.disabled && ${dotnet}.checked &&
+        document.querySelector('#settings-language-status').textContent.includes('Fixture settings save rejected')`);
+    await contents.executeJavaScript(`${dotnet}.click()`);
+    await until(`!${dotnet}.disabled && !${dotnet}.checked`);
     await until(`document.querySelector('#settings-setup #setup-panel #welcome-copilot-status')?.textContent === 'Copilot signed in'
         && document.querySelector('#welcome-skills-status').textContent === 'Matt Pocock skills ready'`);
     if (inProject) assert.ok(await contents.executeJavaScript(`document.querySelector('#dashboard')
@@ -2240,9 +2285,10 @@ async function checkChat(contents) {
         const answer = transcript.indexOf('Keep this answer');
         return !document.querySelector('#chat-pending-requests').firstElementChild && permission >= 0 && permission < marker && marker < answer;
     })()`);
+    const longScope = `solutions/${'VeryLongProjectName'.repeat(16)}.slnx`;
     const scopeChoice = requestId => emit('workbench.input', {
         requestId, question: 'Choose a .NET solution or project to analyze.',
-        choices: ['app/App.slnx', 'test/Test.slnx'], allowFreeform: false, dotnetScope: true
+        choices: ['app/App.slnx', longScope], allowFreeform: false, dotnetScope: true
     });
     const clickScopeButton = label => contents.executeJavaScript(`(() => {
         const card = document.querySelector('#chat-pending-requests .question');
@@ -2250,9 +2296,16 @@ async function checkChat(contents) {
         button?.click();
         return Boolean(button);
     })()`);
+    const pendingReveal = `document.querySelector('#chat-pending-reveal')`;
+    const requestFits = `(() => {
+        const panel = document.querySelector('#chat-pending-requests');
+        return panel.scrollWidth <= panel.clientWidth + 1;
+    })()`;
+    await contents.executeJavaScript(`${pendingReveal}.style.maxInlineSize = '240px'`);
     scopeChoice('dotnet-scope-select');
     await pendingPage('question', '');
     assert.equal(await contents.executeJavaScript(`!!document.querySelector('#chat-pending-requests textarea')`), false);
+    assert.ok(await contents.executeJavaScript(requestFits), 'An unbroken scope path wraps without horizontal scrolling');
     assert.ok(await clickScopeButton('app/App.slnx'));
     await until(`document.querySelector('#chat-pending-reveal').inert`);
     assert.deepEqual(responses.at(-1), { requestId: 'dotnet-scope-select', kind: 'input', answer: 'app/App.slnx' });
@@ -2262,6 +2315,26 @@ async function checkChat(contents) {
     await until(`document.querySelector('#chat-pending-reveal').inert &&
         [...document.querySelectorAll('#chat-log .chat-request-outcome')].some(item => item.textContent === 'Dismissed')`);
     assert.deepEqual(responses.at(-1), { requestId: 'dotnet-scope-dismiss', kind: 'input', dismissed: true });
+
+    const buildOffer = { requestId: 'narrow-build', action: 'build', title: 'Run .NET build',
+        reason: `Build ${longScope} without automatic restore?`, source: 'Project and imported MSBuild tasks' };
+    emit('workbench.download', buildOffer);
+    await pendingPage('download', '');
+    assert.ok(await contents.executeJavaScript(requestFits), 'A build with a long target fits the shared narrow request panel');
+    assert.deepEqual(await contents.executeJavaScript(sdkButtons), ['Decline', 'Approve build and network access']);
+    snapshotPending = [{ ...buildOffer, kind: 'download', phase: 'building' }];
+    try {
+        await contents.executeJavaScript(`document.querySelector('#chat-close').click()`);
+        await open();
+        await until(`document.querySelector('${sdkCard} [role=status]')?.textContent.startsWith('Building')`);
+        assert.deepEqual(await contents.executeJavaScript(sdkButtons), ['Cancel'],
+            'The live snapshot restores progress over a build offer replayed from history');
+    } finally {
+        snapshotPending = [];
+    }
+    emit('workbench.resolved', { kind: 'download', requestId: buildOffer.requestId, action: 'build', outcome: 'declined' });
+    await until(`${pendingReveal}.inert`);
+    await contents.executeJavaScript(`${pendingReveal}.style.removeProperty('max-inline-size')`);
 
     emit('workbench.plan', { requestId: 'long-plan', summary: 'Plan detail.\n\n'.repeat(30), actions: [] });
     await pendingPage('plan', '');
