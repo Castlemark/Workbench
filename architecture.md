@@ -198,6 +198,17 @@ inline styles. Markdown typography is independent of card padding and color.
 The ticket page and dashboard cards opt into a surface; chat and previews
 control their own spacing and scrolling.
 
+The [Markdown renderer](src/markdown.mjs) routes explicit `.scratch/` Markdown
+links through the document viewer, including in chat where there is no source
+document. Other relative Markdown links need a source document to resolve
+against. The viewer still uses the authenticated document API, which determines
+which files can be opened.
+
+Document links share hover previews and viewer navigation. Previews render
+in the link's active dialog or popover. When opened from modal chat, the
+viewer renders above it so Back preserves the open session, draft, and
+transcript instead of recreating the chat.
+
 ## Language analysis
 
 The agent hub registers one permission-checked custom tool,

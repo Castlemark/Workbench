@@ -124,6 +124,10 @@ export function installDocumentPreviews(requestDocument) {
         anchor?.removeAttribute('aria-describedby');
         anchor = link;
         link.setAttribute('aria-describedby', panel.id);
+        const host = link.closest(':modal, :popover-open') ?? document.body;
+        if (panel.parentElement !== host) {
+            host.append(panel);
+        }
         const current = ++request;
         eyebrow.textContent = `PREVIEW / ${kind(source)}`;
         title.textContent = link.textContent.trim() || source;
@@ -200,7 +204,9 @@ export function installDocumentPreviews(requestDocument) {
         if (!panel.contains(event.target) && !anchor?.contains(event.target)) hide();
     });
     document.addEventListener('keydown', event => {
-        if (event.key === 'Escape' && !event.defaultPrevented && !panel.hidden && !document.querySelector(':modal, :popover-open')) {
+        const surface = event.target instanceof Element && event.target.closest(':modal, :popover-open');
+        if (event.key === 'Escape' && !event.defaultPrevented && !panel.hidden
+            && (surface ? surface === panel.parentElement : !document.querySelector(':modal, :popover-open'))) {
             event.preventDefault();
             const link = anchor;
             const returnFocus = panel.contains(document.activeElement);
@@ -210,7 +216,10 @@ export function installDocumentPreviews(requestDocument) {
                 link.focus();
             }
         }
-    });
+    }, true);
+    document.addEventListener('close', event => {
+        if (event.target === panel.parentElement) hide();
+    }, true);
     document.addEventListener('workbench:navigate', hide);
     addEventListener('scroll', event => !panel.hidden && !panel.contains(event.target) && place(), true);
     addEventListener('resize', () => !panel.hidden && place());

@@ -1,5 +1,6 @@
 import { hasStepDelivery } from './step-state.mjs';
 import { blockerText, isDoneStatus, ticketLabel, ticketStatuses } from './insights.mjs';
+import { documentHref } from './markdown.mjs';
 import { createMotionVisibilityObserver, motionAllowed } from './motion.mjs';
 
 const width = 148;
@@ -18,7 +19,7 @@ const svgNamespace = 'http://www.w3.org/2000/svg';
 export function documentLink(ticket) {
     const link = document.createElement('a');
     link.textContent = ticket.title;
-    link.href = `/ticket.html#${new URLSearchParams({ source: ticket.source })}`;
+    link.href = documentHref(ticket.source);
     link.rel = 'noopener noreferrer';
     return link;
 }

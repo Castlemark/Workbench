@@ -5,15 +5,35 @@ import { loadDocument } from './renderer-request.mjs';
 const $ = selector => document.querySelector(selector);
 
 export function installDocumentNavigation(requestDocument) {
+    const dashboard = $('#dashboard');
+    const view = $('#document-view');
+    const overlay = $('#document-overlay');
+    let originDialog = null;
     let request = 0;
     const navigation = createNavigation(window, async url => {
         const current = ++request;
         document.dispatchEvent(new Event('workbench:navigate'));
         const isHome = url.pathname === '/';
-        $('#dashboard').hidden = !isHome;
-        $('#document-view').hidden = isHome;
-        $(isHome ? '#dashboard' : '#document-view').scrollTo(0, 0);
-        window.scrollTo(0, 0);
+        const fromDialog = !isHome && originDialog?.matches(':modal');
+        const wasOverlay = overlay.open;
+        dashboard.hidden = !isHome && !fromDialog;
+        view.hidden = isHome;
+        if (fromDialog) {
+            if (!wasOverlay) {
+                overlay.append(view);
+                overlay.showModal();
+            }
+            overlay.scrollTo(0, 0);
+        } else {
+            if (wasOverlay) {
+                overlay.after(view);
+                overlay.close();
+            }
+            if (!wasOverlay || !isHome) {
+                (isHome ? dashboard : view).scrollTo(0, 0);
+                window.scrollTo(0, 0);
+            }
+        }
         if (isHome) {
             document.title = 'Workbench';
             return;
@@ -51,13 +71,23 @@ export function installDocumentNavigation(requestDocument) {
     });
 
     $('#document-back').onclick = () => navigation.back();
+    overlay.addEventListener('cancel', event => {
+        event.preventDefault();
+        navigation.back();
+    });
+    document.addEventListener('close', event => {
+        if (event.target === originDialog && !originDialog.open) originDialog = null;
+    }, true);
     document.addEventListener('click', event => {
         if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
             return;
         }
         const link = event.target instanceof Element ? event.target.closest('a[href]') : null;
-        const href = link?.getAttribute('href');
-        if (href?.startsWith('#') && !$('#document-view').hidden && $('#ticket-contents').contains(link)) {
+        if (!link || link.hasAttribute('download') || (link.target && link.target !== '_self')) {
+            return;
+        }
+        const href = link.getAttribute('href');
+        if (href.startsWith('#') && !view.hidden && $('#ticket-contents').contains(link)) {
             event.preventDefault();
             const target = document.getElementById(href.slice(1));
             if (target && $('#ticket-contents').contains(target)) {
@@ -65,7 +95,10 @@ export function installDocumentNavigation(requestDocument) {
             }
             return;
         }
-        if (link && !link.hasAttribute('download') && (!link.target || link.target === '_self') && navigation.open(link.href)) {
+        if (location.pathname === '/' && link.origin === location.origin && link.pathname === '/ticket.html') {
+            originDialog = link.closest(':modal');
+        }
+        if (navigation.open(link.href)) {
             event.preventDefault();
         }
     });

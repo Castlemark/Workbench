@@ -50,6 +50,8 @@
 .actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 #error, #document-error { padding: 16px; border: 1px solid var(--error-border); border-radius: 8px; color: var(--danger-text); white-space: pre-wrap; }
 #document-back { margin-bottom: 20px; }
+#document-overlay { inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; border-radius: 0; background: var(--canvas); }
+#document-overlay #document-kind { color: var(--muted); }
 dialog { max-width: 500px; width: calc(100% - 40px); padding: 26px; border: 1px solid var(--danger); border-radius: 12px; background: var(--popover-surface); color: var(--text); }
 dialog::backdrop { background: #000a; }
 dialog h2 { overflow-wrap: anywhere; }

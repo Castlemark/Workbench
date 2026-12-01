@@ -165,7 +165,7 @@ rows.push(
     event('tool.execution_complete', { toolCallId: 'search', success: true, result: 'One match' })
 );
 rows.push(event('assistant.message', {
-    messageId: 'answer', content: '### Results\n\nFinished checking the files.\n\n> See [details](https://example.com) in `example.md`.'
+    messageId: 'answer', content: '### Results\n\nFinished checking the files.\n\n> See [details](.scratch/fixture/issues/01-first.md) in `example.md`.'
 }));
 const readPair = (id, late = false) => {
     const requestId = `${id}-access`;
@@ -1318,6 +1318,37 @@ async function checkChat(contents) {
         return [top, document.documentElement.clientHeight - bottom].map(Math.round);
     })()`);
     assert.deepEqual(await chatPopupGaps(), [16, 16], 'The chat popup leaves 16px above and below');
+    const ticketLink = `document.querySelector('#chat-log a[href^="/ticket.html"]')`;
+    const ticketPoint = await contents.executeJavaScript(`(() => {
+        const link = ${ticketLink};
+        link.scrollIntoView({ block: 'center' });
+        const { left, top, width, height } = link.getBoundingClientRect();
+        return { x: left + width / 2, y: top + height / 2 };
+    })()`);
+    await pointer('mouseMoved', ticketPoint.x, ticketPoint.y);
+    await until(`(() => {
+        const preview = document.querySelector('#document-preview');
+        const { left, right, top, bottom } = preview.getBoundingClientRect();
+        return !preview.hidden && preview.querySelector('article').textContent.trim() === 'Preview contents'
+            && preview.contains(document.elementFromPoint((left + right) / 2, (top + bottom) / 2));
+    })()`);
+    await contents.executeJavaScript(`document.querySelector('#chat-input').value = 'Unsent ticket draft'`);
+    await clickAt(ticketPoint.x, ticketPoint.y);
+    await until(`(() => {
+        const back = document.querySelector('#document-back');
+        const { left, top, width, height } = back.getBoundingClientRect();
+        const x = left + width / 2, y = top + height / 2;
+        return document.querySelector('#ticket-title').textContent === 'Preview fixture'
+            && back.contains(document.elementFromPoint(x, y));
+    })()`);
+    await contents.executeJavaScript(`document.querySelector('#document-back').click()`);
+    await until(`location.pathname === '/' && document.querySelector('#chat-dialog').matches(':modal')
+        && document.querySelector('#chat-input').value === 'Unsent ticket draft' && ${ticketLink}.checkVisibility()`);
+    await contents.executeJavaScript(`(() => {
+        const input = document.querySelector('#chat-input');
+        input.value = '';
+        input.focus();
+    })()`);
     await until(`document.querySelector('#chat-pending-requests .permission h3')?.textContent === 'Update file'`);
     const transcriptEdges = `(${edgeFades})(document.querySelector('#chat-log'))`;
     await contents.executeJavaScript(`document.querySelector('#chat-log').scrollTop = 0`);

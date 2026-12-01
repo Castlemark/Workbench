@@ -56,10 +56,9 @@ function configure(markdown) {
 
     markdown.renderer.rules.link_open = (tokens, index, options, environment, renderer) => {
         const token = tokens[index];
-        const href = token.attrGet('href');
-        if (environment.source && href && !/^(?:[a-z][a-z\d+.-]*:|\/\/|#)/i.test(href) && /\.md(?:[?#]|$)/i.test(href)) {
-            const url = new URL(href, `https://tracker.invalid/${environment.source}`);
-            token.attrSet('href', `/ticket.html#${new URLSearchParams({ source: decodeURIComponent(url.pathname.slice(1)) })}`);
+        const href = resolveDocumentHref(token.attrGet('href'), environment.source);
+        if (href) {
+            token.attrSet('href', href);
         }
         token.attrSet('rel', 'noopener noreferrer');
         return renderer.renderToken(tokens, index, options);
@@ -68,12 +67,38 @@ function configure(markdown) {
     return markdown;
 }
 
+export function documentHref(source) {
+    return `/ticket.html#${new URLSearchParams({ source })}`;
+}
+
+function resolveDocumentHref(href, source) {
+    if (!href || /^(?:[a-z][a-z\d+.-]*:|\/\/|#)/i.test(href) || !/\.md(?:[?#]|$)/i.test(href)) {
+        return null;
+    }
+    const trackerPath = /^(?:\.?\/)?\.scratch\//.test(href);
+    if (!trackerPath && !source) {
+        return null;
+    }
+    const origin = 'https://tracker.invalid';
+    const base = trackerPath ? `${origin}/` : `${origin}/${source}`;
+    const url = new URL(href, base);
+    if (url.origin !== origin || (trackerPath && !url.pathname.startsWith('/.scratch/'))) {
+        return null;
+    }
+    try {
+        return documentHref(decodeURIComponent(url.pathname.slice(1)));
+    } catch (error) {
+        if (!(error instanceof URIError)) throw error;
+        return null;
+    }
+}
+
 const notJiraProjects = new Set(['UTF', 'SHA', 'ISO', 'RFC', 'TLS', 'SSL', 'HTTP', 'HTTPS', 'TCP', 'UDP', 'IPV', 'MD', 'AES', 'RSA', 'ECMA', 'ES', 'GPT', 'CVE', 'COVID', 'WCAG', 'ARM', 'X']);
 const referencePattern = /(?<![\w/-])(\.scratch\/[\w.\/-]+\.md)(?![\w/-])|(?<![\w-])((?=[0-9a-f]*[a-f])(?=[0-9a-f]*\d)[0-9a-f]{7,40})(?![\w-])|(?<![\w-])(([A-Z][A-Z0-9]+)-\d+)(?![\w-])/g;
 
 export function referenceHref(match, references = {}) {
     if (match[1]) {
-        return references.documents?.has(match[1]) ? `/ticket.html#${new URLSearchParams({ source: match[1] })}` : null;
+        return references.documents?.has(match[1]) ? documentHref(match[1]) : null;
     }
     if (match[2]) {
         return references.commitBase ? `${references.commitBase}${match[2]}` : null;

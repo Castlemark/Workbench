@@ -295,6 +295,28 @@ test('Markdown extensions never enable raw HTML or executable links and leave UR
     assert.match(html, /<code>https:\/\/example.com<\/code>/);
 });
 
+test('Markdown routes explicit tracker links to the viewer without a source document', () => {
+    const ticket = '.scratch/auto-updates/issues/05-macos-release-notification.md';
+    const html = renderMarkdown([
+        `[Ticket](${ticket})`,
+        '[Spec](/.scratch/auto-updates/spec.md)',
+        '[Map](./.scratch/another%20feature/map.md)',
+        '[External](https://example.com/.scratch/feature/spec.md)',
+        '[Relative](README.md)',
+        '[Outside tracker](.scratch/../README.md)',
+        '[Malformed encoding](.scratch/feature/%FF.md)'
+    ].join('\n'), undefined, { hideHandoff: true });
+    const hrefs = [...html.matchAll(/href="([^"]+)"/g)].map(([, href]) => href);
+    const sources = [ticket, '.scratch/auto-updates/spec.md', '.scratch/another feature/map.md'];
+    assert.deepEqual(hrefs, [
+        ...sources.map(source => `/ticket.html#${new URLSearchParams({ source })}`),
+        'https://example.com/.scratch/feature/spec.md', 'README.md', '.scratch/../README.md', '.scratch/feature/%FF.md'
+    ]);
+
+    const nested = renderMarkdown(`[Ticket](${ticket})`, '.scratch/other/issues/01-other.md');
+    assert.match(nested, /href="\/ticket.html#source=\.scratch%2Fauto-updates%2Fissues%2F05-macos-release-notification.md"/);
+});
+
 test('Markdown documents render structure and local document links without enabling untrusted HTML or scripts', () => {
     const html = renderMarkdown([
         '# Spec heading', '', '**Important**', '', '- First ticket', '',
