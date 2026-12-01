@@ -1,7 +1,7 @@
 {
   "format": "workbench-dashboard",
   "version": 2,
-  "revision": 8,
+  "revision": 11,
   "items": [
     {
       "id": "6507286d-4dbe-4813-af45-c872ca1dee2e",
@@ -21,6 +21,8 @@
       "title": "Editor-independent language adapters",
       "context": "Spec/map: .scratch/language-adapters/spec.md\nRead the current tracker and ticket dependencies before acting.",
       "source": ".scratch/language-adapters/spec.md",
+      "workflowBranch": "language-adapters",
+      "targetBranch": "main",
       "currentStepId": "review",
       "inferredHistory": [
         {
@@ -32,7 +34,7 @@
           "nextStepId": "tickets"
         }
       ],
-      "status": "ready",
+      "status": "awaiting-confirmation",
       "history": [
         {
           "stepId": "tickets",
@@ -47,9 +49,9 @@
           "notes": "## Editor-independent language adapters — implementation complete\n- Local integration branch `language-adapters` at `0180065`, checked out in `C:\\Users\\Marc\\Git\\workbench-language-adapters`. All nine [tickets](.scratch/language-adapters/issues/) are resolved on that branch. `main` advanced independently to `9ba5aab`; those changes were not merged into the integration branch.\n- The [spec](.scratch/language-adapters/spec.md) and [ticket 08](.scratch/language-adapters/issues/08-explicit-dotnet-build.md) record the accepted limitation: custom MSBuild tasks can use the network after explicit build approval. This supersedes the earlier requirement to control all build-time downloads, not the separate consent requirement for Workbench-managed downloads. Implicit restore remains disabled.\n- Review fixes landed in `77305e3`. Verification on the integration branch: 217 Node tests passed, 2 Windows symlink cases skipped, and all 5 renderer journeys passed. SDK and package download flows were tested with simulations.\n- No push, PR, or dashboard update. Dashboard confirmation remains with the user."
         }
       ],
-      "messageId": null,
+      "messageId": "e5b780a7-4130-4780-adb9-2a327753715a",
       "error": null,
-      "updatedAt": "2026-11-30T17:52:50.783Z",
+      "updatedAt": "2026-12-01T12:39:52.928Z",
       "sessionId": "b0f880d4-1de9-42ee-b57b-87897885a672"
     }
   ]

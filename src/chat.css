@@ -95,7 +95,7 @@ dialog.chat-frame::backdrop { background: rgb(8 8 14 / 70%); }
 @keyframes spin { to { transform: rotate(360deg); } }
 @property --chat-shine-angle {
     syntax: "<angle>";
-    inherits: false;
+    inherits: true;
     initial-value: 0deg;
 }
 @keyframes chat-shimmer {
@@ -334,7 +334,7 @@ dialog.completion-dialog:has(.completion-progress:not([hidden])) { height: min(5
 .chat-freeform .primary { margin-top: 0; }
 .chat-error, #chat-error { color: #ff9aa5; font-size: 13px; margin: 0; }
 .chat-notice { color: var(--muted); font-size: 12px; font-style: italic; margin: 0; }
-.chat-activity { flex: none; margin: 8px 20px 0; color: var(--muted); font-size: 12px; }
+.chat-activity { flex: none; margin: 8px 20px; color: var(--muted); font-size: 12px; }
 .chat-activity:not(:has(.chat-intent:not([hidden]), .chat-subagents:not([hidden]))) { display: none; }
 .chat-subagents > summary { display: flex; align-items: center; gap: 8px; width: fit-content; max-width: 100%; list-style: none; }
 #chat-dialog:has(> .chat-tickets[open]:not([hidden])) { overflow-y: auto; }
@@ -373,20 +373,36 @@ dialog.completion-dialog:has(.completion-progress:not([hidden])) { height: min(5
 .chat-intent[hidden] { display: none; }
 .chat-intent .pickaxe { position: static; flex: none; width: 22px; height: 20px; }
 @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+    /* Keep the glow above the row background but below the clipped text gradient. */
+    :is(.chat-tool:is(.running, [data-launch-state="running"]) > summary, .chat-subagent) {
+        isolation: isolate;
+    }
     :is(.chat-tool:is(.running, [data-launch-state="running"]) > summary > .chat-tool-title,
         .chat-subagent-name) {
-        --chat-shine-text: linear-gradient(105deg, var(--muted) 40%, #d7d4e0 50%, var(--muted) 60%);
+        position: relative;
+        background: linear-gradient(105deg, var(--muted) 40%, #d7d4e0 50%, var(--muted) 60%) 0 0 / 200% 100% no-repeat text;
         color: transparent;
     }
     :is(.chat-tool:is(.running, [data-launch-state="running"]) > summary > .chat-tool-title,
+        .chat-subagent-name)::before {
+        content: '';
+        position: absolute;
+        inset: 0;
+        z-index: -1;
+        border-radius: 4px;
+        pointer-events: none;
+        background: var(--chat-shine-glow);
+    }
+    :is(.chat-tool:is(.running, [data-launch-state="running"]) > summary > .chat-tool-title,
         .chat-subagent-name, .chat-activity .chat-intent:not([hidden]) > span) {
-        background:
-            var(--chat-shine-text, none) 0 0 / 200% 100% no-repeat text,
-            radial-gradient(ellipse 42% 75% at
+        --chat-shine-glow: radial-gradient(ellipse 42% 75% at
                 calc(50% + 43% * cos(var(--chat-shine-angle))) calc(50% + 48% * sin(var(--chat-shine-angle))),
                 rgb(255 255 255 / 12%), transparent) center / 100% 100% no-repeat;
-        border-radius: 4px;
         animation: chat-shimmer 2.8s linear infinite;
+    }
+    .chat-activity .chat-intent:not([hidden]) > span {
+        background: none, var(--chat-shine-glow);
+        border-radius: 4px;
     }
 }
 .chat-tool > summary[data-motion-offscreen]::after,

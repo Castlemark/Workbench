@@ -41,7 +41,8 @@ transitions stay in CSS.
 The workflow graph pauses looping motion outside the visible scroll area and
 resumes the same animation when it returns. Chat tool summaries and running
 subagent rows use the same visibility check, including inside preview
-transcripts. These pauses affect presentation, not agent activity. Transcript
+transcripts. The moving glow paints behind the text sweep on running summaries
+and task names. These pauses affect presentation, not agent activity. Transcript
 resize animation transactions measure their rows before starting the animations.
 Live reply and reasoning chunks in the main transcript update the accumulated
 text immediately and batch rendering by animation frame. Collapsed reasoning

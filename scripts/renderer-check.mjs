@@ -1827,6 +1827,12 @@ async function checkChat(contents) {
     ]);
     await contents.executeJavaScript(`document.querySelector('#chat-subagents').open = true`);
     await until(`document.querySelector('.chat-subagent-name').checkVisibility()`);
+    const activityGap = `(() => {
+        const activity = document.querySelector('#chat-activity').getBoundingClientRect();
+        const composer = document.querySelector('#chat-composer').getBoundingClientRect();
+        return composer.top - activity.bottom;
+    })()`;
+    const delegatedActivityGap = await contents.executeJavaScript(activityGap);
     const runningTitles = `[
         document.querySelector('#chat-log [data-launch-state="running"] > summary > .chat-tool-title'),
         document.querySelector('.chat-subagent-name')
@@ -1838,18 +1844,20 @@ async function checkChat(contents) {
         const phases = [0, .25, .5, .75].map(phase => {
             animation.currentTime = animation.effect.getTiming().duration * phase;
             const style = getComputedStyle(title);
-            return [style.backgroundPosition, style.backgroundImage.match(/ at ([^,]+),/)?.[1]];
+            return [style.backgroundPosition, getComputedStyle(title, '::before').backgroundImage.match(/ at ([^,]+),/)?.[1]];
         });
         animation.currentTime = time;
-        return { phases, clip: getComputedStyle(title).backgroundClip };
+        return { phases, clip: getComputedStyle(title).backgroundClip, glowLayer: getComputedStyle(title, '::before').zIndex };
     })`);
     for (const effect of shine) {
         assert.ok(effect, 'Running summaries and task labels both use the shine');
-        assert.equal(effect.clip, 'text, border-box');
+        assert.equal(effect.clip, 'text', 'Only the letter sweep paints on the title');
+        assert.equal(effect.glowLayer, '-1', 'The orbiting glow paints behind the letters');
         assert.equal(new Set(effect.phases.map(([position]) => position)).size, 4, 'The letter shine still sweeps');
         assert.deepEqual(effect.phases.map(([, position]) => position), ['93% 50%', '50% 98%', '7% 50%', '50% 2%'],
             'The background light passes through all four sides of the title');
     }
+    assert.ok(delegatedActivityGap >= 8, `Expanded delegated tasks leave room above the composer: ${delegatedActivityGap}px`);
     for (const feature of [{ name: 'prefers-reduced-motion', value: 'reduce' }, { name: 'forced-colors', value: 'active' }]) {
         await contents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [feature] });
         assert.deepEqual(await contents.executeJavaScript(`${runningTitles}.map(title =>
@@ -1926,11 +1934,20 @@ async function checkChat(contents) {
         await contents.executeJavaScript(`(() => {
             const filler = document.createElement('div');
             filler.id = 'subagent-size-fixture';
-            filler.style.cssText = 'height: 200vh; flex: none';
+            filler.className = 'chat-message assistant markdown-body';
+            for (let index = 0; index < 60; index += 1) {
+                const paragraph = document.createElement('p');
+                paragraph.textContent = 'A paragraph from a long subagent response.';
+                filler.append(paragraph);
+            }
             document.querySelector('#subagent-preview .chat-log').append(filler);
             document.querySelector('#chat-log').dispatchEvent(new Event('scroll'));
         })()`);
         const long = await contents.executeJavaScript(subagentBounds);
+        assert.ok(await contents.executeJavaScript(`(() => {
+            const message = document.querySelector('#subagent-size-fixture');
+            return message.clientHeight > message.parentElement.clientHeight && message.scrollHeight === message.clientHeight;
+        })()`), 'A long assistant message stays full height instead of scrolling on its own');
         assert.equal(long.wedge, short.wedge, 'Growing does not flip the preview');
         assert.ok(long.overflowing && long.height > short.height, JSON.stringify({ short, long }));
         assert.ok(above
@@ -2357,6 +2374,7 @@ async function checkChat(contents) {
     emit('assistant.turn_start', {});
     emit('assistant.intent', { intent: 'About to stop' });
     await until(`document.querySelector('#chat-log > .chat-progress')?.textContent === 'About to stop'`);
+    assert.ok(await contents.executeJavaScript(activityGap) >= 8, 'The intent line leaves room above the composer');
     const workingLabel = `document.querySelector('#chat-intent > span')`;
     assert.deepEqual(await contents.executeJavaScript(`(() => {
         const label = ${workingLabel};
