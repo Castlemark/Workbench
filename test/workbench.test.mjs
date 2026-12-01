@@ -802,7 +802,9 @@ test('all workflows traverse alternatives, ticket loops and review/fix merges wi
                     assert.equal(messages.at(-1).previousSessionId, index === 0 ? null : 'session-1');
                     assert.equal(state.items[0].sessionId, 'session-1');
                     assert.ok(messages.at(-1).prompt.includes(`"${current.skill}" skill`));
-                    assert.ok(messages.at(-1).prompt.includes('Do not commit, push'));
+                    assert.ok(messages.at(-1).prompt.includes(stepId === 'fix'
+                        ? 'follow the active chat permission mode'
+                        : 'Do not commit, push'));
                     assert.equal(state.items[0].history.length, index);
                     assert.equal(state.items[0].status, 'awaiting-confirmation');
                     await assert.rejects(board.startStep(operation(state)), { code: 'STEP_BUSY' });
@@ -1419,6 +1421,19 @@ test('git file references normalize Windows separators before validating and ded
     const notes = 'See Assets\\Code\\A.cs:12:3, Assets/Code/A.cs and Docs\\adr/0001.md. '
         + 'Skip ..\\Assets\\A.cs, Assets\\..\\secret and Assets/sub\\./file.';
     assert.deepEqual(referencedPaths(notes), ['Assets/Code/A.cs', 'Docs/adr/0001.md']);
+});
+
+test('only review fixes use the chat permission mode for the local commit', () => {
+    const work = { id: 'work', title: 'Example work', workflow: 'feature', workflowBranch: 'feature/widget', history: [] };
+    const workflow = workflows.find(candidate => candidate.id === work.workflow);
+    const promptFor = id => skillPrompt(work, workflow.steps.find(step => step.id === id), 'state.json');
+    const fix = promptFor('fix');
+    assert.match(fix, /Commit the verified fixes before handing off for re-review, and record the commit SHA/);
+    assert.match(fix, /Commit the review fixes on "feature\/widget"/);
+    assert.match(fix, /follow the active chat permission mode and its tool approval prompts/);
+    assert.match(fix, /Do not push, publish, or open a PR as part of this step/);
+    assert.doesNotMatch(fix, /Do not commit, push, publish, or open a PR without separate explicit user approval/);
+    assert.match(promptFor('implement'), /Do not commit, push, publish, or open a PR without separate explicit user approval/);
 });
 
 test('the first skill creates a checked-out workflow branch and records its destination before sending', async t => {

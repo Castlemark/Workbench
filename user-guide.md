@@ -339,8 +339,10 @@ as does **View previous chat**. The chat popup fades and slides in and out
 unless reduced motion is enabled. Closing the popup itself does not change session
 status. Only starting the selected next step or reopening its active session
 enables chat interaction.
-The dashboard never
-commits, pushes, or opens PRs on its own; prompts require your approval for those.
+The dashboard never commits, pushes, or opens PRs on its own. In **Fix review
+findings**, the agent follows the chat's permission mode for the local fix
+commit. Other workflow step prompts require separate approval for commits,
+pushes, publishing, and PR creation.
 
 The skills must be available to the Copilot CLI (for example through the
 `mattpocock-skills` plugin). If a skill is unavailable, the agent is instructed to
@@ -596,8 +598,13 @@ see all paths.
 
 These are deliberately explicit review gates, even when implementation skills
 perform an internal review. Optimization and simplification compose existing skills;
-they are not names of new skills. Each request stops at its step boundary. It
-requires separate user approval before commits, pushes, publishing, or PR creation.
+they are not names of new skills. Each request stops at its step boundary.
+**Fix review findings** asks the agent to commit verified fixes locally before
+re-review, under the active chat permission mode, and record the commit SHA
+in the handoff. If the commit is blocked or awaiting approval, the handoff
+reports that the fixes remain uncommitted. The step does not push, publish, or
+open a PR. Other workflow steps require separate user approval for those
+actions and for commits.
 `implement-spec` normally uses integration branches, worktrees, commits, and merges;
 its prompt requires approval for those operations rather than bypassing that policy.
 
