@@ -31,7 +31,8 @@ const catalog = { agents: [{ name: 'reviewer', displayName: 'Reviewer' }],
     models: [{ id: 'large', name: 'A very long example model label', efforts: ['medium'] }],
     defaults: { model: 'large' }, auth: { authenticated: true } };
 let fixtureBranch;
-const getState = async () => ({ revision: 1, items: queue, workflows, projectWorkflows: [], references: {}, artifact: 'fixture',
+let projectWorkflows = [];
+const getState = async () => ({ revision: 1, items: queue, workflows, projectWorkflows, references: {}, artifact: 'fixture',
     ...(fixtureBranch !== undefined ? { currentBranch: fixtureBranch } : {}) });
 const stepStarts = [];
 let workflowDeliveryCalls = 0;
@@ -103,9 +104,10 @@ const board = {
         Object.assign(item, { status: 'awaiting-confirmation', sessionId: work.sessionId });
         return getState();
     },
-    async completeStep({ workId, stepId, notes }) {
+    async completeStep({ workId, stepId, notes, trackerFolder }) {
         const item = queue.find(item => item.id === workId);
         assert.equal(stepId, item.currentStepId);
+        if (trackerFolder) item.trackerFolder = trackerFolder;
         item.history.push({ stepId, nextStepId: 'spec', notes });
         Object.assign(item, { status: 'ready', currentStepId: 'spec' });
         return getState();
@@ -1311,11 +1313,11 @@ async function checkChat(contents) {
     await until(`document.querySelector('#chat-model').value === 'large' && !document.querySelector('#chat-model').disabled`);
     assert.equal(await contents.executeJavaScript(`document.querySelector('#chat-dialog').dataset.mode`), 'interactive');
     await until(`getComputedStyle(document.querySelector('#chat-dialog')).transform === 'none'`);
-    const popupGaps = await contents.executeJavaScript(`(() => {
+    const chatPopupGaps = () => contents.executeJavaScript(`(() => {
         const { top, bottom } = document.querySelector('#chat-dialog').getBoundingClientRect();
         return [top, document.documentElement.clientHeight - bottom].map(Math.round);
     })()`);
-    assert.deepEqual(popupGaps, [16, 16], 'The chat popup leaves 16px above and below');
+    assert.deepEqual(await chatPopupGaps(), [16, 16], 'The chat popup leaves 16px above and below');
     await until(`document.querySelector('#chat-pending-requests .permission h3')?.textContent === 'Update file'`);
     const transcriptEdges = `(${edgeFades})(document.querySelector('#chat-log'))`;
     await contents.executeJavaScript(`document.querySelector('#chat-log').scrollTop = 0`);
@@ -2785,18 +2787,28 @@ async function checkChat(contents) {
     await until(`!document.querySelector('#chat-log .chat-start-feedback')
         && document.querySelector('#chat-log').textContent.includes('Shape the idea')`);
     emit('assistant.turn_start', {});
+    projectWorkflows = ['proposed', 'corrected'].map(name => ({
+        folder: `.scratch/${name}`, source: `.scratch/${name}/spec.md`, tickets: []
+    }));
+    await contents.executeJavaScript(`document.querySelector('#refresh').click()`);
     const note = '- Keep **saved files only**.';
-    emit('assistant.message', { messageId: 'legitimate-handoff', content: draft(note) });
+    emit('assistant.message', { messageId: 'legitimate-handoff', content: draft(`Tracker folder: .scratch/proposed\n\n${note}`) });
     sessionStatus = 'idle';
     emit('session.idle', {});
     await until(`!document.querySelector('#chat-finish-complete').disabled
         && document.querySelector('#chat-log').textContent.includes('Decisions ready.')`);
+    const tracker = `document.querySelector('#chat-finish-tracker:not([hidden]) select')`;
+    await until(`${tracker}?.options.length === 3`);
+    assert.equal(await contents.executeJavaScript(`${tracker}.value`), '.scratch/proposed');
+    await contents.executeJavaScript(`${tracker}.value = '.scratch/corrected'; ${tracker}.dispatchEvent(new Event('change', { bubbles: true }))`);
     assert.ok(await contents.executeJavaScript(`document.querySelector('#chat-finish-details').inert
         && !document.querySelector('#chat-log').textContent.includes('saved files only')
         && !document.querySelector('#chat-log').textContent.includes('A different work item.')`));
     await contents.executeJavaScript(`document.querySelector('#chat-finish-complete').click()`);
     const disclosure = `document.querySelector('.timeline details')`;
     await until(`${disclosure}?.querySelector('.timeline-notes')?.textContent.includes('saved files only')`);
+    assert.equal(queue.find(item => item.id === skillRequest.workId).trackerFolder, '.scratch/corrected');
+    projectWorkflows = [];
     await contents.executeJavaScript(`document.querySelector('#chat-close').click()`);
     assert.deepEqual(await contents.executeJavaScript(`(() => {
         const detail = ${disclosure};
@@ -2992,6 +3004,15 @@ async function checkChat(contents) {
         await until(`document.querySelector('#chat-pending-reveal').inert`);
         assert.equal(responses.at(-1)?.requestId, requestId);
         assert.equal(responses.at(-1)?.answer, choices[1]);
+
+        await contents.debugger.sendCommand('Emulation.setDeviceMetricsOverride', {
+            width: 1200, height: 1400, deviceScaleFactor: 1, mobile: false
+        });
+        try {
+            assert.deepEqual(await chatPopupGaps(), [16, 16], 'The chat popup keeps the same margins in a tall viewport');
+        } finally {
+            await contents.debugger.sendCommand('Emulation.clearDeviceMetricsOverride');
+        }
 
         delta('close-test', 'Closed fixture **not painted**');
         await until(reply('Closed fixture'));

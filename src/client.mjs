@@ -271,7 +271,18 @@ function finishFor(work, step, workflow) {
     return {
         status: work.status,
         choosesPath: transitionsFor(workflow, step.id).length > 1,
-        complete: ({ notes, evidence }) => update('complete', { ...operation(work, step), confirmed: true, notes, evidence }, { throwOnFailure: true }),
+        tracker: ['shape', 'design', 'spec', 'tickets'].includes(step.id) || work.project
+            ? () => {
+                const latest = liveWork(work);
+                return {
+                    saved: latest?.trackerFolder,
+                    suggested: latest?.project?.folder,
+                    folders: state.projectWorkflows.filter(project => project.folder).map(project => project.folder)
+                };
+            } : undefined,
+        complete: ({ notes, evidence, trackerFolder }) => update('complete', {
+            ...operation(work, step), confirmed: true, notes, evidence, trackerFolder
+        }, { throwOnFailure: true }),
         retry: () => update('retry', { ...operation(work, step), confirmed: true })
     };
 }

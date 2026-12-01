@@ -335,8 +335,9 @@ to continuing restores it.
 Keep early feature planning in one session through
 ticket creation so the agent retains context. **View last chat** reopens the
 latest session as a read-only transcript with a **Closed** status and lock icon,
-as does **View previous chat**. The chat popup fades and slides in and out
-unless reduced motion is enabled. Closing the popup itself does not change session
+as does **View previous chat**. The chat popup uses the available window height
+with a small margin above and below. It fades and slides in and out unless
+reduced motion is enabled. Closing the popup itself does not change session
 status. Only starting the selected next step or reopening its active session
 enables chat interaction.
 The dashboard never commits, pushes, or opens PRs on its own. In **Fix review
@@ -410,8 +411,13 @@ The first explicit path selection or skill invocation persists inferred progress
 and the work item's stable source identity in the dashboard artifact. It then uses the
 same durable, explicit confirmations as created work. Later tracker edits update
 ticket details but never override an invoked step or a manually chosen path.
-Existing created items whose context contains the exact source path are linked
-instead of duplicated, retaining their own confirmed progress.
+When a step creates a spec or map, the agent proposes its folder in the handoff.
+Check the **Tracker folder** field before completing the step. Workbench saves
+the selected folder on the workflow and reads its spec, map, and numbered
+tickets from there. You can also select a different discovered folder if needed.
+Existing workflows without a saved folder still link by their source or
+original context. A single exact source reference in confirmed spec or ticket
+notes can also recover the link without changing the workflow's progress.
 
 Discovery never edits tracker files or dispatches skills automatically.
 Filesystem scan failures are reported visibly.

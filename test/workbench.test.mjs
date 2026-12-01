@@ -581,6 +581,64 @@ test('created items linked to tracker artifacts stay single and retain explicitl
     assert.equal(state.items[0].status, 'awaiting-confirmation');
 });
 
+test('confirming a tracker folder saves the workflow link independently of the source file', async t => {
+    const { file } = await fixture(t);
+    const root = path.dirname(file);
+    const board = createWorkbench(file, async () => ({ messageId: 'message-1', sessionId: 'session-1' }), { projectRoot: root });
+    let state = await add(board);
+    state = await board.startStep(operation(state));
+    const folder = path.join(root, '.scratch', 'new-feature');
+    await mkdir(path.join(folder, 'issues'), { recursive: true });
+    const spec = path.join(folder, 'spec.md');
+    await writeFile(spec, '# Tracker with a different title\n');
+    await writeFile(path.join(folder, 'issues', '01-first.md'), '# First\n');
+    const confirmation = { ...operation(state), confirmed: true, notes: 'Approved.' };
+    for (const trackerFolder of ['.scratch/../outside', '.scratch/missing', '.scratch/new-feature/issues']) {
+        await assert.rejects(board.completeStep({ ...confirmation, trackerFolder }), { code: 'INVALID_INPUT' });
+    }
+    state = await board.completeStep({ ...confirmation, trackerFolder: '.scratch/new-feature' });
+    assert.equal(state.items.length, 1);
+    assert.equal(state.items[0].trackerFolder, '.scratch/new-feature');
+    assert.equal(state.items[0].project.tickets.length, 1);
+    assert.equal(state.items[0].currentStepId, 'spec');
+    assert.equal(JSON.parse(await readFile(file, 'utf8')).items[0].trackerFolder, '.scratch/new-feature');
+    await rm(spec);
+    await writeFile(path.join(folder, 'map.md'), '# Tracker map\n');
+    const reopened = await createWorkbench(file, async () => assert.fail('Must not dispatch'), { projectRoot: root }).getState();
+    assert.equal(reopened.items.length, 1);
+    assert.equal(reopened.items[0].id, state.items[0].id);
+    assert.equal(reopened.items[0].project.source, '.scratch/new-feature/map.md');
+    assert.equal(reopened.items[0].project.tickets.length, 1);
+});
+
+test('older workflows recover a ticket link only from an unambiguous confirmed handoff', async t => {
+    const { file } = await fixture(t);
+    const root = path.dirname(file);
+    const board = createWorkbench(file, async () => ({ messageId: 'message-1', sessionId: 'session-1' }), { projectRoot: root });
+    let state = await add(board);
+    const id = state.createdId;
+    state = await board.startStep(operation(state));
+    state = await board.completeStep({ ...operation(state), confirmed: true });
+    state = await board.startStep(operation(state));
+    for (const name of ['actual', 'other']) {
+        const folder = path.join(root, '.scratch', name);
+        await mkdir(path.join(folder, 'issues'), { recursive: true });
+        await writeFile(path.join(folder, 'spec.md'), '# Not the dashboard title\n');
+        await writeFile(path.join(folder, 'issues', '01-first.md'), '# First\n');
+    }
+    const notes = 'See [the spec](.scratch/actual/spec.md).';
+    state = await board.completeStep({ ...operation(state), confirmed: true, notes });
+    let work = state.items.find(item => item.id === id);
+    assert.equal(work.currentStepId, 'tickets');
+    assert.equal(work.project?.tickets[0].source, '.scratch/actual/issues/01-first.md');
+    assert.equal(work.trackerFolder, undefined, 'Reading confirmed notes does not rewrite legacy workflow state');
+    state = await board.updateOutcomeNotes({
+        revision: state.revision, workId: id, historyIndex: 1, notes: `${notes} See also [.scratch/other/spec.md](.scratch/other/spec.md).`
+    });
+    work = state.items.find(item => item.id === id);
+    assert.equal(work.project, undefined, 'Do not guess between two tracker references');
+});
+
 test('project scanning handles absent trackers, unknown status, maps, and read errors explicitly', async t => {
     const { file } = await fixture(t);
     const root = path.dirname(file);

@@ -6,7 +6,7 @@ export { WorkbenchError } from './errors.mjs';
 import { acceptsStepSkillInput, workflowFor, workflows, skillPrompt, transitionsFor } from './workflows.mjs';
 import { hasStepDelivery, isStepDeliveryRejected, needsDeliveryVerification } from './step-state.mjs';
 import { closeProjectWorkflow, completionSummaryTarget, readCompletionSummary, readProjectDocument, scanProjectWorkflows } from './project-workflows.mjs';
-import { dashboardItems, linkProjects } from './dashboard-projection.mjs';
+import { dashboardItems, isTrackerFolder, linkProjects } from './dashboard-projection.mjs';
 import { createDashboardStorage } from './dashboard-storage.mjs';
 import { evidenceFields } from './insights.mjs';
 import { commitWorkflowRecords, createWorkflowBranch, currentWorkflowBranch, deliverWorkflowBranch, gitActivity, referencedPaths, repositoryWebUrl, workingTreeFiles } from './git.mjs';
@@ -69,6 +69,7 @@ function validate(state) {
             || !(work.completionSummary === undefined || (work.currentStepId === null
                 && isProjectFilePath(work.completionSummary) && /^\.scratch\/[^/]+\/issues\/workflow-completion-summary\.md$/.test(work.completionSummary)))
             || !(work.closed === undefined || typeof work.closed === 'boolean')
+            || !(work.trackerFolder === undefined || isTrackerFolder(work.trackerFolder))
             || !(work.closeError === undefined || work.closeError === null || text(work.closeError, 4000))
             || !(work.error === null || text(work.error, 2000))) {
             throw invalid();
@@ -358,14 +359,14 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
     }
 
     async function confirmStep(input) {
-        object(input, ['revision', 'workId', 'stepId', 'confirmed', 'notes', 'nextStepId', 'evidence']);
+        object(input, ['revision', 'workId', 'stepId', 'confirmed', 'notes', 'nextStepId', 'evidence', 'trackerFolder']);
         const outcome = outcomeOf(input);
         return finishStep(input, outcome, { nextStepId: input.nextStepId });
     }
 
     // Completes the step without picking a path; with several next steps the user then picks one in the chart.
     async function completeStep(input) {
-        object(input, ['revision', 'workId', 'stepId', 'confirmed', 'notes', 'evidence']);
+        object(input, ['revision', 'workId', 'stepId', 'confirmed', 'notes', 'evidence', 'trackerFolder']);
         const outcome = outcomeOf({ notes: '', ...input });
         return finishStep(input, outcome, { deferChoice: true });
     }
@@ -376,6 +377,17 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
             const work = currentWork(state, input);
             requireInvoked(work, outcome);
             await requireWorkflowCheckout(work);
+            if (input.trackerFolder !== undefined) {
+                requireValue(isTrackerFolder(input.trackerFolder), 'Choose a project-relative tracker folder under .scratch.');
+                requireValue(!work.trackerFolder || work.trackerFolder === input.trackerFolder, 'This workflow already has a tracker folder.');
+                const projects = await scan();
+                const project = projects.find(candidate => candidate.folder === input.trackerFolder);
+                requireValue(project, 'Tracker folder not found. Choose a folder with a spec or map.');
+                const { projectByWork } = linkProjects(state.items, projects);
+                requireValue(!Array.from(projectByWork).some(([id, linked]) => id !== work.id && linked === project),
+                    'That tracker folder is already linked to another workflow.');
+                work.trackerFolder = project.folder;
+            }
             sessionId = work.sessionId;
             const transitions = transitionsFor(workflowFor(work.workflow), work.currentStepId);
             if (!deferChoice || transitions.length === 1) {

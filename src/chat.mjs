@@ -242,6 +242,11 @@ export function createChat({ token, request }) {
     const readOnlyBadge = $('#chat-read-only');
     const completeButton = $('#chat-finish-complete');
     const outcomeNotes = $('#chat-finish-notes');
+    const trackerRow = $('#chat-finish-tracker');
+    const trackerSelect = trackerRow.querySelector('select');
+    const trackerHint = $('#chat-finish-tracker-hint');
+    let trackerChoice;
+    trackerSelect.onchange = () => { trackerChoice = trackerSelect.value; };
     let handoffStep = false;
     let handoffDraft = null;
     const completeLabel = completeButton.textContent;
@@ -420,6 +425,7 @@ export function createChat({ token, request }) {
         completeButton.disabled = !actions.complete;
         $('#chat-finish-more').hidden = Boolean(context?.setup);
         $('#chat-finish-retry').hidden = !actions.retry;
+        renderTrackerFolder(panel === 'complete');
         if (panel !== 'complete') {
             return;
         }
@@ -430,8 +436,30 @@ export function createChat({ token, request }) {
                 : `Review the agent's work, then complete this step${finish.choosesPath ? ' and pick the next path in the chart' : ''}.`;
     }
 
+    function proposedTrackerFolder() {
+        return handoffDraft?.split('\n', 1)[0].match(/^Tracker folder:[ \t]*(.+)$/i)?.[1].trim();
+    }
+
+    function renderTrackerFolder(show) {
+        const tracker = show && finish?.tracker?.();
+        const proposed = proposedTrackerFolder();
+        trackerRow.hidden = !tracker || Boolean(tracker.saved) || (!tracker.folders.length && !proposed);
+        if (trackerRow.hidden) return;
+        const choices = ['', ...tracker.folders];
+        if (JSON.stringify(choices) !== JSON.stringify(Array.from(trackerSelect.options, option => option.value))) {
+            trackerSelect.replaceChildren(...choices.map(folder => new Option(folder || 'Choose a tracker folder', folder)));
+        }
+        const selected = trackerChoice ?? proposed ?? tracker.suggested ?? '';
+        trackerSelect.value = choices.includes(selected) ? selected : '';
+        trackerHint.textContent = proposed && !choices.includes(proposed)
+            ? `Workbench hasn’t found ${proposed}. Choose a discovered folder or refresh the dashboard.`
+            : 'Saved when you complete the step.';
+    }
+
     function resetFinish() {
         outcomeNotes.value = '';
+        trackerChoice = undefined;
+        trackerRow.hidden = true;
         handoffStep = false;
         handoffDraft = null;
         evidence = evidenceInputs();
@@ -2203,6 +2231,7 @@ export function createChat({ token, request }) {
         if (context.liveTickets !== live) ticketPanel.open = live;
         context.liveTickets = live;
         renderTickets(work?.project?.tickets ?? [], live);
+        renderTrackerFolder(currentActions().panel === 'complete');
         subagentPreview.place();
     }
 
@@ -2866,6 +2895,11 @@ export function createChat({ token, request }) {
             return;
         }
         if (!currentActions().complete) return;
+        if (!trackerRow.hidden && proposedTrackerFolder() && !trackerSelect.value) {
+            trackerSelect.focus();
+            showError('Choose a discovered tracker folder before completing this step.');
+            return;
+        }
         const completing = context;
         const notes = outcomeNotes.value;
         if (needsDeliveryVerification(finish.status) && !notes.trim()) {
@@ -2880,8 +2914,10 @@ export function createChat({ token, request }) {
         syncInteractionControls();
         showError(null);
         try {
-            const savedNotes = [handoffDraft, notes.trim()].filter(Boolean).join('\n\n');
-            if (await finish.complete({ notes: savedNotes, evidence: evidence.value() }) && context === completing && dialog.open) {
+            const draft = proposedTrackerFolder() ? handoffDraft.split('\n').slice(1).join('\n').trim() : handoffDraft;
+            const savedNotes = [draft, notes.trim()].filter(Boolean).join('\n\n');
+            const trackerFolder = trackerRow.hidden ? undefined : trackerSelect.value || undefined;
+            if (await finish.complete({ notes: savedNotes, evidence: evidence.value(), trackerFolder }) && context === completing && dialog.open) {
                 animateCompletedChat();
                 session.disconnect();
             }

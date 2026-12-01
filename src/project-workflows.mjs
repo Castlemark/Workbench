@@ -50,7 +50,7 @@ export function projectWorkItem(project) {
         id: `project-${createHash('sha256').update(project.source).digest('hex').slice(0, 32)}`,
         workflow: workflow.id, title: project.title.slice(0, 160),
         context: `Spec/map: ${project.source}\nRead the current tracker and ticket dependencies before acting.`,
-        source: project.source,
+        source: project.source, trackerFolder: project.folder,
         ...inferWorkflowProgress(workflow, completedSteps, knownNext),
         history: [], messageId: null, error: null,
         ...(project.closed ? { closed: true } : {}),
@@ -88,7 +88,7 @@ export async function scanProjectWorkflows(root) {
             });
         }
         return {
-            id: source, ...summary, workflow, source, tickets,
+            id: source, ...summary, workflow, source, folder: `.scratch/${directory.name}`, tickets,
             closed: summary.status === "won't do" && tickets.every(ticket => ticket.status === "won't do"),
             completed: isDoneStatus(summary.status) && tickets.length > 0 && tickets.every(ticket => isDoneStatus(ticket.status))
         };
