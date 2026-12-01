@@ -1553,8 +1553,9 @@ export function createChat({ token, request }) {
         card.append(heading, element('div', undefined, 'markdown-body'));
         markdown(card.lastChild, data.question);
         const actions = element('div', undefined, 'chat-choices');
-        for (const choice of data.choices) {
-            actions.append(button(choice, 'quiet', () => answer(card, choice)));
+        const recommendedIndex = data.dotnetScope ? -1 : data.choices.findIndex(choice => /recommended/i.test(choice));
+        for (const [index, choice] of data.choices.entries()) {
+            actions.append(button(choice, index === recommendedIndex ? 'primary' : 'quiet', () => answer(card, choice)));
         }
         if (data.dotnetScope) {
             actions.append(button('Dismiss', 'quiet', () => respond(card, { kind: 'input', requestId: data.requestId, dismissed: true })));
@@ -1567,7 +1568,7 @@ export function createChat({ token, request }) {
             field.maxLength = 12000;
             field.placeholder = data.choices.length ? 'Or write your own answer\u2026' : 'Your answer\u2026';
             field.setAttribute('aria-label', 'Your answer');
-            const submit = element('button', 'Answer', 'primary');
+            const submit = element('button', 'Answer', recommendedIndex === -1 ? 'primary' : 'quiet');
             submit.type = 'submit';
             form.append(field, submit);
             form.onsubmit = event => {

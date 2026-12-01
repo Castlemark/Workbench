@@ -439,6 +439,9 @@ transcript width without a background, border, or tail.
   scrollbar. Permission previews use whichever button orientation makes the
   row shorter, favoring the wider preview when heights match.
   Resolved cards fold into summaries at their original transcript positions.
+  An agent question makes the first choice containing "recommended"
+  (case-insensitive) its primary button without changing focus or submission.
+  With no match, the question keeps its usual button styles.
   A question replaces its
   related ask-user tool row only when runtime IDs link them, never by matching
   prompt text. On replay, [`src/agent-hub.mjs`](src/agent-hub.mjs) can reconstruct

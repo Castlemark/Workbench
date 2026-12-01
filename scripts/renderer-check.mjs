@@ -2182,6 +2182,8 @@ async function checkChat(contents) {
     })()`), 'The pager stays in the top-right, short previews use a horizontal row, and Allow once is the fallback');
     await turnPage('Next');
     await pendingPage('question', '2/2');
+    assert.equal(await contents.executeJavaScript(`document.querySelector('#chat-pending-requests .question .primary').textContent`),
+        'Answer', 'Without a recommendation, freeform Answer stays primary');
     assert.equal(await contents.executeJavaScript(`getComputedStyle(
         document.querySelector('#chat-pending-requests .chat-card.question textarea')
     ).backgroundColor`), 'rgb(16, 17, 25)', 'Question inputs keep the legacy transcript surface');
@@ -2946,6 +2948,20 @@ async function checkChat(contents) {
         await contents.executeJavaScript('window.runReplyFrame()');
         assert.equal(await contents.executeJavaScript(`${reasoning}.lastElementChild.textContent.includes('obsolete')`), false,
             'Final reasoning replaces queued content immediately');
+
+        const choices = ['Keep it manual', 'Use the fast path (RECOMMENDED)', 'Use the stable path (recommended)'];
+        const requestId = 'recommended-question';
+        publish(event('workbench.input', { requestId, question: 'Which path should we use?', choices, allowFreeform: true }));
+        await until(`document.querySelector('#chat-pending-requests .question .chat-choices button')`);
+        assert.deepEqual(await contents.executeJavaScript(`Array.from(
+            document.querySelectorAll('#chat-pending-requests .question button'),
+            button => [button.textContent, button.classList.contains('primary')]
+        )`), [[choices[0], false], [choices[1], true], [choices[2], false], ['Answer', false]],
+        'The first case-insensitive match is the only primary button and choices keep their order');
+        await contents.executeJavaScript(`document.querySelector('#chat-pending-requests .question .chat-choices .primary').click()`);
+        await until(`document.querySelector('#chat-pending-reveal').inert`);
+        assert.equal(responses.at(-1)?.requestId, requestId);
+        assert.equal(responses.at(-1)?.answer, choices[1]);
 
         delta('close-test', 'Closed fixture **not painted**');
         await until(reply('Closed fixture'));
