@@ -8,12 +8,12 @@
 .graph-edge > path { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .graph-edge.taken > path { stroke-width: 3; }
 .graph-edge.skipped > path { stroke-dasharray: 0 5; }
-.graph-edge > .graph-choice-flow { stroke: oklch(from currentColor 0.42 0.13 calc(h + 180)); stroke-width: 2; stroke-dasharray: 8 20; }
-@media (prefers-reduced-motion: no-preference) {
-    .graph-choice-flow { animation: graph-choice-flow 1s linear infinite; }
-    .graph-choice-flow[data-motion-offscreen] { animation-play-state: paused; }
+.graph-edge > .graph-transition-flow { stroke: oklch(from currentColor 0.42 0.13 calc(h + 180)); stroke-width: 2; stroke-dasharray: 8 20; }
+@container workbench-motion style(--motion: full) {
+    .graph-transition-flow { animation: graph-transition-flow 1s linear infinite; }
+    .graph-transition-flow[data-motion-offscreen] { animation-play-state: paused; }
 }
-@keyframes graph-choice-flow { to { stroke-dashoffset: -28; } }
+@keyframes graph-transition-flow { to { stroke-dashoffset: -28; } }
 .graph-arrow > path { fill: currentColor; }
 .graph-edge text { fill: currentColor; font-size: 10px; paint-order: stroke; stroke: var(--work-surface); stroke-width: 5px; stroke-linejoin: round; }
 .graph-node { position: absolute; width: var(--step-width); height: var(--step-height); }

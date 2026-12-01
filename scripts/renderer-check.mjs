@@ -385,6 +385,7 @@ async function openDashboard() {
     const desktopWindow = journey === 'dashboard';
     const zoomFactor = desktopWindow ? 1.2 : 1.25;
     let active = false;
+    let motionMode = 'system';
     live = await serveWorkbench(null, error => { throw error; }, null, {
         list: async () => ({ current: active ? project.path : null, lastOpened: project.path, busy: 0, projects: [project] }),
         open: async ({ path }) => {
@@ -395,6 +396,10 @@ async function openDashboard() {
         }
     }, {
         desktopWindow,
+        motionPreference: {
+            load: async () => motionMode,
+            set: async mode => { motionMode = mode; }
+        },
         ...(journey === 'skill-recommendations' ? { installSkills: async () => { skillInstalls += 1; } } : {}),
         languageAdapters: {
             load: async () => {
@@ -1320,6 +1325,31 @@ async function checkChat(contents) {
     await contents.executeJavaScript(`document.querySelector('#chat-log').scrollTop = document.querySelector('#chat-log').scrollHeight`);
     await until(`${transcriptEdges}.join() === '16,0'`);
     await until(`(${edgeFades})(document.querySelector('#chat-pending-requests')).join() === '0,0'`);
+    const requestFade = await contents.executeJavaScript(`(async () => {
+        const panel = document.querySelector('#chat-pending-requests');
+        const frame = panel.parentElement;
+        const limit = panel.style.maxBlockSize;
+        const position = panel.scrollTop;
+        try {
+            panel.style.maxBlockSize = '60px';
+            panel.scrollTop = 24;
+            await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+            const bodyStyle = getComputedStyle(panel);
+            const frameStyle = getComputedStyle(frame);
+            return {
+                fading: panel.scrollTop > 0 && parseFloat(bodyStyle.getPropertyValue('--scroll-edge-fade-start')) > 0,
+                insideBorder: parseFloat(frameStyle.borderTopWidth) > 0
+                    && panel.getBoundingClientRect().top >= frame.getBoundingClientRect().top + parseFloat(frameStyle.borderTopWidth) - 0.5,
+                solidFrame: frameStyle.maskImage === 'none' && frameStyle.backgroundColor !== 'rgba(0, 0, 0, 0)',
+                transparentBody: bodyStyle.backgroundColor === 'rgba(0, 0, 0, 0)'
+            };
+        } finally {
+            panel.style.maxBlockSize = limit;
+            panel.scrollTop = position;
+        }
+    })()`);
+    assert.deepEqual(requestFade, { fading: true, insideBorder: true, solidFrame: true, transparentBody: true },
+        'The request content fades inside its solid, unmasked panel frame');
     assert.deepEqual(await contents.executeJavaScript(`(() => {
         const dialog = document.querySelector('#chat-dialog');
         const log = dialog.querySelector('.chat-log');
@@ -2189,7 +2219,7 @@ async function checkChat(contents) {
     ).backgroundColor`), 'rgb(16, 17, 25)', 'Question inputs keep the legacy transcript surface');
     await until(`!document.querySelector('#chat-finish-reveal').getAnimations().length`);
     const requestLayout = await contents.executeJavaScript(`(() => {
-        const panel = document.querySelector('#chat-pending-requests');
+        const panel = document.querySelector('.chat-pending-frame');
         const log = document.querySelector('#chat-log');
         const composer = document.querySelector('#chat-composer');
         log.scrollTop = 0;
@@ -2204,7 +2234,7 @@ async function checkChat(contents) {
     })()`);
     assert.ok(requestLayout.pinned, 'The request stays pinned while the transcript scrolls');
     assert.ok(requestLayout.attached, 'The request panel touches the composer and matches its width');
-    const requestGap = await contents.executeJavaScript(`document.querySelector('#chat-pending-requests').getBoundingClientRect().top
+    const requestGap = await contents.executeJavaScript(`document.querySelector('.chat-pending-frame').getBoundingClientRect().top
         - document.querySelector('#chat-log').getBoundingClientRect().bottom`);
     assert.ok(Math.abs(requestGap) < 1, `The transcript fade meets the request panel (gap: ${requestGap}px)`);
     const fieldGrowth = () => contents.executeJavaScript(`(() => {
@@ -2976,8 +3006,62 @@ async function checkChat(contents) {
 
 async function checkCompletion(contents) {
     const { clickAt, escape } = inputControls(contents);
+    const transitionArrows = () => contents.executeJavaScript(`Array.from(
+        document.querySelectorAll('#active .graph-edge > .graph-transition-flow'), path => {
+            const edge = path.parentElement;
+            const animation = path.getAnimations()[0];
+            let moves = false;
+            if (animation) {
+                animation.currentTime = 0;
+                const start = parseFloat(getComputedStyle(path).strokeDashoffset);
+                animation.currentTime = 500;
+                moves = parseFloat(getComputedStyle(path).strokeDashoffset) < start;
+            }
+            return [edge.dataset.from, edge.dataset.to, edge.classList.contains('taken'), moves];
+        })`);
+    const reducedMotion = value => contents.debugger.sendCommand('Emulation.setEmulatedMedia', {
+        features: [{ name: 'prefers-reduced-motion', value }]
+    });
+    const branchingStep = queue.find(item => item.id === 'false-1');
+    Object.assign(branchingStep, {
+        currentStepId: 'tickets', status: 'ready',
+        history: [{ stepId: 'shape', nextStepId: 'spec' }, { stepId: 'spec', nextStepId: 'tickets' }]
+    });
+    await reducedMotion('no-preference');
+    await contents.executeJavaScript(`document.querySelector('#refresh').click()`);
+    await until(`!document.querySelector('#refresh').matches('[aria-busy="true"]')`);
+    await contents.executeJavaScript(`document.querySelector('[data-work-id="false-1"] .item-select').click()`);
+    await until(`document.querySelector('.step.current strong')?.textContent === 'Slice the work'`);
+    assert.deepEqual(await transitionArrows(), [['spec', 'tickets', true, true]],
+        'The confirmed arrow leads into an unstarted step even when that step branches');
+    branchingStep.status = 'awaiting-confirmation';
+    await contents.executeJavaScript(`document.querySelector('#refresh').click()`);
+    await until(`!document.querySelector('#refresh').matches('[aria-busy="true"]')`);
+    assert.deepEqual(await transitionArrows(), [], 'An ongoing step does not animate its paths');
     await contents.executeJavaScript(`document.querySelector('[data-work-id="false-0"] .item-select').click()`);
     const readyBackground = await contents.executeJavaScript(`getComputedStyle(document.querySelector('.step.current')).backgroundColor`);
+    await reducedMotion('no-preference');
+    assert.deepEqual(await transitionArrows(), [['tickets', 'implement-spec', true, true]],
+        'The arrow into the unstarted step animates even when it has only one outgoing path');
+    await contents.executeJavaScript(`document.querySelector('#settings-button').click()`);
+    const motionSwitch = `document.querySelector('#settings-menu:popover-open #settings-motion:not([hidden]) input[role="switch"]')`;
+    await until(`${motionSwitch}?.checked === false`);
+    const toggleMotion = () => contents.executeJavaScript(`${motionSwitch}.click()`);
+    const motionAllowed = () => contents.executeJavaScript(`import('/motion.mjs').then(module => module.motionAllowed())`);
+    await toggleMotion();
+    await until(`document.documentElement.dataset.motionPreference === 'reduce' && !${motionSwitch}.disabled && ${motionSwitch}.checked`);
+    assert.deepEqual(await transitionArrows(), [['tickets', 'implement-spec', true, false]],
+        'The app preference turns off CSS animation even if the system allows motion');
+    assert.equal(await motionAllowed(), false, 'The same preference reduces JavaScript motion');
+    assert.match(await (await fetch(live.url)).text(), /<html\b[^>]*data-motion-preference="reduce"/,
+        'A new page gets the saved preference before rendering');
+    await toggleMotion();
+    await until(`document.documentElement.dataset.motionPreference === 'system' && !${motionSwitch}.disabled && !${motionSwitch}.checked`);
+    assert.deepEqual(await transitionArrows(), [['tickets', 'implement-spec', true, true]]);
+    await contents.executeJavaScript(`document.querySelector('#settings-button').click()`);
+    await reducedMotion('reduce');
+    assert.deepEqual(await transitionArrows(), [['tickets', 'implement-spec', true, false]]);
+    assert.equal(await motionAllowed(), false, 'Follow system honors the OS preference');
     await contents.executeJavaScript(`(() => {
         document.querySelector('[data-work-id="false-2"] .item-select').click();
     })()`);
@@ -2995,7 +3079,7 @@ async function checkCompletion(contents) {
                 .map(channel => channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4);
             return 0.2126 * r + 0.7152 * g + 0.0722 * b;
         };
-        return Array.from(document.querySelectorAll('.graph-choice-flow'), dash => {
+        return Array.from(document.querySelectorAll('.graph-transition-flow'), dash => {
             const color = getComputedStyle(dash).stroke;
             const base = luminance(getComputedStyle(dash.previousElementSibling).stroke);
             const overlay = luminance(color);
@@ -3004,24 +3088,9 @@ async function checkCompletion(contents) {
     })()`);
     assert.equal(new Set(choiceColors.map(({ color }) => color)).size, 2, 'The dash colors adapt to each arrow');
     assert.ok(choiceColors.every(({ contrast }) => contrast >= 3), `Moving dashes are darker and contrast with their arrows: ${JSON.stringify(choiceColors)}`);
-    const choiceArrows = () => contents.executeJavaScript(`Array.from(
-        document.querySelectorAll('.graph-edge > .graph-choice-flow'), path => {
-            const edge = path.parentElement;
-            const animation = path.getAnimations()[0];
-            let moves = false;
-            if (animation) {
-                animation.currentTime = 0;
-                const start = parseFloat(getComputedStyle(path).strokeDashoffset);
-                animation.currentTime = 500;
-                moves = parseFloat(getComputedStyle(path).strokeDashoffset) < start;
-            }
-            return [edge.dataset.from, edge.dataset.to, edge.classList.contains('taken'), moves];
-        })`);
-    assert.deepEqual(await choiceArrows(), [['review', '$complete', false, false], ['review', 'fix', true, false]]);
-    await contents.debugger.sendCommand('Emulation.setEmulatedMedia', {
-        features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }]
-    });
-    assert.deepEqual(await choiceArrows(), [['review', '$complete', false, true], ['review', 'fix', true, true]]);
+    assert.deepEqual(await transitionArrows(), [['review', '$complete', false, false], ['review', 'fix', true, false]]);
+    await reducedMotion('no-preference');
+    assert.deepEqual(await transitionArrows(), [['review', '$complete', false, true], ['review', 'fix', true, true]]);
     await contents.executeJavaScript(`document.querySelector('button.graph-end').click()`);
     const completionDialog = '#complete-workflow-dialog';
     await until(`document.querySelector('${completionDialog}').open`);

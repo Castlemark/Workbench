@@ -1,5 +1,6 @@
 import { createRequest } from './renderer-request.mjs';
 import { createSetupPanel } from './setup-panel.mjs';
+import { setMotionPreference } from './motion.mjs';
 
 const request = createRequest(document.querySelector('meta[name="workbench-token"]').content);
 const panel = document.querySelector('#settings-menu');
@@ -7,6 +8,13 @@ const status = document.querySelector('#settings-status');
 const languageStatus = document.querySelector('#settings-language-status');
 const zoom = document.querySelector('#settings-zoom');
 const zoomValue = document.querySelector('#settings-zoom-value');
+const motion = document.querySelector('#settings-motion');
+const motionSwitch = motion.querySelector('input');
+let confirmedMotion = document.documentElement.dataset.motionPreference;
+if (confirmedMotion !== 'unavailable') {
+    motionSwitch.checked = confirmedMotion === 'reduce';
+    motion.hidden = false;
+}
 const adapters = [...document.querySelectorAll('[data-language-adapter]')];
 let languageTask;
 let confirmedAdapters;
@@ -80,6 +88,21 @@ for (const input of adapters) {
         });
     });
 }
+
+motionSwitch.onchange = async () => {
+    motionSwitch.disabled = true;
+    try {
+        const { mode } = await request('settings/motion', { mode: motionSwitch.checked ? 'reduce' : 'system' });
+        confirmedMotion = mode;
+        setMotionPreference(mode);
+        status.textContent = 'Motion preference saved.';
+    } catch (error) {
+        motionSwitch.checked = confirmedMotion === 'reduce';
+        status.textContent = `Could not save motion preference. ${error.message}`;
+    } finally {
+        motionSwitch.disabled = false;
+    }
+};
 
 deliveryMode.onchange = async () => {
     deliveryMode.disabled = true;

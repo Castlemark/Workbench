@@ -12,7 +12,7 @@ import { createPendingRequests } from './chat-requests.mjs';
 import { createComposerAttachments } from './chat-attachments.mjs';
 import { acceptsStepSkillInput } from './workflows.mjs';
 import { readHandoffDraft } from './markdown.mjs';
-import { createMotionVisibilityObserver } from './motion.mjs';
+import { createMotionVisibilityObserver, motionAllowed } from './motion.mjs';
 
 const $ = selector => document.querySelector(selector);
 const resumePrompt = 'Continue where you left off. If applicable, restart cancelled subagents so they may continue their work';
@@ -517,7 +517,7 @@ export function createChat({ token, request }) {
     }
 
     function animateCompletedChat() {
-        const animate = window.matchMedia('(prefers-reduced-motion: no-preference)').matches;
+        const animate = motionAllowed();
         const panel = $('#chat-finish');
         const from = animate ? panel.getBoundingClientRect() : null;
         const { backgroundColor, borderColor } = animate ? getComputedStyle(panel) : {};

@@ -1,6 +1,6 @@
 import { hasStepDelivery } from './step-state.mjs';
 import { blockerText, isDoneStatus, ticketLabel, ticketStatuses } from './insights.mjs';
-import { createMotionVisibilityObserver } from './motion.mjs';
+import { createMotionVisibilityObserver, motionAllowed } from './motion.mjs';
 
 const width = 148;
 const height = 82;
@@ -244,8 +244,13 @@ export function projectGraph(workflow, work) {
     const nodes = [...workflow.steps, { id: '$complete', ...workflow.end }];
     const open = Boolean(work && !work.closed);
     const sessionStepId = open && hasStepDelivery(work.status) ? work.currentStepId : null;
+    const outgoing = open ? workflow.edges.filter(edge => edge.from === work.currentStepId) : [];
+    const ready = open && work.status === 'ready' && work.currentStepId != null;
+    const previousStepId = ready
+        ? [...(work.inferredHistory ?? []), ...work.history].findLast(entry => entry.nextStepId === work.currentStepId)?.stepId
+        : undefined;
     const choices = new Map(open && work.status === 'choosing'
-        ? workflow.edges.filter(edge => edge.from === work.currentStepId).map(edge => [edge.to ?? '$complete', edge.label])
+        ? outgoing.map(edge => [edge.to ?? '$complete', edge.label])
         : []);
     // Steps that can be started next get the same header as a live session, with guidance instead of activity.
     const upNext = new Map(open && work.status === 'ready' ? [[work.currentStepId, {
@@ -274,7 +279,10 @@ export function projectGraph(workflow, work) {
         const line = route(positions.get(edge.from), positions.get(to), edge.from === edge.to, graphHeight - 28);
         const taken = work?.history.some(entry => entry.stepId === edge.from && entry.nextStepId === edge.to);
         const style = taken ? 'taken' : skipped.has(edge.from) || skipped.has(edge.to) ? 'skipped' : line.style;
-        return { ...edge, to, line, style, available: choices.size > 1 && edge.from === work?.currentStepId && choices.has(to) };
+        const flow = previousStepId
+            ? edge.from === previousStepId && edge.to === work.currentStepId
+            : edge.from === work?.currentStepId && choices.has(to);
+        return { ...edge, to, line, style, flow };
     });
     const steps = workflow.steps.map(step => {
         const count = work?.history.filter(entry => entry.stepId === step.id).length ?? 0;
@@ -331,14 +339,14 @@ function graphCanvas({ graphWidth, graphHeight, edges }, accessibleName, onChoos
         defs.append(marker);
     }
     svg.append(defs);
-    for (const { from, to, label: caption, line, style, available } of edges) {
+    for (const { from, to, label: caption, line, style, flow } of edges) {
         const group = svgElement('g', {
             class: `graph-edge ${style}`,
             'data-from': from, 'data-to': to
         });
         group.append(svgElement('path', { d: line.d, 'marker-end': `url(#${markerId(style)})` }));
-        if (onChoose && available) {
-            group.append(svgElement('path', { d: line.d, class: 'graph-choice-flow' }));
+        if (onChoose && flow) {
+            group.append(svgElement('path', { d: line.d, class: 'graph-transition-flow' }));
         }
         if (caption) {
             const label = svgElement('text', { x: line.x, y: line.y, 'text-anchor': 'middle' });
@@ -460,7 +468,7 @@ export function createTicketGraph(panel, attachPreview) {
                 node.classList.toggle('done', state === 'done' || state === 'dropped');
                 node.classList.toggle('locked', !['active', 'done', 'dropped'].includes(state));
                 status.textContent = { ready: 'To do', blocked: 'To do (blocked)', active: 'Doing', done: 'Done', dropped: 'Closed' }[state];
-                if (live && panel.open && previous && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+                if (live && panel.open && previous && motionAllowed()) {
                     node.animate([{ opacity: .55 }, { opacity: 1 }], { duration: 220, easing: 'ease-out' });
                 }
             }
@@ -474,7 +482,7 @@ export function createTicketGraph(panel, attachPreview) {
 }
 
 export function observeWorkflowMotion(viewport) {
-    const targets = viewport.querySelectorAll('.session-node, .step.candidate, .graph-end.candidate, .graph-choice-flow');
+    const targets = viewport.querySelectorAll('.session-node, .step.candidate, .graph-end.candidate, .graph-transition-flow');
     if (!targets.length) return undefined;
     const observer = createMotionVisibilityObserver({ margin: '24px' });
     for (const target of targets) observer.observe(target);

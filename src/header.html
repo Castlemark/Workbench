@@ -52,18 +52,26 @@
                 <button class="quiet" type="button" data-zoom="reset">Reset</button>
                 <button class="quiet" type="button" data-zoom="in" aria-label="Zoom in">+</button>
             </div>
+            <label id="settings-motion" class="settings-switch-row" hidden>
+                <span>
+                    <span id="settings-motion-label">Reduce motion</span>
+                    <span id="settings-motion-hint" class="settings-switch-hint">Off follows your system setting.</span>
+                </span>
+                <input type="checkbox" role="switch" aria-labelledby="settings-motion-label" aria-describedby="settings-motion-hint">
+                <span class="settings-switch" aria-hidden="true"></span>
+            </label>
             <section class="settings-language" aria-labelledby="settings-language-heading">
                 <h3 id="settings-language-heading">Language analysis</h3>
                 <p class="hint">Lets agents analyze saved source files.</p>
-                <label class="settings-language-option">
+                <label class="settings-switch-row">
                     <span>JavaScript / TypeScript</span>
                     <input id="settings-javascript-typescript" data-language-adapter="javascriptTypescript" type="checkbox" role="switch" disabled>
-                    <span class="settings-language-switch" aria-hidden="true"></span>
+                    <span class="settings-switch" aria-hidden="true"></span>
                 </label>
-                <label class="settings-language-option">
+                <label class="settings-switch-row">
                     <span>.NET</span>
                     <input id="settings-dotnet" data-language-adapter="dotnet" type="checkbox" role="switch" disabled>
-                    <span class="settings-language-switch" aria-hidden="true"></span>
+                    <span class="settings-switch" aria-hidden="true"></span>
                 </label>
                 <p class="hint">Downloads still need approval in chat.</p>
                 <p id="settings-language-status" class="hint" role="status"></p>

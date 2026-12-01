@@ -595,10 +595,13 @@ itself; reloading the side tab does not restart its server.
 The chart uses rounded, colored connectors with solid, rounded triangular
 arrowheads to show each path, including merges and the ticket self-loop. Thicker
 green arrows mark confirmed transitions, and the skill buttons are tinted to
-match each workflow's accent. When multiple paths are available, contrasting
-dashes in each arrow's complementary hue flow toward the available choices.
-With reduced motion enabled, the dashes stay still. Scroll inside the chart to
-see all paths.
+match each workflow's accent. Contrasting dashes lead from the completed step
+into the step that's ready to start, or preview each outgoing path when the
+completed step asks you to pick one. Arrows stay still while a step is ongoing.
+With reduced motion enabled, the dashes stay still. Turn on
+**Settings > Reduce motion** to reduce motion in Workbench. When the switch is
+off, Workbench follows your system setting. Scroll inside the chart to see
+all paths.
 
 These are deliberately explicit review gates, even when implementation skills
 perform an internal review. Optimization and simplification compose existing skills;

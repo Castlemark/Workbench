@@ -44,7 +44,7 @@
 .pickaxe:is([data-motion="idle"], [data-motion="offline"], [data-motion="stopped"], [data-motion="released"]) .pickaxe-tool { transform: rotate(12deg); }
 .pickaxe:is([data-motion="offline"], [data-motion="released"]) :is(.pickaxe-tool, .pickaxe-rock) { opacity: .45; }
 .pickaxe[data-motion="offline"] :is(.pickaxe-tool, .pickaxe-rock) { filter: grayscale(1); }
-@media (prefers-reduced-motion: no-preference) {
+@container workbench-motion style(--motion: full) {
     .step.candidate, .graph-end.candidate { animation: candidate-glow 1.8s ease-in-out infinite; }
     .session-node:has(> .session-head[data-state="next"]) { animation: up-next-pulse 2.4s ease-in-out infinite; }
     .pickaxe[data-motion="busy"] .pickaxe-tool { animation: pickaxe-swing 1.15s ease-in-out infinite; }
@@ -105,7 +105,7 @@
 @keyframes pickaxe-pause { 0%, 100% { opacity: .35; } 50% { opacity: 1; } }
 @keyframes pickaxe-settle { 0% { transform: rotate(-18deg); } 70% { transform: rotate(16deg); } }
 @keyframes pickaxe-dot { 0%, 60%, 100% { opacity: .25; } 30% { opacity: 1; } }
-@media (prefers-reduced-motion: reduce) {
+@container workbench-motion style(--motion: reduced) {
     .pickaxe[data-motion="busy"] .pickaxe-sparks { opacity: 1; }
     .pickaxe[data-motion="next"] .pickaxe-tool { transform: rotate(-40deg); }
     .pickaxe[data-motion="choose"] .pickaxe-shine { stroke-dasharray: none; opacity: .6; }

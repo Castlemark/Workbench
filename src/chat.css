@@ -1,5 +1,5 @@
 /* Transcript colors are independent of the app chrome in both chat and previews. */
-:is(.chat-log, .chat-prompt-preview, .chat-pending-requests, #diff-preview, #subagent-preview) {
+:is(.chat-log, .chat-prompt-preview, .chat-pending-frame, #diff-preview, #subagent-preview) {
     --text: #eeedf5;
     --muted: #acaabe;
     --line: #333341;
@@ -21,7 +21,7 @@
     --focus-ring: #9edbff;
     color: var(--text);
 }
-#chat-dialog :is(.chat-log, .chat-pending-requests, #diff-preview, #subagent-preview) { --accent: var(--pink); }
+#chat-dialog :is(.chat-log, .chat-pending-frame, #diff-preview, #subagent-preview) { --accent: var(--pink); }
 .completion-dialog.orange .chat-log { --accent: #ff9a3d; }
 .completion-dialog.mint .chat-log { --accent: var(--success); }
 .completion-dialog.gold .chat-log { --accent: var(--gold); }
@@ -36,7 +36,7 @@ dialog.chat-frame[open] { display: flex; }
 .project-skill-setup > dialog.chat-dialog { position: relative; inset: auto; margin: 0; width: 100%; height: auto; min-height: 440px; max-height: none; flex: 1; }
 .project-skill-setup #chat-close { display: none; }
 dialog.chat-frame::backdrop { background: rgb(8 8 14 / 70%); }
-@media (prefers-reduced-motion: no-preference) {
+@container workbench-motion style(--motion: full) {
     dialog.chat-dialog:not(.surface-reveal) {
         --chat-popup-duration: var(--fold-duration);
         --chat-popup-easing: ease-in;
@@ -136,14 +136,14 @@ dialog.completion-dialog:has(.completion-progress:not([hidden])) { height: min(5
 .completion-dialog .completion-error { margin: 8px 20px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; overflow-wrap: anywhere; }
 .completion-dialog .dialog-actions { flex: none; flex-wrap: wrap; margin: 0; padding: 10px 20px; border-top: 1px solid var(--line); }
 .completion-dialog .dialog-actions button { min-height: 34px; margin: 0; }
-@media (prefers-reduced-motion: reduce) { :is(.chat-loading, .chat-start-progress, #chat-finish-complete)::before { animation: none; } }
+@container workbench-motion style(--motion: reduced) { :is(.chat-loading, .chat-start-progress, #chat-finish-complete)::before { animation: none; } }
 .chat-message.user { align-self: flex-end; min-width: 40px; max-width: var(--chat-bubble-width); padding: var(--chat-summary-padding-block) 10px; background: #262636; border: 1px solid var(--line); border-radius: 20px 20px 0 20px; font-size: 14px; line-height: 1.6em; }
 .chat-message.user p { margin: 0; line-height: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }
 .chat-message.user.chat-request-bubble { inline-size: max-content; padding: 0; }
 .chat-message.user.chat-request-bubble:has(> details[open]) { inline-size: var(--chat-bubble-width); }
 /* Keep the prompt out of the intrinsic width while either direction interpolates from the header. */
 .chat-request-details::details-content { contain: inline-size; }
-@media (prefers-reduced-motion: no-preference) {
+@container workbench-motion style(--motion: full) {
     .chat-request-bubble { interpolate-size: allow-keywords; transition: inline-size var(--fold-duration) var(--fold-easing); }
 }
 .chat-message.assistant { align-self: stretch; max-width: none; padding: 0; background: none; border: 0; border-radius: 0; font-size: 12px; line-height: 1.6; }
@@ -243,7 +243,7 @@ dialog.completion-dialog:has(.completion-progress:not([hidden])) { height: min(5
 .chat-timestamp > span { grid-area: 1 / 1; }
 .chat-timestamp-exact, .chat-timestamp:is(:hover, :focus) > .chat-timestamp-relative { opacity: 0; }
 .chat-timestamp:is(:hover, :focus) > .chat-timestamp-exact { opacity: 1; }
-@media (prefers-reduced-motion: no-preference) {
+@container workbench-motion style(--motion: full) {
     .chat-timestamp, .chat-timestamp > span { transition: opacity var(--fold-duration) var(--fold-easing); }
 }
 :is(.chat-tool[data-kind], .chat-reasoning) .chat-tool-title { color: color-mix(in srgb, var(--tool-tint) 55%, var(--text)); }
@@ -299,7 +299,8 @@ dialog.completion-dialog:has(.completion-progress:not([hidden])) { height: min(5
 /* Clip the scroll area during the reveal, without shrinking it to the animated height. */
 #chat-dialog { container-type: size; }
 .chat-pending-reveal { flex: none; min-block-size: 0; margin-inline: var(--chat-composer-inset); }
-.chat-pending-requests { max-block-size: min(40cqb, 320px); overflow: auto; overscroll-behavior: contain; }
+.chat-pending-frame { display: flex; flex-direction: column; max-block-size: min(40cqb, 320px); overflow: clip; }
+.chat-pending-requests { min-block-size: 0; overflow: auto; overscroll-behavior: contain; }
 .chat-pending-requests > .chat-card { padding: 7px 12px; border: 0; background: none; animation: none; }
 .chat-pending-requests textarea {
     --request-field-padding: 10px;
@@ -369,13 +370,14 @@ dialog.completion-dialog:has(.completion-progress:not([hidden])) { height: min(5
 .chat-subagent-indicator,
 .chat-summary-stack > [data-launch-state="running"] > summary::after { border: 2px solid var(--info-border); border-top-color: var(--accent); border-radius: 50%; animation: spin 1.4s linear infinite; }
 .chat-summary-stack > [data-launch-state="running"] > summary::after { content: ''; box-sizing: border-box; flex: none; width: 14px; height: 14px; margin-inline-start: auto; }
-@media (prefers-reduced-motion: reduce) {
+@container workbench-motion style(--motion: reduced) {
     .chat-subagent-indicator, .chat-summary-stack > [data-launch-state="running"] > summary::after { animation: none; }
 }
 .chat-intent { display: flex; min-width: 0; align-items: center; gap: 8px; }
 .chat-intent[hidden] { display: none; }
 .chat-intent .pickaxe { position: static; flex: none; width: 22px; height: 20px; }
-@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+@container workbench-motion style(--motion: full) {
+@media (forced-colors: none) {
     /* Keep the glow above the row background but below the clipped text gradient. */
     :is(.chat-tool:is(.running, [data-launch-state="running"]) > summary, .chat-subagent) {
         isolation: isolate;
@@ -407,6 +409,7 @@ dialog.completion-dialog:has(.completion-progress:not([hidden])) { height: min(5
         background: none, var(--chat-shine-glow);
         border-radius: 4px;
     }
+}
 }
 .chat-tool > summary[data-motion-offscreen]::after,
 .chat-tool > summary[data-motion-offscreen] > .chat-tool-title,
@@ -483,7 +486,7 @@ dialog:has(#chat-input:disabled) .chat-composer :is(.chat-input-wrap, #chat-dict
 #chat-info-ring { transition: stroke-dasharray .4s ease-out; }
 #chat-info-percent { display: inline-block; max-width: 0; overflow: hidden; opacity: 0; transform: translateX(8px) scale(.8); transition: max-width .3s cubic-bezier(.3, 1.2, .5, 1), margin .3s cubic-bezier(.3, 1.2, .5, 1), opacity .18s, transform .3s cubic-bezier(.3, 1.4, .5, 1); }
 #chat-info-button:is(:hover, :focus-visible) #chat-info-percent, #chat-info-button:has(+ :popover-open) #chat-info-percent { max-width: 4em; margin-right: 4px; opacity: 1; transform: none; }
-@media (prefers-reduced-motion: reduce) { .chat-info-pill, #chat-info-button svg, #chat-info-percent, #chat-info-ring { transition: none; } }
+@container workbench-motion style(--motion: reduced) { .chat-info-pill, #chat-info-button svg, #chat-info-percent, #chat-info-ring { transition: none; } }
 .chat-info-track { stroke: var(--control-border); }
 #chat-info { position-anchor: --chat-info-button; position-area: top span-left; position-try-fallbacks: flip-inline; inset: auto; margin: 0 0 7px; width: min(300px, calc(100vw - 24px)); overflow: visible; padding: 0; color: var(--text); background: #191a24; border: 1px solid #4b6380; border-radius: 8px; box-shadow: 0 12px 30px #0009; font-size: 13px; font-variant-numeric: tabular-nums; }
 #chat-info > .scroll-popover-body { max-height: calc(100dvh - 54px); padding: 12px; }
@@ -611,7 +614,7 @@ dialog:has(#chat-input:disabled) .chat-composer :is(.chat-input-wrap, #chat-dict
 .chat-drop { position: absolute; inset: 10px; display: none; place-items: center; border: 2px dashed var(--accent); border-radius: 12px; background: rgb(16 17 25 / 85%); color: var(--accent); font-weight: 700; pointer-events: none; }
 .chat-dialog.dragging .chat-drop { display: grid; }
 .open-chat { margin-top: 10px; }
-@media (prefers-reduced-motion: reduce) {
+@container workbench-motion style(--motion: reduced) {
     .chat-card, .chat-status::before { animation: none; }
 }
 
@@ -620,7 +623,7 @@ dialog:has(#chat-input:disabled) .chat-composer :is(.chat-input-wrap, #chat-dict
 .chat-dialog[data-read-only="true"] .chat-finish-reveal { display: none; }
 .chat-finish-reveal > div { display: flex; align-items: flex-start; justify-content: center; }
 .chat-finish { align-self: flex-start; width: 100%; margin-top: 12px; }
-:is(.chat-finish, .chat-pending-requests) { border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--control-border)); border-bottom: 0; border-radius: 10px 10px 0 0; background: color-mix(in srgb, var(--accent) 7%, #14151e); font-size: 12px; }
+:is(.chat-finish, .chat-pending-frame) { border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--control-border)); border-bottom: 0; border-radius: 10px 10px 0 0; background: color-mix(in srgb, var(--accent) 7%, #14151e); font-size: 12px; }
 #chat-finish-retry[hidden] { display: none; }
 .chat-finish-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 #chat-continue-controls { flex-wrap: nowrap; gap: 12px; }

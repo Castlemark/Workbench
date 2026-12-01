@@ -1,6 +1,6 @@
 import { renderMarkdown } from './markdown.mjs';
 import { renderFileChanges } from './preview.mjs';
-import { measureBlockSize, prepareBlockSizeAnimation } from './motion.mjs';
+import { measureBlockSize, motionAllowed, prepareBlockSizeAnimation } from './motion.mjs';
 
 function element(tag, text, className) {
     const node = document.createElement(tag);
@@ -117,7 +117,7 @@ export function createTranscriptRenderer({ log, showDiffPreview, summaryIcon, to
     }
 
     function withMotion(update) {
-        if (changes || !matchMedia('(prefers-reduced-motion: no-preference)').matches) return update();
+        if (changes || !motionAllowed()) return update();
         const transaction = changes = new Map();
         try {
             return update();

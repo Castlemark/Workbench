@@ -1,3 +1,19 @@
+const systemMotion = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)');
+
+export function motionAllowed() {
+    return !systemMotion?.matches && document.documentElement.dataset.motionPreference !== 'reduce';
+}
+
+export function setMotionPreference(mode) {
+    document.documentElement.dataset.motionPreference = mode;
+    document.dispatchEvent(new Event('workbench-motion-change'));
+}
+
+export function onMotionChange(callback) {
+    systemMotion.addEventListener('change', callback);
+    document.addEventListener('workbench-motion-change', callback);
+}
+
 export function createMotionVisibilityObserver({ margin = '0px' } = {}) {
     return new IntersectionObserver(entries => {
         for (const { target, isIntersecting } of entries) {
@@ -7,7 +23,7 @@ export function createMotionVisibilityObserver({ margin = '0px' } = {}) {
 }
 
 export function measureBlockSize(node) {
-    return matchMedia('(prefers-reduced-motion: no-preference)').matches ? node.getBoundingClientRect().height : 0;
+    return motionAllowed() ? node.getBoundingClientRect().height : 0;
 }
 
 export function animateBlockSize(node, from, { reveal = false } = {}) {
@@ -15,7 +31,7 @@ export function animateBlockSize(node, from, { reveal = false } = {}) {
 }
 
 export function prepareBlockSizeAnimation(node, from, { reveal = false } = {}) {
-    if (!from && !reveal) return;
+    if ((!from && !reveal) || !motionAllowed()) return;
     const to = node.getBoundingClientRect().height;
     if (Math.abs(to - from) <= 0.5) return;
     const style = getComputedStyle(node);

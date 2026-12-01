@@ -68,7 +68,7 @@ function authorized(supplied, token) {
 
 export async function serveWorkbench(initialBoard, reportError, initialHub, projects, {
     checkSetup, signIn, signInStatus, cancelSignIn, installSkills, onLastTabClosed, port = 0, desktopWindow = false,
-    dictation = createNemotronDictation(), desktopZoom, languageAdapters
+    dictation = createNemotronDictation(), desktopZoom, languageAdapters, motionPreference
 } = {}) {
     let active = { board: initialBoard, hub: initialHub, token: randomBytes(32).toString('hex') };
     const streams = new Set();
@@ -83,6 +83,7 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
         '/settings.mjs': assets['/settings.mjs'],
         '/setup-panel.mjs': assets['/setup-panel.mjs'],
         '/desktop-scrollbar.mjs': assets['/desktop-scrollbar.mjs'],
+        '/motion.mjs': assets['/motion.mjs'],
         '/side-tab.mjs': assets['/side-tab.mjs'],
         '/tooltip.mjs': assets['/tooltip.mjs'],
         '/overlay-position.mjs': assets['/overlay-position.mjs'],
@@ -113,6 +114,11 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
         return Object.fromEntries(adapterKeys.map(key => [key, settings?.[key] === true]));
     };
     const settingsRoutes = {
+        ...(motionPreference ? { '/api/settings/motion': jsonRoute(async input => {
+            requireValue(['system', 'reduce'].includes(input?.mode), 'Choose Follow system or Reduce motion.');
+            await motionPreference.set(input.mode);
+            return { mode: input.mode };
+        }) } : {}),
         ...(desktopZoom ? { '/api/settings/zoom': jsonRoute(input => {
             requireValue(['in', 'out', 'reset'].includes(input?.action), 'Choose Zoom in, Zoom out, or Reset.');
             return { zoom: desktopZoom(input.action) };
@@ -179,6 +185,8 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
                         : header.trimEnd());
                     contents = contents.replace('__REQUEST_TOKEN__', token);
                     contents = contents.replace('__DICTATION_AVAILABLE__', dictation ? 'true' : 'false');
+                    const motion = motionPreference ? await motionPreference.load() : null;
+                    contents = contents.replace('__MOTION_PREFERENCE__', !motionPreference ? 'unavailable' : motion === 'reduce' ? 'reduce' : 'system');
                     if (onLastTabClosed) {
                         contents = contents.replace('</head>', '    <script type="module" src="/side-tab.mjs"></script>\n</head>');
                     }

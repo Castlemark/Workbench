@@ -27,6 +27,10 @@ so chrome changes do not recolor summaries, expanded details, or history preview
 
 ## UI motion
 
+The **Reduce motion** switch defaults to off, which follows the system. The
+saved preference applies to every Workbench view without overriding an OS
+request to reduce motion. CSS and JavaScript use the same effective rule.
+
 Use motion to show what changed when UI appears, expands, collapses, or changes
 state. Reuse an existing animation for the same interaction, including its
 timing and easing (for example, the fold transitions in [base.css](src/base.css)).
@@ -61,7 +65,8 @@ scroll-linked content-edge fade on their scroll axis; native inputs and the
 page viewport (including its desktop scroll container) keep only the thumb
 behavior. The fade leaves native scrollbar
 gutters opaque and disappears at the corresponding end of the scroll range.
-Popover bodies scroll separately so their frames and shadows do not fade.
+Popover bodies and the chat's attached request body scroll separately so
+their frames and backgrounds do not fade.
 Workflow lists balance their gutters within the Work queue padding. Autocomplete matches its vertical padding to the gutter width.
 
 Chat autocomplete and workflow previews share the preview panel and speech

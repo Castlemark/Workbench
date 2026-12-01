@@ -11,7 +11,7 @@ import { createDashboardRefresh } from './dashboard-refresh.mjs';
 import { positionOverlay } from './overlay-position.mjs';
 import { createRequest, loadDocument } from './renderer-request.mjs';
 import { renderMarkdown } from './markdown.mjs';
-import { animateBlockSize, measureBlockSize } from './motion.mjs';
+import { animateBlockSize, measureBlockSize, motionAllowed, onMotionChange } from './motion.mjs';
 import { attachTip, hideTip } from './tooltip.mjs';
 
 const $ = selector => document.querySelector(selector);
@@ -834,8 +834,8 @@ function finishRefreshSpin() {
 }
 
 refreshIcon.addEventListener('animationiteration', finishRefreshSpin);
-matchMedia('(prefers-reduced-motion: reduce)').addEventListener('change', event => {
-    if (event.matches) finishRefreshSpin();
+onMotionChange(() => {
+    if (!motionAllowed()) finishRefreshSpin();
 });
 refreshButton.onclick = async () => {
     hideTip(refreshButton);

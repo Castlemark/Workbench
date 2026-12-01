@@ -149,6 +149,10 @@ async function startServer() {
     const server = await serveWorkbench(null, reportError, null, projects, {
         ...setup,
         languageAdapters,
+        motionPreference: {
+            load: async () => (await readPrefs()).motion,
+            set: mode => updatePrefs(prefs => ({ ...prefs, motion: mode }))
+        },
         desktopWindow: !sideTab,
         desktopZoom: sideTab ? undefined : action => {
             const contents = window.webContents;

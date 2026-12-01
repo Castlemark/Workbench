@@ -1,6 +1,8 @@
+import { motionAllowed } from './motion.mjs';
+
 const timers = new WeakMap();
 const fades = new WeakMap();
-const motion = matchMedia('(prefers-reduced-motion: no-preference) and (forced-colors: none)');
+const forcedColors = matchMedia('(forced-colors: active)');
 const thumb = '--scrollbar-thumb';
 let hovered;
 
@@ -11,7 +13,7 @@ function show(element, attribute) {
 
 function hide(element, attribute) {
     element.removeAttribute(attribute);
-    if (motion.matches && !element.matches('[data-scrolling], [data-scrollbar-hover]')) {
+    if (motionAllowed() && !forcedColors.matches && !element.matches('[data-scrolling], [data-scrollbar-hover]')) {
         fades.set(element, element.animate([{ [thumb]: 'var(--muted)' }, { [thumb]: 'transparent' }],
             { duration: 160, easing: 'ease-out' }));
     }
