@@ -1,7 +1,7 @@
 {
   "format": "workbench-dashboard",
   "version": 2,
-  "revision": 16,
+  "revision": 33,
   "items": [
     {
       "id": "6507286d-4dbe-4813-af45-c872ca1dee2e",
@@ -34,7 +34,7 @@
           "nextStepId": "tickets"
         }
       ],
-      "status": "ready",
+      "status": "choosing",
       "history": [
         {
           "stepId": "tickets",
@@ -59,12 +59,40 @@
           "nextStepId": "review",
           "confirmedAt": "2026-12-01T13:12:35.457Z",
           "notes": "## Editor-independent language adapters — review fixes ready\n- Fixes are uncommitted on `language-adapters`, based on `e310ef9`. Re-review the working-tree changes; the prior review covered only `51eda52...0180065`. Dashboard state and tracker statuses were not changed.\n- Public tool and session regressions cover imported TypeScript files, Roslyn omissions and reference aliases, cached NuGet versions, SDK search-path rejection, and build child cancellation. Final Node run: 233 passed, 2 skipped. All five renderer journeys passed.\n- The [spec](.scratch/language-adapters/spec.md) and [ticket 08](.scratch/language-adapters/issues/08-explicit-dotnet-build.md) still govern: explicit build approval, no implicit restore, and separate consent for Workbench-managed downloads. Custom MSBuild networking remains out of scope. Cancellation stops the active process tree or group; it does not contain deliberately detached tasks."
+        },
+        {
+          "stepId": "review",
+          "nextStepId": "fix",
+          "confirmedAt": "2026-12-01T14:58:30.379Z",
+          "notes": "## Editor-independent language adapters — re-review\n- Reviewed `e310ef9...e5faea8`, excluding unrelated chat-summary changes and the uncommitted dashboard state. Recommended outcome: **Findings to fix**. No edits or test reruns in this review.\n- Fix Windows build cancellation so children remain tracked after the MSBuild parent exits, and a failed cleanup cannot leave the tool waiting indefinitely. Check subsequent eligible installed .NET hosts before falling back to managed tooling. Include known file omissions and truncation on SDK failures.\n- In TypeScript, preserve explicit config-root precedence over incidental import membership and include eligible configured roots in project-wide diagnostics, even if the repository scan skips their directory. Duplicate program construction on fallback is a judgment call, not a blocking requirement.\n- Add focused public tool/session regressions for these cases. The previous fix step reported 233 Node tests passed, 2 skipped, and all 5 renderer journeys passed; those results do not cover the newly identified edge cases.\n- The [spec](.scratch\\language-adapters\\spec.md) and [ticket 08](.scratch\\language-adapters\\issues\\08-explicit-dotnet-build.md) still govern. The accepted custom MSBuild networking exception does not waive cancellation, build approval, no implicit restore, or separate consent for Workbench-managed downloads."
+        },
+        {
+          "stepId": "fix",
+          "nextStepId": "review",
+          "confirmedAt": "2026-12-01T15:14:03.444Z",
+          "notes": "## Editor-independent language adapters — re-review fixes ready\n- Uncommitted fixes on `language-adapters`, based on `e5faea8`. Review the working-tree changes, including the new `src\\roslyn\\WindowsBuildJob.cs`. Unrelated in-flight chat and dashboard changes were left intact.\n- TypeScript prefers explicit config roots over incidental imports and includes eligible configured roots in project-wide diagnostics. Roslyn checks eligible local SDK hosts in order and reports capped file omissions on prerequisite failure.\n- Windows uses a kill-on-close Job Object to track build descendants independently of MSBuild. If cleanup cannot be confirmed within one second, Workbench stops waiting and reports the failure; it does not claim the processes stopped.\n- The [spec](.scratch\\language-adapters\\spec.md) and [ticket 08](.scratch\\language-adapters\\issues\\08-explicit-dotnet-build.md) remain authoritative. Explicit build approval, no implicit restore, and separate approval for Workbench-managed downloads are unchanged. Custom MSBuild networking remains out of scope.\n- Focused public tool and session regressions passed. Full Node suite: 237 passed, 2 skipped. All five renderer journeys passed."
+        },
+        {
+          "stepId": "review",
+          "nextStepId": "fix",
+          "confirmedAt": "2026-12-01T15:17:17.748Z",
+          "notes": "## Editor-independent language adapters — re-review\n- Reviewed the uncommitted adapter changes against `e5faea8`, including `src\\roslyn\\WindowsBuildJob.cs`. Unrelated chat and dashboard changes were excluded. No edits or test reruns in this step.\n- Recommended outcome: **Findings to fix**. Preserve the Windows cleanup warning through `src\\roslyn-diagnostics.mjs` and `src\\agent-hub.mjs` while retaining the cancelled outcome. Extend the existing public session regression to assert that the warning reaches the tool result.\n- Thread the invocation abort signal through `src\\dotnet-prerequisite.mjs` to local and cached SDK discovery. Verify through the public tool that cancellation stops the probe without waiting for later SDK candidates.\n- The [spec](.scratch/language-adapters/spec.md) and [ticket 08](.scratch/language-adapters/issues/08-explicit-dotnet-build.md) remain authoritative. Keep explicit build approval, no implicit restore, and separate approval for Workbench-managed downloads. Custom MSBuild networking remains out of scope."
+        },
+        {
+          "stepId": "fix",
+          "nextStepId": "review",
+          "confirmedAt": "2026-12-01T15:20:15.173Z",
+          "notes": "## Editor-independent language adapters — cancellation fixes ready\n- Review the uncommitted changes on `language-adapters` against `e5faea8`, including the earlier Windows Job Object changes. This step updated `src\\roslyn-diagnostics.mjs`, `src\\agent-hub.mjs`, `src\\dotnet-prerequisite.mjs`, `architecture.md`, and `test\\agent-hub.test.mjs`. Unrelated changes and dashboard progress were left untouched.\n- The tool result now warns that build processes may still be running when Windows cleanup cannot be confirmed. The chat request still resolves as cancelled. The invocation abort signal now reaches both local and cached SDK probes.\n- Both regressions failed before the fixes. The focused run passed 8 tests, including Windows cancellation and SDK consent cases. Full Node and renderer suites were not rerun in this step.\n- The [spec](.scratch/language-adapters/spec.md) and [ticket 08](.scratch/language-adapters/issues/08-explicit-dotnet-build.md) remain authoritative. Explicit build approval, no implicit restore, and separate approval for Workbench-managed downloads are unchanged. Custom MSBuild networking remains out of scope."
         }
       ],
       "messageId": null,
       "error": null,
-      "updatedAt": "2026-12-01T13:12:35.494Z",
-      "sessionId": "b0f880d4-1de9-42ee-b57b-87897885a672"
+      "updatedAt": "2026-12-01T15:24:29.452Z",
+      "sessionId": "b0f880d4-1de9-42ee-b57b-87897885a672",
+      "pendingOutcome": {
+        "confirmedAt": "2026-12-01T15:24:29.417Z",
+        "notes": "## Editor-independent language adapters — re-review complete\n- Recommended outcome: **Accepted**. Reviewed the uncommitted adapter changes against `e5faea8`, including the new `src\\roslyn\\WindowsBuildJob.cs`. No files or dashboard progress changed during review.\n- Eight focused tests passed on Windows, covering build cancellation, unconfirmed cleanup, SDK discovery cancellation and fallback, and TypeScript configuration precedence. The full Node and renderer suites were not rerun after the latest fixes.\n- The [spec](.scratch\\language-adapters\\spec.md) and [ticket 08](.scratch\\language-adapters\\issues\\08-explicit-dotnet-build.md) remain authoritative. Custom MSBuild networking after explicit build approval remains out of scope; no implicit restore and separate consent for Workbench-managed downloads still apply.\n- The reviewed changes are uncommitted. Include `src\\roslyn\\WindowsBuildJob.cs` when committing the adapter changes with separate approval."
+      }
     }
   ]
 }
