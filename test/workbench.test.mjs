@@ -802,9 +802,9 @@ test('all workflows traverse alternatives, ticket loops and review/fix merges wi
                     assert.equal(messages.at(-1).previousSessionId, index === 0 ? null : 'session-1');
                     assert.equal(state.items[0].sessionId, 'session-1');
                     assert.ok(messages.at(-1).prompt.includes(`"${current.skill}" skill`));
-                    assert.ok(messages.at(-1).prompt.includes(['spec', 'tickets', 'fix'].includes(stepId)
-                        ? 'follow the active chat permission mode'
-                        : 'Do not commit, push'));
+                    assert.ok(messages.at(-1).prompt.includes(['implement', 'implement-spec', 'optimize', 'simplify'].includes(stepId)
+                        ? 'Do not commit, push'
+                        : 'follow the active chat permission mode'));
                     assert.equal(state.items[0].history.length, index);
                     assert.equal(state.items[0].status, 'awaiting-confirmation');
                     await assert.rejects(board.startStep(operation(state)), { code: 'STEP_BUSY' });
@@ -1448,6 +1448,30 @@ test('specs, tickets, and review fixes use the chat permission mode for local co
         assert.doesNotMatch(prompt, /Do not commit, push, publish, or open a PR without separate explicit user approval/);
     }
     assert.match(promptFor('implement'), /Do not commit, push, publish, or open a PR without separate explicit user approval/);
+});
+
+test('workflow steps without a specific commit rule only commit approved in-scope changes', () => {
+    const promptFor = (workflow, id, workflowBranch) => skillPrompt(
+        { id: 'work', title: 'Example work', workflow, workflowBranch, history: [] },
+        workflows.find(flow => flow.id === workflow).steps.find(step => step.id === id), 'state.json'
+    );
+    for (const [workflow, id] of [['feature', 'shape'], ['architecture', 'design'], ['feature', 'review']]) {
+        const prompt = promptFor(workflow, id, 'feature/widget');
+        assert.match(prompt, /If this step produced user-approved changes within its allowed scope, commit only those changes/);
+        assert.match(prompt, /Exclude the dashboard artifact and unrelated changes, including already-staged files/);
+        assert.match(prompt, /If nothing changed, skip the commit/);
+        assert.match(prompt, /Make that local commit on "feature\/widget"/);
+        assert.match(prompt, /Record the commit SHA in the handoff, or explain what remains uncommitted and why/);
+        assert.match(prompt, /follow the active chat permission mode/);
+        assert.match(prompt, /Do not push, publish, or open a PR as part of this step/);
+    }
+    assert.match(promptFor('feature', 'shape'), /no workflow branch is recorded, report that as a blocker instead of committing on the current branch/);
+    assert.match(promptFor('feature', 'review'), /Report findings without editing files/);
+    for (const [workflow, id] of [['feature', 'implement'], ['feature', 'implement-spec'], ['optimization', 'optimize'], ['simplification', 'simplify']]) {
+        const prompt = promptFor(workflow, id, 'feature/widget');
+        assert.match(prompt, /Do not commit, push, publish, or open a PR without separate explicit user approval/);
+        assert.doesNotMatch(prompt, /If this step produced user-approved changes/);
+    }
 });
 
 test('the first skill creates a checked-out workflow branch and records its destination before sending', async t => {

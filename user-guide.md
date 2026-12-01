@@ -613,8 +613,12 @@ confirm the step separately in Workbench.
 **Fix review findings** likewise asks the agent to commit verified fixes locally
 before re-review. These commits follow the active chat permission mode. The
 handoff records the commit SHA or reports what remains uncommitted and why.
-These steps do not push, publish, or open a PR. Other workflow steps require
-separate user approval for those actions and for commits.
+Steps without a specific commit rule follow the same local-only default when
+they produce user-approved changes within their scope. For example, shaping
+can commit a glossary update or a decision record; a discussion with no file
+changes skips the commit. Code review remains read-only. These steps do not
+push, publish, or open a PR. Implementation steps still require separate
+explicit approval for commits and those delivery actions.
 `implement-spec` normally uses integration branches, worktrees, commits, and merges;
 its prompt requires approval for those operations rather than bypassing that policy.
 
