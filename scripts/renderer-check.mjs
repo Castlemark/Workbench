@@ -35,6 +35,7 @@ const getState = async () => ({ revision: 1, items: queue, workflows, projectWor
     ...(fixtureBranch !== undefined ? { currentBranch: fixtureBranch } : {}) });
 const stepStarts = [];
 let workflowDeliveryCalls = 0;
+let workflowCommitCalls = 0;
 const completionSource = '.scratch/fixture/issues/workflow-completion-summary.md';
 const completionPrompt = `Summarize the delivered workflow in "${completionSource}".`;
 const completionGate = Promise.withResolvers();
@@ -129,6 +130,11 @@ const board = {
     },
     workflowDeliveryMode: async () => journey === 'completion' ? 'merge' : undefined,
     async workflowDelivery(input) {
+        if (input.action === 'commit') {
+            assert.deepEqual(input, { revision: 1, workId: 'false-2', action: 'commit', confirmed: true });
+            workflowCommitCalls += 1;
+            return { commit: 'abc1234' };
+        }
         assert.deepEqual(input, { revision: 1, workId: 'false-2', action: 'merge', confirmed: true });
         workflowDeliveryCalls += 1;
         fixtureBranch = 'main';
@@ -3092,7 +3098,7 @@ async function checkCompletion(contents) {
         const status = dialog.querySelector('.completion-status');
         let savedAt;
         const observer = new MutationObserver(() => {
-            if (status.textContent === 'Workflow summary saved.' && savedAt === undefined) savedAt = performance.now();
+            if (status.textContent.startsWith('Workflow summary saved.') && savedAt === undefined) savedAt = performance.now();
             if (!dialog.open) {
                 dialog.dataset.completionDelay = String(performance.now() - savedAt);
                 observer.disconnect();
@@ -3189,6 +3195,21 @@ async function checkCompletion(contents) {
     })()`), 'Workflow delivery label and select fit on one row');
     await contents.executeJavaScript(`document.querySelector('#settings-button').click()`);
     await until(`document.querySelector('#active .workflow-delivery button')?.textContent === 'Merge directly (local only)'`);
+    await until(`document.querySelector('#active .workflow-delivery').textContent.includes('Requires a clean checkout')`);
+    assert.equal(workflowCommitCalls, 0, 'Finishing does not commit automatically');
+    await contents.executeJavaScript(`(() => {
+        const original = window.confirm;
+        try {
+            window.confirm = text => text.includes('shared dashboard file') && text.includes('workflow/fixture');
+            [...document.querySelectorAll('#active .workflow-delivery button')]
+                .find(button => button.textContent === 'Commit completion records').click();
+        } finally {
+            window.confirm = original;
+        }
+    })()`);
+    await until(`document.querySelector('#active').textContent.includes('Completion records committed as abc1234.')`);
+    assert.equal(workflowCommitCalls, 1);
+    assert.equal(workflowDeliveryCalls, 0, 'Committing records does not deliver');
     await contents.executeJavaScript(`(() => {
         const original = window.confirm;
         try {

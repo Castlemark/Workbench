@@ -579,12 +579,16 @@ the agent write
 are set to Allow all only for this turn. After the file is saved, the workflow
 is marked complete and shows the Markdown summary above the chart. If summary
 generation fails, the workflow stays open so you can retry.
-For workflows with a saved branch, the completed view offers a separate
-delivery action. Set the repository's default in **Settings > Workflow
+Finishing does not commit, merge, or switch branches. For workflows with a
+saved branch, use **Commit completion records** in the completed view or
+commit them manually before delivery. The confirmed action commits the
+summary (if present) and the shared dashboard file on the workflow branch.
+It includes other updates in that dashboard file but no unrelated files.
+Set the repository's default delivery method in **Settings > Workflow
 delivery**. **Open pull request** opens GitHub's form after you push the branch
 yourself; it does not create or merge a PR. **Merge directly** requires a
-clean checkout and fast-forwards the local destination without pushing.
-Commit any workflow summary and dashboard changes you want to deliver first.
+clean checkout, switches to the destination branch, and fast-forwards it
+without pushing.
 If the completion endpoint is missing after an update, restart Workbench
 itself; reloading the side tab does not restart its server.
 

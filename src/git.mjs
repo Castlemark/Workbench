@@ -25,12 +25,33 @@ export async function currentWorkflowBranch(root) {
     return (await git(root, ['branch', '--show-current'])).trim() || null;
 }
 
+async function workflowStatus(root, files = []) {
+    const status = await git(root, ['status', '--porcelain=v1', '-z', '--no-renames', '--untracked-files=all',
+        ...(files.length ? ['--ignored=matching'] : []), '--', ...files]);
+    return status.split('\0').filter(Boolean);
+}
+
 async function requireClean(root, dashboardFile) {
-    const status = await git(root, ['status', '--porcelain=v1', '-z', '--no-renames', '--untracked-files=all']);
     const allowed = dashboardFile && path.relative(root, dashboardFile).split(path.sep).join('/');
-    requireValue(status.split('\0').filter(Boolean).every(record =>
+    requireValue((await workflowStatus(root)).every(record =>
         allowed && [' M', '??'].includes(record.slice(0, 2)) && record.slice(3) === allowed),
     'Commit or set aside local changes before changing branches. Workbench will not stash or overwrite them.');
+}
+
+export async function commitWorkflowRecords(root, branch, files) {
+    requireValue(await currentWorkflowBranch(root) === branch, `Check out ${branch} before committing completion records.`);
+    const records = await workflowStatus(root, files);
+    if (!records.length) return { commit: null };
+    requireValue(records.every(record => files.includes(record.slice(3))
+        && ['??', ' M', 'M ', 'A ', ' A'].includes(record.slice(0, 2))),
+    'Completion records are ignored, conflicted, deleted, or partially staged. Resolve and commit them manually.');
+    const untracked = records.filter(record => record.startsWith('??')).map(record => record.slice(3));
+    if (untracked.length) {
+        await workflowGit(root, ['add', '--intent-to-add', '--', ...untracked], 'Cannot add new completion records.');
+    }
+    await workflowGit(root, ['commit', '--only', '-m', 'Record workflow completion', '--', ...records.map(record => record.slice(3))],
+        'Cannot commit completion records. Check Git status and retry or commit manually.');
+    return { commit: await workflowGit(root, ['rev-parse', '--short', 'HEAD'], 'Cannot read the completion commit.') };
 }
 
 export async function createWorkflowBranch(root, name, dashboardFile) {
@@ -50,8 +71,12 @@ export async function createWorkflowBranch(root, name, dashboardFile) {
     return targetBranch;
 }
 
-export async function deliverWorkflowBranch(root, source, target, action) {
+export async function deliverWorkflowBranch(root, source, target, action, records) {
     requireValue(source !== target, 'The workflow and destination branches must be different.');
+    if (records?.length) {
+        requireValue(!(await workflowStatus(root, records)).length,
+            'Commit the workflow completion records before delivering. Use Commit completion records or commit them manually.');
+    }
     const sourceRef = `refs/heads/${source}`;
     const targetRef = `refs/heads/${target}`;
     const tip = await workflowGit(root, ['rev-parse', '--verify', '--end-of-options', `${sourceRef}^{commit}`], 'Cannot find the workflow branch.');

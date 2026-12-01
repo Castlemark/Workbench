@@ -1478,6 +1478,53 @@ test('the first skill creates a checked-out workflow branch and records its dest
     assert.equal(pending.items[0].status, 'awaiting-confirmation');
 });
 
+test('completed workflow records can be committed separately before local delivery', async t => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'workbench-completion-delivery-'));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const git = (...args) => promisify(execFile)('git', args, { cwd: root });
+    await git('init', '-q', '-b', 'main');
+    await git('config', 'user.name', 'Test');
+    await git('config', 'user.email', 'test@example.com');
+    const project = '.scratch/example';
+    const summary = `${project}/issues/workflow-completion-summary.md`;
+    const dashboard = 'state.json';
+    await mkdir(path.join(root, project, 'issues'), { recursive: true });
+    await writeFile(path.join(root, project, 'spec.md'), '# Example work\nStatus: ready\n');
+    await writeFile(path.join(root, project, 'issues/01-ticket.md'), '# Ticket\nStatus: done\n');
+    const board = createWorkbench(path.join(root, dashboard), async () => ({ sessionId: 'review-session', messageId: 'm' }), {
+        projectRoot: root, manageWorkflowBranches: true,
+        summarize: () => writeFile(path.join(root, summary), '## Delivered\n')
+    });
+    let state = await board.initialize();
+    await git('add', '.');
+    await git('commit', '-qm', 'Base');
+    const base = (await git('rev-parse', 'main')).stdout;
+    state = await board.startStep({ ...operation(state), workflowBranch: 'workflow' });
+    state = await board.completeStep({ ...operation(state), confirmed: true });
+    state = await board.finishWorkflow(operation(state));
+    const deliver = (action, confirmed = true) => board.workflowDelivery({ revision: state.revision, workId: state.items[0].id, action, confirmed });
+    assert.equal(state.currentBranch, 'workflow');
+    assert.equal((await git('rev-parse', 'HEAD')).stdout, base, 'Finishing alone does not commit');
+    await assert.rejects(deliver('commit', false), /Confirm a workflow delivery action/);
+    for (const action of ['merge', 'pr']) {
+        await assert.rejects(deliver(action), /Commit the workflow completion records before delivering/);
+    }
+
+    await writeFile(path.join(root, 'unrelated.txt'), 'Keep staged');
+    await git('add', 'unrelated.txt');
+    assert.match((await deliver('commit')).commit, /^[\da-f]+$/);
+    const committed = (await git('diff-tree', '--no-commit-id', '--name-only', '-r', 'HEAD')).stdout.trim().split(/\r?\n/);
+    assert.deepEqual(committed.sort(), [dashboard, summary].sort());
+    assert.equal((await git('diff', '--cached', '--name-only')).stdout.trim(), 'unrelated.txt');
+    assert.deepEqual(await deliver('commit'), { commit: null });
+    await assert.rejects(deliver('merge'), /Commit or set aside local changes/);
+    await git('commit', '-qm', 'Unrelated work');
+    assert.deepEqual(await deliver('merge'), { merged: true });
+    assert.equal((await git('branch', '--show-current')).stdout.trim(), 'main');
+    assert.equal((await git('rev-parse', 'main')).stdout, (await git('rev-parse', 'workflow')).stdout);
+    await assert.rejects(deliver('commit'), /Check out workflow/);
+});
+
 test('local delivery refuses dirty or diverged history and fast-forwards without a remote', async t => {
     const root = await mkdtemp(path.join(os.tmpdir(), 'workbench-delivery-'));
     t.after(() => rm(root, { recursive: true, force: true }));

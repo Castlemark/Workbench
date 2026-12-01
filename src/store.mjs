@@ -9,7 +9,7 @@ import { closeProjectWorkflow, completionSummaryTarget, readCompletionSummary, r
 import { dashboardItems, linkProjects } from './dashboard-projection.mjs';
 import { createDashboardStorage } from './dashboard-storage.mjs';
 import { evidenceFields } from './insights.mjs';
-import { createWorkflowBranch, currentWorkflowBranch, deliverWorkflowBranch, gitActivity, referencedPaths, repositoryWebUrl, workingTreeFiles } from './git.mjs';
+import { commitWorkflowRecords, createWorkflowBranch, currentWorkflowBranch, deliverWorkflowBranch, gitActivity, referencedPaths, repositoryWebUrl, workingTreeFiles } from './git.mjs';
 
 const maxProjectAttachmentBytes = 10 * 1024 * 1024;
 const attachmentImageTypes = new Map([
@@ -459,14 +459,25 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
 
     async function workflowDelivery(input) {
         object(input, ['revision', 'workId', 'action', 'confirmed']);
-        requireValue(manageWorkflowBranches && ['pr', 'merge'].includes(input.action) && input.confirmed === true,
+        requireValue(manageWorkflowBranches && ['commit', 'pr', 'merge'].includes(input.action) && input.confirmed === true,
             'Confirm a workflow delivery action.');
         return locked(async () => {
             const state = await mutationState(input);
             const work = state.items.find(item => item.id === input.workId);
             requireValue(work && !work.closed && work.currentStepId === null && work.workflowBranch && work.targetBranch,
                 'Only a completed workflow with a branch can be delivered.');
-            return deliverWorkflowBranch(projectRoot, work.workflowBranch, work.targetBranch, input.action);
+            const dashboard = path.relative(projectRoot, file).split(path.sep).join('/');
+            requireValue(isProjectFilePath(dashboard), 'The dashboard file must be inside the project.');
+            const records = [dashboard];
+            if (work.completionSummary) records.push(work.completionSummary);
+            if (input.action === 'commit') {
+                if (work.completionSummary) {
+                    requireValue(await readCompletionSummary(projectRoot, work.completionSummary),
+                        'The workflow completion summary is missing. Restore it before committing.');
+                }
+                return commitWorkflowRecords(projectRoot, work.workflowBranch, records);
+            }
+            return deliverWorkflowBranch(projectRoot, work.workflowBranch, work.targetBranch, input.action, records);
         });
     }
 
