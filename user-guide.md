@@ -31,7 +31,7 @@ The Settings panel also shows the Workbench version and dictation availability,
 and lets you manage Copilot setup without leaving your project.
 
 To ask an agent for JavaScript or TypeScript diagnostics, turn on
-**Enable JavaScript/TypeScript language analysis** in **Settings**. It is off
+**JavaScript / TypeScript** under **Settings** → **Language analysis**. It is off
 by default and works in both the desktop app and the VS Code side tab. Ask
 in chat to check a saved file or the whole project; name JavaScript/TypeScript
 for a project-wide check in a mixed-language repository. Analysis follows

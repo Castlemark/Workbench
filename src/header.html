@@ -52,16 +52,25 @@
                 <button class="quiet" type="button" data-zoom="reset">Reset</button>
                 <button class="quiet" type="button" data-zoom="in" aria-label="Zoom in">+</button>
             </div>
-            <label>
-                <input id="settings-javascript-typescript" data-language-adapter="javascriptTypescript" type="checkbox" disabled>
-                Enable JavaScript/TypeScript language analysis
-            </label>
-            <label>
-                <input id="settings-dotnet" data-language-adapter="dotnet" type="checkbox" disabled>
-                Enable .NET language analysis
-            </label>
+            <section class="settings-language" aria-labelledby="settings-language-heading">
+                <h3 id="settings-language-heading">Language analysis</h3>
+                <p class="hint">Lets agents analyze saved source files.</p>
+                <label class="settings-language-option">
+                    <span>JavaScript / TypeScript</span>
+                    <input id="settings-javascript-typescript" data-language-adapter="javascriptTypescript" type="checkbox" role="switch" disabled>
+                    <span class="settings-language-switch" aria-hidden="true"></span>
+                </label>
+                <label class="settings-language-option">
+                    <span>.NET</span>
+                    <input id="settings-dotnet" data-language-adapter="dotnet" type="checkbox" role="switch" disabled>
+                    <span class="settings-language-switch" aria-hidden="true"></span>
+                </label>
+                <p class="hint">Downloads still need approval in chat.</p>
+                <p id="settings-language-status" class="hint" role="status"></p>
+            </section>
             <p id="settings-status" class="hint" role="status"></p>
-            <label id="settings-workflow-delivery" hidden>Workflow delivery
+            <label id="settings-workflow-delivery" hidden>
+                <span>Workflow delivery</span>
                 <select>
                     <option value="pr">Open pull request</option>
                     <option value="merge">Merge directly (local only)</option>

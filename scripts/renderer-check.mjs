@@ -452,10 +452,29 @@ async function checkHeaderSettings(contents, desktop, inProject) {
     await until(`${adapter} && !${adapter}.disabled`);
     assert.equal(await contents.executeJavaScript(`${adapter}.checked`), false);
     assert.equal(await contents.executeJavaScript(`${dotnet}?.checked`), false);
-    await contents.executeJavaScript(`${dotnet}.click()`);
+    assert.ok(await contents.executeJavaScript(`(() => {
+        const group = document.querySelector('.settings-language');
+        const rows = [...group.querySelectorAll('label')];
+        const tracks = rows.map(row => row.lastElementChild.getBoundingClientRect());
+        return group.querySelector('h3').textContent === 'Language analysis'
+            && tracks[0].right === tracks[1].right && rows.every((row, index) => {
+                const text = row.firstElementChild.getBoundingClientRect();
+                return text.right < tracks[index].left && text.top < tracks[index].bottom && text.bottom > tracks[index].top;
+            });
+    })()`), 'Language switches sit beside their labels and align at the trailing edge');
+    if (desktop) {
+        await contents.executeJavaScript(`${dotnet}.focus()`);
+        for (const type of ['keyDown', 'keyUp']) {
+            await contents.debugger.sendCommand('Input.dispatchKeyEvent', {
+                type, key: ' ', code: 'Space', windowsVirtualKeyCode: 32
+            });
+        }
+    } else {
+        await contents.executeJavaScript(`${dotnet}.labels[0].firstElementChild.click()`);
+    }
     await until(`!${dotnet}.disabled && ${dotnet}.checked && !${adapter}.checked`);
     for (const enabled of [true, false]) {
-        await contents.executeJavaScript(`${adapter}.click()`);
+        await contents.executeJavaScript(`${adapter}.labels[0].firstElementChild.click()`);
         await until(`!${adapter}.disabled && ${adapter}.checked === ${enabled}`);
         await contents.executeJavaScript(`document.querySelector('#settings-button').click()`);
         await until(`!document.querySelector('#settings-menu').matches(':popover-open')`);
@@ -3047,6 +3066,21 @@ async function checkCompletion(contents) {
     await until(`document.querySelector('${summaryPanel}').getBoundingClientRect().height >= ${expandedHeight - 1}`);
     await checkChevron(true);
     await until(`document.querySelector('#project-branch:not([hidden]) #project-branch-name')?.textContent === 'workflow/fixture'`);
+    assert.ok(await contents.executeJavaScript(`(() => {
+        const branch = document.querySelector('#project-branch').getBoundingClientRect();
+        const picker = document.querySelector('#project-button').getBoundingClientRect();
+        return branch.right < picker.left && branch.top < picker.bottom && branch.bottom > picker.top;
+    })()`), 'The branch label sits to the left of the project picker');
+    await contents.executeJavaScript(`document.querySelector('#settings-button').click()`);
+    await until(`document.querySelector('#settings-menu:popover-open #settings-workflow-delivery:not([hidden]) select')?.value === 'merge'`);
+    assert.ok(await contents.executeJavaScript(`(() => {
+        const row = document.querySelector('#settings-workflow-delivery');
+        const label = row.firstElementChild.getBoundingClientRect();
+        const select = row.lastElementChild.getBoundingClientRect();
+        return label.right < select.left && label.top >= select.top && label.bottom <= select.bottom
+            && select.right <= row.getBoundingClientRect().right;
+    })()`), 'Workflow delivery label and select fit on one row');
+    await contents.executeJavaScript(`document.querySelector('#settings-button').click()`);
     await until(`document.querySelector('#active .workflow-delivery button')?.textContent === 'Merge directly (local only)'`);
     await contents.executeJavaScript(`(() => {
         const original = window.confirm;

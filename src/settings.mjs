@@ -4,6 +4,7 @@ import { createSetupPanel } from './setup-panel.mjs';
 const request = createRequest(document.querySelector('meta[name="workbench-token"]').content);
 const panel = document.querySelector('#settings-menu');
 const status = document.querySelector('#settings-status');
+const languageStatus = document.querySelector('#settings-language-status');
 const zoom = document.querySelector('#settings-zoom');
 const zoomValue = document.querySelector('#settings-zoom-value');
 const adapters = [...document.querySelectorAll('[data-language-adapter]')];
@@ -57,12 +58,12 @@ for (const input of adapters) {
         const enabled = input.checked;
         const adapter = input.dataset.languageAdapter;
         disableAdapters(true);
-        status.textContent = '';
+        languageStatus.textContent = '';
         languageSave = request('settings/language-adapters', { adapter, enabled })
             .then(settings => { input.checked = settings.languageAdapters[adapter]; })
             .catch(error => {
                 input.checked = !enabled;
-                status.textContent = `Could not change language analysis. ${error.message}`;
+                languageStatus.textContent = `Could not change language analysis. ${error.message}`;
             })
             .finally(() => disableAdapters(false));
     });

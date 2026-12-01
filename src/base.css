@@ -93,7 +93,7 @@ body:has(> #dashboard:not([hidden])) #refresh { display: grid; }
 #refresh-status:not(:empty) { padding: 6px 10px; background: var(--popover-surface); border: 1px solid var(--line); border-radius: 7px; }
 :is(#refresh, #settings-button):is(:hover, [aria-busy="true"]), #settings-button:has(+ #settings-menu:popover-open) { color: var(--pink); border-color: var(--pink); }
 :is(#refresh, #settings-button, #project-branch) svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
-#project-branch:not([hidden]) { display: flex; align-items: center; gap: 4px; min-width: 0; max-width: 24vw; color: var(--muted); font-size: 13px; }
+#project-branch:not([hidden]) { order: -1; display: flex; align-items: center; gap: 4px; min-width: 0; max-width: 24vw; color: var(--muted); font-size: 13px; }
 #project-branch svg { flex: none; }
 #project-branch-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #settings-button { anchor-name: --settings-button; }
@@ -118,7 +118,40 @@ body:has(> #dashboard:not([hidden])) #refresh { display: grid; }
 .settings-details dd { margin: 0; }
 .settings-zoom:not([hidden]) { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 13px; }
 .settings-zoom span { margin-inline-end: auto; }
+#settings-workflow-delivery:not([hidden]) { display: grid; grid-template-columns: max-content minmax(0, 1fr); align-items: center; gap: 10px; }
+#settings-workflow-delivery select { min-inline-size: 0; text-overflow: ellipsis; }
+.settings-language { display: grid; gap: 6px; margin-block: 14px; padding-block-start: 12px; border-block-start: 1px solid var(--line); }
+.settings-language h3 { margin: 0; font-size: 13px; }
+.settings-language .hint { margin: 0; font-size: 12px; }
+.settings-language-option {
+    position: relative; display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    margin: 0; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; color: var(--text); font-size: 13px;
+}
+.settings-language-option:has(input:enabled) { cursor: pointer; }
+.settings-language-option:has(input:enabled):hover { background: var(--surface-hover); }
+.settings-language-option:has(input:disabled) { color: var(--muted); }
+.settings-language-option:has(input:focus-visible) { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.settings-language-option input { position: absolute; inset-inline-end: 10px; width: 48px; height: 24px; margin: 0; padding: 0; opacity: 0; cursor: inherit; }
+.settings-language-switch {
+    position: relative; flex: none; display: flex; align-items: center; justify-content: end;
+    width: 48px; height: 24px; padding-inline: 5px; border: 1px solid var(--control-border);
+    border-radius: 20px; background: var(--canvas); color: var(--muted); font-size: 10px; font-weight: 650;
+}
+.settings-language-switch::before { content: ''; position: absolute; inset-inline-start: 4px; width: 12px; height: 12px; border-radius: 50%; background: currentColor; }
+.settings-language-switch::after { content: 'Off'; }
+.settings-language-option input:checked + .settings-language-switch { justify-content: start; border-color: var(--pink); color: var(--pink); }
+.settings-language-option input:checked + .settings-language-switch::before { inset-inline-start: 30px; }
+.settings-language-option input:checked + .settings-language-switch::after { content: 'On'; }
+@media (prefers-reduced-motion: no-preference) {
+    .settings-language-switch::before { transition: inset-inline-start var(--fold-duration) var(--fold-easing); }
+}
+@media (forced-colors: active) {
+    .settings-language-option input { position: static; width: auto; height: auto; opacity: 1; }
+    .settings-language-switch { display: none; }
+}
 #settings-status { margin: 12px 0 0; font-size: 12px; }
+#settings-language-status { color: var(--danger); }
+#settings-language-status:empty { position: absolute; }
 #settings-status:empty, #settings-setup:empty { display: none; }
 #settings-setup:not(:empty) { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); }
 #settings-setup .eyebrow { display: none; }
