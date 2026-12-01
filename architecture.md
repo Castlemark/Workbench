@@ -401,7 +401,8 @@ cover the finish actions. The [activity styles](src/activity.css) read the
 pickaxe's own animation state and show a static equivalent under reduced motion.
 
 When opening the next step, chat clears any inherited agent profile that is
-not in the picker catalog and tells the user before they send the skill.
+not in the picker catalog without showing a composer error. The user can
+choose another profile or start without one.
 
 ### Summaries
 

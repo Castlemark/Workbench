@@ -2630,7 +2630,10 @@ async function checkChat(contents) {
     })`;
     assert.deepEqual(await contents.executeJavaScript(skillInput), [[false, true], [false, true]],
         'Other step skills still start without text or voice input');
-    const profileNotice = await contents.executeJavaScript(`document.querySelector('#chat-error').textContent`);
+    assert.deepEqual(await contents.executeJavaScript(`(() => {
+        const error = document.querySelector('#chat-error');
+        return [error.hidden, error.textContent];
+    })()`), [true, ''], 'An unavailable inherited agent profile does not show a composer error');
     await contents.executeJavaScript(`document.querySelector('#chat-send').click()`);
     const branchAnswer = async name => {
         await until(`Boolean(document.querySelector('.workflow-branch-question textarea'))`);
@@ -2651,7 +2654,6 @@ async function checkChat(contents) {
     assert.equal(startOutcome, 'started', 'A previous unavailable agent profile must not block starting the next step');
     assert.equal(await contents.executeJavaScript(`document.querySelector('#chat-start').getClientRects().length`), 0,
         'The preview and its divider no longer take up space after starting');
-    assert.match(profileNotice, /Agent profile "unavailable-reviewer" is unavailable/);
     await until(`document.querySelector('#chat-log').getAttribute('aria-busy') === 'false'`);
     const tickets = queue.find(item => item.id === 'false-0').project.tickets;
     await contents.executeJavaScript(`(${firstTicket}).dataset.testIdentity = 'original'; document.querySelector('#chat-tickets').open = false`);

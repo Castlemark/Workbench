@@ -2296,12 +2296,8 @@ export function createChat({ token, request }) {
         await showing;
         if (context !== opening || !dialog.open) return;
         if (settings.agent && catalog && !catalog.agents.some(agent => agent.name === settings.agent)) {
-            const profile = settings.agent;
             settings = { ...settings, agent: null };
             syncPickers();
-            if (catalog.auth.authenticated) {
-                showError(`Agent profile "${profile}" is unavailable. Select another profile or start without one.`);
-            }
         }
         if (opening.sessionChoice !== 'continue') {
             session.setLoading(false);
