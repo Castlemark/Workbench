@@ -184,6 +184,22 @@ async function restoreFixture(t) {
     return { repo, localPackages, feed, hub, sessionId, events, analyze };
 }
 
+test('.NET local-only restore accepts a cached version above the requested minimum', async t => {
+    const fixture = await restoreFixture(t);
+    if (!fixture) return;
+    const project = path.join(fixture.repo, 'Example.csproj');
+    await writeFile(project, (await readFile(project, 'utf8')).replace('Version="1.0.0"', 'Version="0.9.0"'));
+    await writeFile(path.join(fixture.localPackages, 'Workbench.Fixture.1.0.0.nupkg'), fixturePackage);
+    await fixture.hub.subscribe(fixture.sessionId, event => {
+        if (event.type === 'workbench.download') return fixture.hub.respond(fixture.sessionId, {
+            kind: 'download', requestId: event.data.requestId, decision: 'decline'
+        });
+    });
+    const analysis = await fixture.analyze();
+    assert.equal(analysis.outcome, 'complete', analysis.reason);
+    assert.ok(!fixture.events.some(event => event.type === 'workbench.download'));
+});
+
 test('.NET local-only restore resumes analysis without download consent or project targets', async t => {
     const fixture = await restoreFixture(t);
     if (!fixture) return;
@@ -598,6 +614,33 @@ test('only an explicit and separately approved .NET build runs the selected scop
     assert.equal((await readFile(buildMarker, 'utf8')).trim(), 'started');
     assert.ok((await readFile(artifact)).length);
     assert.deepEqual((await readdir(other)), ['Other.csproj']);
+
+    await writeFile(path.join(selected, 'cancel-child.cjs'), `
+        const fs = require('node:fs');
+        fs.writeFileSync('child-started.txt', '');
+        setTimeout(() => fs.writeFileSync('child-finished.txt', ''), 3000);
+    `);
+    await writeFile(selectedProject, project.replace('</Project>', `
+        <Target Name="WaitForChild" BeforeTargets="PrepareForBuild">
+            <Exec Command="&quot;${process.execPath.replaceAll('&', '&amp;')}&quot; cancel-child.cjs" />
+        </Target></Project>`));
+    const cancelling = build();
+    const { data: cancel } = await waitForEvent(events, 'workbench.download', data => ![first, requestId].includes(data.requestId));
+    await hub.respond(sessionId, { kind: 'download', requestId: cancel.requestId, decision: 'approve' });
+    const started = path.join(selected, 'child-started.txt');
+    let childStarted = false;
+    for (let attempt = 0; attempt < 400 && !childStarted; attempt++) {
+        childStarted = await readFile(started).then(() => true, error => {
+            if (error.code !== 'ENOENT') throw error;
+            return false;
+        });
+        if (!childStarted) await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    assert.ok(childStarted, 'MSBuild child started before cancellation');
+    await hub.respond(sessionId, { kind: 'download', requestId: cancel.requestId, decision: 'cancel' });
+    assert.match((await cancelling).reason, /cancelled/i);
+    await new Promise(resolve => setTimeout(resolve, 3100));
+    await assert.rejects(readFile(path.join(selected, 'child-finished.txt')), { code: 'ENOENT' });
 });
 
 test('Roslyn reports saved C# diagnostics without building or restoring the active project', async t => {
@@ -665,6 +708,30 @@ async function csharpNavigationFixture(t, files) {
     return { repo, save, navigate: async args => JSON.parse(await tool.handler(args, { sessionId })) };
 }
 
+test('Roslyn rejects project-controlled SDK search paths without offering a download', async t => {
+    if (!dotnetSdk || Number(dotnetSdk) < 7) return t.skip('Requires .NET SDK 7+');
+    const { navigate } = await csharpNavigationFixture(t, {
+        'global.json': JSON.stringify({ sdk: { paths: ['$host$'] } }),
+        'Example.cs': 'class Example {}'
+    });
+    const result = await navigate({ operation: 'diagnostics', file: 'Example.cs' });
+    assert.equal(result.outcome, 'unavailable', JSON.stringify(result));
+    assert.match(result.reason, /project-controlled SDK search paths/i);
+});
+
+test('Roslyn reports omitted saved files when nothing loads', async t => {
+    if (!dotnetSdk || Number(dotnetSdk) < 7) return t.skip('Requires .NET SDK 7+');
+    const { navigate } = await csharpNavigationFixture(t, {
+        'Example.csproj': '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFrameworks>net7.0;net8.0</TargetFrameworks></PropertyGroup></Project>',
+        ...Object.fromEntries(Array.from({ length: 101 }, (_, i) => [`Example${i}.cs`, `class Example${i} {}`]))
+    });
+    const result = await navigate({ operation: 'diagnostics', language: 'dotnet' });
+    assert.equal(result.outcome, 'unavailable', JSON.stringify(result));
+    assert.deepEqual(result.omittedProjects, ['Example.csproj']);
+    assert.equal(result.omittedFiles.length, 100);
+    assert.equal(result.truncated, true);
+});
+
 test('Roslyn reports incomplete analysis when a project references a source generator', async t => {
     if (!(Number(dotnetSdk) >= 7)) return t.skip('Requires an installed .NET SDK (7 or newer)');
     const { navigate } = await csharpNavigationFixture(t, {
@@ -723,6 +790,24 @@ test('C# semantic references span loaded projects, exclude same-name calls, and 
     const empty = await navigate(request);
     assert.equal(empty.outcome, 'complete', JSON.stringify(empty));
     assert.deepEqual(empty.references, []);
+});
+
+test('C# diagnostics honor extern aliases on project references', async t => {
+    if (!(Number(dotnetSdk) >= 7)) return t.skip('Requires an installed .NET SDK (7 or newer)');
+    const project = (file, extra = '') => `<Project Sdk="Microsoft.NET.Sdk">
+        <PropertyGroup><TargetFramework>net${dotnetSdk}.0</TargetFramework>
+            <EnableDefaultCompileItems>false</EnableDefaultCompileItems></PropertyGroup>
+        <ItemGroup><Compile Include="${file}"/>${extra}</ItemGroup></Project>`;
+    const { navigate } = await csharpNavigationFixture(t, {
+        'Example.slnx': '<Solution><Project Path="Example.csproj"/><Project Path="App.csproj"/></Solution>',
+        'Example.csproj': project('Library.cs'),
+        'App.csproj': project('App.cs', '<ProjectReference Include="Example.csproj" Aliases="Support"/>'),
+        'Library.cs': 'public class Library {}\n',
+        'App.cs': 'extern alias Support;\nclass App : Support::Library {}\n'
+    });
+    const result = await navigate({ operation: 'diagnostics', file: 'App.cs' });
+    assert.equal(result.outcome, 'complete', JSON.stringify(result));
+    assert.deepEqual(result.diagnostics, []);
 });
 
 test('C# inspection reports a documented signature at a one-based UTF-16 position', async t => {
@@ -1093,6 +1178,20 @@ async function navigationFixture(t, files) {
     const tool = client.sessions.get(sessionId).config.tools.find(tool => tool.name === 'workbench_language');
     return { save, navigate: async args => JSON.parse(await tool.handler(args, { sessionId })) };
 }
+
+test('language diagnostics apply the importing configuration to a saved non-root file', async t => {
+    const { navigate } = await navigationFixture(t, {
+        'tsconfig.json': JSON.stringify({ compilerOptions: { strict: true, types: [] }, files: ['entry.ts'] }),
+        'entry.ts': 'import "./imported";\n',
+        'imported.ts': 'export const count: number = null;\n'
+    });
+    for (const file of ['imported.ts', undefined]) {
+        const result = await navigate({ operation: 'diagnostics', file });
+        assert.equal(result.outcome, 'complete', JSON.stringify(result));
+        assert.deepEqual(result.scope.projects, ['tsconfig.json']);
+        assert.deepEqual(result.diagnostics.map(({ file, code }) => [file, code]), [['imported.ts', 2322]]);
+    }
+});
 
 test('language navigation follows a saved JavaScript import to its TypeScript definition', async t => {
     const { navigate } = await navigationFixture(t, {

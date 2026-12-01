@@ -42,7 +42,8 @@ The workflow graph pauses looping motion outside the visible scroll area and
 resumes the same animation when it returns. Chat tool summaries and running
 subagent rows use the same visibility check, including inside preview
 transcripts. The moving glow paints behind the text sweep on running summaries
-and task names. These pauses affect presentation, not agent activity. Transcript
+and task names, and a clipped base color keeps the letters visible throughout.
+These pauses affect presentation, not agent activity. Transcript
 resize animation transactions measure their rows before starting the animations.
 Live reply and reasoning chunks in the main transcript update the accumulated
 text immediately and batch rendering by animation frame. Collapsed reasoning
@@ -237,7 +238,9 @@ choice. The adapter checks the selected path again before saving it in
 Workbench's data directory under `dotnet-scopes`, keyed by Workbench project.
 [`discoverLanguages`](src/language-discovery.mjs) provides the candidate paths
 independently of selection or Settings; `discoverRoslynSdk` checks the SDK
-selected locally by `dotnet` for that scope, including `global.json`.
+selected by an installed `dotnet` host outside the project. It probes from
+a temporary directory using only the version, roll-forward, and prerelease
+settings from `global.json`. Project-controlled SDK search paths are rejected.
 If none is compatible, the
 [prerequisite resolver](src/dotnet-prerequisite.mjs) checks the Workbench
 managed SDK before offering Microsoft's .NET 10 SDK archive. The resolver
@@ -276,7 +279,7 @@ definitive.
 The adapter first checks for matching local compile assets, including for
 centrally managed or locked packages. That check does not restore packages
 or load analyzer assemblies. For single-target .NET 5+ C# projects without
-usable assets, evaluation can return a package plan for literal, pinned
+usable assets, evaluation can return a package plan for literal minimum or exact
 `PackageReference` versions and default asset metadata.
 [Analysis restore](src/dotnet-restore.mjs) uses only that plan in a generated
 project outside the repository. It runs the selected SDK's Restore target on
@@ -308,8 +311,10 @@ require separate consent. Workbench invokes only the selected SDK's
 `Build` target, with no implicit restore or automatic MSBuild response files.
 It does not attempt a full restore on failure. Build results include
 `build.target`; success is `complete`, and failure is `unavailable` with
-MSBuild output in `reason` when available. Diagnostics and navigation
-never run project build targets.
+MSBuild output in `reason` when available. Cancellation stops the active
+build tree (Windows) or process group (Unix); this is not containment for
+tasks that deliberately detach. Diagnostics and navigation never run project
+build targets.
 
 The [Roslyn navigation helper](src/roslyn/SymbolNavigation.cs) uses the same
 workspace. Definition returns only saved source locations; references can
@@ -395,7 +400,8 @@ transcript width without a background, border, or tail.
   a stack, completed rows with the same tool kind, title, and outcome tone can
   group. The parent shows a count and a combined preview; each child still
   opens independently. A child shows its preview instead of repeating the
-  icon and title, but keeps the title if it has no preview.
+  icon and title, but keeps the title if it has no preview. Scroll-to-item
+  alignment leaves space for bubble tails clear of the transcript edge fade.
 - Pending requests share a full-width panel attached above the composer, outside
   the scrolling transcript. The panel slides open for the first request and
   closed after the last; paging or resolving an intermediate request does not

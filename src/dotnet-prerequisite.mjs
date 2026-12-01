@@ -18,17 +18,17 @@ const tar = windows ? path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System
 const exec = promisify(execFile);
 const manual = 'Install a compatible .NET SDK yourself from https://dotnet.microsoft.com/download, then retry. Workbench does not run system installers.';
 
-async function requiredSdk(scope) {
+export async function sdkSelection(scope) {
     for (let folder = scope; ; folder = path.dirname(folder)) {
         try {
             const { sdk } = JSON.parse(await readFile(path.join(folder, 'global.json'), 'utf8'));
-            // Never pass project-controlled SDK search paths to the managed host.
-            if (sdk?.paths !== undefined || (sdk?.version !== undefined && (typeof sdk.version !== 'string' || !sdk10.test(sdk.version)))) {
-                throw new Error('SDK selection requires a manual installation.');
+            if (sdk && Object.keys(sdk).some(key => key.toLowerCase() === 'paths')) {
+                throw new Error(`Workbench does not use project-controlled SDK search paths. ${manual}`);
             }
-            return sdk?.version;
+            return sdk;
         } catch (error) {
-            if (error.code !== 'ENOENT') throw new Error(`Workbench cannot use its managed SDK with this global.json. ${manual}`);
+            if (error instanceof SyntaxError) throw new Error(`Workbench could not validate global.json. ${manual}`);
+            if (error.code !== 'ENOENT') throw error;
         }
         if (folder === path.dirname(folder)) return undefined;
     }
@@ -54,10 +54,13 @@ async function unpack(archive, directory, signal) {
 }
 
 export async function resolveDotnetPrerequisite(scope, candidate, directory, discover, download, host) {
-    const local = await discover(scope);
+    const selection = await sdkSelection(scope);
+    const local = await discover(scope, undefined, undefined, selection);
     if (local) return local;
     if (!directory) throw new Error(manual);
-    const required = await requiredSdk(scope);
+    const required = selection?.version;
+    if (required !== undefined && (typeof required !== 'string' || !sdk10.test(required)))
+        throw new Error(`Workbench cannot use its managed SDK with this global.json. ${manual}`);
     const cache = path.join(directory, 'dotnet-sdk-10');
     const usable = tooling => tooling && sdk10.test(tooling.version) && (!required || tooling.version === required);
     const cached = await probe(cache, discover);

@@ -51,7 +51,7 @@ export async function restorePackages(tooling, directory, request, plan, { signa
         <DisableImplicitFrameworkReferences>true</DisableImplicitFrameworkReferences>
         <NuGetAudit>false</NuGetAudit>
         </PropertyGroup><ItemGroup>${plan.packages.map(({ id, version }) =>
-            `<PackageReference Include="${xml(id)}" Version="[${xml(version)}]" />`).join('')}</ItemGroup></Project>`);
+            `<PackageReference Include="${xml(id)}" Version="${xml(version)}" />`).join('')}</ItemGroup></Project>`);
     try {
         await exec(tooling.executable ?? 'dotnet', ['exec', path.join(tooling.sdk, 'MSBuild.dll'), project,
             '-target:Restore', '-noAutoResponse', '-nodeReuse:false', '-nologo', '-verbosity:quiet',

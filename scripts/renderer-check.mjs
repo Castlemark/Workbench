@@ -326,13 +326,17 @@ async function checkBubbleTails(contents) {
             const last = document.querySelector('#chat-log .chat-summary-stack').lastElementChild;
             last.open = ${expanded};
             document.querySelector('#chat-log .chat-request-details').open = ${expanded};
+            if (${expanded}) {
+                last.lastElementChild.style.maxHeight = 'none';
+                last.lastElementChild.style.minHeight = '200vh';
+            }
             for (const bubble of user) bubble.style.setProperty('--line', 'white');
             last.style.setProperty('--chat-stack-edge', 'white');
         })()`);
         for (const selector of ['.user:not(.chat-request-bubble)', '.chat-request-bubble', '.chat-summary-stack > :last-child']) {
             const { edge, bottom, direction, scale } = await contents.executeJavaScript(`(async () => {
                 const bubble = document.querySelector(${JSON.stringify(`#chat-log ${selector}`)});
-                bubble.scrollIntoView({ block: 'center', behavior: 'instant' });
+                bubble.scrollIntoView({ block: ${expanded} && !bubble.matches('.user') ? 'end' : 'center', behavior: 'instant' });
                 await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
                 const { left, right, bottom } = bubble.getBoundingClientRect();
                 const user = bubble.matches('.user');
@@ -358,6 +362,8 @@ async function checkBubbleTails(contents) {
     }
     await contents.executeJavaScript(`(() => {
         const last = document.querySelector('#chat-log .chat-summary-stack').lastElementChild;
+        last.lastElementChild.style.removeProperty('max-height');
+        last.lastElementChild.style.removeProperty('min-height');
         last.open = document.querySelector('#chat-log .chat-request-details').open = false;
         last.style.removeProperty('--chat-stack-edge');
         for (const element of document.querySelectorAll('#chat-log .chat-message.user')) element.style.removeProperty('--line');
@@ -1844,7 +1850,8 @@ async function checkChat(contents) {
         const phases = [0, .25, .5, .75].map(phase => {
             animation.currentTime = animation.effect.getTiming().duration * phase;
             const style = getComputedStyle(title);
-            return [style.backgroundPosition, getComputedStyle(title, '::before').backgroundImage.match(/ at ([^,]+),/)?.[1]];
+            return [style.backgroundPosition, getComputedStyle(title, '::before').backgroundImage.match(/ at ([^,]+),/)?.[1],
+                style.backgroundColor !== 'rgba(0, 0, 0, 0)'];
         });
         animation.currentTime = time;
         return { phases, clip: getComputedStyle(title).backgroundClip, glowLayer: getComputedStyle(title, '::before').zIndex };
@@ -1852,6 +1859,7 @@ async function checkChat(contents) {
     for (const effect of shine) {
         assert.ok(effect, 'Running summaries and task labels both use the shine');
         assert.equal(effect.clip, 'text', 'Only the letter sweep paints on the title');
+        assert.ok(effect.phases.every(([, , hasBaseFill]) => hasBaseFill), 'The letters retain their base fill throughout the sweep');
         assert.equal(effect.glowLayer, '-1', 'The orbiting glow paints behind the letters');
         assert.equal(new Set(effect.phases.map(([position]) => position)).size, 4, 'The letter shine still sweeps');
         assert.deepEqual(effect.phases.map(([, position]) => position), ['93% 50%', '50% 98%', '7% 50%', '50% 2%'],

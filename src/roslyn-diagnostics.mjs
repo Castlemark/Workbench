@@ -1,10 +1,11 @@
-import { execFile } from 'node:child_process';
-import { access, copyFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { execFile, spawn } from 'node:child_process';
+import { access, copyFile, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { discoverLanguages, dotnet, savedSource } from './language-discovery.mjs';
-import { resolveDotnetPrerequisite } from './dotnet-prerequisite.mjs';
+import { resolveDotnetPrerequisite, sdkSelection } from './dotnet-prerequisite.mjs';
 import { nugetSource, restorePackages } from './dotnet-restore.mjs';
 
 const exec = promisify(execFile);
@@ -20,12 +21,48 @@ const run = (args, cwd, extraEnv, executable = 'dotnet', signal) => exec(executa
     cwd, env: { ...env, ...extraEnv }, signal, windowsHide: true, timeout: 45_000, maxBuffer: 8 * 1024 * 1024
 });
 
-export async function discoverRoslynSdk(directory, executable, signal) {
+const within = (root, file) => {
+    const relative = path.relative(root, file);
+    return !path.isAbsolute(relative) && relative !== '..' && !relative.startsWith(`..${path.sep}`);
+};
+
+async function installedDotnet(projectRoot) {
+    const filename = process.platform === 'win32' ? 'dotnet.exe' : 'dotnet';
+    const project = await realpath(projectRoot);
+    for (const entry of (process.env.PATH ?? '').split(path.delimiter)) {
+        const folder = entry.replace(/^"(.*)"$/, '$1');
+        if (!path.isAbsolute(folder) || within(project, folder)) continue;
+        const host = await realpath(path.join(folder, filename)).catch(error => {
+            if (['ENOENT', 'ENOTDIR'].includes(error.code)) return null;
+            throw error;
+        });
+        if (host && !within(project, host)) return host;
+    }
+}
+
+export async function discoverRoslynSdk(directory, executable, signal, selection, projectRoot = directory) {
+    let probe;
     try {
-        const selected = executable ? null : (await run(['--version'], directory)).stdout.trim();
-        const { stdout: installed } = await run(['--list-sdks'], directory, undefined, executable, signal);
-        const match = installed.split(/\r?\n/).map(line => /^(\S+) \[(.+)\]$/.exec(line))
-            .find(item => item && (executable ? path.relative(directory, item[2]) === 'sdk' : item[1] === selected));
+        const managed = Boolean(executable);
+        executable = managed ? await realpath(executable) : await installedDotnet(projectRoot);
+        if (!executable) return null;
+        probe = await mkdtemp(path.join(tmpdir(), 'workbench-sdk-'));
+        const settings = managed ? {} : (selection ?? await sdkSelection(directory) ?? {});
+        const sdkSettings = Object.fromEntries(['version', 'rollForward', 'allowPrerelease']
+            .filter(key => Object.hasOwn(settings, key)).map(key => [key, settings[key]]));
+        await writeFile(path.join(probe, 'global.json'), JSON.stringify({ sdk: sdkSettings }));
+        const sdkRoot = path.join(path.dirname(executable), 'sdk');
+        const { stdout: installed } = await run(['--list-sdks'], probe, undefined, executable, signal);
+        const listed = installed.split(/\r?\n/).map(line => /^(\S+) \[(.+)\]$/.exec(line))
+            .filter(item => item && path.relative(sdkRoot, item[2]) === '' && /^\d+\.\d+\.\d+(?:-[\w.-]+)?$/.test(item[1]));
+        if (!listed.length || path.relative(sdkRoot, await realpath(sdkRoot)) !== '') return null;
+        for (const [, version] of listed) {
+            const folder = path.join(sdkRoot, version);
+            const assembly = path.join(folder, 'dotnet.dll');
+            if (path.relative(assembly, await realpath(assembly)) !== '') return null;
+        }
+        const selected = (await run(['--version'], probe, undefined, executable, signal)).stdout.trim();
+        const match = listed.find(item => item[1] === selected);
         if (!match || Number(match[1].split('.')[0]) < 7) return null;
         const version = match[1];
         const sdk = path.join(match[2], version);
@@ -40,10 +77,12 @@ export async function discoverRoslynSdk(directory, executable, signal) {
         versions.sort((a, b) => b.localeCompare(a, 'en', { numeric: true }));
         const references = path.join(referencePack, versions[0], 'ref', runtime.tfm);
         await Promise.all([access(csc), access(path.join(format, 'Microsoft.CodeAnalysis.CSharp.Workspaces.dll')), access(references)]);
-        if (executable) await run([csc, '-version'], directory, undefined, executable, signal);
+        if (managed) await run([csc, '-version'], probe, undefined, executable, signal);
         return { sdk, format, csc, config, packs, references, version, executable };
     } catch {
         return null;
+    } finally {
+        if (probe) await rm(probe, { recursive: true, force: true });
     }
 }
 
@@ -143,6 +182,53 @@ async function analyzeWithRoslyn(tooling, directory, root, candidate, target, { 
     }
 }
 
+async function runBuild(tooling, project, signal) {
+    signal.throwIfAborted();
+    const windows = process.platform === 'win32';
+    const child = spawn(tooling.executable ?? 'dotnet', ['exec', path.join(tooling.sdk, 'MSBuild.dll'), project,
+        '-target:Build', '-noAutoResponse', '-nodeReuse:false', '-nologo', '-verbosity:minimal',
+        '-property:UseSharedCompilation=false'], {
+        cwd: path.dirname(project), env: { ...env, DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE: 'true' },
+        detached: !windows, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe']
+    });
+    let output = '';
+    for (const stream of [child.stdout, child.stderr]) {
+        stream.setEncoding('utf8');
+        stream.on('data', text => { output = (output + text).slice(-4000); });
+    }
+    let termination;
+    let timedOut = false;
+    const stop = () => {
+        termination ??= (async () => {
+            if (!child.pid) return;
+            if (windows) {
+                if (child.exitCode !== null || child.signalCode !== null) return;
+                const taskkill = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'taskkill.exe');
+                await exec(taskkill, ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true, timeout: 5000 });
+            } else {
+                try { process.kill(-child.pid, 'SIGKILL'); }
+                catch (error) { if (error.code !== 'ESRCH') throw error; }
+            }
+        })().then(() => null, error => error);
+    };
+    const timer = setTimeout(() => { timedOut = true; stop(); }, 45_000);
+    signal.addEventListener('abort', stop, { once: true });
+    try {
+        const code = await new Promise((resolve, reject) => {
+            child.once('error', reject);
+            child.once('close', resolve);
+        });
+        const stopError = await termination;
+        if (stopError && code !== 0) throw new Error(`Could not stop the MSBuild process tree: ${stopError.message}`);
+        if (timedOut) throw new Error('MSBuild timed out.');
+        signal.throwIfAborted();
+        if (code !== 0) throw new Error(output.trim() || `MSBuild exited with status ${code}.`);
+    } finally {
+        clearTimeout(timer);
+        signal.removeEventListener('abort', stop);
+    }
+}
+
 async function buildDotnet(tooling, root, candidate, result, download, signal) {
     const build = { target: candidate };
     const unavailable = reason => result('unavailable', { build, reason });
@@ -161,17 +247,13 @@ async function buildDotnet(tooling, root, candidate, result, download, signal) {
             progress('building');
             try {
                 // Invoke only Build, not the dotnet CLI's implicit Restore or an MSBuild response file.
-                await run(['exec', path.join(tooling.sdk, 'MSBuild.dll'), project, '-target:Build',
-                    '-noAutoResponse', '-nodeReuse:false', '-nologo', '-verbosity:minimal',
-                    '-property:UseSharedCompilation=false'], path.dirname(project),
-                { DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE: 'true' }, tooling.executable, activeSignal);
+                await runBuild(tooling, project, activeSignal);
             } catch (error) {
                 activeSignal.throwIfAborted();
-                if (error.killed) throw new Error('MSBuild timed out.');
-                const output = `${error.stdout ?? ''}\n${error.stderr ?? ''}`.trim();
+                const output = error.message;
                 const assets = /\bNETSDK(?:1004|1005|1047|1064)\b/.test(output)
                     ? 'Build assets are missing or incomplete. Restore the selected scope separately in a trusted environment; analysis restore does not prepare a build. ' : '';
-                throw new Error(`${assets}${(output || error.message).slice(0, 4000)}`);
+                throw new Error(`${assets}${output.slice(0, 4000)}`);
             }
         });
         return result('complete', { build });
@@ -207,7 +289,9 @@ export async function analyzeDotnet(discovery, { operation, file, line, column }
     const scope = path.dirname(path.join(root, candidate));
     let tooling;
     try {
-        tooling = await resolveDotnetPrerequisite(scope, candidate, directory, host?.discover ?? discoverRoslynSdk, download, host);
+        const discover = host?.discover ?? ((folder, executable, signal, selection) =>
+            discoverRoslynSdk(folder, executable, signal, selection, root));
+        tooling = await resolveDotnetPrerequisite(scope, candidate, directory, discover, download, host);
     } catch (error) {
         return result('unavailable', { omittedProjects: [candidate], reason: error.message });
     }
@@ -217,15 +301,16 @@ export async function analyzeDotnet(discovery, { operation, file, line, column }
     }
     if (operation === 'build') return buildDotnet(tooling, root, candidate, result, download, signal);
     const analysis = await analyzeWithRoslyn(tooling, directory, root, candidate, target, { operation, line, column, signal, host, download });
-    if (!analysis.projects?.length) {
-        return result('unavailable', { omittedProjects: (analysis.omittedProjects?.length ? analysis.omittedProjects : [candidate]).slice(0, 100),
-            truncated: analysis.omittedProjects?.length > 100,
-            reason: analysis.reason ?? 'No C# projects in the selected scope could be loaded.' });
-    }
     const covered = new Set(analysis.files);
     const requested = target ? [target] : sources;
     const omittedFiles = [...new Set(requested.filter(name => !covered.has(name))
-        .concat(analysis.omittedFiles, target ? [] : undiscovered))].sort();
+        .concat(analysis.omittedFiles ?? [], target ? [] : undiscovered))].sort();
+    if (!analysis.projects?.length) {
+        const omittedProjects = analysis.omittedProjects?.length ? analysis.omittedProjects : [candidate];
+        return result('unavailable', { omittedProjects: omittedProjects.slice(0, 100), omittedFiles: omittedFiles.slice(0, 100),
+            truncated: Boolean(analysis.truncated || omittedProjects.length > 100 || omittedFiles.length > 100),
+            reason: analysis.reason ?? 'No C# projects in the selected scope could be loaded.' });
+    }
     const { diagnostics = [], omittedProjects, navigation } = analysis;
     const truncated = analysis.truncated || [diagnostics, omittedFiles, omittedProjects].some(list => list.length > 100);
     return result(navigation?.reason ? 'unavailable'

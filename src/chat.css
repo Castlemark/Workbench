@@ -113,6 +113,7 @@ dialog.chat-frame::backdrop { background: rgb(8 8 14 / 70%); }
 .chat-prompt-preview > summary { color: var(--muted); border-radius: 8px; }
 .chat-tool-result, :is(.chat-prompt-preview, .chat-request-details) > pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .chat-log { --chat-bubble-width: min(39.6rem, 96.8%); --chat-log-block-padding: 18px; flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: var(--chat-log-block-padding) 20px; display: flex; flex-direction: column; gap: 10px; }
+.chat-log { scroll-padding-block: var(--chat-log-block-padding); }
 .chat-history-pager { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; min-height: 1.5em; overflow-anchor: none; }
 #chat-dialog:has(.chat-read-only:not([hidden])) > .chat-log { padding-block-end: calc(var(--chat-log-block-padding) + var(--chat-read-only-height)); }
 .chat-loading:not([hidden]) { display: flex; flex: 1; align-items: center; justify-content: center; gap: 8px; margin: 0; color: var(--muted); font-size: 13px; }
@@ -180,10 +181,10 @@ dialog.completion-dialog:has(.completion-progress:not([hidden])) { height: min(5
 }
 .chat-message.user::before, .chat-message.user::after { right: -9px; }
 .chat-message.user::after { background-color: inherit; }
-.chat-summary-stack > :nth-last-child(1 of details:not([hidden]))::before,
-.chat-summary-stack > :nth-last-child(1 of details:not([hidden]))::after { left: -9px; transform: scaleX(-1); }
-.chat-summary-stack > :nth-last-child(1 of details:not([hidden]))::after { background-color: var(--chat-stack-surface); }
-.chat-summary-stack > :nth-last-child(1 of details:not([hidden])):not([open])::after { background-color: var(--chat-summary-surface, var(--chat-stack-surface)); }
+:is(.chat-summary-stack > :nth-last-child(1 of details:not([hidden])))::before,
+:is(.chat-summary-stack > :nth-last-child(1 of details:not([hidden])))::after { left: -9px; transform: scaleX(-1); }
+:is(.chat-summary-stack > :nth-last-child(1 of details:not([hidden])))::after { background-color: var(--chat-stack-surface); }
+:is(.chat-summary-stack > :nth-last-child(1 of details:not([hidden]))):not([open])::after { background-color: var(--chat-summary-surface, var(--chat-stack-surface)); }
 .chat-summary-stack > details:not([hidden]) ~ details:not([hidden]) { border-top: 1px solid var(--line); }
 .chat-summary-stack > :is(.chat-tool, .chat-reasoning) > summary { border: 0; border-radius: 0; }
 .chat-summary-stack > :nth-child(1 of details:not([hidden]))[open] { background: linear-gradient(var(--chat-summary-surface, var(--chat-stack-surface)) 14px, transparent 14px); }
@@ -214,7 +215,7 @@ dialog.completion-dialog:has(.completion-progress:not([hidden])) { height: min(5
 }
 :is(.transcript-summary, :is(.chat-question-choices, .chat-plan, .chat-prompt-preview) > summary):hover,
 .chat-summary-stack > :not([open]):has(> summary:hover),
-.chat-summary-stack > :nth-last-child(1 of details:not([hidden])):not([open]):has(> summary:hover)::after { background-image: linear-gradient(rgb(255 255 255 / 5%) 0 100%); }
+:is(.chat-summary-stack > :nth-last-child(1 of details:not([hidden]))):not([open]):has(> summary:hover)::after { background-image: linear-gradient(rgb(255 255 255 / 5%) 0 100%); }
 :is(.transcript-summary, :is(.chat-question-choices, .chat-plan, .chat-prompt-preview) > summary):focus-visible { outline: 1px solid var(--muted); outline-offset: -1px; }
 .chat-tool-title { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 650; }
 .chat-tool-summary { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font: 11px ui-monospace, monospace; }
@@ -380,7 +381,7 @@ dialog.completion-dialog:has(.completion-progress:not([hidden])) { height: min(5
     :is(.chat-tool:is(.running, [data-launch-state="running"]) > summary > .chat-tool-title,
         .chat-subagent-name) {
         position: relative;
-        background: linear-gradient(105deg, var(--muted) 40%, #d7d4e0 50%, var(--muted) 60%) 0 0 / 200% 100% no-repeat text;
+        background: linear-gradient(105deg, var(--muted) 40%, #d7d4e0 50%, var(--muted) 60%) 0 0 / 200% 100% no-repeat text var(--muted);
         color: transparent;
     }
     :is(.chat-tool:is(.running, [data-launch-state="running"]) > summary > .chat-tool-title,

@@ -1,7 +1,7 @@
 {
   "format": "workbench-dashboard",
   "version": 2,
-  "revision": 11,
+  "revision": 16,
   "items": [
     {
       "id": "6507286d-4dbe-4813-af45-c872ca1dee2e",
@@ -34,7 +34,7 @@
           "nextStepId": "tickets"
         }
       ],
-      "status": "awaiting-confirmation",
+      "status": "ready",
       "history": [
         {
           "stepId": "tickets",
@@ -47,11 +47,23 @@
           "nextStepId": "review",
           "confirmedAt": "2026-11-30T17:52:50.779Z",
           "notes": "## Editor-independent language adapters — implementation complete\n- Local integration branch `language-adapters` at `0180065`, checked out in `C:\\Users\\Marc\\Git\\workbench-language-adapters`. All nine [tickets](.scratch/language-adapters/issues/) are resolved on that branch. `main` advanced independently to `9ba5aab`; those changes were not merged into the integration branch.\n- The [spec](.scratch/language-adapters/spec.md) and [ticket 08](.scratch/language-adapters/issues/08-explicit-dotnet-build.md) record the accepted limitation: custom MSBuild tasks can use the network after explicit build approval. This supersedes the earlier requirement to control all build-time downloads, not the separate consent requirement for Workbench-managed downloads. Implicit restore remains disabled.\n- Review fixes landed in `77305e3`. Verification on the integration branch: 217 Node tests passed, 2 Windows symlink cases skipped, and all 5 renderer journeys passed. SDK and package download flows were tested with simulations.\n- No push, PR, or dashboard update. Dashboard confirmation remains with the user."
+        },
+        {
+          "stepId": "review",
+          "nextStepId": "fix",
+          "confirmedAt": "2026-12-01T12:57:18.946Z",
+          "notes": "## Editor-independent language adapters — code review\n- User explicitly chose `51eda52...0180065`. Current branch tip `55b8cab`, including the later `main` integration and UI changes, was not reviewed. Check which findings still reproduce at the current tip before fixing.\n- Recommended dashboard outcome: **Findings to fix**. No edits, test reruns, or tracker/dashboard changes in this review.\n- Standards findings: validate SDK provenance before the local probe (`src\\roslyn-diagnostics.mjs`); stop the full MSBuild process tree on cancel (same file); use loaded TypeScript program membership rather than config roots (`src\\typescript-diagnostics.mjs`); include known omitted files and truncation in Roslyn's unavailable result.\n- Spec findings: TypeScript program membership (same issue); preserve NuGet minimum-versus-exact version constraints through the isolated restore plan (`src\\roslyn\\Diagnostics.cs`, `src\\dotnet-restore.mjs`); preserve assembly and project reference aliases or mark scope incomplete (`src\\roslyn\\Diagnostics.cs`).\n- The [spec](.scratch/language-adapters/spec.md) and [ticket 08](.scratch/language-adapters/issues/08-explicit-dotnet-build.md) record the agreed exception for custom MSBuild networking after explicit build approval. It does not waive SDK provenance, cancellation, no implicit restore, or separate consent for Workbench-managed downloads.\n- Proposed verification: add focused public tool/session regressions for imported files, cached version ranges, reference aliases, failed scope reporting, SDK validation, and build cancellation; then rerun the Node and renderer suites on the branch intended to land."
+        },
+        {
+          "stepId": "fix",
+          "nextStepId": "review",
+          "confirmedAt": "2026-12-01T13:12:35.457Z",
+          "notes": "## Editor-independent language adapters — review fixes ready\n- Fixes are uncommitted on `language-adapters`, based on `e310ef9`. Re-review the working-tree changes; the prior review covered only `51eda52...0180065`. Dashboard state and tracker statuses were not changed.\n- Public tool and session regressions cover imported TypeScript files, Roslyn omissions and reference aliases, cached NuGet versions, SDK search-path rejection, and build child cancellation. Final Node run: 233 passed, 2 skipped. All five renderer journeys passed.\n- The [spec](.scratch/language-adapters/spec.md) and [ticket 08](.scratch/language-adapters/issues/08-explicit-dotnet-build.md) still govern: explicit build approval, no implicit restore, and separate consent for Workbench-managed downloads. Custom MSBuild networking remains out of scope. Cancellation stops the active process tree or group; it does not contain deliberately detached tasks."
         }
       ],
-      "messageId": "e5b780a7-4130-4780-adb9-2a327753715a",
+      "messageId": null,
       "error": null,
-      "updatedAt": "2026-12-01T12:39:52.928Z",
+      "updatedAt": "2026-12-01T13:12:35.494Z",
       "sessionId": "b0f880d4-1de9-42ee-b57b-87897885a672"
     }
   ]

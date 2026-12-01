@@ -150,9 +150,7 @@ export function analyzeJavaScriptTypeScript(ts, repo, { operation = 'diagnostics
     const candidates = projects.filter(project => !target || within(path.dirname(project.config), target))
         .sort((a, b) => path.dirname(b.config).length - path.dirname(a.config).length ||
             Number(path.basename(a.config) !== 'tsconfig.json') - Number(path.basename(b.config) !== 'tsconfig.json'));
-    const includes = (project, name) => project.parsed?.fileNames.some(file => normalize(file) === normalize(name));
-    const selected = target ? [candidates.find(project => includes(project, target))
-        ?? projects.find(project => includes(project, target)) ?? candidates[0]].filter(Boolean) : projects;
+    const selected = [];
     const source = target ? [target] : host.readDirectory(root, extensions, ignored).map(path.normalize).sort();
     const covered = new Set();
     const diagnostics = new Map();
@@ -171,8 +169,8 @@ export function analyzeJavaScriptTypeScript(ts, repo, { operation = 'diagnostics
         const entry = diagnostic(ts, root, item);
         diagnostics.set(JSON.stringify(entry), entry);
     };
-    function run(files, options, report, projectReferences) {
-        if (!files.length) return;
+    function run(files, options, report, projectReferences, requireTarget = false) {
+        if (!files.length) return requireTarget ? null : false;
         const service = ts.createLanguageService({
             ...host,
             getCompilationSettings: () => ({ ...options, noEmit: true }),
@@ -186,10 +184,11 @@ export function analyzeJavaScriptTypeScript(ts, repo, { operation = 'diagnostics
             }
         });
         try {
+            const program = service.getProgram();
+            if (requireTarget && !program?.getSourceFile(target)) return null;
             const optionErrors = service.getCompilerOptionsDiagnostics();
             const optionIncomplete = optionErrors.some(item => item.category === ts.DiagnosticCategory.Error);
             if (navigating) {
-                const program = service.getProgram();
                 const source = report.length && program?.getSourceFile(report[0]);
                 if (!source) return optionIncomplete;
                 for (const included of program.getSourceFiles()) {
@@ -202,10 +201,7 @@ export function analyzeJavaScriptTypeScript(ts, repo, { operation = 'diagnostics
             }
             optionErrors.forEach(record);
             for (const name of report) {
-                if (!service.getProgram()?.getSourceFile(name)) {
-                    omittedFiles.add(relative(root, name));
-                    continue;
-                }
+                if (!program?.getSourceFile(name)) continue;
                 covered.add(normalize(name));
                 service.getSyntacticDiagnostics(name).forEach(record);
                 service.getSemanticDiagnostics(name).forEach(record);
@@ -215,20 +211,25 @@ export function analyzeJavaScriptTypeScript(ts, repo, { operation = 'diagnostics
             service.dispose();
         }
     }
-    for (const { config, parsed, errors } of selected) {
+    function runProject(project, requireTarget) {
+        const { config, parsed, errors } = project;
         const label = projectPath(config) ? relative(root, config) : '(outside active project)';
+        const files = parsed?.fileNames.map(path.normalize).filter(name => projectPath(name) && host.fileExists(name)) ?? [];
+        const incomplete = run(files, parsed?.options, source, parsed?.projectReferences, requireTarget);
+        if (incomplete === null) return false;
+        selected.push(project);
         if (!navigating) errors.forEach(record);
-        if (!parsed || errors.length) omittedProjects.add(label);
-        if (!parsed) continue;
-        const files = parsed.fileNames.map(path.normalize).filter(name => {
-            if (projectPath(name) && host.fileExists(name)) return true;
+        if (!parsed || errors.length || incomplete) omittedProjects.add(label);
+        for (const name of parsed?.fileNames ?? []) {
+            if (projectPath(name) && host.fileExists(name)) continue;
             if (projectPath(name)) omittedFiles.add(relative(root, name));
             else omittedProjects.add(label);
-            return false;
-        });
-        const report = target ? files.filter(name => normalize(name) === normalize(target)) : files;
-        if (run(files, parsed.options, report, parsed.projectReferences)) omittedProjects.add(label);
+        }
+        return true;
     }
+    if (!target) projects.forEach(project => runProject(project, false));
+    else if (![...candidates, ...projects.filter(project => !candidates.includes(project))]
+        .some(project => runProject(project, true)) && candidates.length) runProject(candidates[0], false);
     const inferred = source.filter(name => !covered.has(normalize(name)) &&
         !(target ? selected.length : projects.some(project => within(path.dirname(project.config), name))));
     const inferredFiles = navigating && inferred.length

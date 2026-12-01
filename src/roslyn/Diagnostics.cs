@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.IO;
 using System.Linq;
 using System.Reflection;
@@ -198,7 +199,8 @@ sealed partial class Analysis : IDisposable
                 var local = hint.Length == 0 ? null : Path.GetFullPath(hint, Path.GetDirectoryName(file));
                 if (local == null || !Saved(local))
                     throw new InvalidOperationException("An assembly reference could not be resolved locally.");
-                references.Add(MetadataReference.CreateFromFile(local));
+                references.Add(MetadataReference.CreateFromFile(local,
+                    MetadataReferenceProperties.Assembly.WithAliases(ReferenceAliases(reference))));
             }
             var packageReferences = PackageReferences(project, framework, out var packageGenerated);
             var generated = packageGenerated || project.GetItems("Analyzer").Any(item => !SdkDiagnosticAnalyzer(item)) ||
@@ -218,7 +220,7 @@ sealed partial class Analysis : IDisposable
                 if (dependency == null) throw new InvalidOperationException("A referenced project could not be loaded.");
                 if (evaluation.GetLoadedProjects(item.GetMetadataValue("FullPath")).Any(p => p.GetItems("PackageReference").Count != 0))
                     throw new InvalidOperationException("Package references inherited through project references are not supported.");
-                projectReferences.Add(new ProjectReference(dependency));
+                projectReferences.Add(new ProjectReference(dependency, ReferenceAliases(item)));
             }
             if (packageReferences == null) throw new InvalidOperationException("NuGet packages have not been restored.");
             references.AddRange(packageReferences.Select(file => MetadataReference.CreateFromFile(file)));
@@ -340,12 +342,12 @@ sealed partial class Analysis : IDisposable
         {
             var id = item.EvaluatedInclude;
             var version = item.GetMetadataValue("Version");
-            if (version.StartsWith("[") && version.EndsWith("]")) version = version.Substring(1, version.Length - 2);
+            var minimum = version.StartsWith("[") && version.EndsWith("]") ? version[1..^1] : version;
             if (!Regex.IsMatch(id, @"\A[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}\z") ||
-                !Regex.IsMatch(version, @"\A[0-9]+(\.[0-9]+){1,3}(-[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*)?\z") ||
+                !Regex.IsMatch(minimum, @"\A[0-9]+(\.[0-9]+){1,3}(-[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*)?\z") ||
                 new[] { "IncludeAssets", "ExcludeAssets", "PrivateAssets", "Aliases", "VersionOverride", "GeneratePathProperty" }
                     .Any(name => item.GetMetadataValue(name).Length != 0))
-                throw new InvalidOperationException("NuGet analysis restore requires literal package IDs, pinned versions and default asset metadata.");
+                throw new InvalidOperationException("NuGet analysis restore requires literal package IDs, minimum or exact versions and default asset metadata.");
             return new { id, version };
         }).OrderBy(item => item.id, StringComparer.OrdinalIgnoreCase).ToArray();
         if (packages.Select(item => item.id).Distinct(StringComparer.OrdinalIgnoreCase).Count() != packages.Length)
@@ -499,6 +501,7 @@ sealed partial class Analysis : IDisposable
     }
 
     static string[] Split(string text) => text.Split(new[] { ';', ',', ' ' }, StringSplitOptions.RemoveEmptyEntries);
+    static ImmutableArray<string> ReferenceAliases(ProjectItem item) => Split(item.GetMetadataValue("Aliases")).ToImmutableArray();
     static bool Enabled(string value) => value.Equals("true", StringComparison.OrdinalIgnoreCase);
     static string WarningId(string value) => int.TryParse(value, out var code) ? $"CS{code:D4}" : value;
 }
