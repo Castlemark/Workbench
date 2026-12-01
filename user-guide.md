@@ -88,7 +88,9 @@ the error code when available.
 
 ### Desktop updates
 
-Packaged Workbench checks GitHub Releases at launch. Choose **Open release**
+Workbench checks GitHub Releases at launch in the desktop app and in the
+browser / VS Code side tab, including when launched from source. Checks compare
+the running version number, not the age of the source checkout. Choose **Open release**
 to download and install a newer version yourself, or **Remind me later** to
 dismiss the notice until your next launch. You can also **Check for updates**
 in Settings. When an update is available, the Settings button shows an
@@ -599,13 +601,13 @@ For workflows with a saved branch, both finish actions commit the summary
 but no unrelated files. **Finish only** stays on the workflow branch.
 **Finish and deliver** is the default when an automatic delivery method is
 configured. It commits the records first, then tries the configured action.
-If the commit or delivery fails after the workflow is completed, use
-**Deliver workflow** on the completed item to retry. You can also deliver later
-from there. Neither finish action pushes.
+If you choose **Finish only** or delivery fails after completion, merge or
+open a pull request manually. If the completion commit failed, commit the
+records in Git first. Neither finish action pushes.
 Set the repository's default delivery method in **Settings > Workflow
 delivery**. **Open pull request** opens GitHub's form after you push the branch
 yourself; it does not create or merge a PR. If finishing creates a new commit,
-push it yourself and retry PR delivery. **Merge directly** commits pending
+push it and open the pull request yourself. **Merge directly** commits pending
 completion records first, requires an otherwise clean checkout, then switches
 to the destination branch and fast-forwards it without pushing.
 If the completion endpoint is missing after an update, restart Workbench

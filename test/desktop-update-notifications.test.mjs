@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createDesktopUpdateNotifications } from '../src/desktop-update-notifications.mjs';
+import { serveWorkbench } from '../src/server.mjs';
 
 const release = (tag_name, names, flags = {}) => ({
     tag_name, draft: false, prerelease: false, published_at: '2026-01-01T00:00:00Z',
@@ -86,4 +87,31 @@ test('unsupported platforms or build versions never check GitHub', async () => {
         await updates.check();
         assert.deepEqual(updates.state(), { status: 'unsupported' });
     }
+});
+
+test('update streams and actions use the current project request token', async t => {
+    let checks = 0;
+    const updates = createDesktopUpdateNotifications({
+        version: '1.0.0', platform: 'win32', arch: 'x64',
+        fetch: async () => { checks += 1; return Response.json([]); }
+    });
+    const live = await serveWorkbench(null, assert.fail, null, null, { updates });
+    t.after(() => live.close());
+    const token = (await (await fetch(live.url)).text()).match(/name="workbench-token" content="([^"]+)"/)[1];
+    const events = new URL('api/settings/updates/events', live.url);
+    const check = () => fetch(new URL('api/settings/updates/check', live.url), {
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Workbench-Token': token }, body: '{}'
+    });
+    assert.equal((await fetch(events)).status, 403);
+    events.searchParams.set('token', token);
+    const response = await fetch(events);
+    assert.equal(response.status, 200);
+    const reader = response.body.getReader();
+    assert.match(new TextDecoder().decode((await reader.read()).value), /"status":"idle"/);
+    assert.equal((await check()).status, 200);
+    live.setProject({}, null);
+    assert.equal((await check()).status, 403);
+    assert.equal((await fetch(events)).status, 403);
+    assert.equal(checks, 1);
+    await reader.cancel();
 });

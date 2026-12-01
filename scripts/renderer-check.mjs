@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
-import { app, BrowserWindow, ipcMain } from 'electron';
-import { fileURLToPath } from 'node:url';
-import { bindDesktopUpdateNotifications, createDesktopUpdateNotifications } from '../src/desktop-update-notifications.mjs';
+import { app, BrowserWindow } from 'electron';
+import { createDesktopUpdateNotifications } from '../src/desktop-update-notifications.mjs';
 import { setTimeout as delay } from 'node:timers/promises';
 import { validateSettings } from '../src/agent-hub.mjs';
 import { WorkbenchError } from '../src/errors.mjs';
@@ -388,12 +387,22 @@ async function checkBubbleTails(contents) {
     })()`);
 }
 
-async function openDashboard() {
+async function openDashboard(desktopWindow = journey === 'dashboard') {
     const project = { path: 'fixture', name: 'Renderer project', available: true };
-    const desktopWindow = journey === 'dashboard';
     const zoomFactor = desktopWindow ? 1.2 : 1.25;
     let active = false;
     let motionMode = 'system';
+    if (journey === 'update-notifications') {
+        let checks = 0;
+        releaseNotifications = createDesktopUpdateNotifications({
+            version: '1.0.0', platform: 'win32', arch: 'x64',
+            fetch: async () => Response.json(checks++ === 0 ? [] : [{
+                tag_name: 'v1.1.0', draft: false, prerelease: false, published_at: '2026-01-01T00:00:00Z',
+                assets: [{ name: 'Workbench-Setup-1.1.0-win-x64.exe', state: 'uploaded', size: 1024 }]
+            }]),
+            openExternal: async url => openedReleases.push(url)
+        });
+    }
     live = await serveWorkbench(null, error => { throw error; }, null, {
         list: async () => ({ current: active ? project.path : null, lastOpened: project.path, busy: 0, projects: [project] }),
         open: async ({ path }) => {
@@ -404,6 +413,7 @@ async function openDashboard() {
         }
     }, {
         desktopWindow,
+        updates: releaseNotifications,
         motionPreference: {
             load: async () => motionMode,
             set: async mode => { motionMode = mode; }
@@ -444,20 +454,8 @@ async function openDashboard() {
             titleBarStyle: 'hidden',
             titleBarOverlay: process.platform === 'darwin' ? true : { color: '#101119', symbolColor: '#eeedf5', height: 36 }
         } : {}),
-        webPreferences: { partition: 'workbench-renderer-test', backgroundThrottling: false, zoomFactor,
-            ...(journey === 'update-notifications'
-                ? { preload: fileURLToPath(new URL('../src/desktop-update-preload.cjs', import.meta.url)) } : {}) } });
-    if (journey === 'update-notifications') {
-        releaseNotifications = createDesktopUpdateNotifications({
-            version: '1.0.0', platform: 'win32', arch: 'x64',
-            fetch: async () => Response.json([{
-                tag_name: 'v1.1.0', draft: false, prerelease: false, published_at: '2026-01-01T00:00:00Z',
-                assets: [{ name: 'Workbench-Setup-1.1.0-win-x64.exe', state: 'uploaded', size: 1024 }]
-            }]),
-            openExternal: async url => openedReleases.push(url)
-        });
-        bindDesktopUpdateNotifications(ipcMain, window, releaseNotifications, () => new URL(live.url).origin);
-    }
+        webPreferences: { partition: desktopWindow ? 'workbench-renderer-test-desktop' : 'workbench-renderer-test',
+            backgroundThrottling: false, zoomFactor } });
     const contents = window.webContents;
     await window.loadURL(live.url);
     assert.ok(Math.abs(contents.getZoomFactor() - zoomFactor) < 0.001, 'The starting window zoom applies on first load');
@@ -3372,8 +3370,8 @@ async function checkCompletion(contents) {
             && select.right <= row.getBoundingClientRect().right;
     })()`), 'Workflow delivery label and select fit on one row');
     await contents.executeJavaScript(`document.querySelector('#settings-button').click()`);
-    await until(`document.querySelector('#active .workflow-delivery button')?.textContent === 'Merge directly (local only)'`);
-    await until(`document.querySelector('#active .workflow-delivery').textContent.includes('Requires a clean checkout')`);
+    assert.ok(await contents.executeJavaScript(`!document.querySelector('#active .workflow-delivery')`),
+        'Completed workflows no longer render dashboard delivery controls');
     assert.equal(workflowCommitCalls, 1);
     assert.equal(workflowDeliveryCalls, 1);
     await contents.executeJavaScript(`document.querySelector('#refresh-status').textContent = ''; document.querySelector('#refresh').click()`);
@@ -3402,6 +3400,11 @@ async function checkUpdateNotifications(contents) {
         features: [{ name: 'prefers-reduced-motion', value }]
     });
     const animation = `getComputedStyle(document.querySelector('#update-dialog form')).animationName`;
+    await execute(`document.querySelector('#settings-button').click()`);
+    await until(`document.querySelector('#settings-update-action').checkVisibility()`);
+    await execute(`document.querySelector('#settings-update-action').click()`);
+    await until(`document.querySelector('#settings-update-status').textContent === "You're up to date."`);
+    assert.ok(await execute(`!document.querySelector('#update-dialog').open`));
     await setReducedMotion('no-preference');
     await releaseNotifications.launch();
     await until(`document.querySelector('#update-dialog').open`);
@@ -3411,7 +3414,8 @@ async function checkUpdateNotifications(contents) {
     assert.ok(await execute(`document.querySelector('#update-dialog').open`));
     await execute(`document.querySelector('#update-dialog button[autofocus]').click()`);
     await until(`!document.querySelector('#update-dialog').open`);
-    await until(`window.workbenchUpdates.state().then(state => !state.prompt)`);
+    for (let attempt = 0; releaseNotifications.state().prompt && attempt < 50; attempt++) await delay(20);
+    assert.equal(releaseNotifications.state().prompt, false);
     assert.ok(await execute(`document.querySelector('#settings-button').hasAttribute('data-update-available')`));
     assert.equal(await execute(`getComputedStyle(document.querySelector('#settings-update-icon')).display`), 'block');
     await window.loadURL(live.url);
@@ -3427,9 +3431,22 @@ app.whenReady().then(async () => {
     const check = { setup: checkSetup, dashboard: checkDashboard, chat: checkChat, completion: checkCompletion,
         'skill-recommendations': checkSkillRecommendations, 'update-notifications': checkUpdateNotifications }[journey];
     if (!check) throw new Error(`Unknown renderer journey: ${journey}`);
-    const contents = await openDashboard();
-    if (journey !== 'setup') await until(`document.querySelector('.workflow-graph .step.current')`);
-    await check(contents);
+    if (journey === 'update-notifications') {
+        app.on('window-all-closed', () => {});
+        for (const desktopWindow of [false, true]) {
+            const contents = await openDashboard(desktopWindow);
+            await until(`document.querySelector('.workflow-graph .step.current')`);
+            await check(contents);
+            window.destroy();
+            await live.close();
+            window = live = undefined;
+            openedReleases.length = 0;
+        }
+    } else {
+        const contents = await openDashboard();
+        if (journey !== 'setup') await until(`document.querySelector('.workflow-graph .step.current')`);
+        await check(contents);
+    }
     console.log(`Renderer journey passed: ${journey}`);
 }).catch(error => {
     console.error(error);

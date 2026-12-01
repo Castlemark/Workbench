@@ -2,9 +2,10 @@ import { createRequest } from './renderer-request.mjs';
 import { createSetupPanel } from './setup-panel.mjs';
 import { setMotionPreference } from './motion.mjs';
 
-const request = createRequest(document.querySelector('meta[name="workbench-token"]').content);
+const token = document.querySelector('meta[name="workbench-token"]').content;
+const request = createRequest(token);
 const panel = document.querySelector('#settings-menu');
-if (window.workbenchUpdates) setupUpdates(window.workbenchUpdates);
+setupUpdates();
 const status = document.querySelector('#settings-status');
 const languageStatus = document.querySelector('#settings-language-status');
 const zoom = document.querySelector('#settings-zoom');
@@ -131,7 +132,7 @@ zoom.addEventListener('click', async event => {
     }
 });
 
-function setupUpdates(updates) {
+function setupUpdates() {
     const row = document.querySelector('#settings-updates');
     const settingsButton = document.querySelector('#settings-button');
     const action = document.querySelector('#settings-update-action');
@@ -165,30 +166,28 @@ function setupUpdates(updates) {
 
     async function openRelease(feedback) {
         try {
-            await updates.openRelease();
+            await request('settings/updates/open-release', {});
         } catch {
             feedback.textContent = "Couldn't open the release page.";
         }
     }
 
-    updates.subscribe(render);
-    void updates.state().then(state => {
-        if (!update) render(state);
-    }).catch(() => {
-        row.hidden = false;
-        status.textContent = "Couldn't reach the desktop update check.";
-    });
+    const connection = new EventSource(`/api/settings/updates/events?token=${encodeURIComponent(token)}`);
+    connection.onmessage = event => render(JSON.parse(event.data));
+    connection.onerror = () => {
+        if (update && !row.hidden) status.textContent = "Couldn't reach the update check. Reconnecting…";
+    };
     action.onclick = async () => {
         if (update?.version) return openRelease(status);
         try {
-            render(await updates.check());
+            await request('settings/updates/check', {});
         } catch {
             status.textContent = "Couldn't check for updates.";
         }
     };
     document.querySelector('#update-open-release').onclick = () => openRelease(dialogStatus);
     dialog.addEventListener('close', () => {
-        if (update?.prompt && !dialog.open) void updates.dismiss().catch(() => {
+        if (update?.prompt && !dialog.open) void request('settings/updates/dismiss', {}).catch(() => {
             status.textContent = "Couldn't dismiss the update reminder.";
         });
     });

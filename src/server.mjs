@@ -68,7 +68,7 @@ function authorized(supplied, token) {
 
 export async function serveWorkbench(initialBoard, reportError, initialHub, projects, {
     checkSetup, signIn, signInStatus, cancelSignIn, installSkills, onLastTabClosed, port = 0, desktopWindow = false,
-    dictation = createNemotronDictation(), desktopZoom, languageAdapters, motionPreference
+    dictation = createNemotronDictation(), desktopZoom, languageAdapters, motionPreference, updates
 } = {}) {
     let active = { board: initialBoard, hub: initialHub, token: randomBytes(32).toString('hex') };
     const streams = new Set();
@@ -114,6 +114,11 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
         return Object.fromEntries(adapterKeys.map(key => [key, settings?.[key] === true]));
     };
     const settingsRoutes = {
+        ...(updates ? {
+            '/api/settings/updates/check': jsonRoute(async () => { await updates.check(); return updates.state(); }),
+            '/api/settings/updates/open-release': jsonRoute(async () => { await updates.openRelease(); return updates.state(); }),
+            '/api/settings/updates/dismiss': jsonRoute(() => { updates.dismiss(); return updates.state(); })
+        } : {}),
         ...(motionPreference ? { '/api/settings/motion': jsonRoute(async input => {
             requireValue(['system', 'reduce'].includes(input?.mode), 'Choose Follow system or Reduce motion.');
             await motionPreference.set(input.mode);
@@ -201,9 +206,28 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
             // EventSource cannot send headers, so only event streams accept the token as a query parameter.
             const streaming = request.method === 'GET' && url.pathname === '/api/agent/events';
             const trackingTab = onLastTabClosed && request.method === 'GET' && url.pathname === '/api/side-tab/events';
-            const supplied = streaming || trackingTab ? url.searchParams.get('token') : request.headers['x-workbench-token'];
+            const updateEvents = request.method === 'GET' && url.pathname === '/api/settings/updates/events';
+            const supplied = streaming || trackingTab || updateEvents ? url.searchParams.get('token') : request.headers['x-workbench-token'];
             if (!authorized(supplied, token) || (request.headers.origin && request.headers.origin !== origin)) {
                 throw new WorkbenchError('FORBIDDEN', 'Invalid request origin or token.');
+            }
+            if (updateEvents) {
+                if (!updates) {
+                    response.writeHead(204).end();
+                    return;
+                }
+                response.writeHead(200, { 'Content-Type': 'text/event-stream' });
+                const write = state => {
+                    if (!response.destroyed && !response.writableEnded) response.write(`data: ${JSON.stringify(state)}\n\n`);
+                };
+                streams.add(response);
+                const unsubscribe = updates.subscribe(write);
+                response.once('close', () => {
+                    streams.delete(response);
+                    unsubscribe();
+                });
+                write(updates.state());
+                return;
             }
             if (trackingTab) {
                 clearTimeout(tabCloseTimer);

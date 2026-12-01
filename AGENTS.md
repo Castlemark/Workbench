@@ -21,6 +21,10 @@ reuse an existing animation or add one when motion clarifies a state change.
 For chevrons, inspect similar controls first and follow the
 [pattern for that interaction](architecture.md#chevrons).
 
+## Runtime parity
+
+When adding or changing features, follow [runtime parity](architecture.md#runtime-parity).
+
 ## README
 
 When editing the README, use the [README goals](CONTRIBUTING.md#readme-goals)

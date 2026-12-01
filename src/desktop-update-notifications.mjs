@@ -87,30 +87,3 @@ export function createDesktopUpdateNotifications({
         }
     };
 }
-
-export function bindDesktopUpdateNotifications(ipcMain, window, updates, origin) {
-    const channel = 'workbench:desktop-update';
-    const contents = window.webContents;
-    const trusted = frame => {
-        try {
-            return frame === contents.mainFrame && new URL(frame.url).origin === origin();
-        } catch {
-            return false;
-        }
-    };
-    const actions = new Map([
-        ['check', updates.check], ['open-release', updates.openRelease], ['dismiss', updates.dismiss]
-    ]);
-    ipcMain.handle(channel, async (event, action) => {
-        if (event.sender !== contents || !trusted(event.senderFrame)) return { status: 'unsupported' };
-        await actions.get(action)?.();
-        return updates.state();
-    });
-    const unsubscribe = updates.subscribe(state => {
-        if (!contents.isDestroyed() && trusted(contents.mainFrame)) contents.send(channel, state);
-    });
-    window.once('closed', () => {
-        unsubscribe();
-        ipcMain.removeHandler(channel);
-    });
-}

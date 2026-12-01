@@ -75,7 +75,7 @@ export async function deliverWorkflowBranch(root, source, target, action, record
     requireValue(source !== target, 'The workflow and destination branches must be different.');
     if (action === 'pr' && records?.length) {
         requireValue(!(await workflowStatus(root, records)).length,
-            'Commit the workflow completion records before delivering. Use Commit completion records or commit them manually.');
+            'Commit the workflow completion records before delivering.');
     }
     const sourceRef = `refs/heads/${source}`;
     const targetRef = `refs/heads/${target}`;

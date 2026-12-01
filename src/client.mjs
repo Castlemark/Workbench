@@ -142,7 +142,7 @@ async function confirmWorkflowCompletion(work, step) {
             if (method) {
                 status.textContent = method === 'merge' ? 'Merging the workflow branch...' : 'Checking the published branch...';
                 const result = await requestWorkflowDelivery(work, method);
-                renderWorkflowDeliveryResult(status, work, method, result);
+                renderWorkflowDeliveryResult(status, work, result);
                 if (method === 'merge') void request('state').then(next => applySnapshot(next)).catch(showError);
             } else {
                 status.textContent = hasSummary ? 'Workflow summary saved.' : 'Workflow completed.';
@@ -162,7 +162,7 @@ async function confirmWorkflowCompletion(work, step) {
             status.classList.remove('chat-start-progress');
             status.textContent = completed ? 'Workflow completed.' : 'Workflow completion did not finish.';
             error.textContent = completed
-                ? `${recordsCommitted ? 'Completion records are committed, but delivery did not finish.' : 'Completion records were not committed.'} ${failure.message} Use Deliver workflow on the completed item to retry.`
+                ? `${recordsCommitted ? 'Completion records are committed, but delivery did not finish.' : 'Completion records were not committed.'} ${failure.message} ${recordsCommitted ? 'Deliver the branch manually.' : 'Commit the completion records in Git before delivering the branch manually.'}`
                 : failure.message;
             error.hidden = false;
             cancel.textContent = 'Close';
@@ -184,7 +184,7 @@ async function confirmWorkflowCompletion(work, step) {
             deliveryMethod = mode;
             finishAndDeliver.dataset.tip = mode === 'merge'
                 ? `Commit the completion records, then fast-forward ${work.targetBranch} locally. Nothing is pushed.`
-                : 'Commit the completion records, then open the GitHub compare form if the branch is already pushed. Otherwise, push it yourself and retry delivery.';
+                : 'Commit the completion records, then open the GitHub compare form if the branch is already pushed. Otherwise, push the branch and open the pull request yourself.';
             finishOnly.className = 'quiet';
             finishAndDeliver.hidden = finishAndDeliver.disabled = false;
             if (document.activeElement === cancel) finishAndDeliver.focus();
@@ -386,11 +386,8 @@ function requestWorkflowDelivery(work, action) {
     return request('workflow-delivery', { revision: state.revision, workId: work.id, action, confirmed: true });
 }
 
-function renderWorkflowDeliveryResult(status, work, method, result) {
-    if (method === 'commit') {
-        status.textContent = result.commit ? `Completion records committed as ${result.commit}. Nothing was pushed.`
-            : 'No uncommitted completion records.';
-    } else if (result.url) {
+function renderWorkflowDeliveryResult(status, work, result) {
+    if (result.url) {
         const link = element('a', 'Continue on GitHub');
         link.href = result.url;
         link.target = '_blank';
@@ -400,68 +397,6 @@ function renderWorkflowDeliveryResult(status, work, method, result) {
     } else {
         status.textContent = `Merged locally into ${work.targetBranch}. Nothing was pushed.`;
     }
-}
-
-function workflowDelivery(work) {
-    const panel = element('section', undefined, 'detail workflow-delivery');
-    panel.dataset.source = work.workflowBranch;
-    panel.dataset.target = work.targetBranch;
-    const status = element('p', '', 'hint');
-    status.setAttribute('role', 'status');
-    const button = element('button', 'Delivery options', 'quiet');
-    button.type = 'button';
-    const commit = element('button', 'Commit completion records', 'quiet');
-    commit.type = 'button';
-    const description = element('p', '', 'hint');
-    let pending = false;
-    const action = element('select');
-    action.setAttribute('aria-label', 'Workflow delivery method');
-    for (const [value, label] of [['pr', 'Open pull request'], ['merge', 'Merge directly (local only)'], ['manual', 'Manual']]) {
-        const option = element('option', label);
-        option.value = value;
-        action.append(option);
-    }
-    const setAction = () => {
-        button.textContent = action.selectedOptions[0].textContent;
-        button.disabled = pending || action.value === 'manual';
-        description.textContent = action.value === 'merge'
-            ? `Commit any pending completion records, then fast-forward ${work.targetBranch} from ${work.workflowBranch}. Requires a clean checkout otherwise. Nothing is pushed.`
-            : action.value === 'pr'
-                ? 'Push the workflow branch first. This opens GitHub’s compare form without creating a PR or switching branches.'
-                : 'No delivery action will run. You can deliver the workflow yourself.';
-    };
-    action.onchange = setAction;
-    setAction();
-    void request('settings/workflow-delivery').then(({ mode }) => {
-        if ([...action.options].some(option => option.value === mode)) action.value = mode;
-        setAction();
-    }).catch(error => { status.textContent = error.message; });
-    async function deliver(method) {
-        const branches = `${work.workflowBranch} into ${work.targetBranch}`;
-        const prompt = method === 'commit'
-            ? `Commit the completion records on ${work.workflowBranch}? This includes any other changes in the shared dashboard file. No unrelated files will be committed.`
-            : method === 'pr' ? `Open the GitHub pull request form for ${branches}? Workbench will not push or create the PR.`
-                : `Commit any pending completion records, including changes in the shared dashboard file, and fast-forward ${branches} locally? This may switch the checkout to ${work.targetBranch}. Nothing will be pushed.`;
-        if (!window.confirm(prompt)) return;
-        pending = true;
-        commit.disabled = button.disabled = action.disabled = true;
-        status.textContent = method === 'commit' ? 'Checking completion records\u2026' : 'Checking branches\u2026';
-        try {
-            renderWorkflowDeliveryResult(status, work, method, await requestWorkflowDelivery(work, method));
-        } catch (error) {
-            status.textContent = error.message;
-        } finally {
-            pending = false;
-            commit.disabled = action.disabled = false;
-            setAction();
-        }
-    }
-    button.onclick = () => deliver(action.value);
-    commit.onclick = () => deliver('commit');
-    panel.append(element('h3', 'Deliver workflow'), element('p', `${work.workflowBranch} into ${work.targetBranch}`),
-        action, button, description, commit,
-        element('p', 'Commit the dashboard and any completion summary separately if needed. This does not merge or push.', 'hint'), status);
-    return panel;
 }
 
 function openLiveChat(work, step, workflow, readOnly = false) {
@@ -694,7 +629,6 @@ function renderActive(force = false) {
     if (!force && key === activeView?.key) return;
     const sameWork = work && activeView?.workId === work.id;
     const oldGraph = sameWork && active.querySelector(':scope > .graph-viewport');
-    const oldDelivery = sameWork && active.querySelector('.workflow-delivery');
     const graphKey = work && graphRenderKey(workflow, work);
     const reuseGraph = !state.skillSetup && oldGraph && activeView.graphKey === graphKey;
     const scroll = oldGraph ? [oldGraph.scrollLeft, oldGraph.scrollTop] : null;
@@ -772,10 +706,6 @@ function renderActive(force = false) {
             : 'Chosen path confirmed and review accepted. Start another work item when you are ready.', 'hint'));
         if (work.sessionId) {
             active.append(openChat('View last chat'));
-        }
-        if (work.workflowBranch) {
-            active.append(oldDelivery && oldDelivery.dataset.source === work.workflowBranch && oldDelivery.dataset.target === work.targetBranch
-                ? oldDelivery : workflowDelivery(work));
         }
     } else {
         const detail = element('div', undefined, 'detail');

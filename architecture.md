@@ -27,6 +27,19 @@ Workbench compatibility, maintenance, and licensing. Briefly summarize what
 you checked and why you recommend reuse or an in-house implementation before
 writing code.
 
+## Runtime parity
+
+Use the same feature behavior in development and packaged builds, including
+the desktop window and VS Code side tab. Prefer shared server and renderer
+paths. Gate a feature on the capability it needs, not the build type.
+If a capability requires different behavior, document the reason and test
+both paths.
+
+Release notifications use the same local update service and authenticated
+Settings routes in every runtime. The server checks GitHub once per launch
+and streams update state to the renderer. The platform and architecture
+determine whether there is a compatible download, not how Workbench launched.
+
 ## UI colors
 
 The shared roles in [base.css](src/base.css) define surface levels, text,
@@ -168,8 +181,8 @@ document is unchanged.
 For a branch-backed workflow, both finish actions commit completion records
 after acceptance. The default **Finish and deliver** then runs the configured
 delivery action; **Finish only** stops after the commit. A later commit or
-delivery failure leaves acceptance intact and can be retried on the completed
-item. Local merge commits pending completion records before fast-forwarding;
+delivery failure leaves acceptance intact; users can deliver manually. Local
+merge commits pending completion records before fast-forwarding;
 pull request delivery never pushes.
 
 [Step delivery rules](src/step-state.mjs) are shared by the store, dashboard,
