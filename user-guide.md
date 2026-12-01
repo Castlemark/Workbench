@@ -606,12 +606,15 @@ all paths.
 These are deliberately explicit review gates, even when implementation skills
 perform an internal review. Optimization and simplification compose existing skills;
 they are not names of new skills. Each request stops at its step boundary.
-**Fix review findings** asks the agent to commit verified fixes locally before
-re-review, under the active chat permission mode, and record the commit SHA
-in the handoff. If the commit is blocked or awaiting approval, the handoff
-reports that the fixes remain uncommitted. The step does not push, publish, or
-open a PR. Other workflow steps require separate user approval for those
-actions and for commits.
+After you approve the output of **Write the spec** or **Slice the work**, the
+agent commits only that step's spec or tickets locally on the workflow branch.
+Unrelated changes and dashboard progress stay out of that commit. You still
+confirm the step separately in Workbench.
+**Fix review findings** likewise asks the agent to commit verified fixes locally
+before re-review. These commits follow the active chat permission mode. The
+handoff records the commit SHA or reports what remains uncommitted and why.
+These steps do not push, publish, or open a PR. Other workflow steps require
+separate user approval for those actions and for commits.
 `implement-spec` normally uses integration branches, worktrees, commits, and merges;
 its prompt requires approval for those operations rather than bypassing that policy.
 

@@ -802,7 +802,7 @@ test('all workflows traverse alternatives, ticket loops and review/fix merges wi
                     assert.equal(messages.at(-1).previousSessionId, index === 0 ? null : 'session-1');
                     assert.equal(state.items[0].sessionId, 'session-1');
                     assert.ok(messages.at(-1).prompt.includes(`"${current.skill}" skill`));
-                    assert.ok(messages.at(-1).prompt.includes(stepId === 'fix'
+                    assert.ok(messages.at(-1).prompt.includes(['spec', 'tickets', 'fix'].includes(stepId)
                         ? 'follow the active chat permission mode'
                         : 'Do not commit, push'));
                     assert.equal(state.items[0].history.length, index);
@@ -1423,16 +1423,30 @@ test('git file references normalize Windows separators before validating and ded
     assert.deepEqual(referencedPaths(notes), ['Assets/Code/A.cs', 'Docs/adr/0001.md']);
 });
 
-test('only review fixes use the chat permission mode for the local commit', () => {
+test('specs, tickets, and review fixes use the chat permission mode for local commits', () => {
     const work = { id: 'work', title: 'Example work', workflow: 'feature', workflowBranch: 'feature/widget', history: [] };
     const workflow = workflows.find(candidate => candidate.id === work.workflow);
     const promptFor = id => skillPrompt(work, workflow.steps.find(step => step.id === id), 'state.json');
     const fix = promptFor('fix');
     assert.match(fix, /Commit the verified fixes before handing off for re-review, and record the commit SHA/);
     assert.match(fix, /Commit the review fixes on "feature\/widget"/);
-    assert.match(fix, /follow the active chat permission mode and its tool approval prompts/);
-    assert.match(fix, /Do not push, publish, or open a PR as part of this step/);
-    assert.doesNotMatch(fix, /Do not commit, push, publish, or open a PR without separate explicit user approval/);
+    for (const [id, artifact] of [['spec', 'spec'], ['tickets', 'tickets']]) {
+        const prompt = promptFor(id);
+        assert.match(prompt, new RegExp(`Once the user approves the ${artifact}, commit only the ${artifact}`));
+        assert.match(prompt, /Exclude the dashboard artifact and unrelated changes, including already-staged files/);
+        assert.match(prompt, /Commit the approved artifacts on "feature\/widget"/);
+        assert.match(prompt, /Record the commit SHA in the handoff/);
+        assert.match(prompt, /report that the artifacts remain uncommitted/);
+        assert.match(prompt, /the user confirms completion in the dashboard/);
+        assert.match(skillPrompt({ ...work, workflowBranch: undefined }, workflow.steps.find(step => step.id === id), 'state.json'),
+            /No workflow branch is recorded\. Report that as a blocker/);
+    }
+    for (const id of ['spec', 'tickets', 'fix']) {
+        const prompt = promptFor(id);
+        assert.match(prompt, /follow the active chat permission mode and its tool approval prompts/);
+        assert.match(prompt, /Do not push, publish, or open a PR as part of this step/);
+        assert.doesNotMatch(prompt, /Do not commit, push, publish, or open a PR without separate explicit user approval/);
+    }
     assert.match(promptFor('implement'), /Do not commit, push, publish, or open a PR without separate explicit user approval/);
 });
 
