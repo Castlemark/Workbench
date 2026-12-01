@@ -1,7 +1,6 @@
 # 02: Prove macOS self-update feasibility
 
-Status: claimed
-Worktree: C:\Users\Marc\Git\workbench-update-02
+Status: resolved
 Type: research
 
 **What to build:** Establish whether an Apple Silicon Workbench user can self-update under current ad-hoc signing and normal Gatekeeper behavior. Record the evidence and recommendation for the conditional macOS path in the [approved spec](../spec.md).
