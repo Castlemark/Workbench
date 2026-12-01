@@ -2823,15 +2823,28 @@ async function checkChat(contents) {
     }));
     await contents.executeJavaScript(`document.querySelector('#refresh').click()`);
     const note = '- Keep **saved files only**.';
+    emit('assistant.message', { messageId: 'missing-tracker', content: draft('Tracker folder: .scratch/missing') });
+    sessionStatus = 'idle';
+    emit('session.idle', {});
+    await until(`(() => {
+        const row = document.querySelector('#chat-finish-tracker');
+        return !row.hidden && !row.closest('[inert]') && row.querySelector('select').value === ''
+            && row.textContent.includes('.scratch/missing');
+    })()`);
+    emit('assistant.turn_start', {});
     emit('assistant.message', { messageId: 'legitimate-handoff', content: draft(`Tracker folder: .scratch/proposed\n\n${note}`) });
     sessionStatus = 'idle';
     emit('session.idle', {});
     await until(`!document.querySelector('#chat-finish-complete').disabled
         && document.querySelector('#chat-log').textContent.includes('Decisions ready.')`);
     const tracker = `document.querySelector('#chat-finish-tracker:not([hidden]) select')`;
-    await until(`${tracker}?.options.length === 3`);
-    assert.equal(await contents.executeJavaScript(`${tracker}.value`), '.scratch/proposed');
+    await until(`${tracker}?.options.length === 3 && ${tracker}.value === '.scratch/proposed'`);
+    assert.ok(await contents.executeJavaScript(`${tracker}.closest('#chat-finish-details[inert]') !== null`),
+        'The valid preselection is hidden under More');
+    await contents.executeJavaScript(`document.querySelector('#chat-finish-more').click()`);
+    assert.ok(await contents.executeJavaScript(`${tracker}.closest('#chat-finish-details:not([inert])') !== null`));
     await contents.executeJavaScript(`${tracker}.value = '.scratch/corrected'; ${tracker}.dispatchEvent(new Event('change', { bubbles: true }))`);
+    await contents.executeJavaScript(`document.querySelector('#chat-finish-more').click()`);
     assert.ok(await contents.executeJavaScript(`document.querySelector('#chat-finish-details').inert
         && !document.querySelector('#chat-log').textContent.includes('saved files only')
         && !document.querySelector('#chat-log').textContent.includes('A different work item.')`));

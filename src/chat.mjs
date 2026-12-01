@@ -246,7 +246,10 @@ export function createChat({ token, request }) {
     const trackerSelect = trackerRow.querySelector('select');
     const trackerHint = $('#chat-finish-tracker-hint');
     let trackerChoice;
-    trackerSelect.onchange = () => { trackerChoice = trackerSelect.value; };
+    trackerSelect.onchange = () => {
+        trackerChoice = trackerSelect.value;
+        renderTrackerFolder(currentActions().panel === 'complete');
+    };
     let handoffStep = false;
     let handoffDraft = null;
     const completeLabel = completeButton.textContent;
@@ -444,13 +447,29 @@ export function createChat({ token, request }) {
         const tracker = show && finish?.tracker?.();
         const proposed = proposedTrackerFolder();
         trackerRow.hidden = !tracker || Boolean(tracker.saved) || (!tracker.folders.length && !proposed);
-        if (trackerRow.hidden) return;
+        if (trackerRow.hidden) {
+            trackerSelect.value = '';
+            return;
+        }
         const choices = ['', ...tracker.folders];
         if (JSON.stringify(choices) !== JSON.stringify(Array.from(trackerSelect.options, option => option.value))) {
             trackerSelect.replaceChildren(...choices.map(folder => new Option(folder || 'Choose a tracker folder', folder)));
         }
         const selected = trackerChoice ?? proposed ?? tracker.suggested ?? '';
         trackerSelect.value = choices.includes(selected) ? selected : '';
+        const details = $('#chat-finish-details');
+        const underMore = details.contains(trackerRow);
+        if (Boolean(trackerSelect.value) !== underMore) {
+            const focused = document.activeElement === trackerSelect;
+            if (trackerSelect.value) {
+                $('#chat-finish-notes').after(trackerRow);
+            } else {
+                details.before(trackerRow);
+            }
+            if (focused) {
+                (trackerSelect.value && details.inert ? $('#chat-finish-more') : trackerSelect).focus({ preventScroll: true });
+            }
+        }
         trackerHint.textContent = proposed && !choices.includes(proposed)
             ? `Workbench hasn’t found ${proposed}. Choose a discovered folder or refresh the dashboard.`
             : 'Saved when you complete the step.';
@@ -2916,7 +2935,7 @@ export function createChat({ token, request }) {
         try {
             const draft = proposedTrackerFolder() ? handoffDraft.split('\n').slice(1).join('\n').trim() : handoffDraft;
             const savedNotes = [draft, notes.trim()].filter(Boolean).join('\n\n');
-            const trackerFolder = trackerRow.hidden ? undefined : trackerSelect.value || undefined;
+            const trackerFolder = trackerSelect.value || undefined;
             if (await finish.complete({ notes: savedNotes, evidence: evidence.value(), trackerFolder }) && context === completing && dialog.open) {
                 animateCompletedChat();
                 session.disconnect();

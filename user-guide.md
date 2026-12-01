@@ -412,9 +412,10 @@ and the work item's stable source identity in the dashboard artifact. It then us
 same durable, explicit confirmations as created work. Later tracker edits update
 ticket details but never override an invoked step or a manually chosen path.
 When a step creates a spec or map, the agent proposes its folder in the handoff.
-Check the **Tracker folder** field before completing the step. Workbench saves
-the selected folder on the workflow and reads its spec, map, and numbered
-tickets from there. You can also select a different discovered folder if needed.
+Workbench shows the **Tracker folder** field when it needs a selection.
+If a folder is already selected, use **More** to review or change it.
+Completing the step saves the selected folder on the workflow. Workbench reads
+its spec, map, and numbered tickets from there.
 Existing workflows without a saved folder still link by their source or
 original context. A single exact source reference in confirmed spec or ticket
 notes can also recover the link without changing the workflow's progress.
