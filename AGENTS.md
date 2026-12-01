@@ -5,6 +5,8 @@
 1. Before adding or changing behavior, search the repository for similar
    implementations and inspect their call sites. Use the
    [reuse criteria](architecture.md#reuse) to identify a candidate.
+   Before starting a substantial implementation, also
+   [research external reuse options](architecture.md#external-reuse).
 2. If you find a plausible candidate, link to it, explain what would be shared
    and what differs, and recommend reusing or extending it versus keeping a
    separate implementation. Ask the user which approach to take and wait for

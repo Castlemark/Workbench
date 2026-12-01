@@ -17,6 +17,16 @@ calling the existing implementation as-is, then extending it at the shared
 point if the difference fits. Recommend a separate implementation when the
 rules genuinely differ or sharing would force unrelated callers to change.
 
+### External reuse
+
+Before starting a substantial implementation, research current Copilot SDK
+capabilities and compatible plugins, as well as open-source libraries or
+similar projects. Use current online documentation and source repositories
+where useful. Compare promising options against the feature's requirements,
+Workbench compatibility, maintenance, and licensing. Briefly summarize what
+you checked and why you recommend reuse or an in-house implementation before
+writing code.
+
 ## UI colors
 
 The shared roles in [base.css](src/base.css) define surface levels, text,

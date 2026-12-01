@@ -11,6 +11,16 @@ the reader, but keeps fetched rows mounted. Virtualization would limit renderer
 work and DOM memory as the transcript grows. It would not change how much
 history the server retains or how much the Copilot SDK reads on resume.
 
+## Preview chat attachments
+
+Let users open a preview of a file attached to a message without leaving the
+chat panel.
+
+## Recall sent messages in the chat composer
+
+Let users press Up and Down in the chat composer to browse previously sent
+messages and bring one back into the composer to edit or resend.
+
 ## Custom workflows
 
 Let users define workflows alongside the built-in ones: choose the steps,
