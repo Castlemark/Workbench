@@ -1448,8 +1448,11 @@ test('the first skill creates a checked-out workflow branch and records its dest
     const started = await board.startStep({ ...input, workflowBranch: 'feature/widget' });
     assert.equal(started.currentBranch, 'feature/widget');
     assert.equal(started.items[0].targetBranch, 'main');
-    const implement = workflows.find(workflow => workflow.id === work.workflow).steps.find(step => step.id === 'implement');
-    assert.match(skillPrompt(started.items[0], implement, file), /"feature\/widget".*Status: to claimed.*"feature\/widget".*Status: to resolved/);
+    const workflow = workflows.find(workflow => workflow.id === work.workflow);
+    for (const id of ['implement', 'implement-spec']) {
+        const prompt = skillPrompt(started.items[0], workflow.steps.find(step => step.id === id), file);
+        assert.match(prompt, /"feature\/widget".*Status: to claimed.*"feature\/widget" and been verified there, set its Status: to resolved.*Then, before handing off the ticket, use git worktree remove from another checkout/);
+    }
     await assert.rejects(board.workflowDelivery({ revision: started.revision, workId: work.id, action: 'merge', confirmed: true }),
         /Only a completed workflow/);
     await git('switch', 'main');

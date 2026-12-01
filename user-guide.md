@@ -522,7 +522,10 @@ won't carry over other uncommitted changes. Keep the workflow branch checked
 out while running skills and confirming steps. The dashboard reads tickets
 from the current checkout, so another branch may show older statuses. On
 the workflow branch, mark tickets `claimed` before work starts and `resolved`
-after the implementation is integrated and verified there.
+after the implementation is integrated and verified there. Agents must then
+remove temporary worktrees they created for the ticket with `git worktree remove`,
+not by deleting the folder. If a worktree still contains local work, is still in
+use, or Git refuses removal, the agent reports the blocker instead of forcing it.
 
 Every **implementation choice** branches to either:
 

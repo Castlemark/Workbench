@@ -10,3 +10,19 @@ without jumping the scroll position or losing expanded summaries.
 the reader, but keeps fetched rows mounted. Virtualization would limit renderer
 work and DOM memory as the transcript grows. It would not change how much
 history the server retains or how much the Copilot SDK reads on resume.
+
+## Custom workflows
+
+Let users define workflows alongside the built-in ones: choose the steps,
+assign a skill to each step, and define transitions, including branches and
+loops.
+
+As a first step, move Workbench-generated skill requests and completion
+summary prompts into editable templates. Keep dynamic values such as the
+workflow branch, work item context, and prior outcomes available to the
+templates. This lets users change what Workbench asks the agent to do without
+editing JavaScript or changing which steps run.
+
+Keep tracker conventions and delivery rules unchanged in the first version.
+Making those configurable would be a separate decision because they affect
+how Workbench tracks progress and delivers completed work.
