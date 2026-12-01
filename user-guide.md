@@ -99,6 +99,9 @@ Switching while an agent is busy asks for confirmation, because live sessions ar
 released (their chat history is kept). **File › Reveal Project** opens the current
 checkout.
 
+The Git branch label in the header shows the current checkout and updates with
+the dashboard. It shows **Detached HEAD** when no branch is checked out.
+
 The workflow and chat dropdowns support keyboard navigation. Foldable sections
 animate by default and switch instantly when reduced motion is enabled.
 
@@ -173,15 +176,18 @@ the draft. The chat supports:
   The workflow chart checks the saved stop before you open the chat. The chat
   shows **Connecting** until the session sends its current status.
   Expand the delegated-task count to see running assignments and their current
-  work. Finished or interrupted assignments leave the list; their status and
+  work. The list and transcript show the assignment rather than the runtime
+  name or type. Finished or interrupted assignments leave the list; their status and
   available output remain in the launch summary's preview. They reappear in the
   list only if they start again. Hover over a running assignment, or focus it
   and press Enter, to open a read-only preview with the same messages, thinking summaries,
   grouped tool results, and activity indicator as the main chat. The transcript
   shows foldable summaries for launches, messages sent to subagents, and reads
   of their replies. Hover over an individual launch summary to open the same
-  preview. Running launch summaries use the shared title shine and show a
-  spinner. They regroup by state without changing launch order. Matched
+  preview. Running summaries and delegated-task labels have a text shine with
+  a soft light that circles behind it. The working indicator uses the same
+  soft light without the text shine. Running launches also show a spinner.
+  Summaries regroup by state without changing launch order. Matched
   dispatch results stay in the subagent preview. Delegated permissions and
   questions that need your response still appear in the owning chat; their
   history does not clutter the main transcript.
@@ -189,6 +195,13 @@ the draft. The chat supports:
   first pending permission, question, or plan and stays attached while you scroll.
   Use the chevrons to switch without losing draft answers or feedback. The panel
   stays open between requests and slides back into the message box after the last.
+  While requests are pending, respond in the panel. The main message box,
+  dictation, and attachments are disabled without clearing your draft.
+  Answer and plan feedback fields grow with their text, up to three times
+  their starting height, then scroll. The panel grows with the field until
+  it reaches its own height limit. The transcript fits the space left by the
+  visible controls as they open, resize, or close. The Read-only badge does
+  not reduce the transcript viewport.
   When answering brings up a taller or shorter request, only the height animates.
   Permission buttons use the shorter layout, giving the preview more width when
   both layouts take the same height.
@@ -219,6 +232,7 @@ the draft. The chat supports:
   confirm changes to controls. This does not send global desktop input,
   run arbitrary browser scripts, or share existing browser tabs.
 - **Agent profile**: the default agent or any custom agent the repository exposes.
+  An existing session's missing profile is labeled **unavailable** and cannot be selected as a new choice.
 - **Mode**: Interactive, Plan, or Autopilot.
 - **Permissions**: Manual (approve each tool request in the chat), Assisted (the runtime's judge model reviews each request; the workbench approves the ones it judges safe and shows the rest as cards with the judge's reason), or Allow all.
 - **Model and effort**: choose **Standard** (clears any effort override and uses
@@ -251,7 +265,13 @@ the draft. The chat supports:
 
 Permission requests and agent questions appear as cards in the chat. The chat
 streams messages, tool activity, and the agent's current intent, and replays its
-history after a reload. Picker choices are remembered between launches.
+history after a reload. New messages and summaries ease into place, including
+when a summary joins an existing bubble. History replay and reduced-motion mode
+skip these animations. Picker choices are remembered between launches.
+Hover or focus a message or summary bubble to reveal its relative timestamp
+beneath it. A summary bubble shows the latest completion inside it, even when
+summaries finish out of order. Hover or focus the timestamp itself to see its
+exact local time and date.
 Press Escape or click outside a popup to dismiss it. While chat is open,
 scrolling stays inside chat rather than moving the dashboard behind it.
 When Copilot links an ask-user tool call to a question, the question replaces
@@ -292,7 +312,8 @@ agents, questions, plans, and permissions). Permission summaries distinguish
 file reads and edits, shell commands, URLs, MCP tools, and memory; failed
 summaries retain a red X.
 Plain tool and permission output and skill request previews wrap long lines;
-diffs keep horizontal scrolling to preserve code alignment. A grouped row
+diffs keep horizontal scrolling to preserve code alignment. A PowerShell output
+read previews the first line of the associated command, when known. A grouped row
 without preview text shows its tool title. Only consecutive matching finished
 summaries group. The transcript order, not the order they finish, determines
 which rows group and how they appear when expanded. Consecutive edit permission
@@ -336,6 +357,9 @@ their content needs more room.
 Pick a workflow card or press **+** to open the **New work item** popup. Enter a
 title and context, and create the item; it is selected automatically. The **Pick
 your path** section starts collapsed and can be expanded from its heading.
+On reload or reopen, Workbench restores the last open workflow you selected in
+that repository. Viewing a completed or closed workflow doesn't replace it. If
+the remembered workflow is no longer open, Workbench uses the usual default.
 
 Step headers show live session activity or guidance for the next available steps.
 **Agent working** animates the pickaxe striking the rock, with a small recoil and
@@ -511,6 +535,20 @@ and symbolic links are refused when updating files.
 | Simplify code | `codebase-design` (identify leverage) → `grilling` (scope) → small change: `tdd` (behavior-preserving refactor), OR larger change: `to-spec` → `to-tickets` → implementation choice. Both merge into code review. |
 | Improve architecture | `improve-codebase-architecture` → `grill-with-docs` → `to-spec` → `to-tickets` → implementation choice → `mattpocock-skills:code-review` |
 
+When you first send a workflow skill, Workbench asks for a new branch name.
+It creates and checks out that branch from your current branch, which becomes
+the delivery destination. Names already in use locally or in known
+remote-tracking branches are rejected. Commit or set aside unrelated changes beforehand.
+Branch creation can carry over Workbench's unstaged dashboard state, but it
+won't carry over other uncommitted changes. Keep the workflow branch checked
+out while running skills and confirming steps. The dashboard reads tickets
+from the current checkout, so another branch may show older statuses. On
+the workflow branch, mark tickets `claimed` before work starts and `resolved`
+after the implementation is integrated and verified there. Agents must then
+remove temporary worktrees they created for the ticket with `git worktree remove`,
+not by deleting the folder. If a worktree still contains local work, is still in
+use, or Git refuses removal, the agent reports the blocker instead of forcing it.
+
 Every **implementation choice** branches to either:
 
 - `implement`: exactly one unblocked ticket per invocation. Confirm **More tickets**
@@ -529,6 +567,12 @@ the agent write
 are set to Allow all only for this turn. After the file is saved, the workflow
 is marked complete and shows the Markdown summary above the chart. If summary
 generation fails, the workflow stays open so you can retry.
+For workflows with a saved branch, the completed view offers a separate
+delivery action. Set the repository's default in **Settings > Workflow
+delivery**. **Open pull request** opens GitHub's form after you push the branch
+yourself; it does not create or merge a PR. **Merge directly** requires a
+clean checkout and fast-forwards the local destination without pushing.
+Commit any workflow summary and dashboard changes you want to deliver first.
 If the completion endpoint is missing after an update, restart Workbench
 itself; reloading the side tab does not restart its server.
 

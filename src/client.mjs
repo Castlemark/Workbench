@@ -21,6 +21,7 @@ installDocumentPreviews(request);
 installDocumentNavigation(request);
 let state;
 let selected;
+let remembersSelection = false;
 let busy = false;
 let activity;
 let activitySessionId;
@@ -47,6 +48,11 @@ let activeView;
 
 function finished(work) {
     return work.closed || work.currentStepId === null;
+}
+
+function rememberSelection(work) {
+    if (!remembersSelection || !work || finished(work)) return;
+    void request('workflow-selection', { workId: work.id }, { keepalive: true }).catch(showError);
 }
 
 function confirmWorkflowCompletion(work, step) {
@@ -230,6 +236,7 @@ async function update(route, input, { throwOnFailure = false } = {}) {
             selected = next.createdId;
         }
         applySnapshot(next);
+        if (route === 'create') rememberSelection(next.items.find(work => work.id === next.createdId));
         if (route === 'close' || route === 'finish-workflow' || (route === 'choose' && input.nextStepId === null)) {
             $('#completed-work').open = true;
         }
@@ -276,6 +283,7 @@ function liveWork(work) {
 function openStepChat(work, step, workflow, beforeStart) {
     void chat.openStart({
         work, step, workflow, prompt: skillPrompt(work, step, state.artifact),
+        needsBranch: Object.hasOwn(state, 'currentBranch') && !work.workflowBranch,
         finish: finishFor(work, step, workflow),
         start: async choice => {
             const current = liveWork(work);
@@ -289,6 +297,7 @@ function openStepChat(work, step, workflow, beforeStart) {
                 return sessionId;
             } catch (error) {
                 const latest = liveWork(work);
+                error.workflowBranchSaved = Boolean(latest?.workflowBranch);
                 error.notSent ||= isStepDeliveryRejected(error.code) && latest?.currentStepId === step.id && latest.status === 'ready';
                 throw error;
             }
@@ -303,6 +312,61 @@ function openStepChat(work, step, workflow, beforeStart) {
             return { sessionId: latest.sessionId, finish: finishFor(latest, step, workflow) };
         }
     });
+}
+
+function workflowDelivery(work) {
+    const panel = element('section', undefined, 'detail workflow-delivery');
+    panel.dataset.source = work.workflowBranch;
+    panel.dataset.target = work.targetBranch;
+    const status = element('p', '', 'hint');
+    status.setAttribute('role', 'status');
+    const button = element('button', 'Delivery options', 'quiet');
+    button.type = 'button';
+    const action = element('select');
+    action.setAttribute('aria-label', 'Workflow delivery method');
+    for (const [value, label] of [['pr', 'Open pull request'], ['merge', 'Merge directly (local only)'], ['manual', 'Manual']]) {
+        const option = element('option', label);
+        option.value = value;
+        action.append(option);
+    }
+    const setAction = () => {
+        button.textContent = action.selectedOptions[0].textContent;
+        button.disabled = action.value === 'manual';
+    };
+    action.onchange = setAction;
+    setAction();
+    void request('settings/workflow-delivery').then(({ mode }) => {
+        if ([...action.options].some(option => option.value === mode)) action.value = mode;
+        setAction();
+    }).catch(error => { status.textContent = error.message; });
+    button.onclick = async () => {
+        const method = action.value;
+        const branches = `${work.workflowBranch} into ${work.targetBranch}`;
+        if (!window.confirm(method === 'pr' ? `Open the GitHub pull request form for ${branches}? Workbench will not push or create the PR.`
+            : `Fast-forward ${branches} locally? This may switch the checkout to ${work.targetBranch}. Nothing will be pushed.`)) return;
+        button.disabled = action.disabled = true;
+        status.textContent = 'Checking branches\u2026';
+        try {
+            const result = await request('workflow-delivery', { revision: state.revision, workId: work.id, action: method, confirmed: true });
+            if (result.url) {
+                const link = element('a', 'Continue on GitHub');
+                link.href = result.url;
+                link.target = '_blank';
+                link.rel = 'noopener noreferrer';
+                status.replaceChildren(link, ' to submit the pull request. The workflow is not merged.');
+                link.click();
+            } else {
+                status.textContent = `Merged locally into ${work.targetBranch}. Nothing was pushed.`;
+            }
+        } catch (error) {
+            status.textContent = error.message;
+        } finally {
+            action.disabled = false;
+            setAction();
+        }
+    };
+    panel.append(element('h3', 'Deliver workflow'), element('p', `${work.workflowBranch} into ${work.targetBranch}`), action, button, status);
+    return panel;
 }
 
 function openLiveChat(work, step, workflow, readOnly = false) {
@@ -446,11 +510,15 @@ function render() {
                 const heading = element('div', undefined, 'item-heading');
                 const button = element('button', undefined, 'item-select');
                 button.type = 'button';
-                button.onclick = () => { selected = work.id; render(); };
                 heading.append(button, element('span', undefined, 'workflow-badge'));
                 row.append(heading);
             }
             const button = row.querySelector('.item-select');
+            button.onclick = () => {
+                selected = work.id;
+                render();
+                rememberSelection(work);
+            };
             if (button.textContent !== work.title) button.textContent = work.title;
             button.setAttribute('aria-pressed', String(work.id === selected));
             row.className = `item ${workflow.accent}${completed ? ' completed' : ''}`;
@@ -527,10 +595,11 @@ function renderActive(force = false) {
     const work = state.items.find(item => item.id === selected);
     const workflow = state.workflows.find(flow => flow.id === work?.workflow);
     const references = work ? referenceContext(state) : undefined;
-    const key = JSON.stringify([work, workflow, references && { ...references, documents: [...references.documents] }, state.skillSetup]);
+    const key = JSON.stringify([work, workflow, references && { ...references, documents: [...references.documents] }, state.skillSetup, state.currentBranch]);
     if (!force && key === activeView?.key) return;
     const sameWork = work && activeView?.workId === work.id;
     const oldGraph = sameWork && active.querySelector('.graph-viewport');
+    const oldDelivery = sameWork && active.querySelector('.workflow-delivery');
     const graphKey = work && graphRenderKey(workflow, work);
     const reuseGraph = oldGraph && activeView.graphKey === graphKey;
     const scroll = oldGraph ? [oldGraph.scrollLeft, oldGraph.scrollTop] : null;
@@ -558,6 +627,10 @@ function renderActive(force = false) {
     const heading = element('div', undefined, 'active-heading');
     heading.append(element('h2', work.title, 'active-title'), closeControl(work));
     active.append(heading, renderSummary(work, workflow, (prompt, button) => { void copyHandoff(prompt, button); }));
+    if (work.workflowBranch && work.currentStepId !== null) {
+        active.append(element('p', state.currentBranch === work.workflowBranch ? `Workflow branch: ${work.workflowBranch}`
+            : `Tickets may be out of date. Check out ${work.workflowBranch} before sending a workflow skill.`, 'hint'));
+    }
     if (!work.closed && work.currentStepId === null && work.completionSummary) active.append(renderCompletionSummary(work));
     const current = workflow.steps.find(step => step.id === work.currentStepId);
     const flow = reuseGraph ? oldGraph : renderGraph(workflow, work, {
@@ -601,6 +674,10 @@ function renderActive(force = false) {
             : 'Chosen path confirmed and review accepted. Start another work item when you are ready.', 'hint'));
         if (work.sessionId) {
             active.append(openChat('View last chat'));
+        }
+        if (work.workflowBranch) {
+            active.append(oldDelivery && oldDelivery.dataset.source === work.workflowBranch && oldDelivery.dataset.target === work.targetBranch
+                ? oldDelivery : workflowDelivery(work));
         }
     } else {
         const detail = element('div', undefined, 'detail');
@@ -705,7 +782,18 @@ function editing() {
 function applySnapshot(next, { background = false } = {}) {
     if (state && next.revision < state.revision) return;
     if (!background) dashboardRefresh.invalidate();
+    if (!state) {
+        remembersSelection = Object.hasOwn(next, 'lastOpenWorkflow');
+        selected = next.items.find(work => work.id === next.lastOpenWorkflow && !finished(work))?.id;
+    }
     state = next;
+    const branch = $('#project-branch');
+    const branchName = next.currentBranch ?? 'Detached HEAD';
+    branch.hidden = !Object.hasOwn(next, 'currentBranch');
+    if (!branch.hidden && branch.title !== branchName) {
+        branch.title = branchName;
+        $('#project-branch-name').textContent = branchName;
+    }
     render();
 }
 

@@ -1,4 +1,5 @@
-const doneStatuses = new Set(['done', 'resolved']);
+const doneStatuses = new Set(['done', 'resolved', 'complete', 'completed']);
+export const isDoneStatus = status => doneStatuses.has(status);
 const activeStatuses = new Set(['in-progress', 'in progress', 'claimed']);
 const droppedStatuses = new Set(["won't do", 'wontfix']);
 const waitingStatuses = new Set(['needs-triage', 'needs-info']);
@@ -25,7 +26,7 @@ export function ticketLabel(number) {
 function ticketStatuses(tickets) {
     const byNumber = new Map(tickets.filter(ticket => Number.isInteger(ticket.number)).map(ticket => [ticket.number, ticket]));
     return tickets.map(ticket => {
-        if (doneStatuses.has(ticket.status)) {
+        if (isDoneStatus(ticket.status)) {
             return { ticket, status: 'done', waitingOn: [] };
         }
         if (droppedStatuses.has(ticket.status)) {
@@ -34,7 +35,7 @@ function ticketStatuses(tickets) {
         if (activeStatuses.has(ticket.status)) {
             return { ticket, status: 'active', waitingOn: [] };
         }
-        const waitingOn = (ticket.blockedBy ?? []).filter(number => !doneStatuses.has(byNumber.get(number)?.status));
+        const waitingOn = (ticket.blockedBy ?? []).filter(number => !isDoneStatus(byNumber.get(number)?.status));
         return { ticket, status: waitingOn.length || waitingStatuses.has(ticket.status) ? 'blocked' : 'ready', waitingOn };
     });
 }

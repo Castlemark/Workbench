@@ -2,7 +2,8 @@ export function positionOverlay(panel, anchor, { sides, gap = 8, offset = 14, in
     const target = anchor.getBoundingClientRect();
     const viewportWidth = document.documentElement.clientWidth;
     const viewportHeight = document.documentElement.clientHeight;
-    if (fitHeight) panel.style.maxHeight = '';
+    const anchorHeight = fitHeight === 'available';
+    if (fitHeight && (!anchorHeight || sides.length > 1)) panel.style.maxHeight = '';
     const width = panel.offsetWidth;
     const natural = panel.offsetHeight;
     const available = {
@@ -18,11 +19,21 @@ export function positionOverlay(panel, anchor, { sides, gap = 8, offset = 14, in
     const clamp = (value, size, limit) => Math.max(gap, Math.min(value, limit - size - gap));
     const left = clamp(beside ? target.right + offset : align === 'center' ? center - width / 2 : target.left, width, viewportWidth);
     const top = clamp(beside ? target.top : side === 'above' ? target.top - offset - height : target.bottom + offset, height, viewportHeight);
-    if (fitHeight) panel.style.maxHeight = `${height}px`;
     panel.style.left = `${left}px`;
-    panel.style.top = `${top}px`;
+    if (anchorHeight && !beside) {
+        const above = side === 'above';
+        const edge = clamp(above ? viewportHeight - target.top + offset : target.bottom + offset, 0, viewportHeight);
+        panel.style.maxHeight = `${viewportHeight - edge - gap}px`;
+        panel.style.top = above ? '' : `${edge}px`;
+        panel.style.bottom = above ? `${edge}px` : '';
+    } else {
+        if (fitHeight) panel.style.maxHeight = `${height}px`;
+        panel.style.top = `${top}px`;
+        if (anchorHeight) panel.style.bottom = '';
+    }
     panel.dataset.wedge = beside ? 'left' : side === 'above' ? 'bottom' : 'top';
     const at = beside ? target.top + target.height / 2 - top
         : (align === 'near-start' ? Math.min(center, target.left + inset) : center) - left;
     panel.style.setProperty('--wedge-at', `${Math.max(inset, Math.min(at, (beside ? height : width) - inset))}px`);
+    return side;
 }

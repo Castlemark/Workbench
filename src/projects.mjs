@@ -28,8 +28,7 @@ export function createProjects({ prefs, isRepository, choose, switchTo, current,
     }
 
     async function remember(repository) {
-        const saved = await prefs.read();
-        await prefs.write({ ...saved, repository, projects: [...new Set([...projectPaths(saved), repository])] });
+        await prefs.update(saved => ({ ...saved, repository, projects: [...new Set([...projectPaths(saved), repository])] }));
     }
 
     function known(paths, repository) {
@@ -78,16 +77,17 @@ export function createProjects({ prefs, isRepository, choose, switchTo, current,
 
     async function remove(input) {
         const repository = input?.path;
-        const saved = await prefs.read();
-        const paths = projectPaths(saved);
-        known(paths, repository);
-        if (repository === current()) {
-            throw new WorkbenchError('INVALID_INPUT', 'Switch to another project before removing the open one.');
-        }
-        await prefs.write({
-            ...saved,
-            repository: saved.repository === repository ? current() : saved.repository,
-            projects: paths.filter(entry => entry !== repository)
+        await prefs.update(saved => {
+            const paths = projectPaths(saved);
+            known(paths, repository);
+            if (repository === current()) {
+                throw new WorkbenchError('INVALID_INPUT', 'Switch to another project before removing the open one.');
+            }
+            return {
+                ...saved,
+                repository: saved.repository === repository ? current() : saved.repository,
+                projects: paths.filter(entry => entry !== repository)
+            };
         });
         return list();
     }

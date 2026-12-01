@@ -218,7 +218,7 @@ export function normalizeEvent(event, fusionRoutingIds) {
 }
 
 function historicalInput(event, questions) {
-    const { type, data } = event;
+    const { type, data = {} } = event;
     if (event.agentId || data?.parentToolCallId || !data?.toolCallId) {
         return null;
     }
@@ -246,7 +246,31 @@ export function replayable({ type, data }) {
         && !(type === 'permission.requested' && data.delegated);
 }
 
-export function replayNormalizer(fusionRoutingIds) {
+export function eventNormalizer(fusionRoutingIds) {
+    const commands = new Map();
+    const calls = new Map();
+    return event => {
+        const normalized = normalizeEvent(event, fusionRoutingIds);
+        const { type, data } = event;
+        if (type === 'tool.execution_start') {
+            const { toolName, toolCallId, arguments: args } = data;
+            if (toolName === 'powershell' && typeof args?.command === 'string') {
+                const command = clip(args.command.trimStart().split(/\r?\n/, 1)[0].trimEnd(), 240);
+                calls.set(toolCallId, command);
+                if (typeof args.shellId === 'string') commands.set(args.shellId, command);
+            } else if (normalized && toolName === 'read_powershell') {
+                normalized.data.summary = commands.get(args?.shellId) ?? '';
+            }
+        } else if (type === 'tool.execution_complete' && calls.has(data.toolCallId)) {
+            const shellId = data.result?.structuredContent?.shellId;
+            if (typeof shellId === 'string') commands.set(shellId, calls.get(data.toolCallId));
+            calls.delete(data.toolCallId);
+        }
+        return normalized;
+    };
+}
+
+export function replayNormalizer(fusionRoutingIds, normalize = eventNormalizer(fusionRoutingIds)) {
     const questions = new Map();
-    return event => historicalInput(event, questions) ?? normalizeEvent(event, fusionRoutingIds);
+    return event => historicalInput(event, questions) ?? normalize(event);
 }

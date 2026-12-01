@@ -1,4 +1,5 @@
 import { hasStepDelivery } from './step-state.mjs';
+import { isDoneStatus } from './insights.mjs';
 
 const width = 148;
 const height = 82;
@@ -37,7 +38,7 @@ export function ticketStepFor(work) {
     const started = selected && (
         [...(work.inferredHistory ?? []), ...work.history].some(entry => entry.stepId === selected)
         || (work.currentStepId === selected && hasStepDelivery(work.status))
-        || tickets.some(ticket => ['done', 'in-progress', 'claimed', 'resolved'].includes(ticket.status))
+        || tickets.some(ticket => isDoneStatus(ticket.status) || ['in-progress', 'claimed'].includes(ticket.status))
     );
     return started ? selected : tickets.length ? 'tickets' : undefined;
 }
@@ -460,7 +461,7 @@ export function renderGraph(workflow, work, { onStart, onResume, onChoose, activ
             summary.className = 'ticket-summary';
             summary.textContent = !tickets.length ? 'No linked tickets yet'
                 : step.id === 'tickets' ? `${tickets.length} ${tickets.length === 1 ? 'ticket' : 'tickets'} created`
-                : `${tickets.filter(ticket => ticket.status === 'done').length}/${tickets.length} done / ${tickets.filter(ticket => ticket.status === "won't do").length} won't do`;
+                : `${tickets.filter(ticket => isDoneStatus(ticket.status)).length}/${tickets.length} done / ${tickets.filter(ticket => ticket.status === "won't do").length} won't do`;
             node.append(summary);
             if (tickets.length) {
                 const list = document.createElement('ul');
@@ -470,9 +471,9 @@ export function renderGraph(workflow, work, { onStart, onResume, onChoose, activ
                 for (const ticket of tickets) {
                     const item = document.createElement('li');
                     item.dataset.source = ticket.source;
-                    item.className = ticket.status === 'done' ? 'ticket-done' : ticket.status === "won't do" ? 'ticket-closed' : '';
+                    item.className = isDoneStatus(ticket.status) ? 'ticket-done' : ticket.status === "won't do" ? 'ticket-closed' : '';
                     const status = document.createElement('span');
-                    status.textContent = `${ticket.status === 'done' ? '\u2713 ' : ''}${ticket.status}`;
+                    status.textContent = `${isDoneStatus(ticket.status) ? '\u2713 ' : ''}${ticket.status}`;
                     item.append(documentLink(ticket), status);
                     list.append(item);
                 }

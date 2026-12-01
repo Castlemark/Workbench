@@ -53,6 +53,8 @@ Workflow lists balance their gutters within the Work queue padding. Autocomplete
 Chat autocomplete and workflow previews share the preview panel and speech
 bubble wedge styles. Autocomplete keeps its options scrollable inside the
 panel so its wedge remains visible and points back to the draft.
+Subagent previews keep the side chosen at opening and grow toward that
+viewport edge. Once they reach it, only the transcript scrolls.
 
 ### Chevrons
 
@@ -306,7 +308,27 @@ entries and an empty partial result is inconclusive.
 
 The [session feed](src/chat-session.mjs) owns connections, snapshot replay,
 and teardown for live chat, history previews, and completion observers. The
-chat session controller in that module owns connection readiness, submission
+active project's Copilot client warms in the background without delaying the
+dashboard or resuming sessions. Chat shares that startup, and the client stops
+when the project closes or Workbench quits. Chat connects independently of the
+picker catalog and fetches pricing when
+its disclosure is opened. On slow attaches, the feed can show recent SDK
+messages while pending requests and settings are still loading. This preview
+does not enable controls or include requests; the authoritative snapshot
+replaces it. Replay batches request-panel updates, skips scroll-follow checks,
+and scrolls once at the end.
+Chat snapshots send the newest history page, with boundaries between settled
+turns so a long individual turn stays intact. The newest page targets roughly
+100 events, not 100 messages. Older pages are fetched through the same
+session ownership checks and prepended without replaying the live view.
+After the first render, chat fetches one older page and keeps fetching one at
+a time when the reader is within five viewport heights of the oldest loaded
+messages. The visible transcript stays anchored; failures offer a manual retry.
+Completion observers still receive full snapshots. Paging reduces transfer
+and renderer work; initial SDK attach still reads and normalizes history.
+Renderer User Timing entries prefixed `workbench.chat` expose DOM timings and
+a frame-based paint estimate, plus attach stage durations in replay details.
+The chat session controller in that module owns connection readiness, submission
 and recovery state, and tracks outgoing messages until their turns appear in
 the transcript. A transcript acknowledgment can confirm a send whose HTTP
 result was lost, without affecting a different chat's draft.

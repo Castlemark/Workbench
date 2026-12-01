@@ -126,7 +126,7 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
     let origin;
     const server = http.createServer(async (request, response) => {
         const context = active;
-        const { board, hub, token } = context;
+        const { board, hub, token, workflowSelection } = context;
         const pageAssets = board ? assets : homeAssets;
         response.setHeader('Cache-Control', 'no-store');
         response.setHeader('X-Content-Type-Options', 'nosniff');
@@ -241,7 +241,9 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
                 assertActive();
                 let unsubscribe = () => {};
                 response.writeHead(200, { 'Content-Type': 'text/event-stream', Connection: 'keep-alive' });
-                const write = event => response.write(`data: ${JSON.stringify(event)}\n\n`);
+                const write = event => {
+                    if (!response.destroyed) response.write(`data: ${JSON.stringify(event)}\n\n`);
+                };
                 const heartbeat = setInterval(() => response.write(': keep-alive\n\n'), 15000);
                 streams.add(response);
                 response.on('close', () => {
@@ -250,7 +252,9 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
                     unsubscribe();
                 });
                 try {
-                    unsubscribe = await hub.subscribe(sessionId, write);
+                    unsubscribe = await hub.subscribe(sessionId, write, {
+                        earlyHistory: url.searchParams.get('history') === 'early', paged: url.searchParams.get('page') === 'latest'
+                    });
                     if (response.destroyed) {
                         unsubscribe();
                     }
@@ -269,7 +273,11 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
             }
             async function dashboardState() {
                 const state = await board.getState();
-                return board.skillSetup ? { ...state, skillSetup: await board.skillSetup.status() } : state;
+                return {
+                    ...state,
+                    ...(board.skillSetup ? { skillSetup: await board.skillSetup.status() } : {}),
+                    ...(workflowSelection ? { lastOpenWorkflow: await workflowSelection.load() } : {})
+                };
             }
             function parameter(name, message) {
                 requireValue([...url.searchParams.keys()].length === 1 && url.searchParams.has(name), message);
@@ -279,14 +287,17 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
             const readDocument = () => board.getDocument({ source: parameter('source', 'Provide exactly one document source.') });
             const exactReads = {
                 '/api/settings': async () => ({ version: manifest.version, desktop: desktopWindow, dictation: Boolean(dictation),
-                    zoom: desktopZoom?.(), languageAdapters: await adapterSettings() }),
+                    zoom: desktopZoom?.(), languageAdapters: await adapterSettings(),
+                    workflowDelivery: await board?.workflowDeliveryMode?.() }),
                 ...(projects ? { '/api/projects': projects.list } : {}),
                 ...(checkSetup ? { '/api/setup': checkSetup } : {}),
                 ...(signInStatus ? { '/api/setup/sign-in': signInStatus } : {}),
                 ...(board ? { '/api/state': dashboardState } : {})
             };
             const queryReads = board ? {
-                '/api/agent/catalog': () => hub.catalog(),
+                '/api/agent/catalog': () => hub.catalog({ includePricing: url.searchParams.get('pricing') !== 'deferred' }),
+                '/api/settings/workflow-delivery': async () => ({ mode: await board.workflowDeliveryMode?.() ?? 'pr' }),
+                '/api/agent/history': async () => hub.olderHistory(await readSession(), url.searchParams.get('before')),
                 '/api/agent/skills': async () => hub.listSkills(url.searchParams.has('sessionId') ? await readSession() : undefined),
                 '/api/agent/commands': async () => hub.listCommands(await readSession()),
                 '/api/agent/info': async () => hub.sessionInfo(await readSession()),
@@ -318,6 +329,14 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
             const writes = board ? {
                 ...settingsRoutes,
                 ...setupRoutes,
+                ...(workflowSelection ? {
+                    '/api/workflow-selection': jsonRoute(async input => {
+                        const workId = input?.workId;
+                        requireValue(typeof workId === 'string' && workId.trim(), 'Choose a workflow to remember.');
+                        await workflowSelection.save(workId);
+                        return { workId };
+                    })
+                } : {}),
                 '/api/create': jsonRoute(async input => {
                     await board.skillSetup?.requireReady();
                     assertActive();
@@ -326,6 +345,7 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
                 '/api/start': attachmentRoute(async input => {
                     await board.skillSetup?.requireReady();
                     assertActive();
+                    if (input.workflowBranch) requireValue(!hub.busyCount(), 'Wait for active Copilot work before switching branches.', 'SESSION_BUSY');
                     return board.startStep(input);
                 }),
                 ...(board.skillSetup ? {
@@ -340,6 +360,12 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
                 '/api/confirm': jsonRoute(board.confirmStep), '/api/retry': jsonRoute(board.allowRetry),
                 '/api/complete': jsonRoute(board.completeStep), '/api/choose': jsonRoute(board.choosePath),
                 '/api/finish-workflow': jsonRoute(board.finishWorkflow),
+                '/api/workflow-delivery': jsonRoute(async input => {
+                    assertActive();
+                    requireValue(!hub.busyCount(), 'Wait for active Copilot work before delivering a workflow.', 'SESSION_BUSY');
+                    return board.workflowDelivery(input);
+                }),
+                '/api/settings/workflow-delivery': jsonRoute(board.setWorkflowDeliveryMode),
                 '/api/agent/send': attachmentRoute(async ({ sessionId, ...input }) => hub.send(await ownedSession(sessionId), input)),
                 '/api/agent/settings': jsonRoute(async ({ sessionId, ...changes }) => hub.configure(await ownedSession(sessionId), changes)),
                 '/api/agent/respond': jsonRoute(async ({ sessionId, ...answer }) => hub.respond(await ownedSession(sessionId), answer)),
@@ -390,8 +416,8 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
     server.on('error', error => { void reportError(error); });
     return {
         url: `${origin}/`,
-        setProject(board, hub) {
-            active = { board, hub, token: randomBytes(32).toString('hex') };
+        setProject(board, hub, workflowSelection) {
+            active = { board, hub, workflowSelection, token: randomBytes(32).toString('hex') };
             for (const stream of streams) {
                 stream.end();
             }

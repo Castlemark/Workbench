@@ -55,8 +55,8 @@ function previewPanel(id) {
     return { panel, eyebrow, title, titleRow, meta, body };
 }
 
-function placePreview(panel, anchor) {
-    positionOverlay(panel, anchor, { sides: ['below', 'above'], gap, offset: gap + 6, fitHeight: true, align: 'near-start' });
+function placePreview(panel, anchor, options) {
+    return positionOverlay(panel, anchor, { sides: ['below', 'above'], gap, offset: gap + 6, fitHeight: true, align: 'near-start', ...options });
 }
 
 function previewTimers(hide) {
@@ -245,14 +245,20 @@ export function installSubagentPreview(dialog, chatIntent) {
 
     function place() {
         if (!active) return;
-        if (active.trigger.checkVisibility()) placePreview(panel, active.trigger);
-        else hide();
+        if (!active.trigger.checkVisibility()) {
+            hide();
+            return;
+        }
+        active.side = placePreview(panel, active.trigger, {
+            ...(active.side ? { sides: [active.side] } : {}),
+            fitHeight: 'available'
+        });
     }
 
     function refresh(agent, follow = false) {
         if (active?.agent !== agent) return;
-        title.textContent = agent.assignment || agent.displayName;
-        meta.textContent = [agent.assignment && agent.displayName, agent.state[0].toUpperCase() + agent.state.slice(1),
+        title.textContent = agent.assignment;
+        meta.textContent = [agent.state[0].toUpperCase() + agent.state.slice(1),
             agent.error].filter(Boolean).join(' \u00b7 ');
         intent.hidden = agent.state !== 'running';
         intentLabel.textContent = agent.intent || defaultIntent;

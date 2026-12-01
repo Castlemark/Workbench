@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import { setTimeout as delay } from 'node:timers/promises';
 import { validateSettings } from '../src/agent-hub.mjs';
+import { WorkbenchError } from '../src/errors.mjs';
 import { serveWorkbench } from '../src/server.mjs';
 import { workflows } from '../src/workflows.mjs';
 import manifest from '../package.json' with { type: 'json' };
@@ -28,8 +29,11 @@ const queue = [work, ...[false, true].flatMap(completed => Array.from({ length: 
 const catalog = { agents: [{ name: 'reviewer', displayName: 'Reviewer' }],
     models: [{ id: 'large', name: 'A very long example model label', efforts: ['medium'] }],
     defaults: { model: 'large' }, auth: { authenticated: true } };
-const getState = async () => ({ revision: 1, items: queue, workflows, projectWorkflows: [], references: {}, artifact: 'fixture' });
+let fixtureBranch;
+const getState = async () => ({ revision: 1, items: queue, workflows, projectWorkflows: [], references: {}, artifact: 'fixture',
+    ...(fixtureBranch !== undefined ? { currentBranch: fixtureBranch } : {}) });
 const stepStarts = [];
+let workflowDeliveryCalls = 0;
 const completionSource = '.scratch/fixture/issues/workflow-completion-summary.md';
 const completionPrompt = `Summarize the delivered workflow in "${completionSource}".`;
 const completionGate = Promise.withResolvers();
@@ -40,6 +44,11 @@ const journey = process.argv[2];
 const adapters = {};
 let performanceSkillAvailable = true;
 let skillInstalls = 0;
+const rememberedWorkflows = new Map();
+const workflowSelection = project => ({
+    load: async () => rememberedWorkflows.get(project) ?? null,
+    save: async workId => { rememberedWorkflows.set(project, workId); }
+});
 let dashboardRefreshGate;
 let dashboardRefreshStarted;
 let setup = journey === 'setup' ? { skill: setupSkill, sessionId: null } : null;
@@ -61,10 +70,16 @@ const board = {
         },
         async finish() { setup = null; }
     },
-    async startStep({ workId, session, settings, note }) {
+    async startStep({ workId, session, settings, note, workflowBranch }) {
+        const item = queue.find(item => item.id === workId);
+        if (workflowBranch) {
+            if (workflowBranch === 'main') throw new WorkbenchError('INVALID_INPUT', 'That branch name is already in use locally.');
+            fixtureBranch = workflowBranch;
+            Object.assign(item, { workflowBranch, targetBranch: 'main' });
+        }
         const { agent } = validateSettings(settings, catalog);
-        stepStarts.push({ session, agent, note });
-        Object.assign(queue.find(item => item.id === workId), { status: 'awaiting-confirmation', sessionId: work.sessionId });
+        stepStarts.push({ session, agent, note, workflowBranch });
+        Object.assign(item, { status: 'awaiting-confirmation', sessionId: work.sessionId });
         return getState();
     },
     async completeStep({ workId, stepId, notes }) {
@@ -87,8 +102,17 @@ const board = {
         publish(event('user.message', { content: completionPrompt, request: { kind: 'summary', label: 'Workflow summary request' } }));
         publish(event('assistant.message', { messageId: 'completion-progress', content: 'Checking the verified changes.' }));
         await completionGate.promise;
-        Object.assign(queue.find(item => item.id === workId), { status: 'ready', currentStepId: null, completionSummary: completionSource });
+        fixtureBranch = 'workflow/fixture';
+        Object.assign(queue.find(item => item.id === workId), { status: 'ready', currentStepId: null, completionSummary: completionSource,
+            workflowBranch: 'workflow/fixture', targetBranch: 'main' });
         return getState();
+    },
+    workflowDeliveryMode: async () => journey === 'completion' ? 'merge' : undefined,
+    async workflowDelivery(input) {
+        assert.deepEqual(input, { revision: 1, workId: 'false-2', action: 'merge', confirmed: true });
+        workflowDeliveryCalls += 1;
+        fixtureBranch = 'main';
+        return { merged: true };
     },
     ownsSession: async id => id === work.sessionId,
     async getDocument({ source }) {
@@ -166,8 +190,25 @@ let sessionStatus = 'stopped';
 const sent = [];
 const responses = [];
 const resumeAck = Promise.withResolvers();
+const chatCatalog = Promise.withResolvers();
+const chatSnapshot = Promise.withResolvers();
+let pricingRequests = 0;
+let checkHistoryPaging = false;
+const firstHistoryPage = Promise.withResolvers();
+const olderHistoryPage = Promise.withResolvers();
+const historyRequests = [];
 const hub = {
-    catalog: async () => catalog,
+    busyCount: () => 0,
+    catalog: async ({ includePricing }) => {
+        if (journey === 'chat') await chatCatalog.promise;
+        if (includePricing) {
+            pricingRequests++;
+            return { ...catalog, models: catalog.models.map(model => ({
+                ...model, pricing: { batchSize: 1000, credits: { input: 0.1 } }
+            })) };
+        }
+        return journey === 'chat' ? { ...catalog, defaults: { ...catalog.defaults, mode: 'plan' } } : catalog;
+    },
     listSkills: async sessionId => [
         ...(journey === 'skill-recommendations' && sessionId === work.sessionId && performanceSkillAvailable
             ? [{ name: 'analyzing-dotnet-performance', recommended: adapters.dotnet === true }] : []),
@@ -175,6 +216,29 @@ const hub = {
         ...Array.from({ length: 12 }, (_, index) => ({ name: `example-${index}`, description: 'An example suggestion' }))
     ],
     listCommands: async () => [],
+    async olderHistory(id, before) {
+        assert.equal(id, work.sessionId);
+        historyRequests.push(before);
+        if (before === 'older-fixture') {
+            await firstHistoryPage.promise;
+            return { before: 'earlier-fixture', events: Array.from({ length: 100 }, (_, index) =>
+                event('user.message', { content: `Prefetched message ${index + 1}` })) };
+        }
+        if (before === 'earliest-fixture') {
+            if (historyRequests.filter(cursor => cursor === before).length === 1) {
+                throw new WorkbenchError('NOT_FOUND', 'Fixture history read failed');
+            }
+            return { before: null, events: [event('user.message', { content: 'Earliest fixture message' })] };
+        }
+        assert.equal(before, 'earlier-fixture');
+        await olderHistoryPage.promise;
+        return { before: 'earliest-fixture', events: [
+            event('user.message', { content: 'Earlier page fixture' }),
+            event('tool.execution_start', { toolCallId: 'earlier-tool', toolName: 'view', title: 'Read earlier file', summary: 'old.txt' }),
+            event('tool.execution_complete', { toolCallId: 'earlier-tool', success: true, result: 'Earlier result' }),
+            event('session.idle', {})
+        ] };
+    },
     respond: async (_id, answer) => { responses.push(answer); return {}; },
     async send(id, input) {
         sent.push({ id, ...input });
@@ -189,7 +253,7 @@ const hub = {
     },
     sessionInfo: async () => ({}),
     activityFor: async () => ({ status: journey === 'skill-recommendations' ? 'idle' : 'stopped' }),
-    async subscribe(id, write) {
+    async subscribe(id, write, { paged } = {}) {
         if (journey === 'skill-recommendations') {
             write(event('workbench.snapshot', { events: [], pending: [], status: 'idle' }));
             return () => {};
@@ -203,9 +267,22 @@ const hub = {
             return () => {};
         }
         publish = write;
-        write(event('workbench.snapshot', { events: attached || journey === 'completion' ? rows : [], pending: [], status: sessionStatus }));
+        if (checkHistoryPaging) {
+            assert.equal(paged, true);
+            write(event('workbench.snapshot', { events: rows, pending: [], status: 'idle', before: 'older-fixture' }));
+            return () => {};
+        }
+        if (!attached && journey === 'chat') {
+            write(event('workbench.history', { events: [
+                event('assistant.message', { messageId: 'provisional', content: 'Provisional fixture history' })
+            ] }));
+            await chatSnapshot.promise;
+        }
+        const replayCount = attached || journey === 'completion' ? rows.length : journey === 'chat' ? 1 : 0;
+        write(event('workbench.snapshot', { events: rows.slice(0, replayCount), pending: [], status: sessionStatus,
+            ...(journey === 'chat' ? { settings: { mode: 'interactive', model: 'large' } } : {}) }));
         if (!attached && journey !== 'completion') {
-            rows.forEach(write);
+            rows.slice(replayCount).forEach(write);
             write(event('permission.requested', {
                 requestId: 'delegated', title: 'Update file', delegated: true, canOfferSessionApproval: true,
                 detail: '--- a/docs/example.md\n+++ b/docs/example.md\n@@ -1 +1 @@\n-Status: ready\n+Status: done\n First context line\n Second context line\n Third context line'
@@ -279,7 +356,7 @@ async function openDashboard() {
         list: async () => ({ current: active ? project.path : null, lastOpened: project.path, busy: 0, projects: [project] }),
         open: async ({ path }) => {
             assert.equal(path, project.path);
-            live.setProject(board, hub);
+            live.setProject(board, hub, workflowSelection(project.path));
             active = true;
             return { changed: true, name: project.name };
         }
@@ -972,6 +1049,26 @@ async function checkDashboard(contents) {
         await dismiss();
         await until(`!document.querySelector('#new-work-dialog').open`);
     }
+    const itemButton = id => `document.querySelector('[data-work-id="${id}"] .item-select')`;
+    const selectWorkflow = id => contents.executeJavaScript(`${itemButton(id)}.click()`);
+    const selectedWorkflow = id => until(`${itemButton(id)}?.getAttribute('aria-pressed') === 'true'`);
+    await selectWorkflow('false-4');
+    await until(`(async () => {
+        const token = document.querySelector('meta[name="workbench-token"]').content;
+        const response = await fetch('/api/state', { headers: { 'X-Workbench-Token': token } });
+        return (await response.json()).lastOpenWorkflow === 'false-4';
+    })()`);
+    await selectWorkflow('true-0');
+    await selectedWorkflow('true-0');
+    await window.loadURL(live.url);
+    await selectedWorkflow('false-4');
+    live.setProject(board, hub, workflowSelection('another-repository'));
+    await window.loadURL(live.url);
+    await selectedWorkflow('fixture');
+    queue.find(item => item.id === 'false-4').closed = true;
+    live.setProject(board, hub, workflowSelection('fixture'));
+    await window.loadURL(live.url);
+    await selectedWorkflow('fixture');
 }
 
 async function checkSkillRecommendations(contents) {
@@ -1037,11 +1134,29 @@ async function checkChat(contents) {
     const open = async () => {
         await until(`Array.from(document.querySelectorAll('button')).find(button => button.textContent === 'Open chat')?.outerHTML`);
         await contents.executeJavaScript(`Array.from(document.querySelectorAll('button')).find(button => button.textContent === 'Open chat').click()`);
+        if (!attached) {
+            await until(`document.querySelector('#chat-log').textContent.includes('Provisional fixture history')`);
+            assert.ok(await contents.executeJavaScript(`document.querySelector('#chat-input').readOnly
+                && document.querySelector('#chat-send').disabled && document.querySelector('#chat-attach').disabled
+                && [...document.querySelectorAll('#chat-dialog .chat-picker-group select')].every(select => select.disabled)`));
+            chatSnapshot.resolve();
+        }
         await until(`document.querySelector('#chat-log .chat-group-count')?.textContent === '\\u00d72'
             && document.querySelector('#chat-log .chat-message.assistant')?.textContent.includes('Finished checking the files.')`);
     };
     const transcript = () => contents.executeJavaScript(`Array.from(document.querySelector('#chat-log').children, row => row.textContent)`);
     await open();
+    assert.ok(!(await transcript()).some(text => text.includes('Provisional fixture history')));
+    assert.ok(await contents.executeJavaScript(`performance.getEntriesByName('workbench.chat.authoritative.dom').length > 0`));
+    chatCatalog.resolve();
+    await until(`document.querySelector('#chat-model').value === 'large' && !document.querySelector('#chat-model').disabled`);
+    assert.equal(await contents.executeJavaScript(`document.querySelector('#chat-dialog').dataset.mode`), 'interactive');
+    await until(`getComputedStyle(document.querySelector('#chat-dialog')).transform === 'none'`);
+    const popupGaps = await contents.executeJavaScript(`(() => {
+        const { top, bottom } = document.querySelector('#chat-dialog').getBoundingClientRect();
+        return [top, document.documentElement.clientHeight - bottom].map(Math.round);
+    })()`);
+    assert.deepEqual(popupGaps, [16, 16], 'The chat popup leaves 16px above and below');
     await until(`document.querySelector('#chat-pending-requests .permission h3')?.textContent === 'Update file'`);
     const transcriptEdges = `(${edgeFades})(document.querySelector('#chat-log'))`;
     await contents.executeJavaScript(`document.querySelector('#chat-log').scrollTop = 0`);
@@ -1196,7 +1311,7 @@ async function checkChat(contents) {
         const log = document.querySelector('#chat-log');
         const limit = log.querySelector('.chat-summary-stack').getBoundingClientRect().width;
         const users = [...log.querySelectorAll('.chat-message.user')];
-        return users.some(bubble => bubble.textContent === 'Session stopped')
+        return users.some(bubble => bubble.querySelector('p')?.textContent === 'Session stopped')
             && users.every(bubble => bubble.getBoundingClientRect().width < limit);
     })()`), 'Plain messages, stop markers, and folded skill requests size to their content');
     await checkBubbleTails(contents);
@@ -1209,6 +1324,12 @@ async function checkChat(contents) {
     await contents.executeJavaScript(`document.querySelector('#chat-close').click()`);
     await open();
     assert.deepEqual(await transcript(), streamed);
+    console.log('Fixture chat timings (ms):', await contents.executeJavaScript(`({
+        firstMessageBeforeCatalog: Math.round(performance.getEntriesByName('workbench.chat.authoritative.dom')[0].duration),
+        reopenedTranscript: Math.round(performance.getEntriesByName('workbench.chat.authoritative.dom').at(-1).duration),
+        replay: Math.round(performance.getEntriesByName('workbench.chat.snapshot.replay').at(-1).duration),
+        replayEvents: performance.getEntriesByName('workbench.chat.snapshot.replay').at(-1).detail.count
+    })`));
     assert.deepEqual(await checkDependentActions(), dependentActions);
     const [chatX, chatY, logY, outsideY] = await contents.executeJavaScript(`(() => {
         document.body.style.minHeight = '200vh';
@@ -1386,6 +1507,10 @@ async function checkChat(contents) {
     contents.sendInputEvent({ type: 'keyDown', keyCode: 'Enter' });
     contents.sendInputEvent({ type: 'keyUp', keyCode: 'Enter' });
     await until(`document.querySelector('.chat-picker-menu:popover-open')?.textContent.includes('Reasoning effort')`);
+    assert.equal(pricingRequests, 0, 'Opening chat and model options does not request pricing');
+    await contents.executeJavaScript(`document.querySelector('.chat-picker-menu:popover-open .picker-pricing > summary').click()`);
+    await until(`document.querySelector('.chat-picker-menu:popover-open .picker-pricing dl')?.textContent.includes('0.1')`);
+    assert.equal(pricingRequests, 1);
     await contents.executeJavaScript(`document.querySelector('#chat-close').click()`);
     await open();
     await checkResumeDisclosure();
@@ -1435,12 +1560,131 @@ async function checkChat(contents) {
             && closing > collapsed && closing < expanded && Math.abs(foldedAgain - collapsed) < 1
             && result.fixedRight, JSON.stringify(result));
     }
-    const emit = (type, data) => {
-        const next = event(type, data);
+    const emit = (type, data, timestamp = new Date().toISOString()) => {
+        const next = { type, data, timestamp };
         rows.push(next);
         publish(next);
     };
-    const delegate = id => emit('subagent.started', { toolCallId: id, displayName: id });
+    const measureArrival = async (selector, publish, label) => {
+        await contents.executeJavaScript(`(() => {
+            const animate = Element.prototype.animate;
+            Element.prototype.animate = function (...args) {
+                const animation = animate.apply(this, args);
+                if (this.matches(${JSON.stringify(selector)}) && args[0][0].blockSize) {
+                    Element.prototype.animate = animate;
+                    animation.pause();
+                }
+                return animation;
+            };
+        })()`);
+        publish();
+        await until(`document.querySelector(${JSON.stringify(selector)})?.getAnimations().some(animation => animation.playState === 'paused')`);
+        const heights = await contents.executeJavaScript(`(() => {
+            const node = document.querySelector(${JSON.stringify(selector)});
+            const animation = node.getAnimations().find(animation => animation.playState === 'paused');
+            const heights = [0, .5, 1].map(fraction => {
+                animation.currentTime = animation.effect.getTiming().duration * fraction;
+                return node.getBoundingClientRect().height;
+            });
+            animation.finish();
+            return heights;
+        })()`);
+        const [start, middle, end] = heights;
+        assert.ok(start < middle && middle < end, `${label} grows through an intermediate height: ${heights}`);
+        return heights;
+    };
+    const motionMessage = '#chat-log > .chat-message.assistant[data-text="Transcript motion fixture"]';
+    await measureArrival(motionMessage,
+        () => emit('assistant.message', { messageId: 'motion-message', content: 'Transcript motion fixture' }), 'New message');
+    const motionTool = (id, title) => emit('tool.execution_start', { toolCallId: id, toolName: 'view', title });
+    await until(`document.querySelector(${JSON.stringify(motionMessage)})`);
+    const motionStack = `${motionMessage} + .chat-summary-stack`;
+    motionTool('motion-first', 'Read first fixture');
+    await until(`document.querySelector(${JSON.stringify(motionStack)})?.getAnimations().length === 0`);
+    const logScroll = `document.querySelector('#chat-log').scrollTop`;
+    await contents.executeJavaScript(`${logScroll} = 0`);
+    const oldHeight = await contents.executeJavaScript(`document.querySelector(${JSON.stringify(motionStack)}).getBoundingClientRect().height`);
+    const [joiningHeight] = await measureArrival(motionStack,
+        () => motionTool('motion-second', 'Read second fixture'), 'Summary joining a bubble');
+    assert.ok(Math.abs(joiningHeight - oldHeight) < 1, 'The bubble grows from its previous height');
+    assert.equal(await contents.executeJavaScript(logScroll), 0, 'Joining a bubble does not scroll a reader back to the bottom');
+    await contents.executeJavaScript(`${logScroll} = document.querySelector('#chat-log').scrollHeight`);
+    const latestCompletion = new Date(Date.now() - 70_000).toISOString();
+    const earlierCompletion = new Date(Date.now() - 180_000).toISOString();
+    const stackTime = `document.querySelector(${JSON.stringify(motionStack + ' > time')})`;
+    assert.equal(await contents.executeJavaScript(`${stackTime} === null`), true, 'Running-only summaries have no completion timestamp');
+    emit('tool.execution_complete', { toolCallId: 'motion-second', success: true }, earlierCompletion);
+    await until(`${stackTime}?.dateTime === ${JSON.stringify(earlierCompletion)}`);
+    emit('tool.execution_complete', { toolCallId: 'motion-first', success: true }, latestCompletion);
+    await until(`${stackTime}?.dateTime === ${JSON.stringify(latestCompletion)}`);
+    assert.ok(await contents.executeJavaScript(`(() => {
+        const time = ${stackTime};
+        const originalNow = Date.now;
+        try {
+            Date.now = () => Date.parse(time.dateTime) + 3600000;
+            document.dispatchEvent(new Event('visibilitychange'));
+            return time.firstElementChild.textContent === 'an hour ago';
+        } finally {
+            Date.now = originalNow;
+            document.dispatchEvent(new Event('visibilitychange'));
+        }
+    })()`), 'Relative time refreshes without changing the saved timestamp');
+    const timestampLayout = await contents.executeJavaScript(`(() => {
+        const time = ${stackTime};
+        const below = () => time.getBoundingClientRect().top >= time.parentElement.getBoundingClientRect().bottom;
+        const narrow = below();
+        const log = document.querySelector('#chat-log');
+        log.style.width = '820px';
+        const wide = below();
+        log.style.removeProperty('width');
+        time.focus({ preventScroll: true });
+        const [relative, exact] = time.children;
+        const fade = exact.getAnimations().find(animation => animation.transitionProperty === 'opacity');
+        if (fade) fade.finish();
+        const result = { narrow, wide, relative: relative.textContent, exact: exact.textContent,
+            animated: Boolean(fade), visible: Number(getComputedStyle(exact).opacity) };
+        time.blur();
+        return result;
+    })()`);
+    assert.ok(timestampLayout.narrow && timestampLayout.wide && timestampLayout.animated && timestampLayout.visible === 1,
+        JSON.stringify(timestampLayout));
+    assert.equal(timestampLayout.relative, 'a minute ago');
+    assert.match(timestampLayout.exact, /^\d{2}:\d{2}:\d{2} - \d{2}\/\d{2}\/\d{4}$/);
+    await pointer('mouseMoved', 1, 1);
+    await until(`getComputedStyle(${stackTime}).opacity === '0'`);
+    const hoverTimestamp = async expression => {
+        const [x, y] = await contents.executeJavaScript(`(() => {
+            const node = ${expression};
+            node.scrollIntoView({ block: 'center' });
+            const { left, top, width, height } = node.getBoundingClientRect();
+            return [left + width / 2, top + height / 2];
+        })()`);
+        await pointer('mouseMoved', x, y);
+    };
+    await hoverTimestamp(`${stackTime}.parentElement`);
+    await until(`getComputedStyle(${stackTime}).opacity === '1'`);
+    assert.equal(await contents.executeJavaScript(`getComputedStyle(${stackTime}.firstElementChild).opacity`), '1');
+    await hoverTimestamp(stackTime);
+    await until(`getComputedStyle(${stackTime}.lastElementChild).opacity === '1'`);
+    await pointer('mouseMoved', 1, 1);
+    await until(`getComputedStyle(${stackTime}).opacity === '0'`);
+    const userTimestamp = new Date(Date.now() - 86400_000).toISOString();
+    emit('user.message', { content: 'Timestamped user fixture' }, userTimestamp);
+    await until(`Array.from(document.querySelectorAll('#chat-log > .chat-message.user')).some(bubble =>
+        bubble.querySelector('p')?.textContent === 'Timestamped user fixture'
+        && bubble.querySelector('time')?.dateTime === ${JSON.stringify(userTimestamp)})`);
+    const assistantTimestamp = new Date(Date.now() - 31 * 86400_000).toISOString();
+    emit('assistant.message', { messageId: 'timestamp-message', content: 'Timestamped assistant fixture' }, assistantTimestamp);
+    await until(`document.querySelector('[data-text="Timestamped assistant fixture"] > time')?.dateTime === ${JSON.stringify(assistantTimestamp)}`);
+    assert.deepEqual(await contents.executeJavaScript(`Array.from(document.querySelectorAll('#chat-log > .chat-message > time'))
+        .filter(time => [${JSON.stringify(userTimestamp)}, ${JSON.stringify(assistantTimestamp)}].includes(time.dateTime))
+        .map(time => time.querySelector('.chat-timestamp-relative').textContent)`), ['a day ago', 'a month ago']);
+
+    const delegate = (id, assignment = id) => {
+        if (assignment) emit('tool.execution_start', { toolCallId: id, toolName: 'task', title: 'task', summary: assignment });
+        emit('subagent.started', { toolCallId: id, name: 'runtime-profile', displayName: 'Runtime profile' });
+        if (assignment) emit('tool.execution_complete', { toolCallId: id, success: true });
+    };
     const activeDelegates = (count, names) => until(`(() => {
         const list = document.querySelector('#chat-subagents');
         const labels = [...list.querySelectorAll('.chat-subagent-name')].map(button => button.textContent);
@@ -1461,12 +1705,12 @@ async function checkChat(contents) {
         })()`);
         await until(`document.querySelector('#subagent-preview:popover-open .subagent-preview-body')?.textContent.includes('Partial result to retain')`);
     };
-    delegate('Finished assignment');
+    delegate('Finished assignment', null);
     delegate('Cancelled assignment');
     delegate('Failed assignment');
     delegate('Interrupted assignment');
     emit('assistant.message', { parentToolCallId: 'Interrupted assignment', messageId: 'partial', content: 'Partial result to retain' });
-    await activeDelegates(4, ['Finished assignment', 'Cancelled assignment', 'Failed assignment', 'Interrupted assignment']);
+    await activeDelegates(4, ['Subagent', 'Cancelled assignment', 'Failed assignment', 'Interrupted assignment']);
     emit('subagent.completed', { toolCallId: 'Finished assignment' });
     emit('subagent.completed', { toolCallId: 'Cancelled assignment', cancelled: true });
     emit('subagent.failed', { toolCallId: 'Failed assignment', error: 'Fixture failure' });
@@ -1474,11 +1718,86 @@ async function checkChat(contents) {
     assert.deepEqual(await contents.executeJavaScript(`Array.from(
         document.querySelectorAll('#chat-log [data-launch-state]'), row =>
             [row.firstElementChild.querySelector('.chat-tool-summary').textContent, row.dataset.launchState])`), [
-        ['Finished assignment', 'done'], ['Cancelled assignment', 'cancelled'],
+        ['Subagent', 'done'], ['Cancelled assignment', 'cancelled'],
         ['Failed assignment', 'failed'], ['Interrupted assignment', 'running']
     ]);
     await contents.executeJavaScript(`document.querySelector('#chat-subagents').open = true`);
     await until(`document.querySelector('.chat-subagent-name').checkVisibility()`);
+    const runningTitles = `[
+        document.querySelector('#chat-log [data-launch-state="running"] > summary > .chat-tool-title'),
+        document.querySelector('.chat-subagent-name')
+    ]`;
+    const shine = await contents.executeJavaScript(`${runningTitles}.map(title => {
+        const animation = title.getAnimations().find(animation => animation.animationName === 'chat-shimmer');
+        if (!animation) return null;
+        const time = animation.currentTime;
+        const phases = [0, .25, .5, .75].map(phase => {
+            animation.currentTime = animation.effect.getTiming().duration * phase;
+            const style = getComputedStyle(title);
+            return [style.backgroundPosition, style.backgroundImage.match(/ at ([^,]+),/)?.[1]];
+        });
+        animation.currentTime = time;
+        return { phases, clip: getComputedStyle(title).backgroundClip };
+    })`);
+    for (const effect of shine) {
+        assert.ok(effect, 'Running summaries and task labels both use the shine');
+        assert.equal(effect.clip, 'text, border-box');
+        assert.equal(new Set(effect.phases.map(([position]) => position)).size, 4, 'The letter shine still sweeps');
+        assert.deepEqual(effect.phases.map(([, position]) => position), ['93% 50%', '50% 98%', '7% 50%', '50% 2%'],
+            'The background light passes through all four sides of the title');
+    }
+    for (const feature of [{ name: 'prefers-reduced-motion', value: 'reduce' }, { name: 'forced-colors', value: 'active' }]) {
+        await contents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [feature] });
+        assert.deepEqual(await contents.executeJavaScript(`${runningTitles}.map(title =>
+            [getComputedStyle(title).backgroundImage, getComputedStyle(title).animationName])`), [['none', 'none'], ['none', 'none']]);
+    }
+    await contents.debugger.sendCommand('Emulation.setEmulatedMedia', {
+        features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }]
+    });
+    await pointer('mouseMoved', 1, 1);
+    const subagentBounds = `(() => {
+        const panel = document.querySelector('#subagent-preview');
+        const transcript = panel.querySelector('.chat-log');
+        const { top, bottom, height } = panel.getBoundingClientRect();
+        return { top, bottom, height, wedge: panel.dataset.wedge, overflowing: transcript.scrollHeight > transcript.clientHeight,
+            viewport: document.documentElement.clientHeight };
+    })()`;
+    for (const above of [false, true]) {
+        await contents.executeJavaScript(`(() => {
+            const trigger = document.querySelector('.chat-subagent-name');
+            const viewport = document.documentElement.clientHeight;
+            const { x, width, height } = trigger.getBoundingClientRect();
+            trigger.getBoundingClientRect = () => new DOMRect(x, ${above} ? viewport - 40 : viewport * 0.48, width, height);
+            trigger.click();
+        })()`);
+        await until(`document.querySelector('#subagent-preview:popover-open')`);
+        const short = await contents.executeJavaScript(subagentBounds);
+        assert.equal(short.wedge, above ? 'bottom' : 'top');
+        assert.equal(short.overflowing, false, 'A short subagent transcript does not need to scroll');
+        await contents.executeJavaScript(`(() => {
+            const filler = document.createElement('div');
+            filler.id = 'subagent-size-fixture';
+            filler.style.cssText = 'height: 200vh; flex: none';
+            document.querySelector('#subagent-preview .chat-log').append(filler);
+            document.querySelector('#chat-log').dispatchEvent(new Event('scroll'));
+        })()`);
+        const long = await contents.executeJavaScript(subagentBounds);
+        assert.equal(long.wedge, short.wedge, 'Growing does not flip the preview');
+        assert.ok(long.overflowing && long.height > short.height, JSON.stringify({ short, long }));
+        assert.ok(above
+            ? Math.abs(long.bottom - short.bottom) < 1 && Math.abs(long.top - 8) < 1
+            : Math.abs(long.top - short.top) < 1 && Math.abs(long.viewport - long.bottom - 8) < 1,
+        'The preview grows to the viewport margin without moving its anchored edge');
+        await contents.executeJavaScript(`document.querySelector('#subagent-preview .chat-log').scrollTop = 100`);
+        await until(`document.querySelector('#subagent-preview .chat-log[data-scrolling]')?.scrollTop > 0`);
+        await until(`!document.querySelector('#subagent-preview .chat-log').hasAttribute('data-scrolling')`);
+        await contents.executeJavaScript(`(() => {
+            document.querySelector('#subagent-size-fixture').remove();
+            delete document.querySelector('.chat-subagent-name').getBoundingClientRect;
+        })()`);
+        await escape();
+        await until(`!document.querySelector('#subagent-preview:popover-open')`);
+    }
     await contents.executeJavaScript(`document.querySelector('.chat-subagent-name').click()`);
     await until(`document.querySelector('#subagent-preview:popover-open')`);
     sessionStatus = 'stopped';
@@ -1491,6 +1810,24 @@ async function checkChat(contents) {
         const message = preview.querySelector('.chat-message.assistant');
         return [getComputedStyle(preview).backgroundColor, getComputedStyle(message).color];
     })()`), ['rgb(27, 27, 39)', 'rgb(238, 237, 245)'], 'Subagent previews keep the legacy transcript palette');
+    const subagentCorners = await contents.executeJavaScript(`(async () => {
+        const log = document.querySelector('#subagent-preview .chat-log');
+        const cornersClear = () => {
+            const { left, right, bottom } = log.getBoundingClientRect();
+            return [left + 1, right - 1].every(x => !log.contains(document.elementFromPoint(x, bottom - 1)));
+        };
+        const short = cornersClear();
+        const filler = document.createElement('div');
+        filler.style.cssText = 'height: 200vh; flex: none';
+        log.append(filler);
+        log.scrollTop = log.scrollHeight;
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        const result = { short, scrollTop: log.scrollTop, corners: cornersClear(), height: log.clientHeight };
+        filler.remove();
+        return result;
+    })()`);
+    assert.ok(subagentCorners.short && subagentCorners.scrollTop > 0 && subagentCorners.corners,
+        'Both bottom corners stay rounded with a short transcript and after scrolling to the bottom: ' + JSON.stringify(subagentCorners));
     await escape();
     await until(`!document.querySelector('#subagent-preview:popover-open') && document.querySelector('#chat-dialog').open`);
     await openDelegatePreview('Interrupted assignment', 'cancelled');
@@ -1555,6 +1892,7 @@ async function checkChat(contents) {
     emit('workbench.resolved', { kind: 'download', requestId: packageOffer.requestId, outcome: 'ready' });
     await until(`!document.querySelector('${sdkCard}')`);
 
+    await contents.executeJavaScript(`document.querySelector('#chat-input').value = 'Keep this composer draft'`);
     emit('permission.requested', { requestId: 'pager-permission', kind: 'read', title: 'Read paged file', detail: 'example.md' });
     emit('assistant.message', { messageId: 'pager-marker', content: 'Pager transcript marker' });
     emit('workbench.input', { requestId: 'pager-question', question: 'Which option should we use?', choices: [], allowFreeform: true });
@@ -1576,15 +1914,21 @@ async function checkChat(contents) {
             return reveal.getBoundingClientRect().top;
         };
         const early = top(0.25);
+        const log = document.querySelector('#chat-log');
+        const earlyBottom = log.getBoundingClientRect().bottom;
         const panel = document.querySelector('#chat-pending-requests');
         const scrollbarVisible = panel.offsetWidth - panel.clientWidth > 2;
         const delta = top(0.75) - early;
+        const logDelta = log.getBoundingClientRect().bottom - earlyBottom;
         slide.finish();
-        return { delta, scrollbarVisible };
+        return { delta, logDelta, scrollbarVisible };
     })()`);
     await pendingPage('permission', '1/2');
+    const composerLocked = `['input', 'send', 'dictate', 'attach'].every(name => document.querySelector('#chat-' + name).disabled)`;
+    assert.ok(await contents.executeJavaScript(composerLocked), 'A permission request locks the main composer');
     const openingRequest = await requestSlide();
     assert.ok(openingRequest.delta < -1, 'The first request slides up out of the composer');
+    assert.ok(Math.abs(openingRequest.logDelta - openingRequest.delta) < 1, 'The transcript shrinks as the first request opens');
     assert.equal(openingRequest.scrollbarVisible, false, 'No scrollbar flashes as the permission panel opens');
     assert.ok(await contents.executeJavaScript(`(() => {
         const pager = document.querySelector('.chat-request-pager');
@@ -1614,17 +1958,54 @@ async function checkChat(contents) {
         const bounds = panel.getBoundingClientRect();
         const box = composer.getBoundingClientRect();
         return { pinned: log.scrollTop > 0 && !log.contains(panel) && bounds.top === top
-            && bounds.top >= log.getBoundingClientRect().bottom,
+            && bounds.top >= log.getBoundingClientRect().bottom - 0.5,
             attached: Math.abs(box.top - bounds.bottom) < 0.5
                 && Math.abs(box.left - bounds.left) < 0.5 && Math.abs(box.right - bounds.right) < 0.5 };
     })()`);
     assert.ok(requestLayout.pinned, 'The request stays pinned while the transcript scrolls');
     assert.ok(requestLayout.attached, 'The request panel touches the composer and matches its width');
+    const requestGap = await contents.executeJavaScript(`document.querySelector('#chat-pending-requests').getBoundingClientRect().top
+        - document.querySelector('#chat-log').getBoundingClientRect().bottom`);
+    assert.ok(Math.abs(requestGap) < 1, `The transcript fade meets the request panel (gap: ${requestGap}px)`);
+    const fieldGrowth = () => contents.executeJavaScript(`(() => {
+        const panel = document.querySelector('#chat-pending-requests');
+        const log = document.querySelector('#chat-log');
+        const field = panel.querySelector('textarea');
+        const height = () => field.getBoundingClientRect().height;
+        const initial = height();
+        const panelBefore = panel.clientHeight;
+        const logBefore = log.clientHeight;
+        const draft = field.value;
+        field.value = 'Answer line\\n'.repeat(4);
+        const growing = height();
+        const panelAfter = panel.clientHeight;
+        const logAfter = log.clientHeight;
+        field.value = 'Answer line\\n'.repeat(100);
+        const capped = height();
+        field.scrollTop = field.scrollHeight;
+        const scrollable = field.scrollTop > 0;
+        field.value = draft;
+        return { initial, growing, capped, panelBefore, panelAfter, logBefore, logAfter, restored: log.clientHeight, scrollable };
+    })()`);
+    const checkFieldGrowth = async ({ panelCanGrow }) => {
+        const { initial, growing, capped, panelBefore, panelAfter, logBefore, logAfter, restored, scrollable } = await fieldGrowth();
+        assert.ok(growing > initial && growing < capped, 'The field grows before reaching its cap');
+        if (panelCanGrow) {
+            assert.ok(panelAfter > panelBefore, 'The request panel grows with the field when it has room');
+            assert.ok(Math.abs((logBefore - logAfter) - (panelAfter - panelBefore)) <= 1 && restored === logBefore,
+                'The transcript gives the request panel room and takes it back when the field shrinks');
+        }
+        assert.ok(Math.abs(capped - 3 * initial) < 1 && scrollable, 'The field scrolls at three times its starting height');
+    };
+    assert.ok(await contents.executeJavaScript(composerLocked), 'A question keeps the composer locked');
+    await checkFieldGrowth({ panelCanGrow: true });
     await contents.executeJavaScript(`document.querySelector('.chat-card.question textarea').value = 'Keep this answer'`);
     emit('workbench.plan', { requestId: 'pager-plan', summary: 'Plan for the pager fixture.\n\nFirst phase.\n\nSecond phase.\n\nThird phase.', actions: [] });
     await pendingPage('question', '2/3');
     await turnPage('Next');
     await pendingPage('plan', '3/3');
+    assert.ok(await contents.executeJavaScript(composerLocked), 'A plan keeps the composer locked');
+    await checkFieldGrowth({ panelCanGrow: false });
     assert.ok(await contents.executeJavaScript(`document.querySelector('button[aria-label="Next request"]').disabled`));
     await turnPage('Previous');
     await pendingPage('question', '2/3');
@@ -1659,8 +2040,11 @@ async function checkChat(contents) {
     })()`);
     emit('workbench.resolved', { requestId: 'pager-plan', kind: 'plan', approved: true });
     await until(`document.querySelector('#chat-pending-reveal').inert`);
+    assert.ok(await contents.executeJavaScript(`!document.querySelector('#chat-input').disabled
+        && document.querySelector('#chat-input').value === 'Keep this composer draft'`), 'Resolving the last request restores the untouched draft');
     const closingRequest = await requestSlide();
     assert.ok(closingRequest.delta > 1, 'The final request slides down into the composer');
+    assert.ok(Math.abs(closingRequest.logDelta - closingRequest.delta) < 1, 'The transcript grows as the final request closes');
     assert.equal(closingRequest.scrollbarVisible, planScrollbarVisible, 'No scrollbar flashes as the request panel closes');
     await until(`(() => {
         const transcript = document.querySelector('#chat-log').textContent;
@@ -1734,12 +2118,12 @@ async function checkChat(contents) {
     }
     emit('assistant.message', { messageId: 'progress-reply', content: 'Here is the result.' });
     await until(`document.querySelector('#chat-log > .chat-progress:last-child')?.textContent === 'Verifying the result'
-        && Array.from(document.querySelectorAll('#chat-log > .chat-message.assistant.markdown-body')).some(row => row.textContent.trim() === 'Checking the next file.')
-        && document.querySelector('#chat-log > .chat-progress').previousElementSibling?.textContent.trim() === 'Here is the result.'`);
+        && Array.from(document.querySelectorAll('#chat-log > .chat-message.assistant.markdown-body')).some(row => row.dataset.text === 'Checking the next file.')
+        && document.querySelector('#chat-log > .chat-progress').previousElementSibling?.dataset.text === 'Here is the result.'`);
     sessionStatus = 'idle';
     emit('assistant.turn_end', {});
     const finishedProgress = `!document.querySelector('#chat-log .chat-progress')
-        && Array.from(document.querySelectorAll('#chat-log > .chat-message.assistant')).some(row => row.textContent.trim() === 'Here is the result.')`;
+        && Array.from(document.querySelectorAll('#chat-log > .chat-message.assistant')).some(row => row.dataset.text === 'Here is the result.')`;
     const verifyNarration = async () => {
         await until(finishedProgress);
         assert.deepEqual(await contents.executeJavaScript(`(() => {
@@ -1759,7 +2143,7 @@ async function checkChat(contents) {
         'Thinking previews show only the first line without replacing the full details');
         assert.deepEqual(await contents.executeJavaScript(`(() => {
             const narration = Array.from(document.querySelectorAll('#chat-log > .chat-message.assistant.markdown-body'))
-                .find(row => row.textContent.trim() === 'Checking the next file.');
+                .find(row => row.dataset.text === 'Checking the next file.');
             return [narration?.previousElementSibling?.textContent.includes('Reading the setup'),
                 narration?.checkVisibility(), narration?.nextElementSibling?.textContent.includes('Verifying the setup')];
         })()`), [true, true, true]);
@@ -1809,8 +2193,22 @@ async function checkChat(contents) {
     emit('assistant.turn_start', {});
     emit('assistant.intent', { intent: 'About to stop' });
     await until(`document.querySelector('#chat-log > .chat-progress')?.textContent === 'About to stop'`);
+    const workingLabel = `document.querySelector('#chat-intent > span')`;
+    assert.deepEqual(await contents.executeJavaScript(`(() => {
+        const label = ${workingLabel};
+        const animation = label.getAnimations().find(animation => animation.animationName === 'chat-shimmer');
+        if (!animation) return null;
+        const time = animation.currentTime;
+        animation.currentTime = animation.effect.getTiming().duration / 4;
+        const style = getComputedStyle(label);
+        const result = [style.backgroundImage.startsWith('none, radial-gradient'),
+            style.backgroundImage.includes('at 50% 98%'), style.color === getComputedStyle(label.parentElement).color];
+        animation.currentTime = time;
+        return result;
+    })()`), [true, true, true], 'The Working label reuses the orbit without animating its text color');
     emit('abort', {});
     await until(`!document.querySelector('#chat-log .chat-progress')`);
+    assert.equal(await contents.executeJavaScript(`getComputedStyle(${workingLabel}).animationName`), 'none');
     const closedChat = `document.querySelector('#chat-dialog[open][data-read-only="true"]')
         && document.querySelector('#chat-status').textContent === 'Closed'
         && document.querySelector('.chat-header .pickaxe').dataset.motion === 'released'
@@ -1822,6 +2220,25 @@ async function checkChat(contents) {
         [getComputedStyle(icon).animationName, Number(getComputedStyle(icon).opacity)])`;
     publish(event('workbench.released', {}));
     await until(closedChat);
+    const readOnlyLayout = await contents.executeJavaScript(`(() => {
+        const log = document.querySelector('#chat-log');
+        const badge = document.querySelector('#chat-read-only');
+        const badgeRect = badge.getBoundingClientRect();
+        const composer = document.querySelector('#chat-composer').getBoundingClientRect();
+        const visibleHeight = log.clientHeight;
+        const clearance = parseFloat(getComputedStyle(log).paddingBlockEnd);
+        const fadeEdge = log.getBoundingClientRect().bottom;
+        badge.hidden = true;
+        const hiddenHeight = log.clientHeight;
+        badge.hidden = false;
+        return { visibleHeight, hiddenHeight, clearance, badgeHeight: badgeRect.height,
+            fadeGap: fadeEdge - composer.top, badgeGap: badgeRect.bottom - composer.top,
+            centerOffset: (badgeRect.left + badgeRect.right - composer.left - composer.right) / 2 };
+    })()`);
+    assert.equal(readOnlyLayout.visibleHeight, readOnlyLayout.hiddenHeight, 'Only the read-only badge is outside the scrollport layout');
+    assert.ok(Math.abs(readOnlyLayout.fadeGap) < 1 && Math.abs(readOnlyLayout.badgeGap) < 1
+        && Math.abs(readOnlyLayout.centerOffset) < 1 && readOnlyLayout.clearance > readOnlyLayout.badgeHeight,
+        `The badge keeps its position while the transcript scrolls behind it and can clear it: ${JSON.stringify(readOnlyLayout)}`);
     assert.deepEqual(await contents.executeJavaScript(`${closedIcon}.map(([animation]) => animation)`), ['none', 'pickaxe-lock-in']);
     await contents.executeJavaScript(`document.querySelector('#chat-close').click()`);
     sessionStatus = 'stopped';
@@ -1842,6 +2259,30 @@ async function checkChat(contents) {
     emit('subagent.selected', { agent: 'unavailable-reviewer' });
     emit('assistant.message', { messageId: 'old-profile', content: 'Previous profile selected.' });
     await until(`document.querySelector('#chat-log').textContent.includes('Previous profile selected.')`);
+    assert.equal(await contents.executeJavaScript(`document.querySelector('[data-text="Previous profile selected."]').getAnimations().length`), 0,
+        'Live arrivals skip animation with reduced motion');
+    assert.deepEqual(await contents.executeJavaScript(`(() => {
+        const time = document.querySelector('[data-text="Previous profile selected."] > time');
+        time.focus({ preventScroll: true });
+        const exact = time.lastElementChild;
+        const result = [getComputedStyle(exact).opacity, exact.getAnimations().length];
+        time.blur();
+        return result;
+    })()`), ['1', 0], 'Reduced motion shows the exact time without fading');
+    const agentPicker = `(() => {
+        const select = document.querySelector('#chat-agent');
+        const selected = select.selectedOptions[0];
+        return { label: selected?.textContent, value: select.value, width: select.getBoundingClientRect().width,
+            unavailable: [...select.options].filter(option => option.hidden && option.disabled).map(option => option.value) };
+    })()`;
+    const previousAgent = await contents.executeJavaScript(agentPicker);
+    assert.equal(previousAgent.label, 'unavailable-reviewer (unavailable)');
+    assert.equal(previousAgent.value, 'unavailable-reviewer');
+    assert.deepEqual(previousAgent.unavailable, ['unavailable-reviewer'], 'The old profile is displayed but not offered as a choice');
+    fixtureBranch = 'main';
+    await contents.executeJavaScript(`document.querySelector('#refresh').click()`);
+    await until(`document.querySelector('#refresh-status').textContent === 'Dashboard refreshed.'`);
+    await until(`document.querySelector('#project-branch:not([hidden]) #project-branch-name')?.textContent === 'main'`);
     await contents.executeJavaScript(`(() => {
         document.querySelector('#chat-close').click();
         document.querySelector('[data-work-id="false-0"] .item-select').click();
@@ -1872,6 +2313,20 @@ async function checkChat(contents) {
         'Other step skills still start without text or voice input');
     const profileNotice = await contents.executeJavaScript(`document.querySelector('#chat-error').textContent`);
     await contents.executeJavaScript(`document.querySelector('#chat-send').click()`);
+    const branchAnswer = async name => {
+        await until(`Boolean(document.querySelector('.workflow-branch-question textarea'))`);
+        await contents.executeJavaScript(`(() => {
+            const card = document.querySelector('.workflow-branch-question');
+            card.querySelector('textarea').value = ${JSON.stringify(name)};
+            card.querySelector('form').requestSubmit();
+        })()`);
+    };
+    assert.equal(stepStarts.length, 0, 'Workbench asks before sending the first skill');
+    await branchAnswer('main');
+    await until(`document.querySelector('.workflow-branch-question [role="alert"]')?.textContent.includes('already in use')`);
+    assert.equal(stepStarts.length, 0, 'A rejected branch does not send the skill');
+    assert.equal(await contents.executeJavaScript(`document.querySelector('.workflow-branch-question textarea').value`), 'main');
+    await branchAnswer('workflow/first');
     const startOutcome = await until(`document.querySelector('#chat-log .chat-start-feedback .chat-error')?.textContent
         || (document.querySelector('#chat-start').hidden && 'started')`);
     assert.equal(startOutcome, 'started', 'A previous unavailable agent profile must not block starting the next step');
@@ -1885,6 +2340,11 @@ async function checkChat(contents) {
         document.querySelector('.workflow-graph .step.current').click();
     })()`);
     await until(`document.querySelector('#chat-dialog').open && !document.querySelector('#chat-send').disabled`);
+    const defaultAgent = await contents.executeJavaScript(agentPicker);
+    assert.equal(defaultAgent.label, 'Agent');
+    assert.deepEqual(defaultAgent.unavailable, []);
+    assert.ok(defaultAgent.width > 40 && previousAgent.width > defaultAgent.width,
+        'The closed picker makes room for its default and unavailable labels');
     assert.deepEqual(await contents.executeJavaScript(skillInput), [[true, false], [true, false]],
         'Grill with docs enables the draft and microphone before starting');
     await contents.executeJavaScript(`(() => {
@@ -1893,19 +2353,21 @@ async function checkChat(contents) {
         picker.dispatchEvent(new Event('change'));
         document.querySelector('#chat-input').focus();
     })()`);
+    assert.equal((await contents.executeJavaScript(agentPicker)).label, 'Reviewer');
     await contents.insertText('/stop and compare the two approaches');
     assert.equal(await contents.executeJavaScript(`document.querySelector('#chat-skill-menu').matches(':popover-open')`), false);
     const skillRequest = { kind: 'step', workId: 'false-1', stepId: work.currentStepId };
     rows.push({ ...event('user.message', { content: 'Earlier attempt at the same step', request: skillRequest }),
         timestamp: '2020-01-01T00:00:00.000Z' });
     await contents.executeJavaScript(`document.querySelector('#chat-send').click()`);
+    await branchAnswer('workflow/second');
     await until(`document.querySelector('#chat-start').hidden`);
     await until(`document.querySelector('#chat-log').getAttribute('aria-busy') === 'false'`);
     assert.ok(await contents.executeJavaScript(`document.querySelector('#chat-log .chat-start-feedback .chat-start-progress')?.checkVisibility()`),
         'The temporary skill request stays visible after the snapshot while its transcript entry is still pending');
     assert.deepEqual(stepStarts, [
-        { session: 'continue', agent: null, note: undefined },
-        { session: 'new', agent: 'reviewer', note: '/stop and compare the two approaches' }
+        { session: 'continue', agent: null, note: undefined, workflowBranch: 'workflow/first' },
+        { session: 'new', agent: 'reviewer', note: '/stop and compare the two approaches', workflowBranch: 'workflow/second' }
     ]);
     emit('user.message', { content: 'Another workflow request', request: { kind: 'step', workId: work.id, stepId: work.currentStepId } });
     await until(`document.querySelector('#chat-log').textContent.includes('Another workflow request')`);
@@ -1979,6 +2441,37 @@ async function checkChat(contents) {
         document.querySelector('#chat-close').click();
         return [...open, dialog.open, getComputedStyle(dialog).display];
     })()`), [true, '1', false, 'none'], 'Reduced motion opens and closes immediately');
+    checkHistoryPaging = true;
+    await contents.executeJavaScript(`${showChat}.click()`);
+    await until(`document.querySelector('.chat-history-status')?.textContent.startsWith('Loading older')`);
+    assert.deepEqual(historyRequests, ['older-fixture'], 'Prefetch starts without scrolling or clicking');
+    assert.ok(await contents.executeJavaScript(`(() => {
+        const log = document.querySelector('#chat-log');
+        log.scrollTop = log.clientHeight * 2;
+        const anchor = log.querySelector('.chat-history-pager').nextElementSibling;
+        const top = anchor.getBoundingClientRect().top;
+        document.querySelector('#chat-input').value = 'Unsent paging draft';
+        window.verifyHistoryAnchor = () => anchor.isConnected && Math.abs(anchor.getBoundingClientRect().top - top) <= 1;
+        return log.scrollTop > 0 && !log.textContent.includes('Prefetched message 1');
+    })()`));
+    firstHistoryPage.resolve();
+    await until(`document.querySelector('#chat-log').textContent.includes('Prefetched message 100')`);
+    assert.ok(await contents.executeJavaScript(`window.verifyHistoryAnchor()`));
+    assert.deepEqual(historyRequests, ['older-fixture'], 'Stop prefetching once the buffer is full');
+    await contents.executeJavaScript(`(() => {
+        const log = document.querySelector('#chat-log');
+        log.scrollTop = log.clientHeight * 3;
+    })()`);
+    await until(`document.querySelector('.chat-history-status')?.textContent.startsWith('Loading older')`);
+    assert.deepEqual(historyRequests, ['older-fixture', 'earlier-fixture'], 'Fetch while the reader is still three screens from the top');
+    olderHistoryPage.resolve();
+    await until(`!document.querySelector('.chat-history-pager button').hidden`);
+    assert.deepEqual(historyRequests, ['older-fixture', 'earlier-fixture', 'earliest-fixture'], 'Keep fetching if a page leaves the buffer low');
+    await contents.executeJavaScript(`document.querySelector('.chat-history-pager button').click()`);
+    await until(`document.querySelector('.chat-history-status')?.textContent === 'No more history available'`);
+    assert.ok(await contents.executeJavaScript(`document.querySelector('#chat-log').textContent.includes('Earliest fixture message')
+        && document.querySelector('#chat-log .chat-tool-result').textContent === 'Earlier result'
+        && document.querySelector('#chat-input').value === 'Unsent paging draft'`));
 }
 
 async function checkCompletion(contents) {
@@ -2201,6 +2694,36 @@ async function checkCompletion(contents) {
     await contents.executeJavaScript(`document.querySelector('${summaryPanel} > summary').click()`);
     await until(`document.querySelector('${summaryPanel}').getBoundingClientRect().height >= ${expandedHeight - 1}`);
     await checkChevron(true);
+    await until(`document.querySelector('#project-branch:not([hidden]) #project-branch-name')?.textContent === 'workflow/fixture'`);
+    await until(`document.querySelector('#active .workflow-delivery button')?.textContent === 'Merge directly (local only)'`);
+    await contents.executeJavaScript(`(() => {
+        const original = window.confirm;
+        try {
+            window.confirm = () => false;
+            document.querySelector('#active .workflow-delivery button').click();
+        } finally {
+            window.confirm = original;
+        }
+    })()`);
+    assert.equal(workflowDeliveryCalls, 0, 'Declining confirmation does not merge');
+    await contents.executeJavaScript(`(() => {
+        const original = window.confirm;
+        try {
+            window.confirm = text => text.includes('workflow/fixture into main') && text.includes('Nothing will be pushed');
+            document.querySelector('#active .workflow-delivery button').click();
+        } finally {
+            window.confirm = original;
+        }
+    })()`);
+    await until(`document.querySelector('#active').textContent.includes('Merged locally into main. Nothing was pushed.')`);
+    assert.equal(workflowDeliveryCalls, 1);
+    await contents.executeJavaScript(`document.querySelector('#refresh-status').textContent = ''; document.querySelector('#refresh').click()`);
+    await until(`document.querySelector('#refresh-status').textContent === 'Dashboard refreshed.'`);
+    await until(`document.querySelector('#project-branch:not([hidden]) #project-branch-name')?.textContent === 'main'`);
+    assert.ok(await contents.executeJavaScript(`document.querySelector('#active').textContent.includes('Merged locally into main. Nothing was pushed.')`));
+    fixtureBranch = null;
+    await contents.executeJavaScript(`document.querySelector('#refresh').click()`);
+    await until(`document.querySelector('#project-branch-name').textContent === 'Detached HEAD'`);
 }
 
 app.whenReady().then(async () => {
@@ -2215,6 +2738,10 @@ app.whenReady().then(async () => {
     console.error(error);
     process.exitCode = 1;
 }).finally(async () => {
+    firstHistoryPage.resolve();
+    olderHistoryPage.resolve();
+    chatSnapshot.resolve();
+    chatCatalog.resolve();
     window?.destroy();
     await live?.close();
     app.exit(process.exitCode ?? 0);

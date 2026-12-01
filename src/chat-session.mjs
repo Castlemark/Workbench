@@ -6,9 +6,11 @@ export function createSessionFeed(token, EventStream = EventSource) {
         active = undefined;
     }
 
-    function connect(sessionId, { onSnapshot, onEvent, onError, mode = 'live', timeout }) {
+    function connect(sessionId, { onSnapshot, onHistory, onEvent, onError, mode = 'live', timeout }) {
         close();
-        const stream = new EventStream(`/api/agent/events?${new URLSearchParams({ sessionId, token })}`);
+        const stream = new EventStream(`/api/agent/events?${new URLSearchParams({
+            sessionId, token, ...(onHistory ? { history: 'early', page: 'latest' } : {})
+        })}`);
         const seen = new Set();
         let initialized = false;
         const timer = timeout && setTimeout(() => fail('Timed out connecting to the session.', true), timeout);
@@ -44,6 +46,8 @@ export function createSessionFeed(token, EventStream = EventSource) {
             }
             if (event.type === 'workbench.error') {
                 fail(event.data.message, true);
+            } else if (event.type === 'workbench.history') {
+                if (!initialized) onHistory?.(event);
             } else if (event.type === 'workbench.snapshot') {
                 clearTimeout(timer);
                 const replay = render => event.data.events.forEach(render);
@@ -120,11 +124,11 @@ export function createChatSession(token, onChange, EventStream) {
         },
         disconnect,
         setLoading,
-        connect(id, { mode, onEvent, onSnapshot, onError }) {
+        connect(id, { mode, onEvent, onHistory, onSnapshot, onError }) {
             hasSnapshot = false;
             setLoading(true);
             feed.connect(id, {
-                mode, onEvent,
+                mode, onEvent, onHistory,
                 onSnapshot(event, replay) {
                     hasSnapshot = mode === 'live';
                     onSnapshot(event, replay);
