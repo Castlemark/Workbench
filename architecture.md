@@ -286,8 +286,10 @@ centrally managed or locked packages. That check does not restore packages
 or load analyzer assemblies. For single-target .NET 5+ C# projects without
 usable assets, evaluation can return a package plan for literal minimum or exact
 `PackageReference` versions and default asset metadata.
-[Analysis restore](src/dotnet-restore.mjs) uses only that plan in a generated
-project outside the repository. It runs the selected SDK's Restore target on
+[Analysis restore](src/dotnet-restore.mjs) owns local and consented restore,
+verification, and fallback to local results. Roslyn runs the helper and
+reloads it with the restore results. Restore uses only the package plan in a
+generated project outside the repository. It runs the selected SDK's Restore target on
 the generated project, never the repository's targets. The first attempt
 uses only Workbench's package cache and the default local NuGet package
 folder, with package audit disabled. If packages are missing, the request

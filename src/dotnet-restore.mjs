@@ -6,7 +6,7 @@ import { promisify } from 'node:util';
 
 const exec = promisify(execFile);
 const xml = value => value.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;');
-export const nugetSource = 'https://api.nuget.org/v3/index.json';
+const nugetSource = 'https://api.nuget.org/v3/index.json';
 
 async function localFolder(folder) {
     try {
@@ -29,7 +29,7 @@ function restoreEnvironment(tooling, folder) {
         MSBuildSDKsPath: path.join(tooling.sdk, 'Sdks'), NUGET_CERT_REVOCATION_MODE: 'offline' };
 }
 
-export async function restorePackages(tooling, directory, request, plan, { signal, localPackages, approvedSource }) {
+async function restorePackages(tooling, directory, request, plan, { signal, localPackages, approvedSource }) {
     signal?.throwIfAborted();
     const folder = await mkdtemp(path.join(request, 'restore-'));
     const cache = path.join(directory, 'nuget-packages');
@@ -92,4 +92,70 @@ export async function restorePackages(tooling, directory, request, plan, { signa
         }
     }
     return references;
+}
+
+export async function resolveAnalysisPackages(analysis, { tooling, directory, request, candidate, signal,
+    localPackages, packageSource, download, reload }) {
+    const plans = Object.entries(analysis.restorePlans ?? {});
+    if (!plans.length) return analysis;
+
+    async function attempt(plan, activeSignal, approvedSource) {
+        try {
+            const references = await restorePackages(tooling, directory, request, plan, {
+                signal: activeSignal, localPackages, approvedSource
+            });
+            return references ? { references } : null;
+        } catch (error) {
+            activeSignal?.throwIfAborted();
+            return { reason: error.message };
+        }
+    }
+
+    async function reloadAnalysis(results, activeSignal) {
+        activeSignal?.throwIfAborted();
+        const ready = await reload(results, activeSignal);
+        if (Object.keys(ready.restorePlans ?? {}).length)
+            ready.reason = 'NuGet package requirements changed during restore. Run .NET analysis again.';
+        return ready;
+    }
+
+    const localResults = {};
+    const missing = [];
+    for (const [key, plan] of plans) {
+        const outcome = await attempt(plan, signal);
+        if (outcome) localResults[key] = outcome;
+        else missing.push([key, plan]);
+    }
+
+    let missingReason = 'Required NuGet packages are not available locally; download consent requires an interactive chat.';
+    if (missing.length && download) {
+        try {
+            return await download({
+                title: 'NuGet packages',
+                reason: `Some packages needed to analyze ${candidate} aren’t available locally. Restore will use nuget.org, without building the project.`,
+                source: nugetSource
+            }, async ({ signal: consentSignal, progress }) => {
+                const activeSignal = signal ? AbortSignal.any([signal, consentSignal]) : consentSignal;
+                const staged = { ...localResults };
+                progress('restoring');
+                for (const [key, plan] of missing) {
+                    const outcome = await attempt(plan, activeSignal, packageSource ?? nugetSource);
+                    if (!outcome?.references) throw new Error(outcome?.reason ?? 'Required packages were not found on nuget.org.');
+                    staged[key] = outcome;
+                }
+                progress('verifying');
+                const ready = await reloadAnalysis(staged, activeSignal);
+                const loaded = new Set(ready.projects);
+                if (Object.keys(ready.restorePlans ?? {}).length ||
+                    missing.some(([, plan]) => plan.projects.some(project => !loaded.has(project))))
+                    throw new Error(`Roslyn could not reload the affected projects after NuGet restore.${ready.reason ? ` ${ready.reason}` : ''}`);
+                return ready;
+            });
+        } catch (error) {
+            signal?.throwIfAborted();
+            missingReason = error.message;
+        }
+    }
+    for (const [key] of missing) localResults[key] = { reason: missingReason };
+    return reloadAnalysis(localResults, signal);
 }

@@ -7,7 +7,7 @@ import { promisify } from 'node:util';
 import { discoverLanguages, dotnet, savedSource } from './language-discovery.mjs';
 import { buildDotnet } from './dotnet-build.mjs';
 import { resolveDotnetPrerequisite, sdkSelection } from './dotnet-prerequisite.mjs';
-import { nugetSource, restorePackages } from './dotnet-restore.mjs';
+import { resolveAnalysisPackages } from './dotnet-restore.mjs';
 
 const exec = promisify(execFile);
 const helper = fileURLToPath(new URL('./roslyn/Diagnostics.cs', import.meta.url));
@@ -116,65 +116,14 @@ async function analyzeWithRoslyn(tooling, directory, root, candidate, target, { 
             }, executable, activeSignal);
             return JSON.parse(stdout);
         };
-        const analysis = await analyze();
-        const plans = Object.entries(analysis.restorePlans ?? {});
-        if (!plans.length) return analysis;
-        const restored = {};
-        const missing = [];
-        const attempt = async (plan, activeSignal, approvedSource) => {
-            try {
-                const references = await restorePackages(tooling, directory, output, plan, {
-                    signal: activeSignal, localPackages: host?.localPackages, approvedSource
-                });
-                return references ? { references } : null;
-            } catch (error) {
-                activeSignal?.throwIfAborted();
-                return { reason: error.message };
+        return await resolveAnalysisPackages(await analyze(), {
+            tooling, directory, request: output, candidate, signal, download,
+            localPackages: host?.localPackages, packageSource: host?.packageSource,
+            async reload(results, activeSignal) {
+                await writeFile(restoreFile, JSON.stringify(results));
+                return analyze(activeSignal);
             }
-        };
-        const reload = async (results, activeSignal) => {
-            activeSignal?.throwIfAborted();
-            await writeFile(restoreFile, JSON.stringify(results));
-            const ready = await analyze(activeSignal);
-            if (Object.keys(ready.restorePlans ?? {}).length)
-                ready.reason = 'NuGet package requirements changed during restore. Run .NET analysis again.';
-            return ready;
-        };
-        for (const [key, plan] of plans) {
-            const outcome = await attempt(plan, signal);
-            if (outcome) restored[key] = outcome;
-            else missing.push([key, plan]);
-        }
-        if (missing.length && download) {
-            try {
-                return await download({
-                    title: 'NuGet packages',
-                    reason: `Some packages needed to analyze ${candidate} aren’t available locally. Restore will use nuget.org, without building the project.`,
-                    source: nugetSource
-                }, async ({ signal: consentSignal, progress }) => {
-                    const activeSignal = signal ? AbortSignal.any([signal, consentSignal]) : consentSignal;
-                    const staged = { ...restored };
-                    progress('restoring');
-                    for (const [key, plan] of missing) {
-                        const outcome = await attempt(plan, activeSignal, host?.packageSource ?? nugetSource);
-                        if (!outcome?.references) throw new Error(outcome?.reason ?? 'Required packages were not found on nuget.org.');
-                        staged[key] = outcome;
-                    }
-                    progress('verifying');
-                    const ready = await reload(staged, activeSignal);
-                    const loaded = new Set(ready.projects);
-                    if (Object.keys(ready.restorePlans ?? {}).length ||
-                        missing.some(([, plan]) => plan.projects.some(project => !loaded.has(project))))
-                        throw new Error(`Roslyn could not reload the affected projects after NuGet restore.${ready.reason ? ` ${ready.reason}` : ''}`);
-                    return ready;
-                });
-            } catch (error) {
-                signal?.throwIfAborted();
-                for (const [key] of missing) restored[key] = { reason: error.message };
-            }
-        }
-        for (const [key] of missing) restored[key] ??= { reason: 'Required NuGet packages are not available locally; download consent requires an interactive chat.' };
-        return await reload(restored, signal);
+        });
     } catch (error) {
         return { reason: signal?.aborted ? '.NET analysis was cancelled.'
             : `Roslyn helper could not run: ${(error.stderr || error.stdout || error.message).trim().slice(0, 1000)}` };
