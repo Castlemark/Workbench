@@ -1,6 +1,7 @@
 # 01: Self-update the Windows x64 installer
 
-Status: ready-for-agent
+Status: claimed
+Worktree: C:\Users\Marc\Git\workbench-update-01
 
 **What to build:** Let users of the per-user Windows x64 installer discover and apply an available update without leaving Workbench. Use this distribution to prove the shared check, consent, progress, and restart flow in the [approved spec](../spec.md).
 
