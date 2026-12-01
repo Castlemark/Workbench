@@ -5,7 +5,7 @@
       "label": "Launch Workbench desktop",
       "type": "shell",
       "command": "npm",
-      "args": ["start"],
+      "args": ["start", "--", "--switch-to-desktop"],
       "windows": { "command": "npm.cmd" },
       "options": { "cwd": "${workspaceFolder}" },
       "inAgents": true,

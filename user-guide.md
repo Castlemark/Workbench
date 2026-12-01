@@ -46,8 +46,10 @@ from source, so install dependencies first. The Agents Run menu can open the
 integrated terminal even when the task is configured not to reveal it. To
 launch without opening the terminal panel, open the Workbench folder in the
 regular VS Code editor window, then choose **Tasks: Run Task** →
-**Launch Workbench desktop** from the Command Palette. Close any running
-Workbench side tabs before switching to the desktop window.
+**Launch Workbench desktop** from the Command Palette. If Workbench is already
+running in a side tab, the task shuts down that instance before opening the
+desktop window. If an agent run is active, Workbench asks whether to switch;
+choosing **Keep Workbench open** leaves that run and the side tab alone.
 
 ### Run in a VS Code side tab
 
@@ -56,7 +58,10 @@ localhost URL in the integrated browser. This runs the regular Workbench with
 your usual profile, without opening a desktop window. After the last side tab
 closes, Workbench waits five seconds for a reconnect before shutting down
 without a confirmation dialog. Refreshing or switching projects keeps it running.
-Closing the tab can interrupt active work but does not send an explicit **Stop**.
+Close the browser editor with its tab's **×** (or **View: Close Editor** while
+that editor is active). Hiding the side panel can leave the browser connected,
+so it doesn't start the five-second timer. Closing the tab can interrupt active
+work but does not send an explicit **Stop**.
 You can also stop Workbench with Ctrl+C; repeat the launch command to open a new
 side tab after it exits.
 
