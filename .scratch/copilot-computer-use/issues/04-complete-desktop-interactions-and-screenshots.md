@@ -1,14 +1,14 @@
-# 04: Complete desktop interactions and screenshots
+# 04: Evaluate real desktop interactions on an authorized target
 
-**What to build:** Let users carry out multi-step desktop tasks within an approved application, including switching between its windows and taking screenshots.
+**What to build:** Demonstrate supported desktop actions within an isolated, unreleased experimental session and record what the real plugin actually enforces.
 
-**Blocked by:** 02
+**Blocked by:** 02, 03 (authorization for the target under test)
 
 **Status:** ready-for-agent
 
-- [ ] Demonstrate discovery and selection without inspecting unapproved applications, inspection of visible controls and text, and screenshots confined to the granted application.
-- [ ] Demonstrate supported click, drag, keypress, text entry/edit, control invocation, setting editable values, and scrolling, including the legacy vertical-scroll use case.
-- [ ] Ordinary reads and mutations across sibling windows of a granted application do not require legacy per-action prompts. Focus changes, modals, and closed targets never redirect access into an unrelated application or a protected target.
-- [ ] Exercise the action flow with a session-only grant on a disposable fixture with two visibly distinct windows from one app and a separate foreground app. Keep the isolated browser capability unchanged.
+- [ ] With approval for live checks, use an isolated profile, two windows of one disposable app, and a separate disposable app.
+- [ ] Exercise window discovery, inspection, screenshots, and supported pointer, text, key, and scroll actions. Record actual behavior for plugin-owned grants, deny/dismiss, policy, protected targets, focus changes, modals, and closed targets.
+- [ ] Observe Stop, release, disablement, and late responses. Record latency and any actions after acknowledgement; do not claim guarantees beyond what the SDK establishes.
+- [ ] Fail the target if unauthorized access, ignored known policy denial, or late actions after Workbench invalidates its own approval are observed.
 
-Parent: [Approved spec](../spec.md)
+Parent: [Revised spec](../spec.md)

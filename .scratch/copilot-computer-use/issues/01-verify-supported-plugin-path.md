@@ -1,18 +1,17 @@
-# 01: Verify the supported plugin path
+# 01: Verify Workbench-managed acquisition with fixtures
 
-**What to build:** Produce an evidence-backed go/no-go for integrating GitHub's desktop computer-use plugin into local Workbench on Windows x64 and macOS arm64. Keep the existing desktop tools unchanged during feasibility work.
+**What to build:** In Settings, let an eligible user explicitly download a pinned fixture through the shared prerequisite consent and progress flow. Replace the Download button with installed setup guidance after verification. Keep real plugin retrieval and registration disabled.
 
 **Blocked by:** None (can start immediately)
 
 **Status:** claimed
 
-- [ ] Record exact SDK, runtime, and plugin versions and evidence for supported activation and tool exposure, application identification and scope enforcement, Workbench-only saved application grants and revocation, managed policy, protected targets, and cancellation.
-- [ ] Establish an authorized path to obtain pinned and verified assets on both targets and document the proposed update and rollback behavior. First-party VS Code usage and successful Windows registration are precedents, not proof.
-- [ ] Use isolated profiles and disposable fixtures for any live checks. Distinguish documented contracts, observed behavior, and unverified assumptions.
-- [ ] Unblock implementation only with a documented go on both targets. If any requirement cannot be established, record the blocker and keep downstream work gated; do not substitute private RPCs, direct helper invocation, or a partial rollout.
+**Worktree:** `C:\Users\Marc\Git\workbench-computer-use-download`
 
-Parent: [Approved spec](../spec.md)
+- [ ] Exercise the acquisition path with synthetic assets for Windows x64 and macOS arm64, without fetching or executing the real plugin.
+- [ ] Download requires user initiation and consent. Cancellation or a failed download does not show installed guidance. Installation does not activate desktop computer use.
+- [ ] Verify integrity, compatibility, and the expected publisher identity before anything is eligible for registration. Report why acquisition is unavailable or failed.
+- [ ] Fail closed for a missing authorized source. Do not register an arbitrary local directory or use another host's cache.
+- [ ] Reuse the [feasibility report](../supported-plugin-path.md) as evidence. Its no-go for the original parity guarantees does not block this fixture work.
 
-## Comments
-
-**2026-12-02 — NO-GO (Windows x64 and macOS arm64).** [Research report](../supported-plugin-path.md). Public SDK registration and matching first-party release pins do not establish the required Workbench consent, policy, and cancellation contract or authorization to obtain and use the exact signed assets. Ticket remains claimed; downstream implementation and legacy tool retirement stay gated.
+Parent: [Revised spec](../spec.md)

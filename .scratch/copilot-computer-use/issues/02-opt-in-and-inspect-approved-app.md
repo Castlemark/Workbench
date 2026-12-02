@@ -1,15 +1,14 @@
-# 02: Opt in and inspect one approved app
+# 02: Exercise experimental opt-in and lifecycle with fixtures
 
-**What to build:** In an unreleased local Workbench session, let a user explicitly enable desktop computer use, grant one application access for the current session, and inspect its visible controls and text.
+**What to build:** Demonstrate the opt-in-to-inspection flow using a fake SDK client and fixture asset. Do not expose the real plugin.
 
 **Blocked by:** 01
 
 **Status:** ready-for-agent
 
-- [ ] Default to off. Remember activation across Workbench restarts separately from grants. Keep plugin tools unavailable on unsupported hosts, under managed denial, or when the plugin is unavailable or unverified; make asset failures visible.
-- [ ] Reuse the shared permission flow where supported. Identify the target app and explain application scope; deny or dismiss without exposing desktop content. A general chat permission mode is not an application grant. Policy and protected-target restrictions take precedence.
-- [ ] Inspect only the granted application. No temporary access carries over to another or resumed session after release; denied, cancelled, and policy-blocked requests never fall back to legacy tools.
-- [ ] Wire Stop, session release, and feature disablement through the shared lifecycle. Invalidate pending approvals and prevent further desktop actions after acknowledgement. Disabling hides the tools and does not erase saved grants when those are added.
-- [ ] Cover Workbench-visible behavior through the Agent Hub fake-client seam and demonstrate the read flow with a disposable app. Keep legacy tools and do not ship this intermediate slice.
+- [ ] Default to off. Explain application-grant and cancellation limitations before opt-in. Honor known managed-policy denials and keep tools unavailable when Workbench cannot determine whether policy permits the experiment.
+- [ ] Use supported SDK registration and lifecycle interfaces; test Workbench-visible behavior at the Agent Hub seam. Never treat general chat approval as an application grant.
+- [ ] Verify Stop, release, and disablement request cancellation and invalidate Workbench-owned approvals; disablement prevents new use. Do not present an SDK acknowledgement as proof the native helper stopped.
+- [ ] Keep existing browser isolation and legacy desktop behavior unchanged. Never route a denied, cancelled, or policy-blocked request through legacy tools.
 
-Parent: [Approved spec](../spec.md)
+Parent: [Revised spec](../spec.md)
