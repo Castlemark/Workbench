@@ -4,7 +4,9 @@
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** claimed
+
+**Worktree:** `C:\Users\Marc\Git\workbench-computer-use-opt-in`
 
 - [ ] Default to off. Explain application-grant and cancellation limitations before opt-in. Honor known managed-policy denials and keep tools unavailable when Workbench cannot determine whether policy permits the experiment.
 - [ ] Use supported SDK registration and lifecycle interfaces; test Workbench-visible behavior at the Agent Hub seam. Never treat general chat approval as an application grant.
