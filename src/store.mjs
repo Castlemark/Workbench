@@ -246,7 +246,7 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
 
     async function withFreestyle(workId, operation) {
         requireValue(text(workId, 100), 'A work item is required.');
-        return storage.deliver(workId, async () => {
+        return storage.deliverFreestyle(workId, async () => {
             const work = (await read()).items.find(item => item.id === workId && isFreestyle(item));
             requireValue(work, 'Freestyle work item not found.', 'NOT_FOUND');
             return operation(work);

@@ -367,7 +367,7 @@ export function createChat({ token, request, restoreChat }) {
             readOnly: isReadOnly(), starting: context?.starting, stepSkill: context?.skill, completing: context?.completing,
             loading: !sessionInteractionReady(),
             submitting: session.submitting, attaching: projectFileAttachment !== undefined && projectFileAttachment === context,
-            deliveryUncertain: session.deliveryUncertain, compacting: info?.compacting,
+            deliveryUncertain: session.deliveryUncertain || Boolean(context?.unconfirmedTurn), compacting: info?.compacting,
             status: view?.status, sessionId: context?.sessionId, hasSnapshot: session.hasSnapshot,
             waiting: view?.pending.size > 0 || Boolean(context?.branchQuestion), finishStatus: finish?.status, resuming: session.resuming,
             freestyle: context?.freestyle
@@ -589,7 +589,7 @@ export function createChat({ token, request, restoreChat }) {
         }
         if (isReplaying()) return;
         const label = { next: 'Not started', waiting: 'Needs your input', busy: 'Working', released: 'Closed',
-            stopped: 'Stopped', loading: 'Connecting', unavailable: 'Unavailable', idle: 'Idle' }[state] ?? 'Idle';
+            stopped: 'Stopped', loading: 'Connecting', 'retry-open': 'Retry needed', unavailable: 'Unavailable', idle: 'Idle' }[state] ?? 'Idle';
         const pill = $('#chat-status');
         pill.textContent = label;
         pill.dataset.state = state;
@@ -1546,7 +1546,13 @@ export function createChat({ token, request, restoreChat }) {
         if (type === 'tool.execution_start') return toolRow(data, transcript);
         if (type === 'tool.execution_complete') return completeTool(data, transcript, timestamp);
         if (type === 'user.message' && transcript === view) {
-            if (!renderingOlderHistory) session.acknowledge(data.clientTurnId);
+            if (!renderingOlderHistory) {
+                session.acknowledge(data.clientTurnId);
+                if (context?.unconfirmedTurn && context.unconfirmedTurn === data.clientTurnId) {
+                    context.unconfirmedTurn = undefined;
+                    syncInteractionControls();
+                }
+            }
             if (data.request?.kind === 'resume' || (!data.request && data.content === resumePrompt && !data.attachments?.length)) {
                 appendResumed(data.content, timestamp, transcript.log);
                 return;
@@ -2553,6 +2559,13 @@ export function createChat({ token, request, restoreChat }) {
                 check.remove();
                 if (linked.sessionId) {
                     opening.sessionId = linked.sessionId;
+                    opening.unconfirmedTurn = clientTurnId;
+                    pending.bubble.append(button('Dismiss unconfirmed turn', 'quiet', () => {
+                        if (context !== opening || opening.unconfirmedTurn !== clientTurnId) return;
+                        opening.unconfirmedTurn = undefined;
+                        session.acknowledge(clientTurnId, false);
+                        syncInteractionControls();
+                    }));
                     showError(null);
                     connect();
                 } else {
@@ -2712,7 +2725,8 @@ export function createChat({ token, request, restoreChat }) {
             }
         } finally {
             session.endSubmission(submission);
-            if (context === opening && dialog.open && !opening.branchQuestion && !session.deliveryUncertain && !input.disabled) input.focus();
+            if (context === opening && dialog.open && !opening.branchQuestion && !session.deliveryUncertain
+                && !opening.unconfirmedTurn && !input.disabled) input.focus();
         }
     }
 
@@ -3175,27 +3189,36 @@ export function createChat({ token, request, restoreChat }) {
         $('#chat-start').hidden = true;
         $('#chat-session-choice').hidden = true;
         setSendAction();
-        setStatus('loading');
         const showing = show(opening);
-        try {
-            const { sessionId } = await freestyleConversation(work.id);
-            if (context !== opening || !dialog.open) return;
-            opening.checkingFreestyle = false;
-            if (sessionId) {
-                opening.sessionId = sessionId;
-                setStatus('loading');
-                session.setLoading(true);
-                connect();
-            } else {
-                setStatus('idle');
-            }
-        } catch (error) {
-            if (context === opening && dialog.open) {
-                setStatus('unavailable');
-                showError(error.message);
+        await lookup();
+        await showing;
+
+        async function lookup() {
+            setStatus('loading');
+            showError(null);
+            try {
+                const { sessionId } = await freestyleConversation(work.id);
+                if (context !== opening || !dialog.open) return;
+                opening.checkingFreestyle = false;
+                if (sessionId) {
+                    opening.sessionId = sessionId;
+                    session.setLoading(true);
+                    connect();
+                } else {
+                    setStatus('idle');
+                }
+            } catch (error) {
+                if (context !== opening || !dialog.open) return;
+                if (error.code === 'STORAGE_BUSY') {
+                    setStatus('retry-open');
+                    showError('This conversation is busy. Retry to open it.');
+                    $('#chat-error').append(' ', button('Retry', 'quiet', lookup));
+                } else {
+                    setStatus('unavailable');
+                    showError(error.message);
+                }
             }
         }
-        await showing;
     }
 
     return {

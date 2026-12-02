@@ -152,6 +152,27 @@ async function hubFixture(t, options) {
 
 const settings = { agent: 'planner', mode: 'plan', permissionMode: 'manual', model: 'smart', effort: 'high' };
 
+test('Freestyle reopens the saved conversation after a delivery process exits abruptly', async t => {
+    const { post, input, configure, restart, client, artifact } = await freestyleFixture(t);
+    await configure();
+    const { createdId: workId } = await (await post('create', input)).json();
+    const sent = await post('freestyle/send', { workId, prompt: 'Keep this conversation.', settings });
+    assert.equal(sent.status, 200);
+    const { sessionId } = await sent.json();
+    const child = spawnSync(process.execPath, ['--input-type=module', '-e', `
+        import { createWorkbench } from './src/store.mjs';
+        const [artifact, workId] = process.argv.slice(1);
+        const board = createWorkbench(artifact);
+        await board.sendFreestyle(workId, () => process.exit(0));
+    `, artifact, workId], { encoding: 'utf8', timeout: 5000 });
+    assert.equal(child.status, 0, child.stderr);
+
+    const cold = await restart(client);
+    const link = await cold.get(`freestyle/conversation?workId=${workId}`);
+    assert.equal(link.status, 200);
+    assert.deepEqual(await link.json(), { sessionId });
+});
+
 async function freestyleFixture(t) {
     const root = path.resolve('.scratch', `freestyle-test-${randomUUID()}`);
     await mkdir(root, { recursive: true });
@@ -226,7 +247,7 @@ async function freestyleFixture(t) {
         await writeFile(path.join(docs, 'issue-tracker.md'), '# Local tracker');
         await writeFile(path.join(docs, 'domain.md'), '# Domain docs');
     };
-    return { client, newBoard, get, post, input, configure, git, restart };
+    return { client, newBoard, get, post, input, configure, git, restart, artifact };
 }
 
 test('authenticated Freestyle creation queues title-only work without touching Git or starting chat', async t => {

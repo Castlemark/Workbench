@@ -46,6 +46,7 @@ const freestyleSession = 'freestyle-renderer-session';
 let freestyleTurns = [];
 let freestyleFeed;
 let freestyleMissing = false;
+let freestyleRejectFirst = false;
 let freestyleCreating;
 let workflowDeliveryCalls = 0;
 let workflowCommitCalls = 0;
@@ -105,7 +106,7 @@ const board = {
         assert.ok(item);
         if (freestyleCreating) {
             freestyleCreating.selection.resolve('lookup');
-            await freestyleCreating.release.promise;
+            throw new WorkbenchError('STORAGE_BUSY', 'Another dashboard is writing.');
         }
         return { sessionId: item.sessionId ?? null };
     },
@@ -344,6 +345,10 @@ const hub = {
                 freestyleCreating.reserved.resolve();
                 await freestyleCreating.release.promise;
             }
+            if (freestyleRejectFirst) {
+                freestyleRejectFirst = false;
+                throw new WorkbenchError('DELIVERY_FAILED', 'The agent did not record the message.');
+            }
             freestyleTurns.push(event('user.message', { content: input.prompt, clientTurnId: input.clientTurnId }));
             freestyleFeed?.(freestyleTurns.at(-1));
             return { messageId: `freestyle-${freestyleTurns.length}` };
@@ -496,7 +501,9 @@ async function openDashboard(desktopWindow = journey === 'dashboard') {
             openExternal: async url => openedReleases.push(url)
         });
     }
-    live = await serveWorkbench(null, error => { throw error; }, null, {
+    live = await serveWorkbench(null, error => {
+        if (journey !== 'freestyle' || error.code !== 'DELIVERY_FAILED' || error.message !== 'The agent did not record the message.') throw error;
+    }, null, {
         list: async () => ({ current: active ? project.path : null, lastOpened: project.path, busy: 0, projects: [project] }),
         open: async ({ path }) => {
             assert.equal(path, project.path);
@@ -3846,10 +3853,13 @@ async function checkFreestyle(contents) {
         await selectFreestyle();
         assert.equal(await Promise.race([creating.selection.promise, deadline]), 'lookup',
             'Reopen waits for the locked link before attaching');
+        await until(`document.querySelector('#chat-error button')?.textContent === 'Retry' &&
+            document.querySelector('#chat-status').textContent !== 'Unavailable'`);
     } finally {
         freestyleCreating = undefined;
         creating.release.resolve();
     }
+    await execute(`document.querySelector('#chat-error button').click()`);
     await until(`document.querySelector('#chat-log').textContent.includes('What is in this repo?')
         && !document.querySelector('#chat-stop').hidden`);
     await execute(`document.querySelector('#chat-stop').click()`);
@@ -3928,6 +3938,23 @@ async function checkFreestyle(contents) {
         && !document.querySelector('#chat-input').value
         && !document.querySelector('#chat-stop').hidden`);
     assert.deepEqual(freestyleTurns.map(turn => turn.data.content), ['Recover this first turn.']);
+    queue.pop();
+    freestyleTurns = [];
+
+    await createFreestyle(contents);
+    freestyleRejectFirst = true;
+    await send('This turn was not recorded.');
+    await until(`document.querySelector('#chat-log .chat-outgoing button')?.textContent === 'Dismiss unconfirmed turn'
+        && document.querySelector('#chat-send').disabled`);
+    assert.deepEqual(freestyleTurns, []);
+    await execute(`document.querySelector('#chat-log .chat-outgoing button').click()`);
+    await until(`!document.querySelector('#chat-log .chat-outgoing')
+        && document.querySelector('#chat-input').value === 'This turn was not recorded.'
+        && !document.querySelector('#chat-send').disabled`);
+    await send('This turn was not recorded.');
+    await until(`!document.querySelector('#chat-log .chat-outgoing')
+        && document.querySelector('#chat-log .user')?.textContent.includes('This turn was not recorded.')`);
+    assert.deepEqual(freestyleTurns.map(turn => turn.data.content), ['This turn was not recorded.']);
     queue.pop();
     freestyleTurns = [];
 }
