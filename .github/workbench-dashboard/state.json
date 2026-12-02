@@ -1,7 +1,7 @@
 {
   "format": "workbench-dashboard",
   "version": 2,
-  "revision": 74,
+  "revision": 79,
   "items": [
     {
       "id": "6507286d-4dbe-4813-af45-c872ca1dee2e",
@@ -162,7 +162,7 @@
       "workflow": "feature",
       "title": "Integrate computer-use copilot plugin",
       "context": "",
-      "currentStepId": "implement-spec",
+      "currentStepId": null,
       "history": [
         {
           "stepId": "shape",
@@ -181,16 +181,29 @@
           "nextStepId": "implement-spec",
           "confirmedAt": "2026-12-02T10:58:21.062Z",
           "notes": "The user approved seven `ready-for-agent` tickets based on the [approved spec](.scratch/copilot-computer-use/spec.md). Ticket-only commit: `75282988e62c94d706ac7419ae2d8289ce5a51e4` on `feature/copilot-computer-use`. No implementation or dashboard updates were made.\n\nStart with [01: Verify the supported plugin path](.scratch/copilot-computer-use/issues/01-verify-supported-plugin-path.md), the only unblocked ticket. Require evidence for supported SDK contracts and authorized, verified assets on both Windows x64 and macOS arm64 before unblocking implementation. Prior Windows registration alone is insufficient. If feasibility is unresolved, record the blocker and keep legacy tools in place.\n\nAfter 01, ticket 02 demonstrates opt-in and a session-scoped read. It unblocks 03 (saved grants) and 04 (desktop interactions and screenshots), which can proceed independently. Both block [05: Verify the packaged replacement](.scratch/copilot-computer-use/issues/05-verify-packaged-replacement.md). Ticket 05 requires real-plugin evidence on both platforms; Agent Hub fake-client tests cover Workbench behavior, not plugin enforcement. Tickets 06 and 07 have separate legacy removal gates after 05. Keep Workbench’s isolated browser unchanged. No release checks were run in this step."
+        },
+        {
+          "stepId": "implement-spec",
+          "nextStepId": "review",
+          "confirmedAt": "2026-12-02T18:49:39.277Z",
+          "notes": "Implemented explicit per-chat opt-in, superseding automatic activation for new user chats. Profile enablement is a prerequisite, not a chat or application grant. Idle workflow chats reconnect under the same ID with manual permissions. Generated steps and summaries reconnect without the plugin; cold reopens and project setup never inherit access. Disable requests cancellation but does not prove native-helper shutdown.\nSee `.scratch/copilot-computer-use/spec.md` and ticket 04 in `issues/`. Agent Hub, acquisition, and workflow suites passed. Live Kate read, native scope and cancellation, and packaged verification remain open. Keep the Kate check read-only: no screenshots, clicks, typing, or other apps; approve only a prompt naming Kate.\nChanges remain uncommitted on `feature/copilot-computer-use`. No dashboard progress changed."
+        },
+        {
+          "stepId": "review",
+          "nextStepId": null,
+          "confirmedAt": "2026-12-02T18:56:13.530Z",
+          "notes": "UX recommendation for the review follow-up, not implemented: show that the saved desktop preference is queued as soon as a generated skill request is sent (e.g. “On after this turn”). Keep effective desktop access off during the generated turn per [the spec](.scratch/copilot-computer-use/spec.md#L24). Apply the saved default once the interactive workflow chat is idle, subject to existing policy and availability checks, without requiring another message. No files changed."
         }
       ],
-      "status": "awaiting-confirmation",
-      "messageId": "8f25911b-7ae2-4e1e-9e55-7b006f17ad9c",
+      "status": "ready",
+      "messageId": null,
       "error": null,
-      "updatedAt": "2026-12-02T13:09:42.928Z",
+      "updatedAt": "2026-12-02T18:59:13.920Z",
       "targetBranch": "main",
       "workflowBranch": "feature/copilot-computer-use",
       "sessionId": "56b61f04-2f40-483c-8545-8b7335f340e9",
-      "trackerFolder": ".scratch/copilot-computer-use"
+      "trackerFolder": ".scratch/copilot-computer-use",
+      "completionSummary": ".scratch/copilot-computer-use/issues/workflow-completion-summary.md"
     }
   ]
 }
