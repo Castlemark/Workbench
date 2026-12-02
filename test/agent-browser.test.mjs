@@ -6,9 +6,7 @@ import { createAgentBrowser, localPage } from '../src/agent-browser.mjs';
 const blocked = 'http://127.0.0.1:5000';
 const origin = 'http://localhost:3000';
 const caller = { sessionId: 'session' };
-const image = value => ({ isEmpty: () => false, toPNG: () => Buffer.from(value) });
-
-function harness({ response = 1, desktopAccessibility, editable = true, hit = true } = {}) {
+function harness({ response = 1, editable = true, hit = true } = {}) {
     let browserWindow;
     let intercept;
     const calls = [];
@@ -48,7 +46,6 @@ function harness({ response = 1, desktopAccessibility, editable = true, hit = tr
     const service = createAgentBrowser({
         BrowserWindow: Window,
         blockedOrigin: blocked,
-        desktopAccessibility,
         session: {
             fromPartition: () => Object.assign(new EventEmitter(), {
                 webRequest: { onBeforeRequest: handler => { intercept = handler; } },
@@ -56,18 +53,11 @@ function harness({ response = 1, desktopAccessibility, editable = true, hit = tr
             })
         },
         parent: () => null,
-        dialog: { showMessageBox: async options => ({ response: typeof response === 'function' ? response(options) : response }) },
-        desktopCapturer: {
-            async getSources({ thumbnailSize }) {
-                calls.push(['enumerate', thumbnailSize.width]);
-                return [{ id: 'one', name: 'One', thumbnail: image('one') }, { id: 'two', name: 'Two', thumbnail: image('two') }];
-            }
-        }
+        dialog: { showMessageBox: async () => ({ response }) }
     });
-    const [browser, desktop, control] = service.tools;
+    const [browser] = service.tools;
     return {
-        service, calls, browser: args => browser.handler(args, caller), desktop: () => desktop.handler({}, caller),
-        control: args => control.handler(args, caller),
+        service, calls, browser: args => browser.handler(args, caller),
         window: () => browserWindow,
         request: url => new Promise(resolve => intercept({ url }, resolve))
     };
@@ -101,17 +91,6 @@ test('browser capture is gated by consent and scoped to the approved origin and 
     assert.equal((await allowed.browser({ action: 'screenshot' })).resultType, 'failure');
 });
 
-test('desktop screenshot sends only the window selected in the native chooser', async () => {
-    const denied = harness({ response: 0 });
-    assert.equal((await denied.desktop()).resultType, 'denied');
-    assert.deepEqual(denied.calls, [['enumerate', 0]]);
-    const allowed = harness({ response: 2 });
-    const capture = await allowed.desktop();
-    assert.deepEqual(allowed.calls, [['enumerate', 0], ['enumerate', 1280]]);
-    assert.equal(capture.binaryResultsForLlm.length, 1);
-    assert.equal(Buffer.from(capture.binaryResultsForLlm[0].data, 'base64').toString(), 'two');
-});
-
 test('browser actions dispatch scoped input and handle pending dialogs', async () => {
     const h = harness();
     await h.browser({ action: 'open', url: origin });
@@ -128,26 +107,6 @@ test('browser actions dispatch scoped input and handle pending dialogs', async (
     assert.deepEqual(h.calls.at(-1), ['Page.handleJavaScriptDialog', { accept: false }]);
 });
 
-test('desktop mutations require approval for the selected window and the named control', async () => {
-    const calls = [];
-    let approveChange = false;
-    const h = harness({
-        response: options => options.title === 'Confirm desktop action'
-            ? Number(approveChange && options.detail.includes('Test control')) : 2,
-        desktopAccessibility: async (source, args) => {
-            calls.push([source.id, args.action, args.controlName]);
-            return args.action === 'describe' ? { name: 'Test control' } : { completed: args.action };
-        }
-    });
-
-    const args = { action: 'invoke', ref: '1,2' };
-    assert.equal((await h.control(args)).resultType, 'denied');
-    assert.deepEqual(calls, [['two', 'describe', undefined]]);
-    approveChange = true;
-    assert.equal(await h.control(args), '{"completed":"invoke"}');
-    assert.deepEqual(calls.at(-1), ['two', 'invoke', 'Test control']);
-});
-
 test('browser prevents input through an overlay and text insertion into an unrelated focus target', async () => {
     const covered = harness({ hit: false });
     await covered.browser({ action: 'open', url: origin });
@@ -157,21 +116,4 @@ test('browser prevents input through an overlay and text insertion into an unrel
     await unfocused.browser({ action: 'open', url: origin });
     assert.match((await unfocused.browser({ action: 'type', selector: '#input', text: 'sample' })).textResultForLlm, /did not focus/);
     assert.ok(!unfocused.calls.some(([kind]) => kind === 'text'));
-});
-
-test('desktop accessibility does not read controls before the user chooses a window', async () => {
-    const requested = [];
-    let response = 0;
-    const h = harness({
-        response: () => response,
-        desktopAccessibility: async (source, args) => {
-            requested.push([source.id, args.action]);
-            return { controls: [] };
-        }
-    });
-    assert.equal((await h.control({ action: 'read' })).resultType, 'denied');
-    assert.deepEqual(requested, []);
-    response = 2;
-    assert.equal(await h.control({ action: 'read' }), '{"controls":[]}');
-    assert.deepEqual(requested, [['two', 'read']]);
 });

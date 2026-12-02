@@ -1,9 +1,9 @@
 # 06: Retire legacy Windows accessibility
 
-**What to build:** Nothing in this experiment. Keep the existing selected-window accessibility tool and its consent unchanged.
+**What to build:** Remove the legacy selected-window accessibility tool and its dedicated tests. The Copilot plugin is the only desktop interaction implementation.
 
-**Blocked by:** None (out of scope)
+**Blocked by:** 04
 
-**Status:** wontfix
+**Status:** resolved
 
 Parent: [Revised spec](../spec.md)

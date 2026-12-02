@@ -1192,6 +1192,50 @@ test('completing a step in the chat advances single paths and waits for an expli
     await assert.rejects(reopened.choosePath({ ...operation(state), nextStepId: 'review' }), { code: 'INVALID_STEP' });
 });
 
+test('restoring chat reopens the same delivery before the next step starts', async t => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), 'workbench-'));
+    t.after(() => rm(directory, { recursive: true, force: true }));
+    const file = path.join(directory, 'state.json');
+    let deliveries = 0;
+    const send = async () => ({ messageId: `message-${++deliveries}`, sessionId: `session-${deliveries}` });
+    const restore = (board, state, restoreId = state.items[0].chatRestore.id) =>
+        board.restoreChat({ revision: state.revision, workId: state.items[0].id, restoreId });
+    const complete = (board, state) => board.completeStep({ ...operation(state), confirmed: true, notes: 'Completed by mistake.' });
+    let board = createWorkbench(file, send);
+    await board.initialize();
+    let state = await board.startStep(operation(await add(board)));
+    state = await complete(board, state);
+    const first = state.items[0].chatRestore.id;
+    board = createWorkbench(file, send);
+    state = await restore(board, await board.initialize());
+    assert.deepEqual([state.items[0].currentStepId, state.items[0].status, state.items[0].sessionId,
+        state.items[0].messageId, state.items[0].history], ['shape', 'awaiting-confirmation', 'session-1', 'message-1', []]);
+    assert.equal(deliveries, 1, 'Restoring does not send the skill again');
+
+    state = await complete(board, state);
+    await assert.rejects(restore(board, state, first), { code: 'INVALID_STEP' });
+    state = await complete(board, await board.startStep(operation(state)));
+    state = await complete(board, await board.startStep(operation(state)));
+    assert.equal(state.items[0].status, 'choosing');
+    state = await restore(board, state);
+    assert.equal(state.items[0].pendingOutcome, undefined);
+    assert.equal(state.items[0].history.length, 2);
+    state = await complete(board, state);
+    state = await board.choosePath({ ...operation(state), nextStepId: 'implement-spec' });
+    state = await restore(board, state);
+    assert.equal(state.items[0].currentStepId, 'tickets');
+    assert.equal(state.items[0].sessionId, 'session-3');
+    state = await complete(board, state);
+    state = await board.choosePath({ ...operation(state), nextStepId: 'implement-spec' });
+    const latest = state.items[0].chatRestore.id;
+    state = await board.startStep(operation(state));
+    await assert.rejects(restore(board, state, latest), { code: 'INVALID_STEP' });
+    state = await complete(board, state);
+    const closed = state.items[0].chatRestore.id;
+    state = await board.closeWork({ revision: state.revision, workId: state.items[0].id, confirmed: true });
+    await assert.rejects(restore(board, state, closed), { code: 'INVALID_STEP' });
+});
+
 test('final acceptance waits for a new summary beside the tickets and makes it readable after completion', async t => {
     const root = await mkdtemp(path.join(os.tmpdir(), 'workbench-summary-'));
     t.after(() => rm(root, { recursive: true, force: true }));

@@ -120,7 +120,7 @@ test('Settings will not install without an authorized source or on an unsupporte
         const app = await harness(t, 'win32-x64', ({ directory }) => {
             root = directory;
             const bytes = controls.bytes ?? releaseZip;
-            return { options: { pin: undefined, release: {
+            return { options: { pin: undefined, profileClient: controls.profileClient, release: {
                 directory, target: 'win32-x64', sdkVersion: '1.0.34', runtimeVersion: '1.0.112',
                 fixturePin: { sha256: createHash('sha256').update(bytes).digest('hex'), size: bytes.length },
                 fetch: async (url, options) => {
@@ -154,6 +154,39 @@ test('Settings will not install without an authorized source or on an unsupporte
         assert.equal((await app.request('/computer-use/opt-in', { enabled: true })).status, 403);
         assert.deepEqual(app.calls, [releaseUrl]);
         assert.deepEqual([...new Set(app.inspected)].sort(), ['a.exe', 'b.exe']);
+    });
+
+    test('Settings changes the signed-in profile only on explicit request and blocks managed enablement', async t => {
+        let enabled = false;
+        let denied = true;
+        const changes = [];
+        const app = await releaseHarness(t, { profileClient: async (_directory, use) => use({
+            managedSettings: { resolve: async () => ({
+                account: 'fixture', diagnostics: [], resolved: {
+                    source: denied ? 'server' : 'none', failClosed: false,
+                    ...(denied && { settings: { features: { computerUse: false } } })
+                }
+            }) },
+            plugins: {
+                list: async () => ({ plugins: [{ name: 'computer-use', version: '0.1.102', source: 'builtin', enabled }] }),
+                enable: async () => { changes.push(true); enabled = true; },
+                disable: async () => { changes.push(false); enabled = false; }
+            }
+        }) });
+        const { offer } = await app.start();
+        await app.answer(offer.requestId, 'approve');
+        const installed = await untilState(app.settings, 'installed');
+        assert.equal(installed.experiment.scope, 'profile');
+        assert.equal(installed.experiment.enabled, false);
+        assert.equal(installed.experiment.available, false);
+        assert.equal((await app.request('/computer-use/opt-in', { enabled: true })).status, 403);
+        assert.deepEqual(changes, []);
+        denied = false;
+        assert.equal((await app.request('/computer-use/opt-in', { enabled: true })).experiment.enabled, true);
+        assert.equal((await app.settings()).experiment.enabled, true);
+        denied = true;
+        assert.equal((await app.request('/computer-use/opt-in', { enabled: false })).experiment.enabled, false);
+        assert.deepEqual(changes, [true, false]);
     });
 
     test('Settings fails closed when the cached release is changed without downloading again', async t => {

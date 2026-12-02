@@ -81,18 +81,6 @@
                 <p class="hint">Downloads still need approval in chat.</p>
                 <p id="settings-language-status" class="hint" role="status"></p>
             </section>
-            <section class="settings-language" aria-labelledby="settings-computer-use-heading">
-                <h3 id="settings-computer-use-heading">Desktop computer use</h3>
-                <p id="settings-computer-use-status" class="welcome-status hint" role="status"></p>
-                <button id="settings-computer-use-download" class="quiet" type="button" hidden>Download</button>
-                <div id="settings-computer-use-consent" class="surface-reveal" hidden></div>
-                <div id="settings-computer-use-experiment" class="surface-reveal" hidden>
-                    <p id="settings-computer-use-limitations" class="hint">Fixture only. Chat approval is not an application grant.
-                        Workbench does not enforce app boundaries or protected targets, isolate grants from other hosts, or manage saved grants.
-                        Stop, session release and Disable close the fixture chat and request cancellation. An acknowledgement does not confirm the native helper has stopped or that a plugin prompt can no longer act.</p>
-                    <button id="settings-computer-use-toggle" aria-describedby="settings-computer-use-limitations" class="quiet" type="button">Enable fixture experiment</button>
-                </div>
-            </section>
             <p id="settings-status" class="hint" role="status"></p>
             <label id="settings-workflow-delivery" hidden>
                 <span>Workflow delivery</span>
@@ -102,7 +90,24 @@
                     <option value="manual">Manual</option>
                 </select>
             </label>
-            <div id="settings-setup"><!-- WORKBENCH_SETUP --></div>
+            <div id="settings-setup"><!-- WORKBENCH_SETUP -->
+                <section class="settings-language" aria-labelledby="settings-computer-use-heading">
+                    <h3 id="settings-computer-use-heading">Desktop computer use</h3>
+                    <p id="settings-computer-use-status" class="welcome-status hint" role="status"></p>
+                    <button id="settings-computer-use-download" class="quiet" type="button" hidden>Download</button>
+                    <div id="settings-computer-use-consent" class="surface-reveal" hidden></div>
+                    <div id="settings-computer-use-experiment" class="surface-reveal" hidden>
+                        <p id="settings-computer-use-limitations" class="hint">Fixture only. Chat approval is not an application grant.
+                            Workbench does not enforce app boundaries or protected targets, isolate grants from other hosts, or manage saved grants.
+                            Stop, session release and Disable close the fixture chat and request cancellation. An acknowledgement does not confirm the native helper has stopped or that a plugin prompt can no longer act.</p>
+                        <label class="settings-switch-row">
+                            <span id="settings-computer-use-toggle-label">Fixture experiment</span>
+                            <input id="settings-computer-use-toggle" type="checkbox" role="switch" aria-describedby="settings-computer-use-limitations" disabled>
+                            <span class="settings-switch" aria-hidden="true"></span>
+                        </label>
+                    </div>
+                </section>
+            </div>
           </div>
         </section>
     </header>

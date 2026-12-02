@@ -1,6 +1,6 @@
 import { graphRenderKey, observeWorkflowMotion, paintSessionActivity, renderGraph } from './graph.mjs';
 import { skillPrompt, transitionsFor } from './workflows.mjs';
-import { hasStepDelivery, isStepDeliveryRejected, isStepDeliveryUncertain } from './step-state.mjs';
+import { hasStepDelivery, isStepDeliveryRejected, isStepDeliveryUncertain, restorableChat } from './step-state.mjs';
 import { createChat } from './chat.mjs';
 import { installDocumentPreviews } from './preview.mjs';
 import { installDocumentNavigation } from './ticket.mjs';
@@ -28,7 +28,7 @@ let activitySessionId;
 const closeErrors = new Map();
 const activeSection = $('#active');
 activeSection.append($('#chat-template').content.cloneNode(true));
-const chat = createChat({ token, request });
+const chat = createChat({ token, request, restoreChat });
 const completionDialog = $('#complete-workflow-dialog');
 const finishOnly = $('#finish-workflow-only');
 const finishAndDeliver = $('#finish-and-deliver');
@@ -401,7 +401,17 @@ function renderWorkflowDeliveryResult(status, work, result) {
 }
 
 function openLiveChat(work, step, workflow, readOnly = false) {
+    const restore = readOnly && restorableChat(work);
+    if (restore) step = workflow.steps.find(candidate => candidate.id === restore.stepId);
     void chat.openLive({ work, step, workflow, readOnly, finish: hasStepDelivery(work.status) ? finishFor(work, step, workflow) : undefined });
+}
+
+async function restoreChat(workId, restoreId) {
+    await update('restore-chat', { revision: state.revision, workId, restoreId }, { throwOnFailure: true });
+    const work = state.items.find(item => item.id === workId);
+    const workflow = state.workflows.find(candidate => candidate.id === work.workflow);
+    const step = workflow.steps.find(candidate => candidate.id === work.currentStepId);
+    return { work, workflow, step, finish: finishFor(work, step, workflow) };
 }
 
 const itemPreview = element('div', undefined, 'item-preview');

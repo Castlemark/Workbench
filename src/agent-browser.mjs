@@ -12,13 +12,6 @@ export function localPage(value, origin, blockedOrigin) {
     return url;
 }
 
-function imageResult(image, description) {
-    if (image.isEmpty()) {
-        return failure('The screenshot was empty.');
-    }
-    return pngResult(image.toPNG().toString('base64'), description);
-}
-
 function pngResult(data, description) {
     if (!data) return failure('The screenshot was empty.');
     return {
@@ -28,7 +21,7 @@ function pngResult(data, description) {
     };
 }
 
-export function createAgentBrowser({ BrowserWindow, session, dialog, desktopCapturer, desktopAccessibility, blockedOrigin, parent }) {
+export function createAgentBrowser({ BrowserWindow, session, dialog, blockedOrigin, parent }) {
     const pages = new Map();
     const active = new Map();
 
@@ -42,17 +35,6 @@ export function createAgentBrowser({ BrowserWindow, session, dialog, desktopCapt
     function consent(options) {
         const owner = parent();
         return owner ? dialog.showMessageBox(owner, options) : dialog.showMessageBox(options);
-    }
-
-    async function chooseWindow({ title, message, detail, signal }) {
-        const sources = await desktopCapturer.getSources({ types: ['window'], thumbnailSize: { width: 0, height: 0 } });
-        if (signal.aborted) return null;
-        if (!sources.length) throw new Error('No desktop windows are available.');
-        const { response } = await consent({
-            type: 'warning', title, message, detail,
-            buttons: ['Cancel', ...sources.map(source => source.name.replaceAll('&', '&&'))], defaultId: 0, cancelId: 0, signal
-        });
-        return signal.aborted ? null : sources[response - 1] ?? null;
     }
 
     async function open(id, value, signal) {
@@ -297,80 +279,5 @@ export function createAgentBrowser({ BrowserWindow, session, dialog, desktopCapt
         }
     };
 
-    const desktop = {
-        name: 'workbench_window_screenshot',
-        description: 'Request a one-off screenshot of a desktop window the user selects. Does not grant control or capture the full screen.',
-        parameters: { type: 'object', additionalProperties: false, properties: {} },
-        async handler(_args, { sessionId }) {
-            if (active.has(sessionId)) return failure('A capture or browser action is already running in this session.');
-            const controller = new AbortController();
-            const { signal } = controller;
-            active.set(sessionId, controller);
-            try {
-                const source = await chooseWindow({
-                    title: 'Workbench window capture',
-                    message: 'Choose a window to capture, or cancel.',
-                    detail: 'The image will be sent to Copilot. Only select a window that is safe to share.',
-                    signal
-                });
-                if (!source) return failure('Window capture was cancelled.', 'denied');
-                const captures = await desktopCapturer.getSources({ types: ['window'], thumbnailSize: { width: 1280, height: 800 } });
-                const capture = captures.find(candidate => candidate.id === source.id && candidate.name === source.name);
-                if (signal.aborted) return failure('Window capture was cancelled.', 'denied');
-                if (!capture) return failure('The selected window is no longer available.');
-                return imageResult(capture.thumbnail, 'Screenshot of the desktop window selected by the user.');
-            } catch (error) {
-                return failure(`Window capture failed: ${error.message}`);
-            } finally {
-                active.delete(sessionId);
-            }
-        }
-    };
-
-    const windowControl = {
-        name: 'workbench_window_accessibility',
-        description: 'Windows only. Ask the user to select a window for each action. Read accessible controls, invoke a control, set an editable value, or scroll a supported control. Use control refs from read and ask the user to pick the same window. No global pointer or keyboard input.',
-        parameters: {
-            type: 'object', additionalProperties: false, required: ['action'],
-            properties: {
-                action: { enum: ['read', 'invoke', 'set-value', 'scroll'] },
-                ref: { type: 'string' }, text: { type: 'string' }, direction: { enum: ['up', 'down'] }
-            }
-        },
-        async handler(args, { sessionId }) {
-            if (!['read', 'invoke', 'set-value', 'scroll'].includes(args?.action)
-                || (args.action !== 'read' && (typeof args.ref !== 'string' || !/^-?\d+(?:,-?\d+){0,25}$/.test(args.ref) || args.ref.length > 200))
-                || (args.action === 'set-value' && (typeof args.text !== 'string' || args.text.length > 4000))
-                || (args.action === 'scroll' && !['up', 'down'].includes(args.direction))) return failure('Invalid desktop accessibility action.');
-            if (active.has(sessionId)) return failure('Another action is already running in this session.');
-            const controller = new AbortController();
-            const { signal } = controller;
-            active.set(sessionId, controller);
-            try {
-                const source = await chooseWindow({
-                    title: 'Workbench desktop access',
-                    message: `Choose a window to allow this action: ${args.action}.`,
-                    detail: args.action === 'read' ? 'Visible accessibility labels will be sent to Copilot.' : 'You will be shown the control and action before it is changed.',
-                    signal
-                });
-                if (!source) return failure('Desktop action was not approved.', 'denied');
-                if (args.action === 'read') return JSON.stringify(await desktopAccessibility(source, args, signal));
-                const control = await desktopAccessibility(source, { action: 'describe', ref: args.ref }, signal);
-                const { response } = await consent({
-                    type: 'warning', title: 'Confirm desktop action',
-                    message: `Allow ${args.action} in ${source.name.slice(0, 100)}?`,
-                    detail: `Control: ${control.name.slice(0, 160) || control.control}${args.action === 'set-value' ? `\nValue: ${args.text}` : ''}${args.action === 'scroll' ? `\nDirection: ${args.direction}` : ''}`,
-                    buttons: ['Cancel', 'Allow'], defaultId: 0, cancelId: 0, signal
-                });
-                if (response !== 1 || signal.aborted) return failure('Desktop action was not approved.', 'denied');
-                return JSON.stringify(await desktopAccessibility(source, { ...args, controlName: control.name }, signal));
-            } catch (error) {
-                return failure(`Desktop action failed: ${error.message}`);
-            } finally {
-                active.delete(sessionId);
-            }
-        }
-    };
-
-    return { tools: [browser, desktop, ...(desktopAccessibility ? [windowControl] : [])], close };
+    return { tools: [browser], close };
 }

@@ -50,7 +50,7 @@ function exactChatTime(date) {
 
 const timestampValue = value => typeof value === 'number' ? value : Date.parse(value);
 
-export function createTranscriptRenderer({ log, showDiffPreview, summaryIcon, toolPreview, subagentStateLabels }) {
+export function createTranscriptRenderer({ log, showDiffPreview, summaryIcon, toolPreview, subagentStateLabels, loadMedia }) {
     const records = new WeakMap();
     const pairs = new WeakMap();
     const pairGroups = new WeakMap();
@@ -222,8 +222,15 @@ export function createTranscriptRenderer({ log, showDiffPreview, summaryIcon, to
             changes.append(renderFileChanges(edit));
             output.replaceWith(changes);
             renderDiffButton(summary, edit.patches ? [edit] : []);
+        } else if (data.media?.length) {
+            const details = element('div', undefined, 'chat-summary-detail');
+            if (data.result) details.append(element('pre', data.result, 'chat-tool-result'));
+            for (const media of data.media) details.append(mediaPreview(media, row));
+            output.replaceWith(details);
         } else {
-            output.textContent = data.error ?? (data.result || '(no output)');
+            output.textContent = data.error ?? (data.mediaUnavailable
+                ? [data.result, 'Image preview unavailable.'].filter(Boolean).join('\n')
+                : data.result || '(no output)');
         }
     }
 
@@ -352,10 +359,90 @@ export function createTranscriptRenderer({ log, showDiffPreview, summaryIcon, to
         append(element('div', `Previous step: ${title}`, 'chat-step-divider'), target);
     }
 
-    function appendMessageAttachments(bubble, names) {
-        if (!names?.length) return;
+    function mediaPreview(media, parentDisclosure) {
+        const container = element('div', undefined, 'chat-media');
+        const status = element('p', undefined, 'chat-media-status');
+        status.setAttribute('role', 'status');
+        const download = element('button', 'Download');
+        download.type = 'button';
+        download.setAttribute('aria-label', `Download ${media.name}`);
+        download.onclick = async () => {
+            download.disabled = true;
+            try {
+                const blob = await loadMedia(media);
+                const url = URL.createObjectURL(blob);
+                const link = element('a');
+                link.href = url;
+                link.download = media.name;
+                link.click();
+                setTimeout(() => URL.revokeObjectURL(url), 1000);
+            } catch {
+                status.textContent = 'Attachment is no longer available.';
+            } finally {
+                download.disabled = false;
+            }
+        };
+        container.append(download, status);
+        if (!media.preview) return container;
+        const body = element('div', undefined, 'chat-media-body');
+        container.append(body);
+        async function preview() {
+            try {
+                const blob = await loadMedia(media);
+                if (!container.isConnected) return;
+                if (media.preview === 'image') {
+                    const image = element('img');
+                    image.alt = media.name;
+                    const url = URL.createObjectURL(blob);
+                    image.onload = () => URL.revokeObjectURL(url);
+                    image.onerror = () => {
+                        URL.revokeObjectURL(url);
+                        image.remove();
+                        status.textContent = 'Image preview unavailable.';
+                    };
+                    image.src = url;
+                    body.append(image);
+                    return;
+                }
+                const limit = 64 * 1024;
+                const text = await blob.slice(0, limit).text();
+                if (media.preview === 'markdown') {
+                    const template = element('template');
+                    template.innerHTML = renderMarkdown(text);
+                    for (const image of template.content.querySelectorAll('img')) image.replaceWith(image.alt);
+                    for (const link of template.content.querySelectorAll('a')) link.removeAttribute('href');
+                    body.classList.add('markdown-body');
+                    body.append(template.content);
+                } else body.append(element('pre', text));
+                if (blob.size > limit) status.textContent = 'Preview truncated. Download for the full file.';
+            } catch {
+                status.textContent = 'Attachment is no longer available.';
+            }
+        }
+        function onOpen() {
+            if (!parentDisclosure.open) return;
+            parentDisclosure.removeEventListener('toggle', onOpen);
+            void preview();
+        }
+        parentDisclosure.addEventListener('toggle', onOpen);
+        if (parentDisclosure.open) queueMicrotask(onOpen);
+        return container;
+    }
+
+    function appendMessageAttachments(bubble, attachments) {
+        if (!attachments?.length) return;
         const list = element('ul', undefined, 'chat-attachments sent');
-        list.append(...names.map(name => element('li', name, 'chat-chip')));
+        for (const media of attachments) {
+            if (typeof media === 'string') {
+                list.append(element('li', media, 'chat-chip'));
+            } else {
+                const item = element('li', undefined, 'chat-media-item');
+                const details = element('details');
+                details.append(element('summary', media.name), mediaPreview(media, details));
+                item.append(details);
+                list.append(item);
+            }
+        }
         bubble.append(list);
     }
 

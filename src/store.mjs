@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { WorkbenchError, requireValue } from './errors.mjs';
 export { WorkbenchError } from './errors.mjs';
 import { acceptsStepSkillInput, workflowFor, workflows, skillPrompt, transitionsFor } from './workflows.mjs';
-import { hasStepDelivery, isStepDeliveryRejected, needsDeliveryVerification } from './step-state.mjs';
+import { hasStepDelivery, isStepDeliveryRejected, needsDeliveryVerification, restorableChat } from './step-state.mjs';
 import { closeProjectWorkflow, completionSummaryTarget, readCompletionSummary, readProjectDocument, scanProjectWorkflows } from './project-workflows.mjs';
 import { dashboardItems, isTrackerFolder, linkProjects } from './dashboard-projection.mjs';
 import { createDashboardStorage } from './dashboard-storage.mjs';
@@ -102,6 +102,13 @@ function validate(state) {
                 || (work.status === 'choosing' && transitionsFor(workflow, current).length < 2)) {
                 throw invalid();
             }
+            if (work.chatRestore !== undefined) {
+                const restore = work.chatRestore;
+                if (!restore || !text(restore.id, 100) || !/^[\w.-]{1,200}$/.test(restore.sessionId ?? '')
+                    || !workflow.steps.some(step => step.id === restore.stepId)
+                    || !hasStepDelivery(restore.status) || !(restore.messageId === null || text(restore.messageId, 500))
+                    || !(restore.error === null || text(restore.error, 2000))) throw invalid();
+            }
         }
         ids.add(work.id);
     }
@@ -157,9 +164,9 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
         return state;
     }
 
-    async function mutate(input, operation) {
+    async function mutate(input, operation, options) {
         return locked(async () => {
-            const state = await mutationState(input);
+            const state = await mutationState(input, options);
             await operation(state);
             await commit(state);
             return state;
@@ -289,6 +296,7 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
                 && work.updatedAt === checkpoint.updatedAt && !work.closed,
                 'The delivery checkpoint changed before acknowledgment. Check the chat before retrying.', 'STALE_STATE');
             if (result) {
+                delete work.chatRestore;
                 work.messageId = result.messageId;
                 work.sessionId = result.sessionId;
                 work.status = 'awaiting-confirmation';
@@ -296,9 +304,11 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
             } else {
                 if (failure.sessionId) work.sessionId = failure.sessionId;
                 else if (!reuse && failure.previousDeleted) work.sessionId = null;
+                if (work.sessionId !== checkpoint.sessionId) delete work.chatRestore;
                 if (isStepDeliveryRejected(failure.code)) {
                     work.status = 'ready';
                 } else {
+                    delete work.chatRestore;
                     work.status = 'delivery-uncertain';
                     work.error = String(failure.message).slice(0, 2000) || 'Unknown delivery error.';
                 }
@@ -372,6 +382,11 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
     }
 
     async function finishStep(input, outcome, { nextStepId, deferChoice = false }) {
+        requireValue(text(input.workId, 100), 'Work item not found.', 'NOT_FOUND');
+        return storage.deliver(input.workId, () => completeAndRelease(input, outcome, { nextStepId, deferChoice }));
+    }
+
+    async function completeAndRelease(input, outcome, { nextStepId, deferChoice }) {
         let sessionId;
         await mutate(input, async state => {
             const work = currentWork(state, input);
@@ -390,9 +405,14 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
             }
             sessionId = work.sessionId;
             const transitions = transitionsFor(workflowFor(work.workflow), work.currentStepId);
+            if (sessionId) {
+                work.chatRestore = { id: randomUUID(), sessionId, stepId: work.currentStepId, status: work.status,
+                    messageId: work.messageId, error: work.error };
+            }
             if (!deferChoice || transitions.length === 1) {
                 const next = nextStepId === undefined && transitions.length === 1 ? transitions[0].to : nextStepId;
                 advance(work, transitions, next, outcome);
+                if (next === null) delete work.chatRestore;
                 return;
             }
             work.status = 'choosing';
@@ -400,10 +420,29 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
             work.error = null;
             work.messageId = null;
             work.updatedAt = new Date().toISOString();
-        });
+        }, { delivering: true });
         if (sessionId) {
             await release(sessionId);
         }
+        return getState();
+    }
+
+    async function restoreChat(input) {
+        object(input, ['revision', 'workId', 'restoreId']);
+        requireValue(text(input.workId, 100) && text(input.restoreId, 100), 'A completed chat is required.');
+        await mutate(input, async state => {
+            const work = state.items.find(item => item.id === input.workId);
+            const restore = restorableChat(work);
+            requireValue(restore?.id === input.restoreId, 'This chat can no longer be restored.', 'INVALID_STEP');
+            await requireWorkflowCheckout(work);
+            const project = linkProjects(state.items, await scan()).projectByWork.get(work.id);
+            requireValue(!project?.closed, 'This chat can no longer be restored.', 'INVALID_STEP');
+            if (work.status === 'ready') work.history.pop();
+            delete work.pendingOutcome;
+            delete work.chatRestore;
+            Object.assign(work, { currentStepId: restore.stepId, status: restore.status,
+                messageId: restore.messageId, error: restore.error, updatedAt: new Date().toISOString() });
+        });
         return getState();
     }
 
@@ -415,6 +454,7 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
             requireValue(work.status === 'choosing', 'Complete the step before choosing its next path.', 'INVALID_STEP');
             await requireWorkflowCheckout(work);
             advance(work, transitionsFor(workflowFor(work.workflow), work.currentStepId), input.nextStepId, work.pendingOutcome);
+            if (input.nextStepId === null) delete work.chatRestore;
         });
         return getState();
     }
@@ -462,6 +502,7 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
                 const work = finishingWork(state);
                 await requireWorkflowCheckout(work);
                 advance(work, transitionsFor(workflowFor(work.workflow), work.currentStepId), null, work.pendingOutcome);
+                delete work.chatRestore;
                 work.completionSummary = source;
                 await commit(state);
             });
@@ -532,6 +573,7 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
                 requireValue(!work.source || project, 'Linked tracker source is missing; restore it before closing.', 'NOT_FOUND');
                 const commitClose = async () => {
                     work.closed = true;
+                    delete work.chatRestore;
                     work.closeError = null;
                     work.updatedAt = new Date().toISOString();
                     await commit(state);
@@ -680,7 +722,7 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
         return (await read()).items.some(work => work.sessionId === sessionId && !work.closed);
     }
 
-    return { initialize, ownsSession, getState, createWork, startStep, confirmStep, completeStep, choosePath, finishWorkflow,
+    return { initialize, ownsSession, getState, createWork, startStep, confirmStep, completeStep, restoreChat, choosePath, finishWorkflow,
         workflowDelivery, workflowDeliveryMode: loadDeliveryMode, setWorkflowDeliveryMode, allowRetry, closeWork, getDocument,
         updateContext, updateOutcomeNotes, getGitActivity, listProjectFiles, getProjectAttachment };
 }

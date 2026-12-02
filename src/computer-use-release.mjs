@@ -240,7 +240,14 @@ export function createComputerUseRelease({
         }
     }
 
-    return { state, install, offer: {
+    async function withVerifiedPlugin(use) {
+        await regularDirectory(directory);
+        await regularDirectory(cache);
+        await verifyInstall(installDir);
+        return use(path.join(installDir, 'plugin'), pin.pluginVersion);
+    }
+
+    return { state, install, withVerifiedPlugin, offer: {
         title: `Desktop computer use plugin ${pin.pluginVersion} (Windows x64)`,
         reason: 'Workbench will download, verify and store the signed Windows plugin. This will not register or activate it.',
         source: pin.url

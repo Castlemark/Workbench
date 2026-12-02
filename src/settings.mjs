@@ -11,6 +11,9 @@ const computerUseStatus = document.querySelector('#settings-computer-use-status'
 const computerUseConsent = document.querySelector('#settings-computer-use-consent');
 const computerUseExperiment = document.querySelector('#settings-computer-use-experiment');
 const computerUseToggle = document.querySelector('#settings-computer-use-toggle');
+const computerUseToggleLabel = document.querySelector('#settings-computer-use-toggle-label');
+const computerUseLimitations = document.querySelector('#settings-computer-use-limitations');
+const computerUseFixtureLimitations = computerUseLimitations.textContent;
 let computerUseTask;
 let computerUseOffer;
 let computerUseEnabled = false;
@@ -71,13 +74,22 @@ window.addEventListener('pagehide', dismissComputerUse);
 function renderComputerUse(state) {
     computerUseStatus.textContent = state.message ?? 'A desktop computer use download request is in progress.';
     const experiment = state.experiment;
+    const profile = experiment?.scope === 'profile';
     computerUseEnabled = experiment?.enabled === true;
     computerUseButton.hidden = state.state !== 'available' || computerUseEnabled;
     computerUseExperiment.hidden = !experiment || (state.state !== 'installed' && !computerUseEnabled);
+    computerUseToggle.checked = computerUseEnabled;
     computerUseToggle.disabled = !computerUseEnabled && !experiment?.available;
-    computerUseToggle.textContent = computerUseEnabled ? 'Disable fixture experiment' : 'Enable fixture experiment';
+    computerUseToggleLabel.textContent = profile ? 'Enable for this Copilot profile' : 'Fixture experiment';
+    computerUseLimitations.textContent = profile
+        ? 'This changes the signed-in Copilot profile and can affect other Copilot sessions. It does not grant access to an app. Use the desktop computer use switch in an idle workflow chat. The chat permission mode still applies; the plugin requests app access separately. Turning off this profile switch closes affected Workbench chats and requests cancellation; it does not confirm the helper has stopped.'
+        : computerUseFixtureLimitations;
     if (!computerUseExperiment.hidden) {
-        if (computerUseEnabled && experiment.available) {
+        if (profile) {
+            computerUseStatus.textContent = experiment.enabled === null ? 'Copilot profile state is unavailable.'
+                : `Plugin verified. Desktop computer use is ${computerUseEnabled ? 'on' : 'off'} for this Copilot profile.`;
+            if (experiment.reason) computerUseStatus.textContent += ` ${experiment.reason}`;
+        } else if (computerUseEnabled && experiment.available) {
             computerUseStatus.textContent = 'Fixture experiment enabled for new chats. No real desktop access.';
         } else if (experiment.reason && experiment.reason !== state.message) {
             computerUseStatus.textContent += ` ${experiment.reason}`;
@@ -86,14 +98,18 @@ function renderComputerUse(state) {
     computerUseStatus.dataset.status = state.state === 'installed' ? 'complete' : '';
 }
 
-computerUseToggle.onclick = async () => {
+computerUseToggle.onchange = async () => {
+    const enabled = computerUseToggle.checked;
     computerUseToggle.disabled = true;
     computerUseTask = true;
     try {
-        renderComputerUse(await request(`${computerUseRoute}/opt-in`, { enabled: !computerUseEnabled }));
+        renderComputerUse(await request(`${computerUseRoute}/opt-in`, { enabled }));
     } catch (error) {
         try { renderComputerUse(await request(computerUseRoute)); }
-        catch { computerUseToggle.disabled = false; }
+        catch {
+            computerUseToggle.checked = computerUseEnabled;
+            computerUseToggle.disabled = false;
+        }
         computerUseStatus.textContent = error.message;
     } finally {
         computerUseTask = undefined;
@@ -144,7 +160,10 @@ computerUseButton.onclick = async () => {
 };
 
 panel.addEventListener('toggle', event => {
-    if (!setup) (event.newState === 'open' ? settingsSetup : setupHome).append(setupPanel);
+    if (!setup) {
+        if (event.newState === 'open') settingsSetup.prepend(setupPanel);
+        else setupHome.append(setupPanel);
+    }
     if (event.newState !== 'open') {
         dismissComputerUse();
         return;

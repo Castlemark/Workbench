@@ -1,9 +1,9 @@
 # 07: Retire standalone window capture
 
-**What to build:** Nothing in this experiment. Keep standalone selected-window capture and the isolated browser unchanged.
+**What to build:** Remove standalone selected-window capture and its dedicated tests. Preserve the isolated browser and its screenshot capability.
 
-**Blocked by:** None (out of scope)
+**Blocked by:** 04
 
-**Status:** wontfix
+**Status:** resolved
 
 Parent: [Revised spec](../spec.md)

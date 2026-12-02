@@ -1,4 +1,4 @@
-import { app, BrowserWindow, desktopCapturer, dialog, Menu, session, shell } from 'electron';
+import { app, BrowserWindow, dialog, Menu, session, shell } from 'electron';
 import { mkdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -6,12 +6,11 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createHash, randomUUID } from 'node:crypto';
-import { CopilotClient } from '@github/copilot-sdk';
+import { CopilotClient, RuntimeConnection } from '@github/copilot-sdk';
 import { createWorkbench, WorkbenchError } from './store.mjs';
 import { serveWorkbench } from './server.mjs';
 import { createAgentHub } from './agent-hub.mjs';
 import { createAgentBrowser } from './agent-browser.mjs';
-import { windowsAccessibility } from './windows-accessibility.mjs';
 import { createProjects } from './projects.mjs';
 import { activateProject } from './project-activation.mjs';
 import { createProjectSkillSetup } from './project-skill-setup.mjs';
@@ -179,13 +178,20 @@ async function computerUseRelease() {
     return release;
 }
 
+function createDesktopComputerUseClient(directory) {
+    return new CopilotClient({ logLevel: 'error', connection: RuntimeConnection.forStdio(), builtinPluginDirectories: [directory] });
+}
+
 async function startServer() {
     const setup = createSetupActions({
         checkSetup, signIn: signInToCopilot, installSkills: () => withSetupClient(installMattPocockSkills), reportError
     });
     const server = await serveWorkbench(null, reportError, null, projects, {
         ...setup,
-        computerUse: { release: await computerUseRelease() },
+        computerUse: {
+            release: await computerUseRelease(),
+            createProfileClient: createDesktopComputerUseClient
+        },
         updates,
         languageAdapters,
         motionPreference: {
@@ -264,18 +270,22 @@ async function prepareProject(repository, server) {
     const attachmentDirectory = path.join(app.getPath('userData'), 'attachments', randomUUID());
     const hub = createAgentHub({
         repo: repository, attachmentDirectory,
+        desktopProfile: server.desktopProfile,
         languageAdapters: languageAdapters.load,
         roslynDirectory: path.join(app.getPath('userData'), 'roslyn'),
         dotnetScopeFile: path.join(app.getPath('userData'), 'dotnet-scopes', `${repositoryKey}.json`),
         agentBrowser: createAgentBrowser({
-            BrowserWindow, desktopCapturer, dialog, session, parent: () => window,
-            desktopAccessibility: process.platform === 'win32' ? windowsAccessibility : undefined,
+            BrowserWindow, dialog, session, parent: () => window,
             blockedOrigin: new URL(server.url).origin
         }),
         createClient: options => new CopilotClient(options),
         preferences: {
             load: async () => (await readPrefs()).chat ?? {},
-            save: chat => updatePrefs(prefs => ({ ...prefs, chat }))
+            save: (chat, { rememberPermissionMode }) => updatePrefs(prefs => ({
+                ...prefs, chat: { ...chat, permissionMode: rememberPermissionMode ? chat.permissionMode : prefs.chat?.permissionMode }
+            })),
+            loadDesktopDefault: async () => (await readPrefs()).desktopComputerUseDefault,
+            saveDesktopDefault: enabled => updatePrefs(prefs => ({ ...prefs, desktopComputerUseDefault: enabled }))
         },
         log: message => console.warn('[agent]', message)
     });

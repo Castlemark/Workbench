@@ -113,8 +113,17 @@ const board = {
         const item = queue.find(item => item.id === workId);
         assert.equal(stepId, item.currentStepId);
         if (trackerFolder) item.trackerFolder = trackerFolder;
+        item.chatRestore = { id: 'restore-fixture', stepId, sessionId: item.sessionId, status: item.status };
         item.history.push({ stepId, nextStepId: 'spec', notes });
         Object.assign(item, { status: 'ready', currentStepId: 'spec' });
+        return getState();
+    },
+    async restoreChat({ workId, restoreId }) {
+        const item = queue.find(candidate => candidate.id === workId);
+        assert.equal(restoreId, item.chatRestore.id);
+        item.history.pop();
+        Object.assign(item, { status: item.chatRestore.status, currentStepId: item.chatRestore.stepId });
+        delete item.chatRestore;
         return getState();
     },
     async updateOutcomeNotes({ workId, historyIndex, notes }) {
@@ -225,6 +234,7 @@ const openedReleases = [];
 let publish;
 let snapshotPending = [];
 let sessionStatus = 'stopped';
+let chatDesktopUse = false;
 const sent = [];
 const responses = [];
 const resumeAck = Promise.withResolvers();
@@ -237,6 +247,17 @@ const olderHistoryPage = Promise.withResolvers();
 const historyRequests = [];
 const hub = {
     busyCount: () => 0,
+    async readChatMedia(sessionId, id) {
+        assert.equal(sessionId, work.sessionId);
+        if (id === 'image-fixture') return {
+            mimeType: 'image/png',
+            bytes: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aDb0AAAAASUVORK5CYII=', 'base64')
+        };
+        assert.equal(id, 'markdown-fixture');
+        return { mimeType: 'application/octet-stream', bytes: Buffer.from('# Attached notes\n\n![Outside](https://example.invalid/image.png)') };
+    },
+    enableDesktopForChat: async () => ({ desktopComputerUse: chatDesktopUse = true, settings: { mode: 'interactive', model: 'large', permissionMode: 'assisted' } }),
+    disableDesktopForChat: async () => ({ desktopComputerUse: chatDesktopUse = false, settings: { mode: 'interactive', model: 'large', permissionMode: 'assisted' } }),
     catalog: async ({ includePricing }) => {
         if (journey === 'chat') await chatCatalog.promise;
         if (includePricing) {
@@ -318,7 +339,7 @@ const hub = {
         }
         const replayCount = attached || journey === 'completion' ? rows.length : journey === 'chat' ? 1 : 0;
         write(event('workbench.snapshot', { events: rows.slice(0, replayCount), pending: snapshotPending, status: sessionStatus,
-            ...(journey === 'chat' ? { settings: { mode: 'interactive', model: 'large' } } : {}) }));
+            ...(journey === 'chat' ? { desktopComputerUse: chatDesktopUse, settings: { mode: 'interactive', model: 'large' } } : {}) }));
         if (!attached && journey !== 'completion') {
             rows.slice(replayCount).forEach(write);
             write(event('permission.requested', {
@@ -581,6 +602,9 @@ async function checkHeaderSettings(contents, desktop, inProject) {
     await until(`!${dotnet}.disabled && !${dotnet}.checked`);
     await until(`document.querySelector('#settings-setup #setup-panel #welcome-copilot-status')?.textContent === 'Copilot signed in'
         && document.querySelector('#welcome-skills-status').textContent === 'Matt Pocock skills ready'`);
+    assert.ok(await contents.executeJavaScript(`Boolean(document.querySelector(
+        '#settings-setup > #setup-panel ~ section #settings-computer-use-heading'
+    )?.checkVisibility())`));
     if (inProject) assert.ok(await contents.executeJavaScript(`document.querySelector('#dashboard')
         && document.querySelector('#settings-menu:popover-open')`));
     if (desktop) {
@@ -1340,6 +1364,9 @@ async function checkChat(contents) {
             assert.ok(await contents.executeJavaScript(`document.querySelector('#chat-input').readOnly
                 && document.querySelector('#chat-send').disabled && document.querySelector('#chat-attach').disabled
                 && [...document.querySelectorAll('#chat-dialog .chat-picker-group select')].every(select => select.disabled)`));
+            assert.equal(await contents.executeJavaScript(
+                `document.querySelector('#chat-desktop-computer-use-control').getClientRects().length`), 0,
+            'The desktop switch takes no space while the chat state is unknown');
             chatSnapshot.resolve();
         }
         await until(`document.querySelector('#chat-log .chat-group-count')?.textContent === '\\u00d72'
@@ -2410,6 +2437,35 @@ async function checkChat(contents) {
         const answer = transcript.indexOf('Keep this answer');
         return !document.querySelector('#chat-pending-requests').firstElementChild && permission >= 0 && permission < marker && marker < answer;
     })()`);
+    const permissionSize = window.getContentSize();
+    window.setContentSize(560, 480);
+    emit('permission.requested', { requestId: 'long-shell-permission', kind: 'shell', title: 'Run shell command',
+        detail: `Write-Output "${'unbroken'.repeat(22)}"\n${'Write-Output "example text"\n'.repeat(5)}`,
+        intention: 'Check the output of the fixture command.',
+        assisted: { recommendation: 'excluded' }, canOfferSessionApproval: true });
+    await pendingPage('permission', '');
+    await until(`!document.querySelector('#chat-pending-reveal').getAnimations().length`);
+    const permissionBounds = await contents.executeJavaScript(`(() => {
+        const panel = document.querySelector('#chat-pending-requests');
+        const bounds = panel.getBoundingClientRect();
+        const composer = document.querySelector('#chat-composer').getBoundingClientRect();
+        const frame = panel.parentElement.getBoundingClientRect();
+        const buttons = [...panel.querySelectorAll('.dialog-actions button')].map(button => {
+            const rect = button.getBoundingClientRect();
+            const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
+            return { label: button.textContent, visible: rect.width > 0 && rect.top >= bounds.top - 1
+                && rect.bottom <= bounds.bottom + 1 && rect.left >= composer.left && rect.right <= composer.right
+                && button.contains(hit) };
+        });
+        return { buttons, aligned: Math.abs(frame.left - composer.left) < 1 && Math.abs(frame.right - composer.right) < 1 };
+    })()`);
+    assert.deepEqual(permissionBounds, {
+        buttons: ['Deny', 'Allow for this session', 'Allow once'].map(label => ({ label, visible: true })),
+        aligned: true
+    }, 'Long shell commands keep the frame aligned and every permission button fully visible');
+    window.setContentSize(...permissionSize);
+    emit('permission.completed', { requestId: 'long-shell-permission', result: 'approve-once' });
+    await until(`document.querySelector('#chat-pending-reveal').inert`);
     const longScope = `solutions/${'VeryLongProjectName'.repeat(16)}.slnx`;
     const scopeChoice = requestId => emit('workbench.input', {
         requestId, question: 'Choose a .NET solution or project to analyze.',
@@ -2545,6 +2601,23 @@ async function checkChat(contents) {
     await contents.executeJavaScript(`document.querySelector('#chat-close').click()`);
     await open();
     await verifyNarration();
+    emit('user.message', { content: 'Attachment preview fixture', attachments: [{
+        sessionId: work.sessionId, id: 'markdown-fixture', preview: 'markdown', name: 'notes.md'
+    }] });
+    emit('assistant.turn_start', {});
+    emit('tool.execution_start', { toolCallId: 'capture-fixture', toolName: 'computer_use', title: 'Capture fixture' });
+    emit('tool.execution_complete', { toolCallId: 'capture-fixture', success: true, media: [{
+        sessionId: work.sessionId, id: 'image-fixture', preview: 'image', name: 'screenshot.png'
+    }] });
+    emit('assistant.turn_end', {});
+    await until(`document.querySelector('.chat-media-item summary') && document.querySelector('[aria-label="Download screenshot.png"]')`);
+    await contents.executeJavaScript(`(() => {
+        document.querySelector('.chat-media-item summary').click();
+        document.querySelector('[aria-label="Download screenshot.png"]').closest('details').open = true;
+    })()`);
+    await until(`document.querySelector('.chat-media-item h1')?.textContent === 'Attached notes'
+        && document.querySelector('img[alt="screenshot.png"]')?.naturalWidth === 1`);
+    assert.equal(await contents.executeJavaScript(`document.querySelector('.chat-media-item img')`), null);
     emit('assistant.turn_start', {});
     emit('tool.execution_start', { toolCallId: 'diff-fixture', toolName: 'apply_patch', title: 'Update fixture' });
     const firstDiff = { added: 1, removed: 1, patches: [{ name: 'fixture.md', text: '@@ -1 +1 @@\n-before\n+after', added: 1, removed: 1 }] };
@@ -2651,7 +2724,8 @@ async function checkChat(contents) {
     await contents.executeJavaScript(`document.querySelector('[data-work-id="true-0"] .item-select').click()`);
     await until(`document.querySelector('.open-chat')?.textContent === 'View last chat'`);
     await contents.executeJavaScript(`document.querySelector('.open-chat').click()`);
-    await until(`(${closedChat}) && document.querySelector('#chat-log').textContent.includes('Here is the result.')`);
+    await until(`(${closedChat}) && document.querySelector('#chat-restore').hidden
+        && document.querySelector('#chat-log').textContent.includes('Here is the result.')`);
     emit('assistant.turn_start', {});
     emit('assistant.intent', { intent: 'Background work fixture' });
     emit('permission.requested', { requestId: 'archive-test', kind: 'read', title: 'Archived request', detail: 'fixture.md' });
@@ -2929,6 +3003,16 @@ async function checkChat(contents) {
         && document.querySelector('#chat-log').textContent.includes('Decisions ready.')`);
     assert.equal(await contents.executeJavaScript(`document.querySelector('#chat-finish-tracker').hidden`), true,
         'Grill with docs without a tracker does not offer unrelated tracker folders');
+    const desktopSwitch = `document.querySelector('#chat-desktop-computer-use')`;
+    await until(`${desktopSwitch}.matches(':enabled') && !${desktopSwitch}.closest('label').hidden`);
+    assert.match(await contents.executeJavaScript(`${desktopSwitch}.closest('label').title`), /app access is requested separately/i);
+    await contents.executeJavaScript(`${desktopSwitch}.click()`);
+    await until(`${desktopSwitch}.checked && !${desktopSwitch}.disabled
+        && document.querySelector('#chat-permissions').value === 'assisted' && !document.querySelector('#chat-permissions').disabled`);
+    assert.equal(chatDesktopUse, true);
+    await contents.executeJavaScript(`${desktopSwitch}.click()`);
+    await until(`!${desktopSwitch}.checked && !${desktopSwitch}.disabled`);
+    assert.equal(chatDesktopUse, false);
     emit('assistant.turn_start', {});
     emit('assistant.message', { messageId: 'missing-tracker', content: draft('Tracker folder: .scratch/missing\n\nNo spec or map exists yet.')
         .replace('Decisions ready.', 'Decisions ready; tracker planned.') });
@@ -2958,6 +3042,8 @@ async function checkChat(contents) {
     await contents.executeJavaScript(`document.querySelector('#chat-finish-complete').click()`);
     const disclosure = `document.querySelector('.timeline details')`;
     await until(`${disclosure}?.querySelector('.timeline-notes')?.textContent.includes('saved files only')`);
+    await until(`(${closedChat}) && !document.querySelector('#chat-restore').disabled
+        && document.querySelector('#chat-restore').checkVisibility()`);
     assert.equal(queue.find(item => item.id === skillRequest.workId).trackerFolder, '.scratch/corrected');
     projectWorkflows = [];
     await contents.executeJavaScript(`document.querySelector('#chat-close').click()`);
@@ -2974,6 +3060,13 @@ async function checkChat(contents) {
     await contents.executeJavaScript(`${editor}.value += '\\n- Verify references.'; ${editor}.dispatchEvent(new Event('input'));
         ${disclosure}.querySelector('.outcome-notes button.primary').click()`);
     await until(`${disclosure}?.querySelector('.timeline-notes')?.textContent.includes('Verify references.')`);
+    await contents.executeJavaScript(`document.querySelector('.open-chat').click()`);
+    await until(`(${closedChat}) && document.querySelector('#chat-restore').checkVisibility()`);
+    await contents.executeJavaScript(`document.querySelector('#chat-restore').click()`);
+    await until(`document.querySelector('#chat-dialog[open][data-read-only="false"]') && document.querySelector('#chat-restore').hidden
+        && !document.querySelector('#chat-input').readOnly && document.querySelector('#chat-log').textContent.includes('Decisions ready.')`);
+    assert.equal(queue.find(item => item.id === skillRequest.workId).currentStepId, skillRequest.stepId);
+    await contents.executeJavaScript(`document.querySelector('#chat-close').click()`);
 
     await contents.executeJavaScript(`document.querySelector('[data-work-id="fixture"] .item-select').click()`);
     const showChat = `Array.from(document.querySelectorAll('button')).find(button => button.textContent === 'Open chat')`;
@@ -3558,11 +3651,11 @@ async function checkComputerUseDownload(contents) {
     await execute(`document.querySelector('#settings-button').click()`);
     await until(`!document.querySelector('#settings-menu').matches(':popover-open')`);
     await execute(`document.querySelector('#settings-button').click()`);
-    await until(`${optIn}.checkVisibility() && !${optIn}.disabled && ${optIn}.textContent.includes('Enable')`);
+    await until(`${optIn}.checkVisibility() && !${optIn}.disabled && !${optIn}.checked`);
     await execute(`${optIn}.click()`);
-    await until(`${optIn}.textContent.includes('Disable') && !${optIn}.disabled`);
+    await until(`${optIn}.checked && !${optIn}.disabled`);
     await execute(`${optIn}.click()`);
-    await until(`${optIn}.textContent.includes('Enable') && !${optIn}.disabled`);
+    await until(`!${optIn}.checked && !${optIn}.disabled`);
     assert.equal(fixtureRetrievals, 3);
 }
 
@@ -3577,9 +3670,14 @@ async function checkComputerUseRelease(contents) {
     await until(`${card}.textContent.includes(${JSON.stringify(releaseUrl)})`);
     assert.equal(fixtureRetrievals, 0);
     await execute(`[...${card}.querySelectorAll('button')].find(button => button.textContent === 'Download').click()`);
-    await until(`document.querySelector('#settings-computer-use-status').textContent.includes('not qualified')`);
+    const toggle = `document.querySelector('#settings-computer-use-toggle')`;
+    await until(`${toggle}.checkVisibility() && !${toggle}.disabled && !${toggle}.checked`);
     assert.equal(await execute(`${button}.checkVisibility()`), false);
-    assert.equal(await execute(`document.querySelector('#settings-computer-use-toggle').checkVisibility()`), false);
+    assert.match(await execute(`document.querySelector('#settings-computer-use-limitations').textContent`), /other Copilot sessions/);
+    await execute(`${toggle}.click()`);
+    await until(`!${toggle}.disabled && ${toggle}.checked`);
+    await execute(`${toggle}.click()`);
+    await until(`!${toggle}.disabled && !${toggle}.checked`);
     assert.equal(fixtureRetrievals, 1);
 }
 
@@ -3618,7 +3716,15 @@ app.whenReady().then(async () => {
         for (const desktopWindow of [true, false]) {
             const directory = path.resolve('.scratch', `renderer-computer-use-release-${randomUUID()}`);
             fixtureRetrievals = 0;
-            computerUseReleaseFixture = { release: {
+            let enabled = false;
+            computerUseReleaseFixture = { profileClient: async (_directory, use) => use({
+                managedSettings: { resolve: async () => ({ account: 'fixture', resolved: { source: 'none', failClosed: false } }) },
+                plugins: {
+                    list: async () => ({ plugins: [{ name: 'computer-use', version: '0.1.102', source: 'builtin', enabled }] }),
+                    enable: async () => { enabled = true; },
+                    disable: async () => { enabled = false; }
+                }
+            }), release: {
                 directory, target: 'win32-x64', sdkVersion: '1.0.34', runtimeVersion: '1.0.112',
                 fixturePin: { sha256: createHash('sha256').update(releaseZip).digest('hex'), size: releaseZip.length },
                 fetch: async url => {

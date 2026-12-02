@@ -6,7 +6,7 @@ import { createTicketGraph, pickaxe } from './graph.mjs';
 import { installDiffPreview, installSubagentPreview } from './preview.mjs';
 import { installDictation } from './dictation.mjs';
 import { sessionFinishPanel, sessionTurnStatus } from './session-status.mjs';
-import { hasStepDelivery, isStepDeliveryUncertain, needsDeliveryVerification } from './step-state.mjs';
+import { hasStepDelivery, isStepDeliveryUncertain, needsDeliveryVerification, restorableChat } from './step-state.mjs';
 import { createChatSession, createSessionFeed } from './chat-session.mjs';
 import { createPendingRequests } from './chat-requests.mjs';
 import { createDownloadCard } from './download-card.mjs';
@@ -235,12 +235,13 @@ function observeChatMotion(...dialogs) {
     }
 }
 
-export function createChat({ token, request }) {
+export function createChat({ token, request, restoreChat }) {
     const dialog = $('#chat-dialog');
     observeChatMotion(dialog, $('#complete-workflow-dialog'));
     const log = $('#chat-log');
     const loading = $('#chat-loading');
     const readOnlyBadge = $('#chat-read-only');
+    const restoreButton = $('#chat-restore');
     const completeButton = $('#chat-finish-complete');
     const outcomeNotes = $('#chat-finish-notes');
     const trackerRow = $('#chat-finish-tracker');
@@ -278,7 +279,9 @@ export function createChat({ token, request }) {
         appendMessageAttachments, appendResumed, groupFinishedSummaries, updateToolGroup, renderMessage, makeToolRow, finishToolRow,
         linkDependentAction, describeRow, showProgress, clearProgress, stampMessage, stampSummary, syncStackTime, renderTurnDiff,
         dropQueuedTranscriptRenders, flushQueuedTranscriptRenders } =
-        createTranscriptRenderer({ log, showDiffPreview, summaryIcon, toolPreview, subagentStateLabels });
+        createTranscriptRenderer({ log, showDiffPreview, summaryIcon, toolPreview, subagentStateLabels,
+            loadMedia: ({ sessionId, id }) => request(`agent/media?${new URLSearchParams({ sessionId, id })}`, undefined, { blob: true })
+        });
     const pendingRequests = $('#chat-pending-requests');
     const updatePendingRequests = createPendingRequests($('#chat-pending-reveal'), pendingRequests, {
         getView: () => view,
@@ -316,6 +319,8 @@ export function createChat({ token, request }) {
         agent: $('#chat-agent'), mode: $('#chat-mode'), permissionMode: $('#chat-permissions'),
         model: $('#chat-model'), effort: $('#chat-effort')
     };
+    const desktopUse = $('#chat-desktop-computer-use');
+    const desktopUseControl = $('#chat-desktop-computer-use-control');
     const unavailableEffort = pickers.effort.options[0];
     let catalog;
     let catalogRequest;
@@ -352,7 +357,7 @@ export function createChat({ token, request }) {
     }
 
     function sessionInteractionReady() {
-        return !session.loading && Boolean(context?.starting ? context.catalogReady : session.hasSnapshot);
+        return !session.loading && !context?.desktopConnecting && Boolean(context?.starting ? context.catalogReady : session.hasSnapshot);
     }
 
     function currentActions() {
@@ -387,6 +392,7 @@ export function createChat({ token, request }) {
         dialog.dataset.readOnly = String(readOnly);
         dialog.dataset.starting = String(starting);
         readOnlyBadge.hidden = !readOnly;
+        syncRestoreButton();
         input.readOnly = waitingForSession || !actions.editable;
         input.disabled = actions.inputDisabled;
         if (input.readOnly || input.disabled) hideSkillMenu();
@@ -397,15 +403,21 @@ export function createChat({ token, request }) {
         $('#chat-files').disabled = waitingForSession || !actions.attach;
         $('#chat-attachments').inert = waitingForSession || !actions.attach;
         $('#chat-session-change').disabled = readOnly;
+        desktopUseControl.hidden = readOnly || starting || context?.setup || typeof context?.desktopComputerUse !== 'boolean';
+        desktopUse.disabled = waitingForSession || context?.desktopConnecting ||
+            view?.pending.size > 0 || !['idle', 'stopped'].includes(view?.status);
+        desktopUse.checked = Boolean(context?.desktopConnecting ? context.desktopRequested : context?.desktopComputerUse);
         for (const [key, picker] of Object.entries(pickers)) {
-            picker.disabled = readOnly || waitingForSession || !context.catalogReady || (key === 'effort'
+            picker.disabled = readOnly || waitingForSession || !context.catalogReady ||
+                (key === 'effort'
                 && !(catalog?.models.find(model => model.id === settings.model)?.efforts ?? []).length);
         }
+
         if (readOnly) {
             if (pickerMenu.matches(':popover-open')) {
                 pickerMenu.hidePopover();
             }
-            for (const control of dialog.querySelectorAll('.chat-card button:not(.chat-request-pager button), .chat-card textarea')) {
+            for (const control of dialog.querySelectorAll('.chat-card button:not(.chat-request-pager button), .chat-card textarea, .chat-card select')) {
                 control.disabled = true;
             }
         }
@@ -413,6 +425,19 @@ export function createChat({ token, request }) {
         syncSessionInfoControls(actions);
         renderFinish(actions);
         renderSlashOptions(skillMatch);
+    }
+
+    function syncRestoreButton() {
+        restoreButton.hidden = !isReadOnly() || !context?.restoreId;
+        restoreButton.disabled = Boolean(context?.restoring || context?.completing);
+        restoreButton.textContent = context?.restoring ? 'Restoring\u2026' : 'Restore chat';
+    }
+
+    function syncRestore(work) {
+        const restore = restorableChat(work);
+        context.restoreId = restore?.sessionId === context.sessionId && restore?.stepId === context.stepId
+            ? restore?.id : undefined;
+        syncRestoreButton();
     }
 
     function renderFinish(actions) {
@@ -949,6 +974,31 @@ export function createChat({ token, request }) {
     for (const [key, picker] of Object.entries(pickers)) {
         picker.onchange = () => { void changeSetting(key, picker.value); };
     }
+
+    desktopUse.onchange = async () => {
+        const opening = context;
+        if (desktopUse.disabled || !allowInteraction()) {
+            syncInteractionControls();
+            return;
+        }
+        const enabled = desktopUse.checked;
+        opening.desktopRequested = enabled;
+        opening.desktopConnecting = true;
+        syncInteractionControls();
+        try {
+            showError(null);
+            const result = await request('agent/desktop-computer-use', { sessionId: opening.sessionId, enabled });
+            if (context !== opening || !dialog.open) return;
+            opening.desktopComputerUse = result.desktopComputerUse;
+            settings = result.settings;
+            syncPickers();
+        } catch (error) {
+            if (context === opening && dialog.open) showError(error.message);
+        } finally {
+            opening.desktopConnecting = false;
+            if (context === opening && dialog.open) syncInteractionControls();
+        }
+    };
 
     // Combined picker menu ----------------------------------------------------
     // Paired pickers share one menu: the clicked picker's section starts unfolded, its partner folded.
@@ -1645,6 +1695,36 @@ export function createChat({ token, request }) {
         return card;
     }
 
+    function desktopApprovalCard(data) {
+        const card = element('div', undefined, 'chat-card');
+        const heading = element('div', undefined, 'chat-request-heading');
+        heading.append(element('p', 'DESKTOP COMPUTER USE', 'eyebrow'));
+        const actions = element('div', undefined, 'dialog-actions');
+        const answer = (decision, choice) => respond(card, {
+            kind: 'desktopApproval', requestId: data.requestId, decision, ...(choice === undefined ? {} : { choice })
+        });
+        const submit = button('Submit response', 'quiet', () => {
+            if (!select || select.value !== '') void answer('submit', select ? Number(select.value) : undefined);
+        });
+        card.append(heading, element('p', data.message),
+            element('p', 'The plugin determines the access granted. Workbench cannot verify that it is limited to this window or action.'));
+        let select;
+        if (data.choices.length) {
+            select = element('select');
+            select.setAttribute('aria-label', 'Plugin response');
+            const placeholder = new Option('Choose a response', '');
+            placeholder.disabled = true;
+            select.append(placeholder, ...data.choices.map((label, index) => new Option(label, String(index))));
+            select.value = '';
+            submit.disabled = true;
+            select.onchange = () => { submit.disabled = !select.value; };
+            card.append(select);
+        }
+        actions.append(button('Decline', 'quiet', () => answer('decline')), submit);
+        card.append(actions);
+        return card;
+    }
+
     const actionLabel = action => action.replace(/[_-]/g, ' ').replace(/^\w/, letter => letter.toUpperCase());
     const permissionOutcomes = {
         once: { label: 'Allowed once', tone: 'succeeded' },
@@ -1659,6 +1739,10 @@ export function createChat({ token, request }) {
 
     function answerOutcome(answer) {
         if (answer.kind === 'download') return (answer.action === 'build' ? buildOutcomes : downloadOutcomes)[answer.outcome];
+        if (answer.kind === 'desktopApproval') return {
+            label: answer.decision === 'submit' ? 'Response submitted' : answer.decision === 'decline' ? 'Declined' : 'Dismissed',
+            tone: 'neutral'
+        };
         return answer.kind === 'permission' ? permissionOutcomes[answer.decision]
             : answer.kind === 'input' ? answer.dismissed ? { label: 'Dismissed', tone: 'neutral' }
                 : { label: answer.answer, answer: answer.answer, tone: 'succeeded' }
@@ -1672,7 +1756,8 @@ export function createChat({ token, request }) {
         const [title, summary] = kind === 'permission' ? [data.title, firstSummaryLine(data.detail) || data.intention]
             : kind === 'download' ? [data.title, data.reason]
                 : kind === 'input' ? [data.dotnetScope ? '.NET analysis scope' : 'Question', firstSummaryLine(data.question)]
-                : ['Plan', firstSummaryLine(data.summary)];
+                : kind === 'desktopApproval' ? ['Desktop computer use', data.message]
+                    : ['Plan', firstSummaryLine(data.summary)];
         const row = element('details', undefined, `chat-tool chat-request ${outcome?.tone ?? 'neutral'}`);
         describeRow(row, { title, preview: summary, outcome: outcome?.label });
         row.dataset.kind = kind === 'permission' ? 'permission' : 'ask';
@@ -1689,6 +1774,7 @@ export function createChat({ token, request }) {
             line.append(label);
         }
         card.querySelectorAll('.dialog-actions, .chat-choices, .chat-freeform, textarea').forEach(node => node.remove());
+        if (kind === 'desktopApproval') card.querySelector('select')?.remove();
         card.querySelector('.permission-row:empty')?.remove();
         if (kind === 'download') card.querySelector('[role=status]')?.remove();
         if (kind === 'input') {
@@ -1759,7 +1845,8 @@ export function createChat({ token, request }) {
         if (!allowInteraction()) {
             return;
         }
-        const controls = card.querySelectorAll('button:not(.chat-request-pager button), textarea');
+        const controls = card.querySelectorAll('button:not(.chat-request-pager button), textarea, select');
+        const disabled = Array.from(controls, control => control.disabled);
         controls.forEach(control => { control.disabled = true; });
         try {
             showError(null);
@@ -1769,7 +1856,7 @@ export function createChat({ token, request }) {
                     card.classList.contains('resolved') ? undefined : Date.now()));
             }
         } catch (error) {
-            controls.forEach(control => { control.disabled = isReadOnly(); });
+            controls.forEach((control, index) => { control.disabled = isReadOnly() || disabled[index]; });
             showError(error.message);
         }
     }
@@ -1781,7 +1868,8 @@ export function createChat({ token, request }) {
             return;
         }
         const card = kind === 'download' ? downloadCard(data)
-            : kind === 'permission' ? permissionCard(data) : kind === 'input' ? inputCard(data) : planCard(data);
+            : kind === 'desktopApproval' ? desktopApprovalCard(data)
+                : kind === 'permission' ? permissionCard(data) : kind === 'input' ? inputCard(data) : planCard(data);
         // Keep the request's original transcript position for its resolved summary.
         const anchor = element('span', undefined, 'chat-request-anchor');
         anchor.hidden = true;
@@ -1810,6 +1898,7 @@ export function createChat({ token, request }) {
         switch (event.type) {
             case 'workbench.snapshot':
                 resetView(true);
+                context.desktopComputerUse = data.desktopComputerUse;
                 handoffStep = Boolean(data.handoff && data.handoff.workId === context.workId && data.handoff.stepId === context.stepId);
                 handoffDraft = handoffStep && finish && !context.starting && !context.readOnly ? data.handoff.draft : null;
                 duringReplay(() => {
@@ -1965,6 +2054,9 @@ export function createChat({ token, request }) {
             case 'workbench.plan':
                 addCard('plan', data);
                 break;
+            case 'workbench.desktopApproval':
+                addCard('desktopApproval', data);
+                break;
             case 'workbench.download':
             case 'workbench.download-progress':
                 addCard('download', data);
@@ -2010,6 +2102,12 @@ export function createChat({ token, request }) {
                 setStatus(sessionTurnStatus(view.status, event.type));
                 break;
             }
+            case 'workbench.desktopComputerUse':
+                if (!replaying) {
+                    context.desktopComputerUse = data.enabled;
+                    syncInteractionControls();
+                }
+                break;
             case 'workbench.released':
                 if (renderingOlderHistory) break;
                 if (!replaying) flushQueuedTranscriptRenders();
@@ -2175,7 +2273,7 @@ export function createChat({ token, request }) {
                 settings = currentSettings;
                 context.readOnly = readOnly;
                 syncPickers();
-                for (const control of log.querySelectorAll('.chat-card button, .chat-card textarea')) control.disabled = true;
+                for (const control of log.querySelectorAll('.chat-card button, .chat-card textarea, .chat-card select')) control.disabled = true;
                 if (log.children.length) appendPreviousStepDivider(view.stepTitle ?? context.previousStepTitle ?? 'Earlier conversation');
                 setStatus('idle');
                 showHistoryPager(sessionId, event.data.before);
@@ -2235,8 +2333,9 @@ export function createChat({ token, request }) {
     }
 
     function updateTickets(items) {
-        if (!dialog.open || context?.setup) return;
+        if (!dialog.open || !context || context.setup) return;
         const work = items.find(item => item.id === context.workId);
+        syncRestore(work);
         const live = isTicketImplementation() && !work?.closed && (context.starting || work?.currentStepId === context.stepId);
         if (context.liveTickets !== live) ticketPanel.open = live;
         context.liveTickets = live;
@@ -2352,6 +2451,7 @@ export function createChat({ token, request }) {
         context = { workId: work.id, stepId: step?.id, sessionId: work.sessionId, starting: false, readOnly, setup };
         finish = readOnly ? null : onFinish ?? null;
         prepare(work, step, workflow);
+        syncRestore(work);
         $('#chat-start').hidden = true;
         $('#chat-session-choice').hidden = true;
         setSendAction();
@@ -2892,6 +2992,22 @@ export function createChat({ token, request }) {
     }
     dialog.addEventListener('close', () => { if (!dialog.open) teardown(); });
     $('#chat-close').onclick = () => { if (!context?.setup) close(); };
+    restoreButton.onclick = async () => {
+        const opening = context;
+        if (restoreButton.hidden || restoreButton.disabled || !opening?.restoreId) return;
+        opening.restoring = true;
+        syncRestoreButton();
+        showError(null);
+        try {
+            const restored = await restoreChat(opening.workId, opening.restoreId);
+            if (context === opening && dialog.open) await openLive(restored);
+        } catch (error) {
+            if (context === opening && dialog.open) showError(error.message);
+        } finally {
+            opening.restoring = false;
+            if (context === opening) syncRestoreButton();
+        }
+    };
     $('#chat-continue').onclick = () => void submit({ resume: true });
     $('#chat-finish-more').onclick = () => {
         const details = $('#chat-finish-details');

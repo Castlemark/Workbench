@@ -151,6 +151,208 @@ async function hubFixture(t, options) {
 
 const settings = { agent: 'planner', mode: 'plan', permissionMode: 'manual', model: 'smart', effort: 'high' };
 
+test('an existing workflow chat can opt into desktop use only while idle and keeps its transcript', async t => {
+    const desktop = fakeClient();
+    desktop.resumeSession = async (sessionId, config) => {
+        const session = await desktop.createSession({ sessionId, ...config });
+        session.rpc.managedSettings = { get: async () => ({ source: 'none', failClosed: false }) };
+        session.rpc.permissions.setMode = async ({ mode }) => ({ success: true, mode });
+        return session;
+    };
+    const { hub, client } = await hubFixture(t, { desktopProfile: { openClient: async () => desktop } });
+    const { sessionId } = await hub.start({ settings, prompt: 'Workflow step', generatedRequest: { kind: 'step' } });
+    const original = client.sessions.get(sessionId);
+    original.emit('assistant.message', { content: 'Keep this transcript' });
+    original.emit('session.idle', {});
+    original.rpc.metadata.isProcessing = async () => ({ processing: true });
+    await assert.rejects(hub.enableDesktopForChat(sessionId), { code: 'SESSION_BUSY' });
+    assert.equal(desktop.sessions.size, 0);
+    original.rpc.metadata.isProcessing = async () => ({ processing: false });
+    const result = await hub.enableDesktopForChat(sessionId);
+    assert.equal(result.desktopComputerUse, true);
+    assert.equal(result.settings.permissionMode, 'manual');
+    assert.deepEqual(original.calls.at(-1), ['disconnect']);
+    const events = [];
+    await hub.subscribe(sessionId, event => events.push(event));
+    assert.ok(events[0].data.events.some(event => event.data.content === 'Keep this transcript'));
+    await hub.send(sessionId, { prompt: 'Read the dummy text' });
+    assert.ok(desktop.sessions.get(sessionId).calls.some(([call]) => call === 'send'));
+    const request = {
+        sessionId, elicitationSource: 'computer-use', mode: 'form', message: 'Copilot Computer Use wants to use Kate.',
+        requestedSchema: { type: 'object', properties: {
+            choice: { type: 'string', oneOf: [{ const: 'permit', title: 'Continue' }, { const: 'deny', title: 'Do not continue' }] }
+        } }
+    };
+    const elicit = desktop.sessions.get(sessionId).config.onElicitationRequest;
+    assert.deepEqual(await elicit({ ...request, elicitationSource: 'unrelated' }), { action: 'decline' });
+    assert.deepEqual(await elicit({ ...request, mode: 'url', url: 'https://example.invalid' }), { action: 'decline' });
+    assert.equal(events.at(-1).type, 'workbench.error');
+    const declined = elicit(request);
+    await hub.respond(sessionId, { kind: 'desktopApproval', requestId: events.at(-1).data.requestId, decision: 'decline' });
+    assert.equal((await declined).action, 'decline');
+    const response = elicit(request);
+    const { type, data } = events.at(-1);
+    assert.equal(type, 'workbench.desktopApproval');
+    assert.equal(data.message, request.message);
+    assert.deepEqual(data.choices, ['Continue', 'Do not continue']);
+    const answer = { kind: 'desktopApproval', requestId: data.requestId, decision: 'submit' };
+    await assert.rejects(hub.respond(sessionId, { ...answer, choice: 2 }));
+    await hub.respond(sessionId, { ...answer, choice: 0 });
+    assert.deepEqual(await response, { action: 'accept', content: { choice: 'permit' },
+        decisionContext: { outcome: 'prompted_user', source: 'human_response', surface: 'sdk', responseCapability: 'interactive' } });
+    await assert.rejects(hub.respond(sessionId, { ...answer, choice: 0 }), { code: 'NOT_FOUND' });
+    const pending = elicit(request);
+    await hub.closeDesktopSessions();
+    assert.deepEqual(await pending, { action: 'cancel' });
+});
+
+test('only explicit opt-in loads the profile plugin; policy denial and disable leave the saved chat available', async t => {
+    const desktop = fakeClient();
+    const ordinary = fakeClient();
+    ordinary.resumeSession = async (sessionId, config) => {
+        const session = await ordinary.createSession({ sessionId, ...config });
+        session.rpc.permissions.setMode = async ({ mode }) => ({ success: true, mode });
+        return session;
+    };
+    let policy = { source: 'none', failClosed: false };
+    desktop.resumeSession = async (sessionId, config) => {
+        const session = await desktop.createSession({ sessionId, ...config });
+        session.rpc.managedSettings = { get: async () => policy };
+        session.rpc.permissions.setMode = async ({ mode }) => ({ success: true, mode });
+        return session;
+    };
+    let enabled = true;
+    const { hub } = await hubFixture(t, {
+        createClient: async () => ordinary,
+        desktopProfile: { openClient: async () => enabled ? desktop : undefined }
+    });
+    const prompt = 'Inspect the disposable fixture app';
+    const { sessionId } = await hub.start({ settings: { ...settings, permissionMode: 'allow-all' }, prompt });
+    ordinary.sessions.get(sessionId).emit('session.idle', {});
+    assert.equal(desktop.sessions.size, 0);
+    policy = { source: 'server', failClosed: false, settings: { features: { computerUse: false } } };
+    await assert.rejects(hub.enableDesktopForChat(sessionId), /managed policy blocks/i);
+    assert.ok([...desktop.sessions.values()].every(session => !session.calls.some(([call]) => call === 'send')));
+    policy = { source: 'none', failClosed: false };
+    await hub.configure(sessionId, { permissionMode: 'allow-all' });
+    await hub.enableDesktopForChat(sessionId);
+    const session = desktop.sessions.get(sessionId);
+    assert.equal(session.config.permissionMode, 'allow-all');
+    const pendingApproval = session.config.onElicitationRequest({
+        sessionId, elicitationSource: 'computer-use', mode: 'form', message: 'Continue with the fixture app?',
+        requestedSchema: { type: 'object', properties: {} }
+    });
+    const events = [];
+    await hub.subscribe(sessionId, event => events.push(event));
+    const [{ requestId }] = events[0].data.pending;
+    await assert.rejects(hub.disableDesktopForChat(sessionId), { code: 'SESSION_BUSY' });
+    await hub.respond(sessionId, { kind: 'desktopApproval', requestId, decision: 'decline' });
+    assert.equal((await pendingApproval).action, 'decline');
+    assert.equal((await hub.configure(sessionId, { permissionMode: 'assisted' })).settings.permissionMode, 'assisted');
+    session.emit('assistant.message', { content: 'Keep this after switching off' });
+    const switched = await hub.disableDesktopForChat(sessionId);
+    assert.equal(switched.desktopComputerUse, false);
+    assert.equal(switched.settings.permissionMode, 'assisted');
+    assert.equal(ordinary.sessions.get(sessionId).config.permissionMode, 'assisted');
+    assert.ok(events.some(event => event.type === 'workbench.desktopComputerUse' && event.data.enabled === false));
+    const reopened = [];
+    await hub.subscribe(sessionId, event => reopened.push(event));
+    assert.ok(reopened[0].data.events.some(event => event.data.content === 'Keep this after switching off'));
+    await hub.enableDesktopForChat(sessionId);
+    enabled = false;
+    await hub.closeDesktopSessions();
+    assert.ok(desktop.sessions.get(sessionId).calls.some(([call]) => call === 'abort'));
+    await assert.rejects(hub.enableDesktopForChat(sessionId), { code: 'FORBIDDEN' });
+    await hub.send(sessionId, { prompt });
+    assert.ok(ordinary.sessions.get(sessionId).calls.some(([call]) => call === 'send'));
+    ordinary.sessions.get(sessionId).emit('session.idle', {});
+    enabled = true;
+    await hub.enableDesktopForChat(sessionId);
+    const beforeStep = desktop.sessions.get(sessionId);
+    await hub.start({ previousSessionId: sessionId, reuse: true, settings, prompt: 'Next workflow step',
+        generatedRequest: { kind: 'step' } });
+    assert.ok(beforeStep.calls.some(([call]) => call === 'abort'));
+    assert.ok(!beforeStep.calls.some(([call]) => call === 'send'));
+    assert.ok(ordinary.sessions.get(sessionId).calls.some(([call, options]) => call === 'send' && options.prompt === 'Next workflow step'));
+});
+
+test('workflow chats remember desktop enablement and disablement across hub restarts', async t => {
+    let savedDefault;
+    let profileEnabled = true;
+    const ordinary = fakeClient();
+    const desktop = fakeClient();
+    for (const copilot of [ordinary, desktop]) {
+        copilot.resumeSession = async (sessionId, config) => {
+            const session = await copilot.createSession({ sessionId, ...config });
+            session.rpc.managedSettings = { get: async () => ({ source: 'none', failClosed: false }) };
+            session.rpc.permissions.setMode = async ({ mode }) => ({ success: true, mode });
+            return session;
+        };
+    }
+    const options = {
+        createClient: async () => ordinary,
+        desktopProfile: { openClient: async () => profileEnabled ? desktop : undefined },
+        preferences: {
+            load: async () => ({}), save: async () => {},
+            loadDesktopDefault: async () => savedDefault,
+            saveDesktopDefault: async enabled => { savedDefault = enabled; }
+        }
+    };
+    async function desktopEnabled(hub, sessionId, workflowChat = true) {
+        const events = [];
+        const unsubscribe = await hub.subscribe(sessionId, event => events.push(event), { workflowChat });
+        unsubscribe();
+        return events.find(event => event.type === 'workbench.snapshot').data.desktopComputerUse;
+    }
+    const { hub: first } = await hubFixture(t, options);
+    const { sessionId } = await first.start({ settings, prompt: 'First workflow' });
+    assert.equal(await desktopEnabled(first, sessionId), false);
+    await first.enableDesktopForChat(sessionId);
+    await first.stop();
+
+    const { hub: restarted } = await hubFixture(t, options);
+    assert.equal(await desktopEnabled(restarted, sessionId), true);
+    const setup = await restarted.start({ settings, prompt: 'Project setup', generatedRequest: { kind: 'setup' } });
+    assert.equal(await desktopEnabled(restarted, setup.sessionId, false), false);
+    const fresh = await restarted.start({ settings, prompt: 'Generated workflow step', generatedRequest: { kind: 'step' } });
+    assert.equal(desktop.sessions.has(fresh.sessionId), false);
+    ordinary.sessions.get(fresh.sessionId).emit('session.idle', {});
+    await restarted.send(fresh.sessionId, { prompt: 'My first manual follow-up' }, { workflowChat: true });
+    assert.ok(desktop.sessions.get(fresh.sessionId).calls.some(([call]) => call === 'send'));
+
+    profileEnabled = false;
+    await restarted.closeDesktopSessions();
+    assert.equal(await desktopEnabled(restarted, sessionId), false);
+    assert.equal(savedDefault, true);
+    profileEnabled = true;
+    await restarted.enableDesktopForChat(sessionId);
+    await restarted.disableDesktopForChat(sessionId);
+    await restarted.stop();
+
+    const { hub: restartedOff } = await hubFixture(t, options);
+    assert.equal(await desktopEnabled(restartedOff, sessionId), false);
+});
+
+test('a cold workflow chat uses the saved permission mode without changing setup resumes', async t => {
+    let defaults = { ...settings, permissionMode: 'assisted' };
+    const { hub, client } = await hubFixture(t, {
+        preferences: { load: async () => defaults, save: async next => { defaults = next; } }
+    });
+    client.resumeSession = async (sessionId, config) => client.createSession({ sessionId, ...config });
+    const workflowId = randomUUID();
+    const setupId = randomUUID();
+    const events = [];
+    await hub.subscribe(workflowId, event => events.push(event), { workflowChat: true });
+    assert.equal(client.sessions.get(workflowId).config.permissionMode, 'assisted');
+    assert.equal(events[0].data.settings.permissionMode, 'assisted');
+    await hub.subscribe(setupId, () => {});
+    assert.equal(client.sessions.get(setupId).config.permissionMode, 'manual');
+    await hub.configure(workflowId, { permissionMode: 'allow-all' });
+    await hub.release(workflowId);
+    await hub.send(workflowId, { prompt: 'Continue the workflow' }, { workflowChat: true });
+    assert.equal(client.sessions.get(workflowId).config.permissionMode, 'allow-all');
+});
+
 async function desktopFixture(t) {
     const directory = path.resolve('.scratch', `hub-desktop-${randomUUID()}`);
     t.after(() => rm(directory, { recursive: true, force: true }));
@@ -2088,6 +2290,54 @@ test('start creates a configured session, sends attachments, and replacing it de
     assert.notEqual(second.sessionId, first.sessionId);
     assert.deepEqual(client.deleted, [first.sessionId]);
     assert.ok(session.calls.some(([kind]) => kind === 'disconnect'));
+});
+
+test('chat media exposes SDK images and sent files only to their owning session', async t => {
+    const { hub, client } = await hubFixture(t);
+    const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aDb0AAAAASUVORK5CYII=';
+    const { sessionId } = await hub.start({
+        settings, prompt: 'Read my attachments',
+        attachments: [
+            { name: 'photo.png', mimeType: 'image/png', data: png },
+            { name: 'notes.md', mimeType: 'application/octet-stream', data: Buffer.from('# Notes').toString('base64') },
+            { name: 'plain.txt', mimeType: 'text/plain', data: Buffer.from('Hello').toString('base64') },
+            { name: 'data.zip', mimeType: 'application/zip', data: 'UEs=' }
+        ]
+    });
+    const other = await hub.start({ settings, prompt: 'Separate chat' });
+    const session = client.sessions.get(sessionId);
+    const events = [];
+    t.after(await hub.subscribe(sessionId, event => events.push(event)));
+    const { attachments } = session.calls.find(([kind]) => kind === 'send')[1];
+    session.emit('user.message', { content: 'Read my attachments', attachments: [...attachments,
+        { type: 'file', path: path.join(os.tmpdir(), 'outside.txt'), displayName: 'outside.txt' }
+    ] });
+    const [photo, markdown, text, download, outside] = events.find(event => event.type === 'user.message').data.attachments;
+    assert.deepEqual([photo.preview, markdown.preview, text.preview, download.preview, outside],
+        ['image', 'markdown', 'text', null, 'outside.txt']);
+    assert.equal((await hub.readChatMedia(sessionId, markdown.id)).bytes.toString(), '# Notes');
+    assert.equal((await hub.readChatMedia(sessionId, download.id)).mimeType, 'application/octet-stream');
+    await assert.rejects(hub.readChatMedia(sessionId, attachments[1].path), { code: 'NOT_FOUND' });
+
+    session.emit('session.binary_asset', { assetId: 'sha256:fixture', type: 'image', mimeType: 'image/png', data: png });
+    session.emit('tool.execution_complete', { success: true, toolCallId: 'capture', result: {
+        content: 'Captured', binaryResultsForLlm: [{ type: 'image', mimeType: 'image/png', assetId: 'sha256:fixture' }]
+    } });
+    session.emit('tool.execution_complete', { success: true, toolCallId: 'missing', result: {
+        content: 'Captured', binaryResultsForLlm: [{ type: 'image', mimeType: 'image/png', omittedReason: 'size_limit' }]
+    } }, { id: 'tool-image-missing' });
+    session.emit('tool.execution_complete', { success: true, toolCallId: 'native', result: {
+        content: 'Captured', contents: [{ type: 'image', mimeType: 'image/png', data: png }]
+    } }, { id: 'tool-image-native' });
+    const results = Object.fromEntries(events.filter(event => event.type === 'tool.execution_complete')
+        .map(event => [event.data.toolCallId, event.data]));
+    assert.equal(results.missing.mediaUnavailable, true);
+    for (const media of [photo, results.capture.media[0], results.native.media[0]]) {
+        assert.equal(media.sessionId, sessionId);
+        assert.equal((await hub.readChatMedia(sessionId, media.id)).bytes.toString('base64'), png);
+        await assert.rejects(hub.readChatMedia(other.sessionId, media.id), { code: 'NOT_FOUND' });
+    }
+    assert.ok(!JSON.stringify(events).includes(png), 'Image bytes stay out of transcript events');
 });
 
 test('setup cannot accept a new turn while checking whether its session can be deleted', async t => {

@@ -61,13 +61,11 @@ describe desktop control for local Copilot sessions on Windows and macOS:
   It is off by default, subject to policy and OS permissions, and is not
   available for remote or cloud sessions in VS Code.
 
-Workbench supports selected-window screenshots and, on Windows, visible
-accessibility controls, control invocation, setting editable values, and
-vertical scrolling. Selection is per action, with separate approval for
-mutations. It does not send desktop keypresses or pointer drags, remember
-per-app grants, or offer desktop accessibility control on macOS. GitHub
-also exposes computer use through Copilot CLI; availability depends on the
-runtime and environment.
+Workbench uses the Copilot desktop computer-use plugin for screenshots and
+desktop interactions on Windows x64. It is an opt-in experiment; the plugin
+owns application access, and Workbench does not promise per-window or
+per-action grants. Desktop computer use is unavailable in Workbench on macOS.
+The isolated local browser is separate and does not require desktop opt-in.
 
 ## 3. Editor and workspace actions
 

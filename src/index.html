@@ -136,10 +136,11 @@
             </div>
         </div>
         <form id="chat-composer" class="chat-composer">
-            <p id="chat-read-only" class="chat-read-only" role="status" hidden>
+            <div id="chat-read-only" class="chat-read-only" hidden>
                 <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false"><rect x="3" y="7" width="10" height="7" rx="1.5"></rect><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"></path></svg>
-                <span>Read-only</span>
-            </p>
+                <span role="status">Read-only</span>
+                <button id="chat-restore" class="quiet" type="button" hidden>Restore chat</button>
+            </div>
             <ul id="chat-attachments" class="chat-attachments" aria-label="Attachments"></ul>
             <div class="chat-input-wrap">
                 <label for="chat-input" class="visually-hidden">Message</label>
@@ -156,6 +157,11 @@
                 <div class="chat-options">
                     <button id="chat-attach" type="button" class="chat-icon-button" aria-label="Attach files" title="Attach files"><span class="icon-plus" aria-hidden="true"></span></button>
                     <input id="chat-files" type="file" multiple hidden>
+                    <label id="chat-desktop-computer-use-control" class="settings-switch-row" title="Turn desktop computer use on or off for this chat and remember it for future workflow chats. App access is requested separately." hidden>
+                        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="9" rx="1.5"/><path d="M8 11.5v2m-3 0h6"/></svg>
+                        <input id="chat-desktop-computer-use" type="checkbox" role="switch" aria-label="Desktop computer use in this chat">
+                        <span class="settings-switch" aria-hidden="true"></span>
+                    </label>
                     <label class="chat-picker"><span class="visually-hidden">Agent</span><select id="chat-agent" title="Agent profile"></select></label>
                     <div class="chat-picker-group" role="group" aria-label="Mode and permissions">
                         <label class="chat-picker"><span class="visually-hidden">Mode</span><select id="chat-mode" title="Agent mode">

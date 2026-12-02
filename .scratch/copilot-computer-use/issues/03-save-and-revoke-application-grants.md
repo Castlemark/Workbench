@@ -1,19 +1,21 @@
 # 03: Authorize and pin Workbench's real asset source
 
-**What to build:** Establish a Workbench-managed download path for the real plugin. Track eligibility separately for each target. Bundling is deferred.
+**What to build:** Establish a Workbench-managed download path for the real Windows x64 plugin. macOS qualification and bundling are out of scope.
 
 **Blocked by:** None (authorization can proceed alongside fixture work)
 
-**Status:** claimed
+**Status:** resolved
 
 - [x] Document authorization from the rights holder or applicable terms for the exact route and target. Public availability or first-party use alone is not authorization.
-- [ ] Record compatible SDK, runtime, and plugin versions, trusted source, per-target digests, expected publisher signing identity, and update and rollback behavior.
+- [x] Record compatible SDK, runtime, and plugin versions, trusted source, digest, expected publisher signing identity, and update and rollback behavior for Windows x64.
 - [x] Do not fetch or bundle any real plugin before authorization applies to that route and target. Any later download requires explicit user consent.
 - [x] Keep unauthorized or unverified targets unavailable. Workbench-managed saved application grants are out of scope.
 
 Parent: [Revised spec](../spec.md)
 
 ## Comments
+
+**Current scope:** The maintainer deferred macOS acquisition and qualification. The Windows acquisition path satisfies this ticket; the remaining macOS signer and notarization work is not verified and does not block this feature. This supersedes the earlier notes keeping the ticket claimed.
 
 **2026-12-02 — Authorization scope reported by the Workbench maintainer.** The maintainer confirmed that GitHub gave permission for Workbench to initiate a user-approved download directly from GitHub Releases, cache the unmodified signed assets locally, and load them through the Copilot SDK on Windows x64 and macOS arm64. This is the maintainer's account of GitHub's confirmation, not a public license grant. Bundling and redistribution are not part of this route.
 
@@ -32,3 +34,5 @@ The bounded ZIP reader ([yauzl](https://github.com/thejoshwolfe/yauzl), MIT) is 
 A new reviewed pin uses a new directory when the tuple or digest changes and needs fresh consent if absent; old entries are never selected as fallback. No rollback selector, session switching, or shared helper update exists. Future execution or rollback must separately clear qualification, managed policy, and helper compatibility; leave execution off otherwise. Validation here uses controlled ZIP, download and signer fixtures in the Settings API and both renderer surfaces. It does not repeat the real-asset or registration probes, validate a clean packaged install, or establish consent, policy enforcement, Stop behavior, or safe desktop actions. macOS acquisition remains unavailable.
 
 Windows acquisition landed in `97091bc`; the acquisition and browser suites passed on the workflow branch after restoring the newly locked dependencies. The temporary worktree was removed. This ticket remains claimed because macOS publisher identity and native verification are outstanding; Windows acquisition is ready for separately approved Windows qualification under ticket 04, not for general activation.
+
+**2026-12-02 — Target status update.** Windows x64 acquisition is implemented, and the pinned SDK `1.0.34` / runtime `1.0.112` (protocol `3`) / plugin `0.1.102` combination has progressed beyond registration: [ticket 04](04-complete-desktop-interactions-and-screenshots.md) records a live Workbench decline and an approved text-only read. This is development evidence, not packaged qualification; that remains in [ticket 05](05-verify-packaged-replacement.md). New Windows pins use separate verified caches and never fall back automatically to older assets; no rollback selector is implemented. macOS arm64 remains unavailable pending publisher identity, native signature, and notarization verification. Keep this ticket claimed while it covers both targets; the open macOS work does not block Windows-only qualification.

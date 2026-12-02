@@ -4,6 +4,7 @@ import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { WorkbenchError, requireValue } from './errors.mjs';
 import { createNemotronDictation, maxDictationBytes } from './nemotron-dictation.mjs';
 import { createComputerUseAcquisition } from './computer-use-acquisition.mjs';
+import { createComputerUseProfile } from './computer-use-profile.mjs';
 import { createPrerequisiteDownload } from './prerequisite-download.mjs';
 import manifest from '../package.json' with { type: 'json' };
 
@@ -79,12 +80,25 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
     let tabCloseTimer;
     let closing = false;
     const acquisition = createComputerUseAcquisition(computerUse);
+    const createProfileClient = computerUse?.createProfileClient;
+    const withProfileClient = computerUse?.profileClient ?? (createProfileClient && (async (directory, use) => {
+        const client = createProfileClient(directory);
+        try {
+            await client.start();
+            return await use(client.rpc);
+        } finally {
+            await client.stop();
+        }
+    }));
+    const profile = acquisition.withVerifiedPlugin && withProfileClient
+        ? createComputerUseProfile(acquisition, withProfileClient, createProfileClient) : undefined;
     let acquisitionRequest;
     let acquisitionMessage;
     async function acquisitionState() {
         if (acquisitionRequest) return { state: 'pending', offer: acquisitionRequest.offer };
         const state = await acquisition.state();
-        const experiment = computerUse && !computerUse.release && await active.hub?.computerUseState?.();
+        const experiment = profile && state.state === 'installed' ? await profile.state()
+            : computerUse && !computerUse.release && await active.hub?.computerUseState?.();
         return acquisitionRequest ? { state: 'pending', offer: acquisitionRequest.offer }
             : { ...state, ...(acquisitionMessage && state.state === 'available' ? { message: acquisitionMessage } : {}),
                 ...(experiment && { experiment }) };
@@ -131,6 +145,16 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
     const settingsRoutes = {
         '/api/settings/computer-use/opt-in': jsonRoute(async input => {
             const context = active;
+            if (profile) {
+                requireValue(!closing && !acquisitionRequest, 'The desktop computer use plugin is unavailable.', 'FORBIDDEN');
+                requireValue(typeof input?.enabled === 'boolean', 'Choose whether desktop computer use should be enabled.');
+                try {
+                    await profile.set(input.enabled);
+                } finally {
+                    if (!input.enabled) await context.hub?.closeDesktopSessions?.();
+                }
+                return acquisitionState();
+            }
             requireValue(!closing && computerUse && !computerUse.release && context.hub?.setComputerUseEnabled,
                 'The desktop computer use experiment is unavailable.', 'FORBIDDEN');
             await context.hub.setComputerUseEnabled(input?.enabled);
@@ -341,7 +365,8 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
                 });
                 try {
                     unsubscribe = await hub.subscribe(sessionId, write, {
-                        earlyHistory: url.searchParams.get('history') === 'early', paged: url.searchParams.get('page') === 'latest'
+                        earlyHistory: url.searchParams.get('history') === 'early', paged: url.searchParams.get('page') === 'latest',
+                        workflowChat: !board.skillSetup?.ownsSession(sessionId)
                     });
                     if (response.destroyed) {
                         unsubscribe();
@@ -354,6 +379,14 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
             }
             if (board && request.method === 'GET' && url.pathname === '/api/project-files/attachment') {
                 const { bytes, mimeType } = await board.getProjectAttachment(url.searchParams.get('path'));
+                assertActive();
+                response.writeHead(200, { 'Content-Type': mimeType, 'Content-Disposition': 'attachment' });
+                response.end(bytes);
+                return;
+            }
+            if (board && request.method === 'GET' && url.pathname === '/api/agent/media') {
+                const sessionId = await ownedSession(url.searchParams.get('sessionId'));
+                const { bytes, mimeType } = await hub.readChatMedia(sessionId, url.searchParams.get('id'));
                 assertActive();
                 response.writeHead(200, { 'Content-Type': mimeType, 'Content-Disposition': 'attachment' });
                 response.end(bytes);
@@ -447,7 +480,7 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
                 '/api/close': jsonRoute(board.closeWork), '/api/context': jsonRoute(board.updateContext),
                 '/api/outcome-notes': jsonRoute(board.updateOutcomeNotes),
                 '/api/confirm': jsonRoute(board.confirmStep), '/api/retry': jsonRoute(board.allowRetry),
-                '/api/complete': jsonRoute(board.completeStep), '/api/choose': jsonRoute(board.choosePath),
+                '/api/complete': jsonRoute(board.completeStep), '/api/restore-chat': jsonRoute(board.restoreChat), '/api/choose': jsonRoute(board.choosePath),
                 '/api/finish-workflow': jsonRoute(board.finishWorkflow),
                 '/api/workflow-delivery': jsonRoute(async input => {
                     assertActive();
@@ -455,8 +488,19 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
                     return board.workflowDelivery(input);
                 }),
                 '/api/settings/workflow-delivery': jsonRoute(board.setWorkflowDeliveryMode),
-                '/api/agent/send': attachmentRoute(async ({ sessionId, ...input }) => hub.send(await ownedSession(sessionId), input)),
-                '/api/agent/settings': jsonRoute(async ({ sessionId, ...changes }) => hub.configure(await ownedSession(sessionId), changes)),
+                '/api/agent/send': attachmentRoute(async ({ sessionId, ...input }) => hub.send(await ownedSession(sessionId), input, {
+                    workflowChat: !board.skillSetup?.ownsSession(sessionId)
+                })),
+                '/api/agent/desktop-computer-use': jsonRoute(async ({ sessionId, enabled }) => {
+                    await ownedSession(sessionId);
+                    assertActive();
+                    requireValue(!board.skillSetup?.ownsSession(sessionId), 'Desktop computer use is unavailable in project setup.', 'FORBIDDEN');
+                    requireValue(typeof enabled === 'boolean', 'Choose whether desktop computer use should be enabled.');
+                    return enabled ? hub.enableDesktopForChat(sessionId) : hub.disableDesktopForChat(sessionId);
+                }),
+                '/api/agent/settings': jsonRoute(async ({ sessionId, ...changes }) => hub.configure(await ownedSession(sessionId), changes, {
+                    rememberPermissionMode: !board.skillSetup?.ownsSession(sessionId) && changes.permissionMode !== undefined
+                })),
                 '/api/agent/respond': jsonRoute(async ({ sessionId, ...answer }) => hub.respond(await ownedSession(sessionId), answer)),
                 '/api/agent/compact': jsonRoute(async ({ sessionId }) => hub.compact(await ownedSession(sessionId))),
                 '/api/agent/abort': jsonRoute(async ({ sessionId }) => hub.abort(await ownedSession(sessionId))),
@@ -505,6 +549,7 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
     server.on('error', error => { void reportError(error); });
     return {
         url: `${origin}/`,
+        desktopProfile: profile,
         setProject(board, hub, workflowSelection) {
             acquisitionRequest?.download.cancel();
             active = { board, hub, workflowSelection, token: randomBytes(32).toString('hex') };

@@ -29,6 +29,20 @@ The desktop app starts at 120% zoom. Use **Settings** in the header or
 **View** → **Zoom In** or **Zoom Out** to adjust it without changing VS Code.
 The Settings panel also shows the Workbench version and dictation availability,
 and lets you manage Copilot setup without leaving your project.
+The **Desktop computer use** download and setup controls are in that same
+Copilot setup section. After the Windows plugin is verified, use the separate
+switch to enable it for your Copilot profile. Installing it does not turn it on.
+In an idle workflow chat, use the switch beside the desktop icon to turn
+desktop computer use on or off without losing the transcript. The selected
+chat permission mode still applies to tool calls.
+Workbench remembers this choice for new and reopened workflow chats, even after
+restart. The Copilot profile switch and managed policy still control whether
+the plugin is available. The saved choice does not apply to project setup or
+automatically generated workflow turns.
+When the plugin asks for access, Workbench shows the plugin's prompt and choices.
+The plugin determines what access a response grants; Workbench cannot verify
+that it is limited to the named window or to a single action. Decline if the
+prompt does not describe the access you intend.
 
 To ask an agent for JavaScript or TypeScript diagnostics, turn on
 **JavaScript / TypeScript** under **Settings** → **Language analysis**. It is off
@@ -187,6 +201,12 @@ the draft. The chat supports:
 - **Immediate message feedback**: messages and their attachments appear as soon
   as you send them, then the confirmed transcript replaces the pending copy.
   If delivery fails or can't be confirmed, the draft stays in the composer.
+- **Attachment previews**: expand a sent attachment to preview a supported
+  image, Markdown, or plain-text file. Other files are available for download
+  when Workbench still has their bytes. Expand a screenshot's tool result to
+  preview or download the image if Copilot returned it. Older results may no
+  longer have downloadable bytes. Markdown previews don't load remote images
+  or activate links.
 - **Agent activity**: a swinging pickaxe marks the main agent's current activity.
 - **Stopped sessions**: **Stop** interrupts the current turn without undoing changes. Reopening the chat restores **Stopped** when the session history records a stop or shows that shutdown cancelled delegated work after the owning turn ended. **Continue session** immediately sends a resume request in the same session, asking the agent to restart cancelled subagents if applicable. Text and voice input are unavailable until the resume request is sent and the session is no longer stopped. Expand **Session resumed** in the transcript to read the prompt.
   The workflow chart checks the saved stop before you open the chat. The chat
@@ -220,7 +240,9 @@ the draft. The chat supports:
   not reduce the transcript viewport.
   When answering brings up a taller or shorter request, only the height animates.
   Permission buttons use the shorter layout, giving the preview more width when
-  both layouts take the same height.
+  both layouts take the same height. If the request is too tall for the panel,
+  its buttons stay visible while you scroll through the details. Long command
+  tokens wrap within the panel.
   Permission requests highlight **Allow for this session** when offered, otherwise
   **Allow once**. Approval always requires an explicit action.
 - **Skill startup feedback**: sending a workflow skill shows its request in
@@ -240,17 +262,13 @@ the draft. The chat supports:
   page, then capture the viewport or a named element. The native approval
   prompt grants access to one origin in a separate, unsigned-in browser.
   The agent can also read, navigate, click, hover, drag, type, and handle
-  JavaScript dialogs there. Close the browser to revoke access. For a desktop
-  screenshot, use the native window chooser; only the selected window's image
-  is sent to Copilot. On Windows, the agent can also inspect visible
-  accessibility controls, invoke a supported control, set an editable
-  value, or scroll. You select the window for every action and separately
-  confirm changes to controls. This does not send global desktop input,
-  run arbitrary browser scripts, or share existing browser tabs.
+  JavaScript dialogs there. Close the browser to revoke access. This browser
+  does not share existing tabs. Desktop screenshots and interactions require
+  the separate, default-off Copilot desktop computer-use experiment on Windows x64.
 - **Agent profile**: the default agent or any custom agent the repository exposes.
   An existing session's missing profile is labeled **unavailable** and cannot be selected as a new choice.
 - **Mode**: Interactive, Plan, or Autopilot.
-- **Permissions**: Manual (approve each tool request in the chat), Assisted (the runtime's judge model reviews each request; the workbench approves the ones it judges safe and shows the rest as cards with the judge's reason), or Allow all.
+- **Permissions**: Manual (approve each tool request in the chat), Assisted (the runtime's judge model reviews each request; the workbench approves the ones it judges safe and shows the rest as cards with the judge's reason), or Allow all. Workbench remembers your choice for new and reopened workflow chats, including after restart. This does not grant desktop app access.
 - **Model and effort**: choose **Standard** (clears any effort override and uses
   the model's default), **High**, or
   **Max**. High and Max are only offered when the selected model supports them.
@@ -674,6 +692,11 @@ waiting for input, a bar attached above the message box offers **Complete step**
 The bar keeps the latest reply visible if you're already at the bottom of the chat.
 **Complete step** shows a spinner while saving. Once confirmed, the bar becomes
 a **Read-only** badge and the transcript stays open.
+If you completed the step by mistake, select **Restore chat** on that badge.
+You can also reopen the previous chat from the dashboard to restore it.
+This reopens the same session and undoes the step completion and any path
+choice, until the next step starts or the workflow closes. It does not undo
+files, Git changes, or a tracker link saved during completion.
 Each workflow skill is asked to draft handoff notes with anything a fresh
 session needs: decisions, constraints, open questions, testing approach, and
 links to existing artifacts. When you select **Complete step**, Workbench saves

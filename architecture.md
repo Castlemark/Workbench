@@ -57,8 +57,16 @@ fixtures use the SDK's per-session plugin-directory option only with the fake
 client. Stop, release and disable close fixture chats through the shared
 session lifecycle, invalidating Workbench-owned approvals and requesting SDK
 abort; detached fixture chats are not resumed. Fixture testing does not verify
-real native signatures, application consent or native-helper shutdown. The real
-cache has no Agent Hub or SDK registration path.
+real native signatures, application consent or native-helper shutdown.
+
+The verified Windows release uses the SDK's built-in plugin path. Both
+renderers share the authenticated chat opt-in route. An idle workflow chat
+can reconnect with the same session ID after profile opt-in and policy checks.
+The chat's permission mode still applies to tool calls; the plugin's app
+requests require a separate response. The chat switch saves a Workbench default
+independently of Copilot profile enablement. New or cold-reopened workflow chats
+apply it when idle, after the same availability and policy checks as a manual
+toggle. Generated workflow turns and project setup do not inherit that default.
 
 ## UI colors
 

@@ -2,7 +2,6 @@ import { animateBlockSize, measureBlockSize } from './motion.mjs';
 
 export function createPendingRequests(reveal, list, { getView, isLoading, afterSwitch }) {
     let resize;
-    let lastWidth;
     const make = tag => document.createElement(tag);
     const pager = make('div');
     pager.className = 'chat-request-pager';
@@ -26,25 +25,27 @@ export function createPendingRequests(reveal, list, { getView, isLoading, afterS
     pager.append(previous, position, next);
 
     function fitPermissionActions() {
-        const row = list.querySelector('.permission-row:has(> pre)');
+        const row = list.querySelector('.permission-row');
         if (!row) return;
+        const card = row.parentElement;
+        card.removeAttribute('data-pin-actions');
         const preview = row.querySelector('pre');
-        row.removeAttribute('data-stacked');
-        const horizontalHeight = row.getBoundingClientRect().height;
-        const horizontalWidth = preview.getBoundingClientRect().width;
-        row.setAttribute('data-stacked', '');
-        const stackedHeight = row.getBoundingClientRect().height;
-        const stackedWidth = preview.getBoundingClientRect().width;
-        row.toggleAttribute('data-stacked', stackedHeight < horizontalHeight
-            || (stackedHeight === horizontalHeight && stackedWidth > horizontalWidth));
+        if (preview) {
+            row.removeAttribute('data-stacked');
+            const horizontalHeight = row.getBoundingClientRect().height;
+            const horizontalWidth = preview.getBoundingClientRect().width;
+            row.setAttribute('data-stacked', '');
+            const stackedHeight = row.getBoundingClientRect().height;
+            const stackedWidth = preview.getBoundingClientRect().width;
+            row.toggleAttribute('data-stacked', stackedHeight < horizontalHeight
+                || (stackedHeight === horizontalHeight && stackedWidth > horizontalWidth));
+        }
+        card.toggleAttribute('data-pin-actions', card.offsetHeight > list.clientHeight);
     }
 
-    new ResizeObserver(([entry]) => {
-        const { width } = entry.contentRect;
-        if (width === lastWidth) return;
-        lastWidth = width;
+    new ResizeObserver(() => {
         if (!reveal.inert) fitPermissionActions();
-    }).observe(reveal);
+    }).observe(list);
 
     function render(fallbackIndex = 0, closingCard) {
         const view = getView();
