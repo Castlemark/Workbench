@@ -9,6 +9,7 @@ import { eventNormalizer, normalizeEvent, pickerModelId, replayable, replayNorma
 import { createTurnEdits } from './agent-turn-edits.mjs';
 import { generatedTurnId } from './generated-request.mjs';
 import { createLanguageTool } from './language-tool.mjs';
+import { createPrerequisiteDownload } from './prerequisite-download.mjs';
 import { readHandoffDraft } from './markdown.mjs';
 
 import { WorkbenchError as AgentError, requireValue } from './errors.mjs';
@@ -411,47 +412,20 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
         const context = action ? { action } : {};
         requireValue(entry && !entry.summarizing, `${label} consent requires an interactive chat.`);
         if (invocationSignal?.aborted) throw new Error(`${label} cancelled.`);
-        const controller = new AbortController();
-        const { signal } = controller;
-        const { promise, resolve } = Promise.withResolvers();
-        const pending = registerInteraction(entry, 'download', { title, reason, source, toolCallId, ...context }, {
-            decide: resolve,
-            cancel() {
-                controller.abort();
-                resolve('cancel');
+        const download = createPrerequisiteDownload({ action }, perform, {
+            signal: invocationSignal,
+            onProgress(phase) {
+                pending.data = { ...pending.data, phase };
+                interactionEvent(entry, 'download-progress', pending.data);
             }
         });
-        const progress = phase => {
-            signal.throwIfAborted();
-            if (pending.data.phase === phase) return;
-            pending.data = { ...pending.data, phase };
-            interactionEvent(entry, 'download-progress', pending.data);
-        };
-        invocationSignal?.addEventListener('abort', pending.cancel, { once: true });
-        let outcome = 'failed';
+        const pending = registerInteraction(entry, 'download', { title, reason, source, toolCallId, ...context }, {
+            decide: download.answer, cancel: download.cancel
+        });
         try {
-            if (invocationSignal?.aborted) pending.cancel();
-            const decision = await promise;
-            signal.throwIfAborted();
-            if (decision === 'decline') {
-                outcome = 'declined';
-                throw new Error(`${label} declined.`);
-            }
-            const verified = await perform({ signal, progress });
-            signal.throwIfAborted();
-            outcome = 'ready';
-            return verified;
-        } catch (error) {
-            if (signal.aborted) {
-                outcome = 'cancelled';
-                if (action === 'build' && error.code === 'BUILD_CLEANUP_UNCONFIRMED')
-                    throw new Error(`${label} cancelled. ${error.message}`);
-                throw new Error(`${label} cancelled.`);
-            }
-            throw error;
+            return await download.completion;
         } finally {
-            invocationSignal?.removeEventListener('abort', pending.cancel);
-            settleInteraction(entry, pending, { outcome, ...context });
+            settleInteraction(entry, pending, { outcome: download.outcome, ...context });
         }
     }
 
@@ -943,14 +917,7 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
         requireValue(typeof requestId === 'string', 'A request ID is required.');
         const pending = pendingEntry(entry, requestId, kind);
         if (kind === 'download') {
-            const { decision } = answer;
-            requireValue(decision === 'cancel' || (!pending.data.phase && !pending.answered && ['approve', 'decline'].includes(decision)),
-                'Choose Download, Decline, or Cancel for this request.');
-            if (decision === 'cancel') pending.cancel();
-            else {
-                pending.answered = true;
-                pending.decide(decision);
-            }
+            pending.decide(answer.decision);
             return { ok: true };
         }
         if (kind === 'permission') {

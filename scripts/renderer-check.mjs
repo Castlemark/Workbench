@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import { createHash, generateKeyPairSync, randomUUID, sign } from 'node:crypto';
+import { rm } from 'node:fs/promises';
+import path from 'node:path';
 import { app, BrowserWindow } from 'electron';
 import { createDesktopUpdateNotifications } from '../src/desktop-update-notifications.mjs';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -387,6 +390,8 @@ async function checkBubbleTails(contents) {
     })()`);
 }
 
+let computerUseFixture;
+let fixtureRetrievals = 0;
 async function openDashboard(desktopWindow = journey === 'dashboard') {
     const project = { path: 'fixture', name: 'Renderer project', available: true };
     const zoomFactor = desktopWindow ? 1.2 : 1.25;
@@ -413,6 +418,7 @@ async function openDashboard(desktopWindow = journey === 'dashboard') {
         }
     }, {
         desktopWindow,
+        computerUse: computerUseFixture,
         updates: releaseNotifications,
         motionPreference: {
             load: async () => motionMode,
@@ -3504,11 +3510,74 @@ async function checkUpdateNotifications(contents) {
     assert.deepEqual(openedReleases, ['https://github.com/Castlemark/Workbench/releases/tag/v1.1.0']);
 }
 
+async function checkComputerUseDownload(contents) {
+    const execute = source => contents.executeJavaScript(source);
+    const button = `document.querySelector('#settings-computer-use-download')`;
+    const status = `document.querySelector('#settings-computer-use-status')`;
+    const card = `document.querySelector('#settings-computer-use-consent')`;
+    const answer = label => execute(`[...${card}.querySelectorAll('button')].find(button => button.textContent === '${label}').click()`);
+    await until(`document.querySelector('.workflow-graph .step.current')`);
+    await execute(`document.querySelector('#settings-button').click()`);
+    await until(`${button}?.checkVisibility() && !${button}.disabled`);
+    assert.equal(fixtureRetrievals, 0);
+    await execute(`${button}.click()`);
+    await until(`${card}.textContent.includes('Controlled Workbench fixture')`);
+    assert.equal(fixtureRetrievals, 0);
+    await answer('Decline');
+    await until(`${status}.textContent.includes('declined') && ${button}.checkVisibility()`);
+    assert.equal(fixtureRetrievals, 0);
+    await execute(`${button}.click()`);
+    await until(`${card}.textContent.includes('Controlled Workbench fixture')`);
+    await answer('Download');
+    await until(`${card}.textContent.includes('Downloading')`);
+    await answer('Cancel');
+    await until(`${status}.textContent.includes('cancelled') && ${button}.checkVisibility()`);
+    await execute(`${button}.click()`);
+    await until(`${card}.textContent.includes('Controlled Workbench fixture')`);
+    await answer('Download');
+    await until(`${status}.textContent.includes('Download failed') && ${button}.checkVisibility()`);
+    await execute(`${button}.click()`);
+    await until(`${card}.textContent.includes('Controlled Workbench fixture')`);
+    await answer('Download');
+    await until(`${status}.textContent.includes('installed and verified') && !${button}.checkVisibility()`);
+    assert.match(await execute(`${status}.textContent`), /not activated/);
+    await execute(`document.querySelector('#settings-button').click()`);
+    await until(`!document.querySelector('#settings-menu').matches(':popover-open')`);
+    await execute(`document.querySelector('#settings-button').click()`);
+    await until(`${status}.checkVisibility() && ${status}.textContent.includes('installed and verified')`);
+    assert.equal(fixtureRetrievals, 3);
+}
+
 app.whenReady().then(async () => {
     const check = { setup: checkSetup, dashboard: checkDashboard, chat: checkChat, completion: checkCompletion,
-        'skill-recommendations': checkSkillRecommendations, 'update-notifications': checkUpdateNotifications }[journey];
+        'skill-recommendations': checkSkillRecommendations, 'update-notifications': checkUpdateNotifications,
+        'computer-use-download': checkComputerUseDownload }[journey];
     if (!check) throw new Error(`Unknown renderer journey: ${journey}`);
-    if (journey === 'update-notifications') {
+    if (journey === 'computer-use-download') {
+        app.on('window-all-closed', () => {});
+        const { privateKey, publicKey } = generateKeyPairSync('ed25519');
+        for (const [desktopWindow, target] of [[true, 'win32-x64'], [false, 'darwin-arm64']]) {
+            const directory = path.resolve('.scratch', `renderer-computer-use-${randomUUID()}`);
+            const tuple = { target, sdkVersion: 'fixture-sdk', runtimeVersion: 'fixture-runtime', pluginVersion: 'fixture-plugin' };
+            const bytes = Buffer.from(JSON.stringify({ kind: 'workbench-computer-use-fixture', ...tuple }));
+            fixtureRetrievals = 0;
+            computerUseFixture = { ...tuple, directory, pin: { ...tuple, publisherKey: publicKey,
+                sha256: createHash('sha256').update(bytes).digest('hex'), signature: sign(null, bytes, privateKey) },
+            retrieve: async ({ signal }) => {
+                if (++fixtureRetrievals === 1) await delay(15_000, undefined, { signal });
+                if (fixtureRetrievals === 2) throw new Error('Fixture asset is missing.');
+                return bytes;
+            } };
+            try {
+                await check(await openDashboard(desktopWindow));
+            } finally {
+                window?.destroy();
+                await live?.close();
+                window = live = undefined;
+                await rm(directory, { recursive: true, force: true });
+            }
+        }
+    } else if (journey === 'update-notifications') {
         app.on('window-all-closed', () => {});
         for (const desktopWindow of [false, true]) {
             const contents = await openDashboard(desktopWindow);

@@ -1,8 +1,10 @@
 import http from 'node:http';
 import { readFile } from 'node:fs/promises';
-import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { WorkbenchError, requireValue } from './errors.mjs';
 import { createNemotronDictation, maxDictationBytes } from './nemotron-dictation.mjs';
+import { createComputerUseAcquisition } from './computer-use-acquisition.mjs';
+import { createPrerequisiteDownload } from './prerequisite-download.mjs';
 import manifest from '../package.json' with { type: 'json' };
 
 const assets = {
@@ -17,6 +19,7 @@ const assets = {
     '/client.mjs': ['client.mjs', 'text/javascript; charset=utf-8'],
     '/renderer-request.mjs': ['renderer-request.mjs', 'text/javascript; charset=utf-8'],
     '/settings.mjs': ['settings.mjs', 'text/javascript; charset=utf-8'],
+    '/download-card.mjs': ['download-card.mjs', 'text/javascript; charset=utf-8'],
     '/setup-panel.mjs': ['setup-panel.mjs', 'text/javascript; charset=utf-8'],
     '/dashboard-refresh.mjs': ['dashboard-refresh.mjs', 'text/javascript; charset=utf-8'],
     '/chat.mjs': ['chat.mjs', 'text/javascript; charset=utf-8'],
@@ -68,19 +71,29 @@ function authorized(supplied, token) {
 
 export async function serveWorkbench(initialBoard, reportError, initialHub, projects, {
     checkSetup, signIn, signInStatus, cancelSignIn, installSkills, onLastTabClosed, port = 0, desktopWindow = false,
-    dictation = createNemotronDictation(), desktopZoom, languageAdapters, motionPreference, updates
+    dictation = createNemotronDictation(), desktopZoom, languageAdapters, motionPreference, updates, computerUse
 } = {}) {
     let active = { board: initialBoard, hub: initialHub, token: randomBytes(32).toString('hex') };
     const streams = new Set();
     let connectedTabs = 0;
     let tabCloseTimer;
     let closing = false;
+    const acquisition = createComputerUseAcquisition(computerUse);
+    let acquisitionRequest;
+    let acquisitionMessage;
+    async function acquisitionState() {
+        if (acquisitionRequest) return { state: 'pending', offer: acquisitionRequest.offer };
+        const state = await acquisition.state();
+        return acquisitionRequest ? { state: 'pending', offer: acquisitionRequest.offer }
+            : acquisitionMessage && state.state === 'available' ? { ...state, message: acquisitionMessage } : state;
+    }
     const homeAssets = {
         '/': ['home.html', 'text/html; charset=utf-8'],
         '/home.mjs': ['home.mjs', 'text/javascript; charset=utf-8'],
         '/project-picker.mjs': assets['/project-picker.mjs'],
         '/renderer-request.mjs': assets['/renderer-request.mjs'],
         '/settings.mjs': assets['/settings.mjs'],
+        '/download-card.mjs': assets['/download-card.mjs'],
         '/setup-panel.mjs': assets['/setup-panel.mjs'],
         '/desktop-scrollbar.mjs': assets['/desktop-scrollbar.mjs'],
         '/motion.mjs': assets['/motion.mjs'],
@@ -114,6 +127,39 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
         return Object.fromEntries(adapterKeys.map(key => [key, settings?.[key] === true]));
     };
     const settingsRoutes = {
+        '/api/settings/computer-use/start': jsonRoute(async () => {
+            const context = active;
+            const state = await acquisitionState();
+            requireValue(context === active, 'The project has changed. Reload Workbench.', 'FORBIDDEN');
+            requireValue(!closing && !acquisitionRequest && state.state === 'available',
+                state.message ?? 'A download request is already in progress.');
+            const offer = { requestId: randomUUID(), ...acquisition.offer };
+            const download = createPrerequisiteDownload({}, acquisition.install, { onProgress: phase => { offer.phase = phase; } });
+            const pending = { offer, download };
+            const consentExpiry = setTimeout(download.cancel, 120_000);
+            consentExpiry.unref();
+            pending.answer = decision => {
+                download.answer(decision);
+                clearTimeout(consentExpiry);
+            };
+            acquisitionMessage = undefined;
+            acquisitionRequest = pending;
+            void download.completion.catch(error => {
+                if (acquisitionRequest === pending) {
+                    acquisitionMessage = download.outcome === 'failed' ? `Download failed. ${error.message}` : error.message;
+                }
+            }).finally(() => {
+                clearTimeout(consentExpiry);
+                if (acquisitionRequest === pending) acquisitionRequest = undefined;
+            });
+            return { offer };
+        }),
+        '/api/settings/computer-use/respond': jsonRoute(input => {
+            requireValue(acquisitionRequest && input?.requestId === acquisitionRequest.offer.requestId,
+                'That request is no longer pending.', 'NOT_FOUND');
+            acquisitionRequest.answer(input.decision);
+            return { ok: true };
+        }),
         ...(updates ? {
             '/api/settings/updates/check': jsonRoute(async () => { await updates.check(); return updates.state(); }),
             '/api/settings/updates/open-release': jsonRoute(async () => { await updates.openRelease(); return updates.state(); }),
@@ -320,7 +366,8 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
             const exactReads = {
                 '/api/settings': async () => ({ version: manifest.version, desktop: desktopWindow, dictation: Boolean(dictation),
                     zoom: desktopZoom?.(), languageAdapters: await adapterSettings(),
-                    workflowDelivery: await board?.workflowDeliveryMode?.() }),
+                    workflowDelivery: await board?.workflowDeliveryMode?.(), computerUse: await acquisitionState() }),
+                '/api/settings/computer-use': acquisitionState,
                 ...(projects ? { '/api/projects': projects.list } : {}),
                 ...(checkSetup ? { '/api/setup': checkSetup } : {}),
                 ...(signInStatus ? { '/api/setup/sign-in': signInStatus } : {}),
@@ -449,6 +496,7 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
     return {
         url: `${origin}/`,
         setProject(board, hub, workflowSelection) {
+            acquisitionRequest?.download.cancel();
             active = { board, hub, workflowSelection, token: randomBytes(32).toString('hex') };
             for (const stream of streams) {
                 stream.end();
@@ -456,6 +504,7 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
         },
         close: () => new Promise((resolve, reject) => {
             closing = true;
+            acquisitionRequest?.download.cancel();
             clearTimeout(tabCloseTimer);
             server.close(error => error ? reject(error) : resolve());
             server.closeAllConnections();

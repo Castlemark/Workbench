@@ -9,6 +9,7 @@ import { sessionFinishPanel, sessionTurnStatus } from './session-status.mjs';
 import { hasStepDelivery, isStepDeliveryUncertain, needsDeliveryVerification } from './step-state.mjs';
 import { createChatSession, createSessionFeed } from './chat-session.mjs';
 import { createPendingRequests } from './chat-requests.mjs';
+import { createDownloadCard } from './download-card.mjs';
 import { createComposerAttachments } from './chat-attachments.mjs';
 import { acceptsStepSkillInput } from './workflows.mjs';
 import { readHandoffDraft } from './markdown.mjs';
@@ -1559,10 +1560,6 @@ export function createChat({ token, request }) {
         return card;
     }
 
-    const downloadPhases = {
-        downloading: 'Downloading…', installing: 'Installing…', verifying: 'Verifying…', restoring: 'Restoring…',
-        building: 'Building…'
-    };
     const downloadOutcomes = {
         ready: { label: 'Verified', tone: 'succeeded' },
         declined: { label: 'Download declined', tone: 'neutral' },
@@ -1577,25 +1574,7 @@ export function createChat({ token, request }) {
     };
 
     function downloadCard(data) {
-        const build = data.action === 'build';
-        const card = element('div', undefined, 'chat-card download');
-        const heading = element('div', undefined, 'chat-request-heading');
-        heading.append(element('p', build ? 'BUILD APPROVAL' : 'DOWNLOAD REQUEST', 'eyebrow'), element('h3', data.title));
-        const status = element('p', undefined, 'hint');
-        status.setAttribute('role', 'status');
-        const actions = element('div', undefined, 'dialog-actions');
-        const answer = decision => respond(card, { kind: 'download', requestId: data.requestId, decision });
-        const cancel = button('Cancel', 'quiet', () => answer('cancel'));
-        const decline = button('Decline', 'quiet', () => answer('decline'));
-        const approve = button(build ? 'Approve build and network access' : 'Download', 'primary', () => answer('approve'));
-        card.setDownloadPhase = phase => {
-            status.textContent = downloadPhases[phase] ?? '';
-            if (phase && actions.firstChild !== cancel) actions.replaceChildren(cancel);
-            else if (!phase && actions.firstChild !== decline) actions.replaceChildren(decline, approve);
-        };
-        card.append(heading, element('p', data.reason, 'hint'), element('p', `Source: ${data.source}`, 'hint'), status, actions);
-        card.setDownloadPhase(data.phase);
-        return card;
+        return createDownloadCard(data, (card, decision) => respond(card, { kind: 'download', requestId: data.requestId, decision }));
     }
 
     function inputCard(data, answer = (card, value) => respond(card, { kind: 'input', requestId: data.requestId, answer: value })) {

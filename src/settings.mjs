@@ -1,10 +1,16 @@
 import { createRequest } from './renderer-request.mjs';
 import { createSetupPanel } from './setup-panel.mjs';
+import { createDownloadCard } from './download-card.mjs';
 import { setMotionPreference } from './motion.mjs';
 
 const token = document.querySelector('meta[name="workbench-token"]').content;
 const request = createRequest(token);
 const panel = document.querySelector('#settings-menu');
+const computerUseButton = document.querySelector('#settings-computer-use-download');
+const computerUseStatus = document.querySelector('#settings-computer-use-status');
+const computerUseConsent = document.querySelector('#settings-computer-use-consent');
+let computerUseTask;
+let computerUseOffer;
 setupUpdates();
 const status = document.querySelector('#settings-status');
 const languageStatus = document.querySelector('#settings-language-status');
@@ -50,14 +56,76 @@ function queueLanguageTask(update) {
     for (const adapter of adapters) adapter.disabled = true;
 }
 
+const computerUseRoute = 'settings/computer-use';
+const answerComputerUse = (offer, decision, keepalive = false) =>
+    request(`${computerUseRoute}/respond`, { requestId: offer.requestId, decision }, { keepalive });
+
+function dismissComputerUse() {
+    if (computerUseOffer) void answerComputerUse(computerUseOffer, 'cancel', true).catch(() => {});
+}
+window.addEventListener('pagehide', dismissComputerUse);
+
+function renderComputerUse(state) {
+    computerUseButton.hidden = state.state !== 'available';
+    computerUseStatus.textContent = state.message ?? 'A desktop computer use download request is in progress.';
+    computerUseStatus.dataset.status = state.state === 'installed' ? 'complete' : '';
+}
+
+computerUseButton.onclick = async () => {
+    computerUseButton.disabled = true;
+    computerUseTask = true;
+    try {
+        const { offer } = await request(`${computerUseRoute}/start`, {});
+        computerUseOffer = offer;
+        if (!panel.matches(':popover-open')) dismissComputerUse();
+        computerUseStatus.textContent = '';
+        computerUseButton.hidden = true;
+        const card = createDownloadCard(offer, async (card, decision) => {
+            const buttons = [...card.querySelectorAll('button')].filter(button => button.isConnected);
+            for (const button of buttons) button.disabled = true;
+            try {
+                await answerComputerUse(offer, decision);
+            } catch (error) {
+                computerUseStatus.textContent = error.message;
+                for (const button of buttons) button.disabled = false;
+            }
+        });
+        computerUseConsent.replaceChildren(card);
+        computerUseConsent.hidden = false;
+        card.querySelector('button').focus();
+        for (;;) {
+            const state = await request(computerUseRoute);
+            if (state.offer?.requestId !== offer.requestId) {
+                renderComputerUse(state);
+                break;
+            }
+            card.setDownloadPhase(state.offer.phase);
+            await new Promise(resolve => setTimeout(resolve, 150));
+        }
+    } catch (error) {
+        dismissComputerUse();
+        computerUseButton.hidden = false;
+        computerUseStatus.textContent = error.message;
+    } finally {
+        computerUseConsent.replaceChildren();
+        computerUseConsent.hidden = true;
+        computerUseButton.disabled = false;
+        computerUseTask = computerUseOffer = undefined;
+    }
+};
+
 panel.addEventListener('toggle', event => {
     if (!setup) (event.newState === 'open' ? settingsSetup : setupHome).append(setupPanel);
-    if (event.newState !== 'open') return;
+    if (event.newState !== 'open') {
+        dismissComputerUse();
+        return;
+    }
     setup?.refresh();
     status.textContent = 'Loading settings\u2026';
     queueLanguageTask(async () => {
         try {
             const settings = await request('settings');
+            if (!computerUseTask) renderComputerUse(settings.computerUse);
             confirmedAdapters = settings.languageAdapters;
             document.querySelector('#settings-version').textContent = settings.version;
             document.querySelector('#settings-runtime').textContent = settings.desktop ? 'Desktop app' : 'Browser / VS Code side tab';

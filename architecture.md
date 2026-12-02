@@ -40,6 +40,16 @@ Settings routes in every runtime. The server checks GitHub once per launch
 and streams update state to the renderer. The platform and architecture
 determine whether there is a compatible download, not how Workbench launched.
 
+The desktop computer use Settings experiment reuses the [.NET prerequisite
+decision lifecycle](src/prerequisite-download.mjs) and [progress
+card](src/download-card.mjs) without attaching a chat session. Both surfaces
+default to no authorized source. Only the test harness supplies a synthetic
+asset and signing key; Workbench verifies the pinned target and version tuple,
+digest, and fixture signature before publishing it to the fixture cache.
+This does not verify native signatures or enable SDK registration. See the
+[feasibility report](.scratch/copilot-computer-use/supported-plugin-path.md)
+for the remaining authorization and runtime gates.
+
 ## UI colors
 
 The shared roles in [base.css](src/base.css) define surface levels, text,
