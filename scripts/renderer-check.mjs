@@ -5,7 +5,7 @@ import path from 'node:path';
 import { app, BrowserWindow } from 'electron';
 import { createDesktopUpdateNotifications } from '../src/desktop-update-notifications.mjs';
 import { setTimeout as delay } from 'node:timers/promises';
-import { validateSettings } from '../src/agent-hub.mjs';
+import { createAgentHub, validateSettings } from '../src/agent-hub.mjs';
 import { WorkbenchError } from '../src/errors.mjs';
 import { serveWorkbench } from '../src/server.mjs';
 import { workflows } from '../src/workflows.mjs';
@@ -391,11 +391,16 @@ async function checkBubbleTails(contents) {
 }
 
 let computerUseFixture;
+let fixturePolicy;
 let fixtureRetrievals = 0;
 async function openDashboard(desktopWindow = journey === 'dashboard') {
     const project = { path: 'fixture', name: 'Renderer project', available: true };
     const zoomFactor = desktopWindow ? 1.2 : 1.25;
     let active = false;
+    const projectHub = computerUseFixture ? createAgentHub({
+        repo: project.path, computerUse: { ...computerUseFixture, policy: () => fixturePolicy,
+            createFixtureClient: async () => assert.fail('Settings opt-in must not create an SDK session') }
+    }) : hub;
     let motionMode = 'system';
     if (journey === 'update-notifications') {
         let checks = 0;
@@ -412,7 +417,7 @@ async function openDashboard(desktopWindow = journey === 'dashboard') {
         list: async () => ({ current: active ? project.path : null, lastOpened: project.path, busy: 0, projects: [project] }),
         open: async ({ path }) => {
             assert.equal(path, project.path);
-            live.setProject(board, hub, workflowSelection(project.path));
+            live.setProject(board, projectHub, workflowSelection(project.path));
             active = true;
             return { changed: true, name: project.name };
         }
@@ -3541,10 +3546,21 @@ async function checkComputerUseDownload(contents) {
     await answer('Download');
     await until(`${status}.textContent.includes('installed and verified') && !${button}.checkVisibility()`);
     assert.match(await execute(`${status}.textContent`), /not activated/);
+    const optIn = `document.querySelector('#settings-computer-use-toggle')`;
+    const limitations = `document.querySelector('#settings-computer-use-limitations')`;
+    assert.match(await execute(`${limitations}.textContent`), /chat approval is not an application grant/i);
+    assert.match(await execute(`${limitations}.textContent`), /does not confirm.*helper.*stopped/i);
+    assert.equal(await execute(`${optIn}.disabled`), true);
+    assert.match(await execute(`${status}.textContent`), /could not determine/i);
+    fixturePolicy = 'allowed';
     await execute(`document.querySelector('#settings-button').click()`);
     await until(`!document.querySelector('#settings-menu').matches(':popover-open')`);
     await execute(`document.querySelector('#settings-button').click()`);
-    await until(`${status}.checkVisibility() && ${status}.textContent.includes('installed and verified')`);
+    await until(`${optIn}.checkVisibility() && !${optIn}.disabled && ${optIn}.textContent.includes('Enable')`);
+    await execute(`${optIn}.click()`);
+    await until(`${optIn}.textContent.includes('Disable') && !${optIn}.disabled`);
+    await execute(`${optIn}.click()`);
+    await until(`${optIn}.textContent.includes('Enable') && !${optIn}.disabled`);
     assert.equal(fixtureRetrievals, 3);
 }
 
@@ -3561,6 +3577,7 @@ app.whenReady().then(async () => {
             const tuple = { target, sdkVersion: 'fixture-sdk', runtimeVersion: 'fixture-runtime', pluginVersion: 'fixture-plugin' };
             const bytes = Buffer.from(JSON.stringify({ kind: 'workbench-computer-use-fixture', ...tuple }));
             fixtureRetrievals = 0;
+            fixturePolicy = undefined;
             computerUseFixture = { ...tuple, directory, pin: { ...tuple, publisherKey: publicKey,
                 sha256: createHash('sha256').update(bytes).digest('hex'), signature: sign(null, bytes, privateKey) },
             retrieve: async ({ signal }) => {

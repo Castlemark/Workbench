@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ChildProcess, spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, generateKeyPairSync, randomUUID, sign } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
 import { mkdtemp, mkdir, readdir, readFile, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
 import os from 'node:os';
@@ -11,6 +11,7 @@ import { eventNormalizer, normalizeEvent, replayNormalizer } from '../src/agent-
 import { discoverRoslynSdk } from '../src/roslyn-diagnostics.mjs';
 import { createWorkbench } from '../src/store.mjs';
 import { serveWorkbench } from '../src/server.mjs';
+import { createComputerUseAcquisition } from '../src/computer-use-acquisition.mjs';
 
 test('completed file edits report line counts before the preview is clipped', () => {
     const diff = [
@@ -149,6 +150,122 @@ async function hubFixture(t, options) {
 }
 
 const settings = { agent: 'planner', mode: 'plan', permissionMode: 'manual', model: 'smart', effort: 'high' };
+
+async function desktopFixture(t) {
+    const directory = path.resolve('.scratch', `hub-desktop-${randomUUID()}`);
+    t.after(() => rm(directory, { recursive: true, force: true }));
+    const tuple = { target: 'win32-x64', sdkVersion: 'fixture-sdk', runtimeVersion: 'fixture-runtime', pluginVersion: 'fixture-plugin' };
+    const bytes = Buffer.from(JSON.stringify({ kind: 'workbench-computer-use-fixture', ...tuple }));
+    const { privateKey, publicKey } = generateKeyPairSync('ed25519');
+    const source = { directory, ...tuple, retrieve: async () => bytes, pin: { ...tuple, publisherKey: publicKey,
+        sha256: createHash('sha256').update(bytes).digest('hex'), signature: sign(null, bytes, privateKey) } };
+    await createComputerUseAcquisition(source).install({ signal: new AbortController().signal, progress() {} });
+    const client = fakeClient();
+    const desktop = fakeClient();
+    let policy = 'allowed';
+    const hub = createAgentHub({
+        repo: directory, attachmentDirectory: directory, createClient: async () => client,
+        computerUse: { ...source, policy: () => policy, createFixtureClient: async () => desktop }
+    });
+    t.after(() => hub.stop());
+    return { hub, client, desktop, directory, source, setPolicy: value => { policy = value; } };
+}
+
+test('a verified desktop fixture can be inspected only after opt-in and separate fake runtime consent', async t => {
+    const { hub, client, desktop } = await desktopFixture(t);
+    const prompt = 'Inspect the disposable fixture app';
+    const ordinary = await hub.start({ settings, prompt });
+    assert.equal(client.sessions.get(ordinary.sessionId).config.pluginDirectories, undefined);
+    assert.equal(desktop.sessions.size, 0);
+    assert.equal((await hub.computerUseState()).enabled, false);
+    await hub.setComputerUseEnabled(true);
+    const experimental = await hub.start({ settings, prompt });
+    const { sessionId } = experimental;
+    const session = desktop.sessions.get(sessionId);
+    const events = [];
+    await hub.subscribe(sessionId, event => events.push(event));
+    // The fake runtime models an independent app decision; it is not an SDK application-grant contract.
+    let appAllowed = false;
+    const send = session.send;
+    session.send = async options => {
+        const id = await send(options);
+        if (session.config.pluginDirectories?.length) {
+            session.emit('assistant.message', { content: appAllowed ? 'Fixture window: Test Notes' : 'Fixture app access denied.' });
+        }
+        return id;
+    };
+    const messages = () => events.filter(event => event.type === 'assistant.message').map(event => event.data.content);
+    session.emit('permission.requested', { requestId: 'host-approval', permissionRequest: { kind: 'shell', fullCommandText: 'echo fixture' } });
+    await hub.respond(sessionId, { kind: 'permission', requestId: 'host-approval', decision: 'once' });
+    await hub.send(sessionId, { prompt });
+    assert.deepEqual(messages(), ['Fixture app access denied.']);
+    appAllowed = true;
+    await hub.send(sessionId, { prompt });
+    assert.deepEqual(messages(), ['Fixture app access denied.', 'Fixture window: Test Notes']);
+});
+
+test('desktop fixture access fails closed for unknown or denied managed policy and invalid assets', async t => {
+    const { hub, desktop, directory, source, setPolicy } = await desktopFixture(t);
+    for (const [policy, reason] of [[undefined, /could not determine/i], ['denied', /managed policy denies/i]]) {
+        setPolicy(policy);
+        assert.match((await hub.computerUseState()).reason, reason);
+        await assert.rejects(hub.setComputerUseEnabled(true), reason);
+    }
+    setPolicy('allowed');
+    await hub.setComputerUseEnabled(true);
+    setPolicy('denied');
+    await assert.rejects(hub.start({ settings, prompt: 'Inspect the fixture app' }), /managed policy denies/i);
+    setPolicy('allowed');
+    await writeFile(path.join(directory, 'computer-use-fixtures', `${source.target}-${source.pin.sha256}.json`), 'invalid fixture');
+    await assert.rejects(hub.start({ settings, prompt: 'Inspect the fixture app' }), /could not be verified/i);
+    assert.equal(desktop.sessions.size, 0);
+});
+
+for (const action of ['Stop', 'release', 'disable']) {
+    test(`${action} requests desktop fixture cancellation and rejects late Workbench approval`, async t => {
+        const { hub, client, desktop } = await desktopFixture(t);
+        await hub.setComputerUseEnabled(true);
+        const prompt = 'Inspect the fixture app';
+        const { sessionId } = await hub.start({ settings, prompt });
+        const session = desktop.sessions.get(sessionId);
+        session.emit('permission.requested', { requestId: 'host-approval', permissionRequest: { kind: 'shell', fullCommandText: 'echo fixture' } });
+        assert.equal(hub.activity()[sessionId].status, 'waiting');
+        await (action === 'Stop' ? hub.abort(sessionId) : action === 'release' ? hub.release(sessionId) : hub.setComputerUseEnabled(false));
+        assert.ok(session.calls.some(([call]) => call === 'abort'));
+        assert.ok(session.calls.some(([call]) => call === 'disconnect'));
+        await assert.rejects(hub.respond(sessionId, { kind: 'permission', requestId: 'host-approval', decision: 'once' }), { code: 'NOT_FOUND' });
+        await assert.rejects(hub.send(sessionId, { prompt }), { code: 'NOT_FOUND' });
+        assert.ok(!session.calls.some(([call]) => call === 'permission'));
+        if (action === 'disable') {
+            const ordinary = await hub.start({ settings, prompt });
+            assert.equal(client.sessions.get(ordinary.sessionId).config.pluginDirectories, undefined);
+            assert.equal(desktop.sessions.size, 1);
+        }
+    });
+}
+
+test('disable closes a fixture session that is still opening without delivering its first turn', async t => {
+    const { hub, desktop } = await desktopFixture(t);
+    await hub.setComputerUseEnabled(true);
+    const started = Promise.withResolvers();
+    const finish = Promise.withResolvers();
+    const createSession = desktop.createSession;
+    desktop.createSession = async config => {
+        started.resolve(config.sessionId);
+        await finish.promise;
+        return createSession(config);
+    };
+    const opening = hub.start({ settings, prompt: 'Inspect the fixture app' });
+    const sessionId = await started.promise;
+    const disabling = hub.setComputerUseEnabled(false);
+    const rejected = assert.rejects(opening, { code: 'NOT_FOUND' });
+    finish.resolve();
+    await rejected;
+    assert.equal((await disabling).enabled, false);
+    const session = desktop.sessions.get(sessionId);
+    assert.ok(session.calls.some(([call]) => call === 'abort'));
+    assert.ok(!session.calls.some(([call]) => call === 'send'));
+});
 
 test('turn diffs update on confirmed writes and subtract changes reverted by a later patch', async t => {
     const repo = await mkdtemp(path.join(os.tmpdir(), 'workbench-turn-edits-'));

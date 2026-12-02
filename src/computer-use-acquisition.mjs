@@ -79,7 +79,7 @@ export function createComputerUseAcquisition({
         }
     }
 
-    return { state, install, offer: {
+    return { state, install, fixtureDirectory: cache && path.resolve(cache), offer: {
         title: 'Desktop computer use fixture',
         reason: 'Workbench will verify and store a synthetic fixture. This will not activate desktop computer use.',
         source: 'Controlled Workbench fixture'

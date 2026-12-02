@@ -10,6 +10,7 @@ import { createTurnEdits } from './agent-turn-edits.mjs';
 import { generatedTurnId } from './generated-request.mjs';
 import { createLanguageTool } from './language-tool.mjs';
 import { createPrerequisiteDownload } from './prerequisite-download.mjs';
+import { createComputerUseAcquisition } from './computer-use-acquisition.mjs';
 import { readHandoffDraft } from './markdown.mjs';
 
 import { WorkbenchError as AgentError, requireValue } from './errors.mjs';
@@ -146,7 +147,7 @@ function modelListNotices(model) {
     };
 }
 
-export function createAgentHub({ repo, attachmentDirectory, createClient, agentBrowser, languageAdapters, loadTypeScript, roslynDirectory, dotnetScopeFile, dotnetHost, readSavedHistory = savedSessionHistory, preferences = { load: async () => ({}), save: async () => {} }, log = () => {} }) {
+export function createAgentHub({ repo, attachmentDirectory, createClient, agentBrowser, languageAdapters, loadTypeScript, roslynDirectory, dotnetScopeFile, dotnetHost, readSavedHistory = savedSessionHistory, preferences = { load: async () => ({}), save: async () => {} }, computerUse, log = () => {} }) {
     const languageTool = createLanguageTool({ repo, languageAdapters, loadTypeScript, roslynDirectory, dotnetScopeFile,
         chooseDotnetScope, dotnetHost, runDownload, log });
     let clientPromise;
@@ -158,6 +159,57 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
     const live = new Map();
     const attaching = new Map();
     const savedStatuses = new Map();
+    // Test harness only: neither effective policy nor a compatible plugin is available to the production host.
+    const acquisition = computerUse && createComputerUseAcquisition(computerUse);
+    let computerUseEnabled = false;
+    let fixtureEpoch = 0;
+    const fixtureIds = new Set();
+    const closingFixtures = new Map();
+
+    function fixturePolicyBlock() {
+        let policy;
+        try { policy = computerUse?.policy?.(); } catch { /* No trustworthy policy result. */ }
+        return policy === 'allowed' ? undefined : policy === 'denied' ? 'Managed policy denies the desktop computer use experiment.'
+            : 'Workbench could not determine whether managed policy permits the desktop computer use experiment.';
+    }
+
+    async function fixtureAvailability() {
+        if (typeof computerUse?.createFixtureClient !== 'function') return { reason: 'No fake SDK client is configured.' };
+        const asset = await acquisition.state();
+        const reason = fixturePolicyBlock() ?? (asset.state === 'installed' ? undefined : asset.message);
+        return reason ? { reason } : { directory: acquisition.fixtureDirectory };
+    }
+
+    async function computerUseState() {
+        const { directory, reason } = await fixtureAvailability();
+        return { enabled: computerUseEnabled, available: Boolean(directory), reason };
+    }
+
+    async function setComputerUseEnabled(enabled) {
+        requireValue(typeof enabled === 'boolean', 'Choose whether to enable the desktop computer use fixture.');
+        if (enabled) {
+            const epoch = fixtureEpoch;
+            const { reason } = await fixtureAvailability();
+            requireValue(!reason, reason);
+            requireValue(epoch === fixtureEpoch && !closingFixtures.size, 'The fixture session is closing.', 'SESSION_BUSY');
+            computerUseEnabled = true;
+        } else {
+            computerUseEnabled = false;
+            fixtureEpoch += 1;
+            for (const [id, entry] of live) if (entry.fixture) void release(id);
+            await Promise.all(closingFixtures.values());
+        }
+        return computerUseState();
+    }
+
+    function requireOpenFixture(entry) {
+        requireValue(live.get(entry.sessionId) === entry, 'The desktop computer use fixture session was closed.', 'NOT_FOUND');
+        const reason = fixturePolicyBlock();
+        if (reason) {
+            void release(entry.sessionId);
+            throw new AgentError('FORBIDDEN', reason);
+        }
+    }
 
     function client() {
         clientPromise ??= (async () => {
@@ -327,6 +379,7 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
     }
 
     function handle(entry, event) {
+        if (entry.fixture && live.get(entry.sessionId) !== entry) return;
         if (entry.replaying) {
             entry.replaying.push({ event, runtime: true });
             return;
@@ -455,17 +508,19 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
         };
     }
 
-    async function register(sessionId, open, settings, replaying) {
+    async function register(sessionId, open, settings, replaying, fixture) {
         const entry = {
             sessionId, session: null, events: [], listeners: new Set(), pending: new Map(), assisting: new Set(),
             status: 'idle', seq: 0, historyKey: randomUUID(), settings, deliveries: 0, compacting: false, replaying,
-            normalize: eventNormalizer(fusionRoutingIds), turnEdits: createTurnEdits(path.resolve(repo), log)
+            normalize: eventNormalizer(fusionRoutingIds), turnEdits: createTurnEdits(path.resolve(repo), log), fixture
         };
         live.set(sessionId, entry);
         try {
-            entry.session = await open(event => handle(entry, event));
+            const opening = open(event => handle(entry, event));
+            if (fixture) entry.opening = opening;
+            entry.session = await opening;
         } catch (error) {
-            live.delete(sessionId);
+            if (live.get(sessionId) === entry) live.delete(sessionId);
             throw error;
         }
         return entry;
@@ -570,6 +625,11 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
         requireValue(sessionIdText(sessionId), 'A valid session ID is required.');
         if (attaching.has(sessionId)) return attaching.get(sessionId).ready;
         const existing = live.get(sessionId);
+        if (fixtureIds.has(sessionId)) {
+            requireValue(existing, 'The desktop computer use fixture session was closed.', 'NOT_FOUND');
+            await existing.opening;
+            requireOpenFixture(existing);
+        }
         if (existing?.session) {
             requireValue(!existing.deleting, 'Wait for the setup session to finish closing.', 'SESSION_BUSY');
             return existing;
@@ -625,6 +685,7 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
             try {
                 const files = await toAttachments(entry.sessionId, attachments);
                 const lastTurnEvent = entry.lastTurnEvent;
+                if (entry.fixture) requireOpenFixture(entry);
                 const messageId = await entry.session.send({
                     ...message, ...(clientTurnId ? { clientTurnId } : {}),
                     attachments: files, agentMode: entry.settings.mode ?? 'interactive'
@@ -753,18 +814,40 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
             entry = await attach(previousSessionId);
             await configure(previousSessionId, settings);
         } else {
-            const copilot = await client();
+            const ordinaryClient = await client();
+            const epoch = fixtureEpoch;
+            const { directory: fixture, reason } = computerUseEnabled ? await fixtureAvailability() : {};
+            requireValue(!reason, reason, 'FORBIDDEN');
             if (previousSessionId) {
                 await remove(previousSessionId);
             }
             const sessionId = reserveSession ? await reserveSession() : randomUUID();
+            const fixtureOwner = fixture ? {} : undefined;
+            if (fixture) {
+                requireValue(epoch === fixtureEpoch, 'Desktop computer use fixture was disabled.', 'FORBIDDEN');
+                fixtureIds.add(sessionId);
+            }
             try {
-                entry = await register(sessionId, onEvent => copilot.createSession({ ...sessionConfig(settings), sessionId, onEvent }), settings);
+                entry = await register(sessionId, async onEvent => {
+                    const copilot = fixture ? (fixtureOwner.client = await computerUse.createFixtureClient({ workingDirectory: repo, logLevel: 'error' }))
+                        : ordinaryClient;
+                    if (fixture) {
+                        await copilot.start();
+                        const block = fixturePolicyBlock();
+                        requireValue(epoch === fixtureEpoch && live.has(sessionId) && !block,
+                            block ?? 'The desktop computer use fixture session was closed.', 'FORBIDDEN');
+                    }
+                    return copilot.createSession({
+                        ...sessionConfig(settings), sessionId, onEvent, ...(fixture ? { pluginDirectories: [fixture] } : {})
+                    });
+                }, settings, undefined, fixtureOwner);
             } catch (error) {
+                if (fixtureOwner?.client && !closingFixtures.has(sessionId)) await stopFixtureClient(fixtureOwner.client);
                 throw Object.assign(new AgentError('AGENT_UNAVAILABLE', `Cannot create the session: ${error.message}`), { previousDeleted: Boolean(previousSessionId) });
             }
         }
         try {
+            if (entry.fixture) requireOpenFixture(entry);
             if (!reuse && settings.mode !== 'interactive') {
                 await entry.session.rpc.mode.set({ mode: settings.mode });
             }
@@ -914,6 +997,7 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
 
     async function respond(sessionId, { requestId, kind, ...answer }) {
         const entry = await attach(sessionId);
+        if (entry.fixture) requireOpenFixture(entry);
         requireValue(typeof requestId === 'string', 'A request ID is required.');
         const pending = pendingEntry(entry, requestId, kind);
         if (kind === 'download') {
@@ -1183,6 +1267,10 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
     }
 
     async function abort(sessionId) {
+        if (fixtureIds.has(sessionId)) {
+            await release(sessionId);
+            return { ok: true };
+        }
         const entry = await attach(sessionId);
         requireValue(!entry.summarizing, 'Wait for the workflow summary to finish.', 'SESSION_BUSY');
         agentBrowser?.close(sessionId);
@@ -1194,7 +1282,7 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
     async function release(sessionId) {
         const entry = live.get(sessionId);
         if (!entry) {
-            return;
+            return closingFixtures.get(sessionId);
         }
         live.delete(sessionId);
         savedStatuses.delete(sessionId);
@@ -1203,16 +1291,41 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
         for (const pending of entry.pending.values()) {
             pending.resolve?.({ answer: 'The user closed this session.', wasFreeform: true, approved: false });
         }
+        if (entry.fixture) {
+            for (const pending of entry.pending.values()) {
+                settleInteraction(entry, pending, { dismissed: true });
+            }
+            entry.assisting.clear();
+        }
         emit(entry, { type: 'workbench.released', id: randomUUID(), timestamp: new Date().toISOString(), data: {} });
         entry.listeners.clear();
+        if (entry.fixture) {
+            const closing = closeFixture(entry).finally(() => closingFixtures.delete(sessionId));
+            closingFixtures.set(sessionId, closing);
+            return closing;
+        }
         await entry.session?.disconnect().catch(error => log(`Disconnect failed: ${error.message}`));
     }
 
+    async function stopFixtureClient(client) {
+        await client?.stop().catch(error => log(`Desktop fixture client shutdown request failed: ${error.message}`));
+    }
+
+    async function closeFixture(entry) {
+        const session = await entry.opening.catch(() => null);
+        // These SDK calls request cancellation and detach the chat, not native-helper quiescence.
+        await session?.abort().catch(error => log(`Desktop fixture cancellation request failed: ${error.message}`));
+        await session?.disconnect().catch(error => log(`Desktop fixture disconnect failed: ${error.message}`));
+        await stopFixtureClient(entry.fixture.client);
+    }
+
     async function hasSession(sessionId) {
+        if (fixtureIds.has(sessionId)) return live.has(sessionId);
         return live.has(sessionId) || Boolean(await (await client()).getSessionMetadata(sessionId));
     }
 
     async function remove(sessionId, { strict = false, requireIdle = false, allowMissing = false } = {}) {
+        if (!strict && fixtureIds.has(sessionId)) return release(sessionId);
         if (allowMissing && !await hasSession(sessionId)) return;
         if (strict) {
             const entry = requireIdle ? await attach(sessionId) : undefined;
@@ -1242,6 +1355,7 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
     }
 
     async function stop() {
+        if (acquisition) await setComputerUseEnabled(false);
         await Promise.all([...live.keys()].map(release));
         if (clientPromise) {
             await (await clientPromise.catch(() => null))?.stop();
@@ -1273,5 +1387,5 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
         return live.has(sessionId) && !attaching.has(sessionId) ? activity()[sessionId] : saved;
     }
 
-    return { warmClient, catalog, listSkills, listCommands, start, send, configure, summarize, respond, subscribe, olderHistory, sessionInfo, mcpInfo, compact, abort, release, remove, hasSession, stop, busyCount, activity, activityFor, isLive: sessionId => live.has(sessionId) };
+    return { warmClient, catalog, listSkills, listCommands, start, send, configure, summarize, respond, subscribe, olderHistory, sessionInfo, mcpInfo, compact, abort, release, remove, hasSession, stop, busyCount, activity, activityFor, computerUseState, setComputerUseEnabled, isLive: sessionId => live.has(sessionId) };
 }

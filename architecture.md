@@ -46,7 +46,13 @@ card](src/download-card.mjs) without attaching a chat session. Both surfaces
 default to no authorized source. Only the test harness supplies a synthetic
 asset and signing key; Workbench verifies the pinned target and version tuple,
 digest, and fixture signature before publishing it to the fixture cache.
-This does not verify native signatures or enable SDK registration. See the
+The Agent Hub test seam additionally requires a fake SDK factory, an explicit
+allow from the injected policy fixture, and a fresh Settings opt-in. Verified
+fixtures use the SDK's per-session plugin-directory option only with the fake
+client. Stop, release and disable close fixture chats through the shared
+session lifecycle, invalidating Workbench-owned approvals and requesting SDK
+abort; detached fixture chats are not resumed. None of this verifies native
+signatures, application consent or native-helper shutdown. See the
 [feasibility report](.scratch/copilot-computer-use/supported-plugin-path.md)
 for the remaining authorization and runtime gates.
 

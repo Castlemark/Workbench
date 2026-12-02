@@ -9,8 +9,11 @@ const panel = document.querySelector('#settings-menu');
 const computerUseButton = document.querySelector('#settings-computer-use-download');
 const computerUseStatus = document.querySelector('#settings-computer-use-status');
 const computerUseConsent = document.querySelector('#settings-computer-use-consent');
+const computerUseExperiment = document.querySelector('#settings-computer-use-experiment');
+const computerUseToggle = document.querySelector('#settings-computer-use-toggle');
 let computerUseTask;
 let computerUseOffer;
+let computerUseEnabled = false;
 setupUpdates();
 const status = document.querySelector('#settings-status');
 const languageStatus = document.querySelector('#settings-language-status');
@@ -66,10 +69,36 @@ function dismissComputerUse() {
 window.addEventListener('pagehide', dismissComputerUse);
 
 function renderComputerUse(state) {
-    computerUseButton.hidden = state.state !== 'available';
     computerUseStatus.textContent = state.message ?? 'A desktop computer use download request is in progress.';
+    const experiment = state.experiment;
+    computerUseEnabled = experiment?.enabled === true;
+    computerUseButton.hidden = state.state !== 'available' || computerUseEnabled;
+    computerUseExperiment.hidden = !experiment || (state.state !== 'installed' && !computerUseEnabled);
+    computerUseToggle.disabled = !computerUseEnabled && !experiment?.available;
+    computerUseToggle.textContent = computerUseEnabled ? 'Disable fixture experiment' : 'Enable fixture experiment';
+    if (!computerUseExperiment.hidden) {
+        if (computerUseEnabled && experiment.available) {
+            computerUseStatus.textContent = 'Fixture experiment enabled for new chats. No real desktop access.';
+        } else if (experiment.reason && experiment.reason !== state.message) {
+            computerUseStatus.textContent += ` ${experiment.reason}`;
+        }
+    }
     computerUseStatus.dataset.status = state.state === 'installed' ? 'complete' : '';
 }
+
+computerUseToggle.onclick = async () => {
+    computerUseToggle.disabled = true;
+    computerUseTask = true;
+    try {
+        renderComputerUse(await request(`${computerUseRoute}/opt-in`, { enabled: !computerUseEnabled }));
+    } catch (error) {
+        try { renderComputerUse(await request(computerUseRoute)); }
+        catch { computerUseToggle.disabled = false; }
+        computerUseStatus.textContent = error.message;
+    } finally {
+        computerUseTask = undefined;
+    }
+};
 
 computerUseButton.onclick = async () => {
     computerUseButton.disabled = true;
