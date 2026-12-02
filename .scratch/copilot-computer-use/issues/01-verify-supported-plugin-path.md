@@ -14,3 +14,7 @@
 - [ ] Unblock implementation only with a documented go on both targets. If any requirement cannot be established, record the blocker and keep downstream work gated; do not substitute private RPCs, direct helper invocation, or a partial rollout.
 
 Parent: [Approved spec](../spec.md)
+
+## Comments
+
+**2026-12-02 — NO-GO (Windows x64 and macOS arm64).** [Research report](../supported-plugin-path.md). Public SDK registration and matching first-party release pins do not establish the required Workbench consent, policy, and cancellation contract or authorization to obtain and use the exact signed assets. Ticket remains claimed; downstream implementation and legacy tool retirement stay gated.
