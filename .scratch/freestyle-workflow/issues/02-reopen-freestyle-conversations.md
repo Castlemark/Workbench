@@ -1,6 +1,7 @@
 # 02: Reopen Freestyle conversations
 
-Status: ready-for-agent
+Status: claimed
+Worktree: `C:\Users\Marc\Git\workbench-freestyle-02`
 
 **What to build:** Return to a Freestyle item from the Work queue and pick up the same inline conversation. If the saved session is unavailable, see an error rather than a replacement conversation.
 
