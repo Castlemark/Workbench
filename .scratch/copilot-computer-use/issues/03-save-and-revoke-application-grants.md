@@ -6,12 +6,10 @@
 
 **Status:** claimed
 
-**Worktree:** `C:\Users\Marc\Git\workbench-computer-use-real-source`
-
 - [x] Document authorization from the rights holder or applicable terms for the exact route and target. Public availability or first-party use alone is not authorization.
 - [ ] Record compatible SDK, runtime, and plugin versions, trusted source, per-target digests, expected publisher signing identity, and update and rollback behavior.
-- [ ] Do not fetch or bundle any real plugin before authorization applies to that route and target. Any later download requires explicit user consent.
-- [ ] Keep unauthorized or unverified targets unavailable. Workbench-managed saved application grants are out of scope.
+- [x] Do not fetch or bundle any real plugin before authorization applies to that route and target. Any later download requires explicit user consent.
+- [x] Keep unauthorized or unverified targets unavailable. Workbench-managed saved application grants are out of scope.
 
 Parent: [Revised spec](../spec.md)
 
@@ -32,3 +30,5 @@ Both `v0.1.102` archives matched the SHA-256 pins in the [feasibility report](..
 The bounded ZIP reader ([yauzl](https://github.com/thejoshwolfe/yauzl), MIT) is used instead of copying VS Code's installer or invoking an OS extractor. Workbench stages regular files, verifies both executables without executing them, and publishes by rename under its user-data `computer-use-releases` directory. The cache key includes target, SDK, runtime, plugin version and archive digest. Status rechecks the pinned original ZIP, exact extracted tree and signer; a damaged entry is unavailable and is not repaired automatically. To retry, close Workbench and remove the affected version directory, then consent again. These checks detect modified cache contents; they are not an OS security boundary against a concurrent writer with access to Workbench's profile.
 
 A new reviewed pin uses a new directory when the tuple or digest changes and needs fresh consent if absent; old entries are never selected as fallback. No rollback selector, session switching, or shared helper update exists. Future execution or rollback must separately clear qualification, managed policy, and helper compatibility; leave execution off otherwise. Validation here uses controlled ZIP, download and signer fixtures in the Settings API and both renderer surfaces. It does not repeat the real-asset or registration probes, validate a clean packaged install, or establish consent, policy enforcement, Stop behavior, or safe desktop actions. macOS acquisition remains unavailable.
+
+Windows acquisition landed in `97091bc`; the acquisition and browser suites passed on the workflow branch after restoring the newly locked dependencies. The temporary worktree was removed. This ticket remains claimed because macOS publisher identity and native verification are outstanding; Windows acquisition is ready for separately approved Windows qualification under ticket 04, not for general activation.
