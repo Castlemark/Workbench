@@ -2449,12 +2449,12 @@ export function createChat({ token, request, restoreChat }) {
         }
     }
 
-    async function openLive({ work, step, workflow, finish: onFinish, readOnly = false, setup = false, freestyle = false }) {
-        readOnly = readOnly || (!setup && !freestyle && !canEditLiveChat(work, step));
+    async function openLive({ work, step, workflow, finish: onFinish, readOnly = false, setup = false }) {
+        readOnly = readOnly || (!setup && !canEditLiveChat(work, step));
         if (context?.sessionId === work.sessionId && !context.starting && context.readOnly === readOnly && dialog.open) {
             return;
         }
-        context = { workId: work.id, stepId: step?.id, sessionId: work.sessionId, starting: false, readOnly, setup, freestyle };
+        context = { workId: work.id, stepId: step?.id, sessionId: work.sessionId, starting: false, readOnly, setup };
         finish = readOnly ? null : onFinish ?? null;
         prepare(work, step, workflow);
         syncRestore(work);
@@ -2533,6 +2533,39 @@ export function createChat({ token, request, restoreChat }) {
             }
         });
         pending.bubble.append(check);
+    }
+
+    function freestyleConversation(workId) {
+        return request(`freestyle/conversation?${new URLSearchParams({ workId })}`);
+    }
+
+    async function recoverFreestyleSend(opening, clientTurnId, pending) {
+        session.requireRecovery(() => freestyleConversation(opening.workId));
+        const check = button('Check conversation', 'quiet', recover);
+        pending.bubble.append(check);
+        await recover();
+
+        async function recover() {
+            check.disabled = true;
+            try {
+                const linked = await session.recover();
+                if (!linked || context !== opening || !dialog.open) return;
+                check.remove();
+                if (linked.sessionId) {
+                    opening.sessionId = linked.sessionId;
+                    showError(null);
+                    connect();
+                } else {
+                    session.acknowledge(clientTurnId, false);
+                    showError('The conversation has not started. Try sending again.');
+                    syncInteractionControls();
+                }
+            } catch (error) {
+                if (context !== opening || !dialog.open) return;
+                showError(error.message);
+                check.disabled = false;
+            }
+        }
     }
 
     function askWorkflowBranch(opening, error, previousAnswer = '') {
@@ -2648,6 +2681,9 @@ export function createChat({ token, request, restoreChat }) {
                         pendingMessage.status.className = 'chat-error';
                         pendingMessage.status.setAttribute('role', 'alert');
                         pendingMessage.status.textContent = `Delivery unconfirmed. Check the conversation before resending. ${delivery.error.message}`;
+                        if (opening.freestyle && !opening.sessionId) {
+                            await recoverFreestyleSend(opening, clientTurnId, pendingMessage);
+                        }
                     }
                     return;
                 }
@@ -3133,7 +3169,6 @@ export function createChat({ token, request, restoreChat }) {
     }
 
     async function openFreestyle({ work, workflow }) {
-        if (work.sessionId) return openLive({ work, workflow, freestyle: true });
         const opening = context = { workId: work.id, starting: false, readOnly: false, freestyle: true, checkingFreestyle: true };
         finish = null;
         prepare(work, undefined, workflow);
@@ -3143,7 +3178,7 @@ export function createChat({ token, request, restoreChat }) {
         setStatus('loading');
         const showing = show(opening);
         try {
-            const { sessionId } = await request(`freestyle/conversation?${new URLSearchParams({ workId: work.id })}`);
+            const { sessionId } = await freestyleConversation(work.id);
             if (context !== opening || !dialog.open) return;
             opening.checkingFreestyle = false;
             if (sessionId) {

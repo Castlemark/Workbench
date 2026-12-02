@@ -270,8 +270,22 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
                 await commit(state);
                 return sessionId = saved.sessionId;
             });
-            const result = await sendTurn(sessionId, reserveSession);
-            return { ...result, sessionId };
+            try {
+                const result = await sendTurn(sessionId, reserveSession);
+                return { ...result, sessionId };
+            } catch (error) {
+                if (reserveSession && sessionId && error.sessionNotCreated) {
+                    await locked(async () => {
+                        const state = await read();
+                        const saved = state.items.find(item => item.id === workId && item.sessionId === sessionId);
+                        if (!saved) return;
+                        delete saved.sessionId;
+                        saved.updatedAt = new Date().toISOString();
+                        await commit(state);
+                    });
+                }
+                throw error;
+            }
         });
     }
 

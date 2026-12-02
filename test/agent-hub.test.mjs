@@ -181,7 +181,7 @@ async function freestyleFixture(t) {
         const board = newBoard();
         board.skillSetup = createProjectSkillSetup(root, hub, path.join(root, 'setup-attempt'));
         const live = await serveWorkbench(board, error => {
-            if (!['DELIVERY_FAILED', 'SESSION_UNAVAILABLE'].includes(error.code)) assert.fail(error);
+            if (!['AGENT_UNAVAILABLE', 'DELIVERY_FAILED', 'SESSION_UNAVAILABLE'].includes(error.code)) assert.fail(error);
         }, hub);
         active = { live, hub };
         const page = await (await fetch(live.url)).text();
@@ -362,6 +362,48 @@ test('Freestyle cold reopen leaves a durable unsent item empty without contactin
     const link = await cold.get(`freestyle/conversation?workId=${workId}`);
     assert.equal(link.status, 200);
     assert.deepEqual(await link.json(), { sessionId: null });
+});
+
+test('Freestyle can retry after the SDK definitively rejects session creation', async t => {
+    const { client, get, post, input, configure } = await freestyleFixture(t);
+    await configure();
+    const { createdId: workId } = await (await post('create', input)).json();
+    const createSession = client.createSession;
+    client.createSession = async () => {
+        throw Object.assign(new Error('Invalid session parameters.'), { code: -32602 });
+    };
+    const turn = { workId, prompt: 'Start a conversation.', settings };
+    const rejected = await post('freestyle/send', turn);
+    assert.equal(rejected.status, 503);
+    assert.deepEqual(await (await get(`freestyle/conversation?workId=${workId}`)).json(), { sessionId: null });
+    client.createSession = createSession;
+    client.resumeSession = async () => assert.fail('A never-started conversation must not be resumed');
+    const retry = await post('freestyle/send', turn);
+    const result = await retry.json();
+    assert.equal(retry.status, 200, JSON.stringify(result));
+    assert.deepEqual([...client.sessions.keys()], [result.sessionId]);
+});
+
+test('Freestyle preserves the reserved identity when the SDK loses the creation result', async t => {
+    const { client, get, post, input, configure } = await freestyleFixture(t);
+    await configure();
+    const { createdId: workId } = await (await post('create', input)).json();
+    const createSession = client.createSession;
+    client.createSession = async config => {
+        await createSession(config);
+        throw new Error('SDK connection lost during session creation.');
+    };
+    const turn = { workId, prompt: 'Start a conversation.', settings };
+    const uncertain = await post('freestyle/send', turn);
+    const [sessionId] = client.sessions.keys();
+    assert.deepEqual(await (await get(`freestyle/conversation?workId=${workId}`)).json(), { sessionId });
+    assert.equal((await uncertain.json()).code, 'DELIVERY_FAILED');
+    client.createSession = async () => assert.fail('Uncertain creation must not start a replacement');
+    client.resumeSession = async id => client.sessions.get(id);
+    const retry = await post('freestyle/send', turn);
+    const result = await retry.json();
+    assert.equal(retry.status, 200, JSON.stringify(result));
+    assert.equal(result.sessionId, sessionId);
 });
 
 test('Freestyle missing session surfaces an error and retry retains the same saved link', async t => {

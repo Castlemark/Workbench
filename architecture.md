@@ -465,8 +465,12 @@ Modal chat, inline setup, and Freestyle use the same mounted chat without
 reparenting it. A Freestyle Work queue item has no workflow step state. Its
 first explicit send reserves the Copilot session ID in dashboard storage
 under the per-item delivery lock before creating the SDK session. Later
-sends use that ID, even after an uncertain delivery. Unlike guided step
-delivery, Freestyle does not create, switch, or enforce a Git branch.
+sends use that ID, even after an uncertain delivery. Reopen and first-send
+recovery read the link under that same lock before attaching. Recovery
+reconnects the transcript with the pending turn ID intact; it does not resend
+the message. Only a definite creation rejection clears a fresh reservation
+so the item can start on retry. Unlike guided step delivery, Freestyle does
+not create, switch, or enforce a Git branch.
 [Pending request paging](src/chat-requests.mjs) and
 [composer attachments](src/chat-attachments.mjs) have separate interfaces.
 The [transcript

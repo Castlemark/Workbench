@@ -832,7 +832,7 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
         return result.prompt;
     }
 
-    async function createSession(settings, { previousSessionId, reserveSession }) {
+    async function createSession(settings, { previousSessionId, reserveSession, recoverFirstTurn = false }) {
         const ordinaryClient = await client();
         const epoch = fixtureEpoch;
         const { directory: fixture, reason } = computerUseEnabled ? await fixtureAvailability() : {};
@@ -841,9 +841,13 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
         const sessionId = reserveSession ? await reserveSession() : randomUUID();
         const fixtureOwner = fixture ? {} : undefined;
         if (fixtureOwner) {
-            requireValue(epoch === fixtureEpoch, 'Desktop computer use fixture was disabled.', 'FORBIDDEN');
+            if (epoch !== fixtureEpoch) {
+                throw Object.assign(new AgentError('FORBIDDEN', 'Desktop computer use fixture was disabled.'),
+                    { sessionNotCreated: recoverFirstTurn });
+            }
             fixtureIds.add(sessionId);
         }
+        let creationRequested = false;
         try {
             return await register(sessionId, async onEvent => {
                 const copilot = fixture ? (fixtureOwner.client = await computerUse.createFixtureClient({ workingDirectory: repo, logLevel: 'error' }))
@@ -854,13 +858,22 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
                     requireValue(epoch === fixtureEpoch && live.has(sessionId) && !block,
                         block ?? 'The desktop computer use fixture session was closed.', 'FORBIDDEN');
                 }
-                return copilot.createSession({
+                const config = {
                     ...sessionConfig(settings), sessionId, onEvent, ...(fixture ? { pluginDirectories: [fixture] } : {})
-                });
+                };
+                creationRequested = true;
+                return copilot.createSession(config);
             }, settings, undefined, fixtureOwner);
         } catch (error) {
             if (fixtureOwner?.client && !closingDesktopSessions.has(sessionId)) await stopOwnedClient(fixtureOwner.client);
-            throw Object.assign(new AgentError('AGENT_UNAVAILABLE', `Cannot create the session: ${error.message}`), { previousDeleted: Boolean(previousSessionId) });
+            const message = `Cannot create the session: ${error.message}`;
+            if (recoverFirstTurn) {
+                // A protocol rejection (method not found or invalid params) did not execute creation.
+                // A disconnect, cancellation, or generic SDK error can arrive after creation.
+                const sessionNotCreated = !creationRequested || [-32601, -32602].includes(error.code);
+                throw Object.assign(new AgentError(sessionNotCreated ? 'AGENT_UNAVAILABLE' : 'DELIVERY_FAILED', message), { sessionNotCreated });
+            }
+            throw Object.assign(new AgentError('AGENT_UNAVAILABLE', message), { previousDeleted: Boolean(previousSessionId) });
         }
     }
 
@@ -914,7 +927,7 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
         if (firstTurn) {
             const settings = validateSettings(firstTurn.settings ?? {}, await loadCatalog());
             await remember(settings, firstTurn.settings?.permissionMode !== undefined);
-            entry = await createSession(settings, { reserveSession: firstTurn.reserveSession });
+            entry = await createSession(settings, { reserveSession: firstTurn.reserveSession, recoverFirstTurn: true });
             if (settings.mode !== 'interactive') await entry.session.rpc.mode.set({ mode: settings.mode });
         } else {
             entry = await ((workflowChat && live.get(sessionId)?.applyingDesktopDefault) || attach(sessionId, { workflowChat }));
