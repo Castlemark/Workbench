@@ -4015,16 +4015,26 @@ async function checkFreestyle(contents) {
         files.dispatchEvent(new Event('change'));
     })()`);
     await until(`document.querySelector('#chat-attachments').textContent.includes('notes.txt')`);
-    await send('Keep this unsent draft.');
+    await typePrompt('/fixture-skill');
+    await until(`${skillOption}?.textContent.includes('/fixture-skill')`);
+    await execute(`${skillOption}.click()`);
+    const skillDraft = await execute(`document.querySelector('#chat-input').value`);
+    await submit();
     await until(`document.querySelector('#chat-error').textContent.includes('Copilot did not apply the selected permission mode.')
         || document.querySelector('#chat-log .chat-outgoing button')?.textContent === 'Dismiss unconfirmed turn'`);
     assert.ok(await execute(`!document.querySelector('#chat-log .chat-outgoing')`), 'A definite permission rejection leaves no unconfirmed turn');
     await until(`!document.querySelector('#chat-send').disabled && !document.querySelector('#chat-stop').hidden`);
-    assert.ok(await execute(`document.querySelector('#chat-input').value === 'Keep this unsent draft.'
+    assert.ok(await execute(`document.querySelector('#chat-input').value === ${JSON.stringify(skillDraft)}
         && document.querySelector('#chat-attachments').textContent.includes('notes.txt')`));
     assert.deepEqual(freestyleTurns, []);
     assert.equal(queue.at(-1).sessionId, freestyleSession);
+    await submit();
+    await until(`document.querySelector('#chat-log .user:not(.chat-outgoing)')?.textContent.includes('/fixture-skill')`);
+    assert.equal(freestyleSkill, 'fixture-skill', 'An unchanged retry after permission refusal invokes the selected skill');
+    assert.equal(freestyleTurns.length, 1);
+    assert.equal(queue.at(-1).sessionId, freestyleSession);
     queue.pop();
+    freestyleTurns = [];
 
     await createFreestyle(contents);
     freestyleRejectFirst = true;

@@ -2722,7 +2722,9 @@ export function createChat({ token, request, restoreChat }) {
                     } else if (delivery.state === 'rejected') {
                         showError(delivery.error.message);
                         if (opening.freestyle && !opening.sessionId) {
-                            if (skill && delivery.error.code === 'SKILL_UNAVAILABLE') opening.rejectedSkill = { draft, entry };
+                            if (skill && ['SKILL_UNAVAILABLE', 'PERMISSION_MODE_REJECTED'].includes(delivery.error.code)) {
+                                opening.rejectedSkill = { draft, entry };
+                            }
                             await recoverFreestyleSend(opening);
                         }
                     } else {

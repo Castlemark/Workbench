@@ -490,8 +490,9 @@ the lock after its local owner process exits; a live or unverified owner is
 left alone. A busy or interrupted network lookup offers a retry independently
 of catalog errors, without attaching early. A slash draft waits for pending skill discovery
 before the first send, and a resolved skill uses the same expansion as in an
-open session. After a first-turn skill rejection, retrying the unchanged draft
-still invokes the skill; a text-only command cannot start a conversation.
+open session. After a first-turn skill or permission rejection, explicitly
+retrying the unchanged draft still invokes the selected skill. A text-only
+command cannot start a conversation.
 Before dispatching the first prompt, Workbench checks that the
 project and session are still active. If either closed after SDK creation was
 requested, the saved link stays intact. Recovery
