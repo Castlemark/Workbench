@@ -84,7 +84,7 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
     async function acquisitionState() {
         if (acquisitionRequest) return { state: 'pending', offer: acquisitionRequest.offer };
         const state = await acquisition.state();
-        const experiment = computerUse && await active.hub?.computerUseState?.();
+        const experiment = computerUse && !computerUse.release && await active.hub?.computerUseState?.();
         return acquisitionRequest ? { state: 'pending', offer: acquisitionRequest.offer }
             : { ...state, ...(acquisitionMessage && state.state === 'available' ? { message: acquisitionMessage } : {}),
                 ...(experiment && { experiment }) };
@@ -131,7 +131,7 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
     const settingsRoutes = {
         '/api/settings/computer-use/opt-in': jsonRoute(async input => {
             const context = active;
-            requireValue(!closing && computerUse && context.hub?.setComputerUseEnabled,
+            requireValue(!closing && computerUse && !computerUse.release && context.hub?.setComputerUseEnabled,
                 'The desktop computer use experiment is unavailable.', 'FORBIDDEN');
             await context.hub.setComputerUseEnabled(input?.enabled);
             requireValue(context === active && !closing, 'The project has changed. Reload Workbench.', 'FORBIDDEN');

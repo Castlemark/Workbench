@@ -1,0 +1,4 @@
+// Deflated ZIP with a plugin manifest and two inert text files named *.exe.
+export const releaseZip = Buffer.from('UEsDBBQAAAAIAC5sgl0ojIoALAAAACsAAAAVAAAAd2luMzIteDY0L3BsdWdpbi5qc29uq1bKS8xNVbJSSs7PLSgtSS3SLS1OVdJRKkstKs7MzwNKGOgZ6hkaGCnVAgBQSwMEFAAAAAgALmyCXUzdp2MLAAAACQAAAA8AAAB3aW4zMi14NjQvYS5leGVLy6woKS1KVXAEAFBLAwQUAAAACAAubIJd9oyu+gsAAAAJAAAAEwAAAHdpbjMyLXg2NC9iaW4vYi5leGVLy6woKS1KVXACAFBLAQIUABQAAAAIAC5sgl0ojIoALAAAACsAAAAVAAAAAAAAAAAAAAAAAAAAAAB3aW4zMi14NjQvcGx1Z2luLmpzb25QSwECFAAUAAAACAAubIJdTN2nYwsAAAAJAAAADwAAAAAAAAAAAAAAAABfAAAAd2luMzIteDY0L2EuZXhlUEsBAhQAFAAAAAgALmyCXfaMrvoLAAAACQAAABMAAAAAAAAAAAAAAAAAlwAAAHdpbjMyLXg2NC9iaW4vYi5leGVQSwUGAAAAAAMAAwDBAAAA0wAAAAAA', 'base64');
+export const releaseUrl = 'https://github.com/github/computer-use-plugin/releases/download/v0.1.102/computer-use-v0.1.102-win32-x64.zip';
+export const validSigner = { status: 'Valid', publisher: 'GitHub, Inc.', thumbprint: '0D436DED65496AF567A836DB58FFC920A8BB34B3' };

@@ -15,7 +15,8 @@
     "@github/copilot-sdk": "^1.0.34",
     "diff": "9.0.0",
     "sax": "1.6.1",
-    "typescript": "5.9.3"
+    "typescript": "5.9.3",
+    "yauzl": "3.4.0"
   },
   "optionalDependencies": {
     "foundry-local-sdk": "2.5.0"

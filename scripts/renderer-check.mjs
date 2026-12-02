@@ -9,6 +9,7 @@ import { createAgentHub, validateSettings } from '../src/agent-hub.mjs';
 import { WorkbenchError } from '../src/errors.mjs';
 import { serveWorkbench } from '../src/server.mjs';
 import { workflows } from '../src/workflows.mjs';
+import { releaseUrl, releaseZip, validSigner } from './fixtures/computer-use-release.mjs';
 import manifest from '../package.json' with { type: 'json' };
 
 const workflow = workflows[0];
@@ -391,6 +392,7 @@ async function checkBubbleTails(contents) {
 }
 
 let computerUseFixture;
+let computerUseReleaseFixture;
 let fixturePolicy;
 let fixtureRetrievals = 0;
 async function openDashboard(desktopWindow = journey === 'dashboard') {
@@ -423,7 +425,7 @@ async function openDashboard(desktopWindow = journey === 'dashboard') {
         }
     }, {
         desktopWindow,
-        computerUse: computerUseFixture,
+        computerUse: computerUseReleaseFixture ?? computerUseFixture,
         updates: releaseNotifications,
         motionPreference: {
             load: async () => motionMode,
@@ -3564,10 +3566,27 @@ async function checkComputerUseDownload(contents) {
     assert.equal(fixtureRetrievals, 3);
 }
 
+async function checkComputerUseRelease(contents) {
+    const execute = source => contents.executeJavaScript(source);
+    const button = `document.querySelector('#settings-computer-use-download')`;
+    const card = `document.querySelector('#settings-computer-use-consent')`;
+    await until(`document.querySelector('.workflow-graph .step.current')`);
+    await execute(`document.querySelector('#settings-button').click()`);
+    await until(`${button}?.checkVisibility() && !${button}.disabled`);
+    await execute(`${button}.click()`);
+    await until(`${card}.textContent.includes(${JSON.stringify(releaseUrl)})`);
+    assert.equal(fixtureRetrievals, 0);
+    await execute(`[...${card}.querySelectorAll('button')].find(button => button.textContent === 'Download').click()`);
+    await until(`document.querySelector('#settings-computer-use-status').textContent.includes('not qualified')`);
+    assert.equal(await execute(`${button}.checkVisibility()`), false);
+    assert.equal(await execute(`document.querySelector('#settings-computer-use-toggle').checkVisibility()`), false);
+    assert.equal(fixtureRetrievals, 1);
+}
+
 app.whenReady().then(async () => {
     const check = { setup: checkSetup, dashboard: checkDashboard, chat: checkChat, completion: checkCompletion,
         'skill-recommendations': checkSkillRecommendations, 'update-notifications': checkUpdateNotifications,
-        'computer-use-download': checkComputerUseDownload }[journey];
+        'computer-use-download': checkComputerUseDownload, 'computer-use-release': checkComputerUseRelease }[journey];
     if (!check) throw new Error(`Unknown renderer journey: ${journey}`);
     if (journey === 'computer-use-download') {
         app.on('window-all-closed', () => {});
@@ -3584,6 +3603,30 @@ app.whenReady().then(async () => {
                 if (++fixtureRetrievals === 1) await delay(15_000, undefined, { signal });
                 if (fixtureRetrievals === 2) throw new Error('Fixture asset is missing.');
                 return bytes;
+            } };
+            try {
+                await check(await openDashboard(desktopWindow));
+            } finally {
+                window?.destroy();
+                await live?.close();
+                window = live = undefined;
+                await rm(directory, { recursive: true, force: true });
+            }
+        }
+    } else if (journey === 'computer-use-release') {
+        app.on('window-all-closed', () => {});
+        for (const desktopWindow of [true, false]) {
+            const directory = path.resolve('.scratch', `renderer-computer-use-release-${randomUUID()}`);
+            fixtureRetrievals = 0;
+            computerUseReleaseFixture = { release: {
+                directory, target: 'win32-x64', sdkVersion: '1.0.34', runtimeVersion: '1.0.112',
+                fixturePin: { sha256: createHash('sha256').update(releaseZip).digest('hex'), size: releaseZip.length },
+                fetch: async url => {
+                    assert.equal(url, releaseUrl);
+                    fixtureRetrievals++;
+                    return new Response(releaseZip);
+                },
+                signature: async () => validSigner
             } };
             try {
                 await check(await openDashboard(desktopWindow));

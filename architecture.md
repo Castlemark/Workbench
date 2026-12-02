@@ -40,21 +40,25 @@ Settings routes in every runtime. The server checks GitHub once per launch
 and streams update state to the renderer. The platform and architecture
 determine whether there is a compatible download, not how Workbench launched.
 
-The desktop computer use Settings experiment reuses the [.NET prerequisite
-decision lifecycle](src/prerequisite-download.mjs) and [progress
-card](src/download-card.mjs) without attaching a chat session. Both surfaces
-default to no authorized source. Only the test harness supplies a synthetic
-asset and signing key; Workbench verifies the pinned target and version tuple,
-digest, and fixture signature before publishing it to the fixture cache.
-The Agent Hub test seam additionally requires a fake SDK factory, an explicit
+Desktop computer use Settings reuses the [.NET prerequisite decision
+lifecycle](src/prerequisite-download.mjs) and [progress card](src/download-card.mjs)
+without attaching a chat session. Both surfaces can acquire the pinned Windows
+x64 release only after consent. macOS arm64 remains unavailable pending native
+signer and notarization verification. A verified Windows install is not an
+activation, and registration-only evidence does not qualify the tuple for use.
+The [source and cache rules](.scratch/copilot-computer-use/issues/03-save-and-revoke-application-grants.md)
+record the pin, update and rollback boundaries.
+
+The test harness can still supply a synthetic asset and signing key; Workbench
+verifies the pinned tuple, digest and fixture signature before publishing it to
+the separate fixture cache. The Agent Hub test seam requires a fake SDK factory, an explicit
 allow from the injected policy fixture, and a fresh Settings opt-in. Verified
 fixtures use the SDK's per-session plugin-directory option only with the fake
 client. Stop, release and disable close fixture chats through the shared
 session lifecycle, invalidating Workbench-owned approvals and requesting SDK
-abort; detached fixture chats are not resumed. None of this verifies native
-signatures, application consent or native-helper shutdown. See the
-[feasibility report](.scratch/copilot-computer-use/supported-plugin-path.md)
-for the remaining authorization and runtime gates.
+abort; detached fixture chats are not resumed. Fixture testing does not verify
+real native signatures, application consent or native-helper shutdown. The real
+cache has no Agent Hub or SDK registration path.
 
 ## UI colors
 

@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync, randomUUID, sign } from 'node:crypto';
-import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import test from 'node:test';
 import { serveWorkbench } from '../src/server.mjs';
+import { releaseUrl, releaseZip, validSigner } from '../scripts/fixtures/computer-use-release.mjs';
 
 const tuple = { sdkVersion: 'fixture-sdk', runtimeVersion: 'fixture-runtime', pluginVersion: 'fixture-plugin' };
 const { privateKey, publicKey } = generateKeyPairSync('ed25519');
@@ -111,3 +112,113 @@ test('Settings will not install without an authorized source or on an unsupporte
     assert.equal((await unsupported.start()).status, 400);
     assert.equal(unsupported.retrievals(), 0);
 });
+
+    async function releaseHarness(t, controls = {}) {
+        const calls = [];
+        const inspected = [];
+        let root;
+        const app = await harness(t, 'win32-x64', ({ directory }) => {
+            root = directory;
+            const bytes = controls.bytes ?? releaseZip;
+            return { options: { pin: undefined, release: {
+                directory, target: 'win32-x64', sdkVersion: '1.0.34', runtimeVersion: '1.0.112',
+                fixturePin: { sha256: createHash('sha256').update(bytes).digest('hex'), size: bytes.length },
+                fetch: async (url, options) => {
+                    calls.push(String(url));
+                    assert.equal(options.redirect, 'manual');
+                    return controls.fetch ? controls.fetch(String(url), options) : new Response(bytes);
+                },
+                signature: async file => {
+                    inspected.push(path.basename(file));
+                    return controls.signer ?? validSigner;
+                },
+                ...controls.environment
+            } } };
+        });
+        return { ...app, calls, inspected, directory: root };
+    }
+
+    test('Settings acquires the authorized release only after consent and cannot activate it', async t => {
+        const app = await releaseHarness(t);
+        assert.equal((await app.settings()).state, 'available');
+        let { offer } = await app.start();
+        assert.equal(offer.source, releaseUrl);
+        await app.answer(offer.requestId, 'decline');
+        await untilState(app.settings, 'available');
+        assert.deepEqual(app.calls, []);
+        ({ offer } = await app.start());
+        await app.answer(offer.requestId, 'approve');
+        const installed = await untilState(app.settings, 'installed');
+        assert.match(installed.message, /registration.*not qualified/i);
+        assert.equal(installed.experiment, undefined);
+        assert.equal((await app.request('/computer-use/opt-in', { enabled: true })).status, 403);
+        assert.deepEqual(app.calls, [releaseUrl]);
+        assert.deepEqual([...new Set(app.inspected)].sort(), ['a.exe', 'b.exe']);
+    });
+
+    test('Settings fails closed when the cached release is changed without downloading again', async t => {
+        const app = await releaseHarness(t);
+        const { offer } = await app.start();
+        await app.answer(offer.requestId, 'approve');
+        await untilState(app.settings, 'installed');
+        const cache = path.join(app.directory, 'computer-use-releases');
+        const [version] = await readdir(cache);
+        await writeFile(path.join(cache, version, 'plugin', 'a.exe'), 'changed A');
+        assert.match((await untilState(app.settings, 'unavailable')).message, /does not match the pinned archive/i);
+        assert.deepEqual(app.calls, [releaseUrl]);
+    });
+
+    test('Settings rejects untrusted or invalid releases without leaving staged files', async t => {
+        const altered = Buffer.from(releaseZip);
+        altered[40] ^= 1;
+        const wrongTarget = Buffer.from(releaseZip);
+        for (let offset = wrongTarget.indexOf('win32-x64'); offset !== -1; offset = wrongTarget.indexOf('win32-x64', offset + 9)) {
+            wrongTarget.write('win32-arm', offset);
+        }
+        for (const [label, controls, reason] of [
+            ['integrity', { fetch: () => new Response(altered) }, /SHA-256/],
+            ['archive layout', { bytes: wrongTarget }, /Unsafe plugin archive entry/],
+            ['publisher', { signer: { ...validSigner, thumbprint: 'WRONG' } }, /Authenticode publisher/],
+            ['redirect', { fetch: () => Response.redirect('https://unapproved.invalid/') }, /unexpected download redirect/]
+        ]) {
+            await t.test(label, async t => {
+                const app = await releaseHarness(t, controls);
+                const { offer } = await app.start();
+                await app.answer(offer.requestId, 'approve');
+                const state = await untilState(app.settings, 'available');
+                assert.match(state.message, /Download failed/);
+                assert.match(state.message, reason);
+                assert.deepEqual(app.calls, [releaseUrl]);
+                assert.deepEqual(await readdir(path.join(app.directory, 'computer-use-releases')).catch(error => {
+                    if (error.code === 'ENOENT') return [];
+                    throw error;
+                }), []);
+            });
+        }
+    });
+
+    test('Settings follows only the GitHub release asset redirect after approval', async t => {
+        const assetUrl = 'https://release-assets.githubusercontent.com/controlled-fixture';
+        const app = await releaseHarness(t, {
+            fetch: url => url === releaseUrl ? Response.redirect(assetUrl) : new Response(releaseZip)
+        });
+        const { offer } = await app.start();
+        assert.deepEqual(app.calls, []);
+        await app.answer(offer.requestId, 'approve');
+        await untilState(app.settings, 'installed');
+        assert.deepEqual(app.calls, [releaseUrl, assetUrl]);
+    });
+
+    test('Settings distinguishes macOS signer verification and unsupported Windows SDK/runtime', async t => {
+        for (const [environment, reason] of [
+            [{ target: 'darwin-arm64' }, /pending native signer/],
+            [{ runtimeVersion: 'other' }, /requires the pinned SDK and bundled runtime/]
+        ]) {
+            const app = await releaseHarness(t, { environment });
+            const state = await app.settings();
+            assert.equal(state.state, 'unavailable');
+            assert.match(state.message, reason);
+            assert.equal((await app.start()).status, 400);
+            assert.deepEqual(app.calls, []);
+        }
+    });

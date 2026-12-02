@@ -1,6 +1,7 @@
 import { app, BrowserWindow, desktopCapturer, dialog, Menu, session, shell } from 'electron';
 import { mkdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -161,12 +162,30 @@ function requestQuit(switchingToDesktop = false) {
     void quitWorkbench(switchingToDesktop).catch(reportError).finally(() => { quitPending = false; });
 }
 
+async function computerUseRelease() {
+    const release = { directory: app.getPath('userData') };
+    if (process.platform !== 'win32' || process.arch !== 'x64' || process.env.COPILOT_CLI_PATH) return release;
+    try {
+        const sdkEntry = import.meta.resolve('@github/copilot-sdk');
+        const sdk = JSON.parse(await readFile(new URL('../package.json', sdkEntry)));
+        const require = createRequire(sdkEntry);
+        const runtimeManifest = require.resolve('@github/copilot-sdk-win32-x64/package.json');
+        const runtime = JSON.parse(await readFile(runtimeManifest));
+        const prebuild = path.join(path.dirname(runtimeManifest), 'prebuilds', 'win32-x64');
+        if (runtime.version === sdk.version && ['runtime.node', 'copilot-runtime.exe'].every(name => existsSync(path.join(prebuild, name)))) {
+            return { ...release, sdkVersion: sdk.version, runtimeVersion: sdk.copilotCliVersion };
+        }
+    } catch { /* Missing or unrecognized bundled runtime: leave acquisition unavailable. */ }
+    return release;
+}
+
 async function startServer() {
     const setup = createSetupActions({
         checkSetup, signIn: signInToCopilot, installSkills: () => withSetupClient(installMattPocockSkills), reportError
     });
     const server = await serveWorkbench(null, reportError, null, projects, {
         ...setup,
+        computerUse: { release: await computerUseRelease() },
         updates,
         languageAdapters,
         motionPreference: {
