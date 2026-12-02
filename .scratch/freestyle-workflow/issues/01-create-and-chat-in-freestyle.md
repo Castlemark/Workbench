@@ -1,6 +1,7 @@
 # 01: Create and chat in Freestyle
 
-Status: ready-for-agent
+Status: claimed
+Worktree: `C:\Users\Marc\Git\workbench-freestyle-01`
 
 **What to build:** Pick Freestyle, give it a title, and start an ordinary agent conversation in the selected item's inline chat. The item stays in the Work queue and needs no workflow steps or branch setup.
 
