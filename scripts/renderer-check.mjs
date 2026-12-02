@@ -51,6 +51,7 @@ let freestyleFeed;
 let freestyleMissing = false;
 let freestyleFailRecovery = false;
 let freestyleRejectFirst = false;
+let freestyleRejectPermission = false;
 let freestyleRejectSkill = false;
 let freestyleCreating;
 let workflowDeliveryCalls = 0;
@@ -361,6 +362,10 @@ const hub = {
             if (freestyleRejectFirst) {
                 freestyleRejectFirst = false;
                 throw new WorkbenchError('DELIVERY_FAILED', 'The agent did not record the message.');
+            }
+            if (freestyleRejectPermission) {
+                freestyleRejectPermission = false;
+                throw new WorkbenchError('PERMISSION_MODE_REJECTED', 'Copilot did not apply the selected permission mode.');
             }
             if (freestyleRejectSkill) {
                 freestyleRejectSkill = false;
@@ -3999,6 +4004,27 @@ async function checkFreestyle(contents) {
     assert.deepEqual(freestyleTurns.map(turn => turn.data.content), ['Recover this first turn.']);
     queue.pop();
     freestyleTurns = [];
+
+    await createFreestyle(contents);
+    freestyleRejectPermission = true;
+    await execute(`(() => {
+        const files = document.querySelector('#chat-files');
+        const transfer = new DataTransfer();
+        transfer.items.add(new File(['draft attachment'], 'notes.txt', { type: 'text/plain' }));
+        files.files = transfer.files;
+        files.dispatchEvent(new Event('change'));
+    })()`);
+    await until(`document.querySelector('#chat-attachments').textContent.includes('notes.txt')`);
+    await send('Keep this unsent draft.');
+    await until(`document.querySelector('#chat-error').textContent.includes('Copilot did not apply the selected permission mode.')
+        || document.querySelector('#chat-log .chat-outgoing button')?.textContent === 'Dismiss unconfirmed turn'`);
+    assert.ok(await execute(`!document.querySelector('#chat-log .chat-outgoing')`), 'A definite permission rejection leaves no unconfirmed turn');
+    await until(`!document.querySelector('#chat-send').disabled && !document.querySelector('#chat-stop').hidden`);
+    assert.ok(await execute(`document.querySelector('#chat-input').value === 'Keep this unsent draft.'
+        && document.querySelector('#chat-attachments').textContent.includes('notes.txt')`));
+    assert.deepEqual(freestyleTurns, []);
+    assert.equal(queue.at(-1).sessionId, freestyleSession);
+    queue.pop();
 
     await createFreestyle(contents);
     freestyleRejectFirst = true;

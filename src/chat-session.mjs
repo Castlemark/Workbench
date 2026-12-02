@@ -74,7 +74,8 @@ export function createSessionFeed(token, EventStream = EventSource) {
 }
 
 const rejectedDelivery = new Set([
-    'INVALID_INPUT', 'SESSION_UNAVAILABLE', 'AGENT_UNAVAILABLE', 'SESSION_BUSY', 'SKILL_UNAVAILABLE', 'COMMAND_UNAVAILABLE'
+    'INVALID_INPUT', 'SESSION_UNAVAILABLE', 'AGENT_UNAVAILABLE', 'SESSION_BUSY', 'SKILL_UNAVAILABLE', 'COMMAND_UNAVAILABLE',
+    'PERMISSION_MODE_REJECTED'
 ]);
 
 export function createChatSession(token, onChange, EventStream) {

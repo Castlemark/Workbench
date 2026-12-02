@@ -12,7 +12,7 @@ export function needsDeliveryVerification(status) {
 }
 
 export function isStepDeliveryRejected(code) {
-    return ['INVALID_INPUT', 'AGENT_UNAVAILABLE', 'SESSION_UNAVAILABLE', 'SKILL_UNAVAILABLE', 'SESSION_BUSY'].includes(code);
+    return ['INVALID_INPUT', 'AGENT_UNAVAILABLE', 'SESSION_UNAVAILABLE', 'SKILL_UNAVAILABLE', 'SESSION_BUSY', 'PERMISSION_MODE_REJECTED'].includes(code);
 }
 
 export function restorableChat(work) {

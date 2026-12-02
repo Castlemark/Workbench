@@ -476,6 +476,10 @@ the mode Copilot returned. Guided Continue saves the default only after live
 configuration succeeds. Live permission updates must be confirmed by Copilot.
 The hub preserves the confirmed mode across model updates, and a failed model
 request in the renderer rolls back only its own settings.
+A permission refusal before dispatch is a definite rejection, not an
+uncertain delivery. Guided Continue stays ready to retry; Freestyle keeps the
+saved link and reconnects without leaving an unconfirmed turn. Both keep the
+unsent draft and attachments.
 An exit during preparation leaves the item unstarted; once the
 ID is durably reserved, a crash may be indistinguishable from an SDK request
 with a lost result, so the ID is preserved. Later

@@ -901,7 +901,9 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
         const entry = reuse
             ? generatedRequest ? await attachWithoutDesktop(previousSessionId) : await attach(previousSessionId)
             : await createSession(settings, { previousSessionId, reserveSession });
-        if (reuse) await configure(previousSessionId, settings, { rememberPermissionMode });
+        if (reuse) await configure(previousSessionId, settings, {
+            rememberPermissionMode, permissionRejectionCode: 'PERMISSION_MODE_REJECTED'
+        });
         try {
             requireValue(!generatedRequest || !entry.connection.client, 'Reopen this chat without desktop use to start a workflow step.', 'SESSION_BUSY');
             if (entry.fixture) requireOpenFixture(entry);
@@ -948,7 +950,7 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
             const applied = await initialPermissionMode(entry.session, settings.permissionMode);
             assertFirstTurnActive(entry);
             if (permissionModes.includes(applied?.mode)) entry.settings = { ...entry.settings, permissionMode: applied.mode };
-            requireAppliedPermissionMode(applied, settings.permissionMode);
+            requireAppliedPermissionMode(applied, settings.permissionMode, 'PERMISSION_MODE_REJECTED');
             await remember(settings, firstTurn.settings?.permissionMode !== undefined);
             assertFirstTurnActive(entry);
             if (settings.mode !== 'interactive') await entry.session.rpc.mode.set({ mode: settings.mode });
@@ -1017,8 +1019,8 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
         return entry;
     }
 
-    function requireAppliedPermissionMode(applied, mode) {
-        requireValue(applied?.success && applied.mode === mode, 'Copilot did not apply the selected permission mode.', 'FORBIDDEN');
+    function requireAppliedPermissionMode(applied, mode, code = 'FORBIDDEN') {
+        requireValue(applied?.success && applied.mode === mode, 'Copilot did not apply the selected permission mode.', code);
     }
 
     async function initialPermissionMode(session, mode) {
@@ -1175,19 +1177,19 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
         }
     }
 
-    async function configure(sessionId, changes, { rememberPermissionMode = changes.permissionMode !== undefined } = {}) {
+    async function configure(sessionId, changes, { rememberPermissionMode = changes.permissionMode !== undefined, permissionRejectionCode } = {}) {
         const entry = await attach(sessionId);
         requireValue(!entry.summarizing, 'Wait for the workflow summary to finish.', 'SESSION_BUSY');
         requireValue(!entry.compacting, 'Wait for conversation compaction to finish.', 'SESSION_BUSY');
         entry.configuring = (entry.configuring ?? 0) + 1;
         try {
-            return await configureEntry(entry, changes, rememberPermissionMode);
+            return await configureEntry(entry, changes, rememberPermissionMode, permissionRejectionCode);
         } finally {
             entry.configuring -= 1;
         }
     }
 
-    async function configureEntry(entry, changes, rememberPermissionMode) {
+    async function configureEntry(entry, changes, rememberPermissionMode, permissionRejectionCode) {
         const catalog = await loadCatalog();
         const next = validateSettings({ ...entry.settings,
             ...(changes.model !== undefined && changes.model !== entry.settings.model ? { contextTier: null } : {}),
@@ -1203,7 +1205,7 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
         }
         if (changes.permissionMode !== undefined && changes.permissionMode !== entry.settings.permissionMode) {
             const applied = await session.rpc.permissions.setMode({ mode: next.permissionMode });
-            requireAppliedPermissionMode(applied, next.permissionMode);
+            requireAppliedPermissionMode(applied, next.permissionMode, permissionRejectionCode);
             entry.settings = { ...entry.settings, permissionMode: applied.mode };
         }
         if (next.model && (next.model !== entry.settings.model || next.effort !== entry.settings.effort || contextChanged)) {

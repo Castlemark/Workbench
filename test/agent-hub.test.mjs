@@ -365,7 +365,7 @@ test('Freestyle preserves the conversation without sending when Copilot declines
         workId, prompt: 'Start a conversation.', settings: { ...settings, permissionMode: 'allow-all' }
     });
     assert.equal(response.status, 403);
-    assert.equal((await response.json()).code, 'FORBIDDEN');
+    assert.equal((await response.json()).code, 'PERMISSION_MODE_REJECTED');
     const { sessionId } = await (await get(`freestyle/conversation?workId=${workId}`)).json();
     const session = client.sessions.get(sessionId);
     assert.ok(session, 'The saved link still points to the created session');
@@ -411,8 +411,12 @@ test('a permission change declined on Guided Continue does not become the shared
         revision: next.revision, workId, stepId: 'spec', session: 'continue',
         settings: { ...settings, permissionMode: 'allow-all' }
     });
-    assert.notEqual(response.status, 200);
-    assert.match((await response.json()).error, /did not apply the selected permission mode/);
+    assert.equal(response.status, 403);
+    const rejection = await response.json();
+    assert.equal(rejection.code, 'PERMISSION_MODE_REJECTED');
+    assert.match(rejection.error, /did not apply the selected permission mode/);
+    const saved = await (await get('state')).json();
+    assert.equal(saved.items.find(item => item.id === workId).status, 'ready');
     assert.equal(client.sessions.get(sessionId).calls.some(([call]) => call === 'send'), false);
     assert.equal((await (await get('agent/catalog')).json()).defaults.permissionMode, 'manual');
 });
