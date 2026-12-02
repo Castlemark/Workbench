@@ -11,6 +11,7 @@ import { eventNormalizer, normalizeEvent, replayNormalizer } from '../src/agent-
 import { discoverRoslynSdk } from '../src/roslyn-diagnostics.mjs';
 import { createWorkbench } from '../src/store.mjs';
 import { serveWorkbench } from '../src/server.mjs';
+import { createProjectSkillSetup } from '../src/project-skill-setup.mjs';
 import { createComputerUseFixture } from '../scripts/fixtures/computer-use-acquisition.mjs';
 
 test('completed file edits report line counts before the preview is clipped', () => {
@@ -150,6 +151,129 @@ async function hubFixture(t, options) {
 }
 
 const settings = { agent: 'planner', mode: 'plan', permissionMode: 'manual', model: 'smart', effort: 'high' };
+
+async function freestyleFixture(t) {
+    const root = path.resolve('.scratch', `freestyle-test-${randomUUID()}`);
+    await mkdir(root, { recursive: true });
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const git = (...args) => {
+        const result = spawnSync('git', args, { cwd: root, encoding: 'utf8' });
+        assert.equal(result.status, 0, result.stderr);
+        return result.stdout.trim();
+    };
+    git('init', '-b', 'chosen');
+    git('-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '--allow-empty', '-m', 'Initial');
+    const client = reconnectingClient();
+    const hub = createAgentHub({ repo: root, attachmentDirectory: path.join(root, 'attachments'), createClient: async () => client });
+    t.after(() => hub.stop());
+    const artifact = path.join(root, 'state.json');
+    const newBoard = () => createWorkbench(artifact, hub.start, { projectRoot: root, manageWorkflowBranches: true });
+    const board = newBoard();
+    board.skillSetup = createProjectSkillSetup(root, hub, path.join(root, 'setup-attempt'));
+    const live = await serveWorkbench(board, error => {
+        if (error.code !== 'DELIVERY_FAILED') assert.fail(error);
+    }, hub);
+    t.after(() => live.close());
+    const page = await (await fetch(live.url)).text();
+    const headers = { 'X-Workbench-Token': page.match(/name="workbench-token" content="([^"]+)"/)[1] };
+    const get = route => fetch(new URL(`api/${route}`, live.url), { headers });
+    const post = (route, input) => fetch(new URL(`api/${route}`, live.url), {
+        method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify(input)
+    });
+    const snapshot = await (await get('state')).json();
+    const input = { revision: snapshot.revision, workflow: 'freestyle', title: '  Explore the project  ' };
+    const configure = async () => {
+        const docs = path.join(root, 'docs', 'agents');
+        await mkdir(docs, { recursive: true });
+        await writeFile(path.join(docs, 'issue-tracker.md'), '# Local tracker');
+        await writeFile(path.join(docs, 'domain.md'), '# Domain docs');
+    };
+    return { client, newBoard, get, post, input, configure, git };
+}
+
+test('authenticated Freestyle creation queues title-only work without touching Git or starting chat', async t => {
+    const { client, newBoard, post, input, configure, git } = await freestyleFixture(t);
+    assert.equal((await post('create', input)).status, 409);
+    await configure();
+    assert.equal((await post('create', { ...input, title: '  ' })).status, 400);
+    assert.equal((await post('create', { ...input, context: 'not a Freestyle field' })).status, 400);
+    const response = await post('create', input);
+    const created = await response.json();
+    assert.equal(response.status, 200, JSON.stringify(created));
+    const workId = created.createdId;
+    const stored = (await newBoard().getState()).items.find(item => item.id === workId);
+    assert.equal(stored.title, 'Explore the project');
+    for (const field of ['context', 'currentStepId', 'history', 'sessionId']) assert.equal(stored[field], undefined);
+    assert.equal(client.sessions.size, 0);
+    assert.equal(git('branch', '--list'), '* chosen');
+});
+
+test('authenticated Freestyle sends share the saved session across concurrent requests, Stop, and retries', async t => {
+    const { client, newBoard, get, post, input, configure, git } = await freestyleFixture(t);
+    await configure();
+    const { createdId: workId } = await (await post('create', input)).json();
+    const first = { workId, prompt: 'What is in this repo?', settings, clientTurnId: randomUUID() };
+    const createSession = client.createSession;
+    const entered = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    let creations = 0;
+    let fail = true;
+    client.createSession = async config => {
+        creations++;
+        if (creations === 1) {
+            entered.resolve();
+            await release.promise;
+        }
+        const session = await createSession(config);
+        const send = session.send;
+        session.send = async options => {
+            if (fail) {
+                fail = false;
+                throw new Error('Fixture delivery interrupted.');
+            }
+            return send(options);
+        };
+        return session;
+    };
+    const initialRequest = post('freestyle/send', first);
+    let stored, otherRequest;
+    try {
+        assert.equal(await Promise.race([entered.promise.then(() => true), initialRequest.then(() => false)]), true);
+        stored = (await newBoard().getState()).items.find(item => item.id === workId);
+        assert.ok(stored.sessionId);
+        otherRequest = post('freestyle/send', { ...first, prompt: 'List the docs.', clientTurnId: randomUUID() });
+    } finally {
+        release.resolve();
+    }
+    assert.equal((await (await initialRequest).json()).code, 'DELIVERY_FAILED');
+    const responses = await Promise.all([otherRequest, post('freestyle/send', first)]);
+    for (const response of responses) {
+        const result = await response.json();
+        assert.equal(response.status, 200, JSON.stringify(result));
+        assert.equal(result.sessionId, stored.sessionId);
+    }
+    assert.equal(creations, 1);
+    const session = client.sessions.get(stored.sessionId);
+    assert.equal(session.config.model, 'smart');
+    assert.equal(session.config.permissionMode, 'manual');
+    assert.ok(session.calls.some(([kind, value]) => kind === 'mode' && value.mode === 'plan'));
+    assert.deepEqual(session.calls.filter(([kind]) => kind === 'send').map(([, options]) => options.prompt).sort(),
+        ['List the docs.', 'What is in this repo?']);
+    session.emit('assistant.turn_start', {});
+    session.emit('permission.requested', { requestId: 'freestyle-permission',
+        permissionRequest: { kind: 'shell', fullCommandText: 'echo fixture' } });
+    assert.ok(!session.calls.some(([kind]) => kind === 'permission'));
+    assert.equal((await post('agent/respond', { sessionId: stored.sessionId, kind: 'permission',
+        requestId: 'freestyle-permission', decision: 'once' })).status, 200);
+    assert.equal(session.calls.find(([kind]) => kind === 'permission')?.[1].result.kind, 'approve-once');
+    assert.equal((await post('agent/abort', { sessionId: stored.sessionId })).status, 200);
+    assert.ok(session.calls.some(([kind]) => kind === 'abort'));
+    git('switch', '-c', 'another');
+    assert.equal((await post('agent/send', { sessionId: stored.sessionId, prompt: 'Continue on this branch.' })).status, 200);
+    assert.equal(creations, 1);
+    assert.equal((await (await get('state')).json()).items.find(item => item.id === workId).sessionId, stored.sessionId);
+    assert.equal(git('branch', '--list'), '* another\n  chosen');
+});
 
 function reconnectingClient(client = fakeClient()) {
     client.resumeSession = async (sessionId, config) => {

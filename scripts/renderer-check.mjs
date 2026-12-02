@@ -8,7 +8,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { createAgentHub, validateSettings } from '../src/agent-hub.mjs';
 import { WorkbenchError } from '../src/errors.mjs';
 import { serveWorkbench } from '../src/server.mjs';
-import { workflows } from '../src/workflows.mjs';
+import { freestyleWorkflow, workflows } from '../src/workflows.mjs';
 import { createComputerUseFixture } from './fixtures/computer-use-acquisition.mjs';
 import { releaseUrl, releaseZip, validSigner } from './fixtures/computer-use-release.mjs';
 import manifest from '../package.json' with { type: 'json' };
@@ -38,9 +38,13 @@ const catalog = { agents: [{ name: 'reviewer', displayName: 'Reviewer' }],
     defaults: { model: 'large' }, auth: { authenticated: true } };
 let fixtureBranch;
 let projectWorkflows = [];
-const getState = async () => ({ revision: 1, items: queue, workflows, projectWorkflows, references: {}, artifact: 'fixture',
+const getState = async () => ({ revision: 1, items: queue,
+    workflows: journey === 'freestyle' ? [...workflows, freestyleWorkflow] : workflows, projectWorkflows, references: {}, artifact: 'fixture',
     ...(fixtureBranch !== undefined ? { currentBranch: fixtureBranch } : {}) });
 const stepStarts = [];
+const freestyleSession = 'freestyle-renderer-session';
+let freestyleTurns = [];
+let freestyleFeed;
 let workflowDeliveryCalls = 0;
 let workflowCommitCalls = 0;
 const completionSource = '.scratch/fixture/issues/workflow-completion-summary.md';
@@ -88,6 +92,18 @@ const board = {
         return getState();
     },
     listProjectFiles: async () => ['docs/notes.txt'],
+    async createWork(input) {
+        assert.deepEqual(input, { revision: 1, workflow: 'freestyle', title: 'Freestyle fixture' });
+        const createdId = randomUUID();
+        queue.push({ id: createdId, workflow: input.workflow, title: input.title });
+        return { ...await getState(), createdId };
+    },
+    async sendFreestyle(workId, sendTurn) {
+        const item = queue.find(candidate => candidate.id === workId && candidate.workflow === 'freestyle');
+        assert.ok(item);
+        const result = await sendTurn(item.sessionId, async () => item.sessionId = freestyleSession);
+        return { ...result, sessionId: item.sessionId };
+    },
     skillSetup: {
         status: async () => setup,
         requireReady: async () => assert.equal(setup, null),
@@ -158,7 +174,7 @@ const board = {
         fixtureBranch = 'main';
         return { merged: true };
     },
-    ownsSession: async id => id === work.sessionId,
+    ownsSession: async id => queue.some(item => item.sessionId === id),
     async getDocument({ source }) {
         const contents = source === completionSource ? await completionDocumentGate.promise : 'Preview contents';
         return { source, title: 'Preview fixture', status: 'ready', contents };
@@ -310,7 +326,13 @@ const hub = {
         ] };
     },
     respond: async (_id, answer) => { responses.push(answer); return {}; },
-    async send(id, input) {
+    async send(id, input, { firstTurn } = {}) {
+        if (journey === 'freestyle') {
+            assert.equal(id ?? await firstTurn.reserveSession(), freestyleSession);
+            freestyleTurns.push(event('user.message', { content: input.prompt, clientTurnId: input.clientTurnId }));
+            freestyleFeed?.(freestyleTurns.at(-1));
+            return { messageId: `freestyle-${freestyleTurns.length}` };
+        }
         sent.push({ id, ...input });
         const message = event('user.message', { content: input.prompt, clientTurnId: input.clientTurnId });
         const resumed = event('assistant.turn_start', { resumed: true });
@@ -321,9 +343,19 @@ const hub = {
         await resumeAck.promise;
         return { messageId: 'resumed' };
     },
+    async abort(id) {
+        assert.equal(id, freestyleSession);
+        freestyleFeed(event('abort', {}));
+        return {};
+    },
     sessionInfo: async () => ({}),
     activityFor: async () => ({ status: journey === 'skill-recommendations' ? 'idle' : 'stopped' }),
     async subscribe(id, write, { paged } = {}) {
+        if (id === freestyleSession) {
+            freestyleFeed = write;
+            write(event('workbench.snapshot', { events: freestyleTurns, pending: [], status: 'busy' }));
+            return () => { freestyleFeed = undefined; };
+        }
         if (journey === 'skill-recommendations') {
             write(event('workbench.snapshot', { events: [], pending: [], status: 'idle' }));
             return () => {};
@@ -494,7 +526,7 @@ async function openDashboard(desktopWindow = journey === 'dashboard') {
         ...(journey === 'chat' ? { dictation: { status: async () => ({ installed: true }) } } : {}),
         checkSetup: async () => ({ ready: true, authenticated: true, missingSkills: [] })
     });
-    window = new BrowserWindow({ show: false, width: 750, height: 760,
+    window = new BrowserWindow({ show: false, width: journey === 'freestyle' ? 1000 : 750, height: 760,
         ...(desktopWindow ? {
             titleBarStyle: 'hidden',
             titleBarOverlay: process.platform === 'darwin' ? true : { color: '#101119', symbolColor: '#eeedf5', height: 36 }
@@ -3734,8 +3766,55 @@ async function checkComputerUseRelease(contents) {
     assert.equal(fixtureRetrievals, 1);
 }
 
+async function checkFreestyle(contents) {
+    const execute = script => contents.executeJavaScript(script);
+    await execute(`document.querySelector('#new-work-button').click()`);
+    await until(`document.querySelector('#workflow option[value="freestyle"]')?.textContent === 'Freestyle'`);
+    await execute(`(() => {
+        const picker = document.querySelector('#workflow');
+        picker.value = 'freestyle';
+        picker.dispatchEvent(new Event('change'));
+    })()`);
+    assert.ok(await execute(`['#context', 'label[for="context"]'].every(selector => !document.querySelector(selector).getClientRects().length)`));
+    await execute(`document.querySelector('#title').value = 'Freestyle fixture';
+        document.querySelector('#create-submit').click();`);
+    await until(`(() => {
+        const chat = document.querySelector('#chat-dialog');
+        const queue = document.querySelector('#open-work');
+        const input = chat.querySelector('#chat-input');
+        return !document.querySelector('#new-work-dialog').open && chat.open && !chat.matches(':modal')
+            && queue.checkVisibility() && queue.getBoundingClientRect().right <= chat.getBoundingClientRect().left
+            && queue.querySelector('.item-select[aria-pressed="true"]')?.textContent === 'Freestyle fixture'
+            && !input.disabled && !input.readOnly && input.value === '';
+    })()`);
+    assert.ok(await execute(`!document.querySelector('#active .workflow-graph')
+        && !document.querySelector('#chat-log').textContent.trim()
+        && document.querySelector('#chat-start').hidden
+        && document.querySelector('#chat-finish-reveal').inert`));
+    assert.equal(freestyleTurns.length, 0);
+    const send = prompt => execute(`(() => {
+        const input = document.querySelector('#chat-input');
+        input.value = ${JSON.stringify(prompt)};
+        input.dispatchEvent(new Event('input'));
+        document.querySelector('#chat-composer').requestSubmit();
+    })()`);
+    await send('What is in this repo?');
+    await until(`document.querySelector('#chat-log').textContent.includes('What is in this repo?')
+        && !document.querySelector('#chat-stop').hidden`);
+    await execute(`document.querySelector('#chat-stop').click()`);
+    await until(`document.querySelector('#chat-stop').hidden && !document.querySelector('#chat-input').disabled`);
+    await send('List the docs.');
+    await until(`document.querySelector('#chat-log').textContent.includes('List the docs.')
+        && !document.querySelector('#chat-input').value`);
+    assert.deepEqual(freestyleTurns.map(turn => turn.data.content), ['What is in this repo?', 'List the docs.']);
+    await execute(`document.querySelector('[data-work-id="fixture"] .item-select').click()`);
+    await until(`!document.querySelector('#chat-dialog').open && document.querySelector('.workflow-graph .step.current')`);
+    queue.pop();
+    freestyleTurns = [];
+}
+
 app.whenReady().then(async () => {
-    const check = { setup: checkSetup, dashboard: checkDashboard, chat: checkChat, completion: checkCompletion,
+    const check = { setup: checkSetup, dashboard: checkDashboard, freestyle: checkFreestyle, chat: checkChat, completion: checkCompletion,
         'skill-recommendations': checkSkillRecommendations, 'update-notifications': checkUpdateNotifications,
         'computer-use-download': checkComputerUseDownload, 'computer-use-release': checkComputerUseRelease }[journey];
     if (!check) throw new Error(`Unknown renderer journey: ${journey}`);
@@ -3798,7 +3877,7 @@ app.whenReady().then(async () => {
                 await rm(directory, { recursive: true, force: true });
             }
         }
-    } else if (journey === 'update-notifications') {
+    } else if (journey === 'update-notifications' || journey === 'freestyle') {
         app.on('window-all-closed', () => {});
         for (const desktopWindow of [false, true]) {
             const contents = await openDashboard(desktopWindow);

@@ -103,6 +103,9 @@ export function workflowFor(id) {
     return workflows.find(workflow => workflow.id === id);
 }
 
+export const freestyleWorkflow = { id: 'freestyle', title: 'Freestyle', accent: 'lavender', description: 'Chat with an agent without prescribed steps.' };
+export const isFreestyle = work => work?.workflow === freestyleWorkflow.id;
+
 export function transitionsFor(workflow, stepId) {
     return workflow.edges.filter(edge => edge.from === stepId);
 }

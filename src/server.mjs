@@ -489,6 +489,17 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
                     return board.workflowDelivery(input);
                 }),
                 '/api/settings/workflow-delivery': jsonRoute(board.setWorkflowDeliveryMode),
+                '/api/freestyle/send': attachmentRoute(({ workId, settings, ...input }) =>
+                    board.sendFreestyle(workId, (sessionId, reserveSession) => {
+                        assertActive();
+                        return hub.send(sessionId, input, {
+                            workflowChat: true,
+                            firstTurn: reserveSession && { settings, reserveSession: () => {
+                                assertActive();
+                                return reserveSession();
+                            } }
+                        });
+                    })),
                 '/api/agent/send': attachmentRoute(async ({ sessionId, ...input }) => hub.send(await ownedSession(sessionId), input, {
                     workflowChat: !board.skillSetup?.ownsSession(sessionId)
                 })),

@@ -1,4 +1,5 @@
 import { projectWorkItem } from './project-workflows.mjs';
+import { isFreestyle } from './workflows.mjs';
 
 const tokens = text => new Set(text.split(/[\s`"'<>()[\],;]+/));
 
@@ -23,13 +24,13 @@ export function linkProjects(items, projects) {
         if (!work.trackerFolder && work.source) assign(work, projects.find(project => project.source === work.source));
     }
     for (const work of items) {
-        if (work.trackerFolder || work.source) continue;
+        if (isFreestyle(work) || work.trackerFolder || work.source) continue;
         const context = tokens(work.context);
         assign(work, projects.find(project => context.has(project.source)));
     }
     const recovered = new Map();
     for (const work of items) {
-        if (work.trackerFolder || work.source || projectByWork.has(work.id)) continue;
+        if (isFreestyle(work) || work.trackerFolder || work.source || projectByWork.has(work.id)) continue;
         const notes = work.history.filter(entry => ['spec', 'tickets'].includes(entry.stepId)).map(entry => entry.notes ?? '');
         if (['spec', 'tickets'].includes(work.currentStepId)) notes.push(work.pendingOutcome?.notes ?? '');
         const references = tokens(notes.join('\n'));

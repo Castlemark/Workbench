@@ -3,7 +3,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { WorkbenchError, requireValue } from './errors.mjs';
 export { WorkbenchError } from './errors.mjs';
-import { acceptsStepSkillInput, workflowFor, workflows, skillPrompt, transitionsFor } from './workflows.mjs';
+import { acceptsStepSkillInput, freestyleWorkflow, isFreestyle, workflowFor, workflows, skillPrompt, transitionsFor } from './workflows.mjs';
 import { hasStepDelivery, isStepDeliveryRejected, needsDeliveryVerification, restorableChat } from './step-state.mjs';
 import { closeProjectWorkflow, completionSummaryTarget, readCompletionSummary, readProjectDocument, scanProjectWorkflows } from './project-workflows.mjs';
 import { dashboardItems, isTrackerFolder, linkProjects } from './dashboard-projection.mjs';
@@ -53,6 +53,14 @@ function validate(state) {
     }
     const ids = new Set();
     for (const work of state.items) {
+        if (isFreestyle(work)) {
+            if (state.version !== 2 || !text(work.id, 100) || ids.has(work.id) || !text(work.title, 160)
+                || !text(work.updatedAt, 100) || !Number.isFinite(Date.parse(work.updatedAt))
+                || !(work.sessionId === undefined || (typeof work.sessionId === 'string' && /^[\w.-]{1,200}$/.test(work.sessionId)))
+                || Object.keys(work).some(key => !['id', 'workflow', 'title', 'updatedAt', 'sessionId'].includes(key))) throw invalid();
+            ids.add(work.id);
+            continue;
+        }
         const workflow = workflowFor(work?.workflow);
         const inferredOutcome = state.version === 2 && work?.pendingOutcome?.inferred === true
             && Object.keys(work.pendingOutcome).length === 1 && Array.isArray(work.inferredHistory)
@@ -177,7 +185,7 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
         const work = state.items.find(item => item.id === input.workId);
         requireValue(work, 'Work item not found.', 'NOT_FOUND');
         requireValue(!work.closed, 'This workflow is closed.', 'INVALID_STEP');
-        const current = workflowFor(work.workflow).steps.find(step => step.id === work.currentStepId);
+        const current = workflowFor(work.workflow)?.steps.find(step => step.id === work.currentStepId);
         requireValue(current && current.id === input.stepId, 'Only the current, uncompleted step is available.', 'INVALID_STEP');
         return work;
     }
@@ -199,7 +207,7 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
         const projectWorkflows = await scan();
         const items = dashboardItems(state.items, projectWorkflows);
         const branch = manageWorkflowBranches ? { currentBranch: await currentWorkflowBranch(projectRoot) } : {};
-        return { ...state, items, workflows, artifact: file, projectWorkflows, references: await references(), ...branch };
+        return { ...state, items, workflows: [...workflows, freestyleWorkflow], artifact: file, projectWorkflows, references: await references(), ...branch };
     }
 
     let repositoryUrl;
@@ -216,19 +224,44 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
 
     async function createWork(input) {
         object(input, ['revision', 'workflow', 'title', 'context']);
-        requireValue(workflowFor(input.workflow), 'Unknown workflow.');
+        const freestyle = isFreestyle(input);
+        requireValue(freestyle || workflowFor(input.workflow), 'Unknown workflow.');
         requireValue(text(input.title, 160), 'Provide a title of 1-160 characters.');
-        requireValue(text(input.context, 12000, true), 'Context must be text of at most 12000 characters.');
+        if (freestyle) requireValue(input.context === undefined, 'Freestyle takes only a title.');
+        else requireValue(text(input.context, 12000, true), 'Context must be text of at most 12000 characters.');
         let createdId;
         await mutate(input, state => {
             createdId = randomUUID();
             state.items.push({
                 id: createdId, workflow: input.workflow, title: input.title.trim(),
-                context: input.context, currentStepId: workflowFor(input.workflow).start, history: [], status: 'ready',
-                messageId: null, error: null, updatedAt: new Date().toISOString()
+                updatedAt: new Date().toISOString(),
+                ...(!freestyle && {
+                    context: input.context, currentStepId: workflowFor(input.workflow).start, history: [], status: 'ready',
+                    messageId: null, error: null
+                })
             });
         });
         return { ...await getState(), createdId };
+    }
+
+    async function sendFreestyle(workId, sendTurn) {
+        requireValue(text(workId, 100), 'A work item is required.');
+        return storage.deliver(workId, async () => {
+            const work = (await read()).items.find(item => item.id === workId && isFreestyle(item));
+            requireValue(work, 'Freestyle work item not found.', 'NOT_FOUND');
+            let sessionId = work.sessionId;
+            const reserveSession = sessionId ? undefined : () => locked(async () => {
+                const state = await read();
+                const saved = state.items.find(item => item.id === workId);
+                // Reserve before creating the SDK session: an ambiguous failure must not start a replacement.
+                saved.sessionId = randomUUID();
+                saved.updatedAt = new Date().toISOString();
+                await commit(state);
+                return sessionId = saved.sessionId;
+            });
+            const result = await sendTurn(sessionId, reserveSession);
+            return { ...result, sessionId };
+        });
     }
 
     async function checkpointDelivery(input) {
@@ -563,6 +596,7 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
             const state = await mutationState(input);
             const work = state.items.find(work => work.id === input.workId);
             requireValue(work, 'Work item not found.', 'NOT_FOUND');
+            requireValue(!isFreestyle(work), 'Freestyle has no close action.', 'INVALID_STEP');
             if (work.closed) {
                 return;
             }
@@ -635,6 +669,7 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
         await mutate(input, state => {
             const work = state.items.find(item => item.id === input.workId);
             requireValue(work, 'Work item not found.', 'NOT_FOUND');
+            requireValue(!isFreestyle(work), 'Freestyle has no context field.', 'INVALID_STEP');
             work.context = input.context;
             work.updatedAt = new Date().toISOString();
         });
@@ -648,7 +683,7 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
         requireValue(text(input.notes, 12000, true), 'Notes must be text of at most 12000 characters.');
         await mutate(input, state => {
             const work = state.items.find(item => item.id === input.workId);
-            const entry = work?.history[input.historyIndex];
+            const entry = work?.history?.[input.historyIndex];
             requireValue(entry, 'Confirmed step not found.', 'NOT_FOUND');
             const notes = input.notes.trim();
             if (notes) entry.notes = notes;
@@ -664,7 +699,7 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
         requireValue(projectRoot, 'Git activity needs a project root.', 'NOT_FOUND');
         const work = (await getState()).items.find(item => item.id === input.workId);
         requireValue(work, 'Work item not found.', 'NOT_FOUND');
-        let texts = [work.context, ...work.history.map(entry => entry.notes ?? '')];
+        let texts = isFreestyle(work) ? [] : [work.context, ...work.history.map(entry => entry.notes ?? '')];
         let folder = null;
         if (work.project) {
             folder = work.project.source.replace(/\/[^/]+$/, '/');
@@ -722,7 +757,7 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
         return (await read()).items.some(work => work.sessionId === sessionId && !work.closed);
     }
 
-    return { initialize, ownsSession, getState, createWork, startStep, confirmStep, completeStep, restoreChat, choosePath, finishWorkflow,
+    return { initialize, ownsSession, getState, createWork, sendFreestyle, startStep, confirmStep, completeStep, restoreChat, choosePath, finishWorkflow,
         workflowDelivery, workflowDeliveryMode: loadDeliveryMode, setWorkflowDeliveryMode, allowRetry, closeWork, getDocument,
         updateContext, updateOutcomeNotes, getGitActivity, listProjectFiles, getProjectAttachment };
 }

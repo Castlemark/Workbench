@@ -1,5 +1,5 @@
 import { graphRenderKey, observeWorkflowMotion, paintSessionActivity, renderGraph } from './graph.mjs';
-import { skillPrompt, transitionsFor } from './workflows.mjs';
+import { freestyleWorkflow, isFreestyle, skillPrompt, transitionsFor } from './workflows.mjs';
 import { hasStepDelivery, isStepDeliveryRejected, isStepDeliveryUncertain, restorableChat } from './step-state.mjs';
 import { createChat } from './chat.mjs';
 import { installDocumentPreviews } from './preview.mjs';
@@ -291,6 +291,7 @@ async function update(route, input, { throwOnFailure = false } = {}) {
         }
         if (route === 'create') {
             selected = next.createdId;
+            $('#new-work-dialog').close();
         }
         applySnapshot(next);
         if (route === 'create') rememberSelection(next.items.find(work => work.id === next.createdId));
@@ -435,7 +436,7 @@ function hideItemPreview() {
 function showItemPreview(row) {
     const work = state.items.find(item => item.id === row.dataset.workId);
     const workflow = work && state.workflows.find(flow => flow.id === work.workflow);
-    if (!workflow || work.id === selected || !row.isConnected) {
+    if (!workflow || isFreestyle(work) || work.id === selected || !row.isConnected) {
         hideItemPreview();
         return;
     }
@@ -511,7 +512,8 @@ function renderCatalog() {
         const card = element('button', undefined, `workflow-card ${workflow.accent}`);
         card.type = 'button';
         card.disabled = Boolean(state.skillSetup);
-        card.append(element('span', `0${index + 1} / ${workflow.steps.length} SKILL NODES`, 'number'),
+        card.append(element('span', workflow.id === freestyleWorkflow.id
+            ? `0${index + 1} / CHAT` : `0${index + 1} / ${workflow.steps.length} SKILL NODES`, 'number'),
             element('h3', workflow.title), element('p', workflow.description),
             element('span', 'Start a work item \u2192', 'choose'));
         card.onclick = () => {
@@ -564,11 +566,16 @@ function render() {
             button.setAttribute('aria-pressed', String(work.id === selected));
             row.className = `item ${workflow.accent}${completed ? ' completed' : ''}`;
             row.dataset.selected = String(work.id === selected);
-            const { percent } = workflowProgress(work, workflow);
             const badge = row.querySelector('.workflow-badge');
             badge.className = `workflow-badge ${workflow.accent}`;
-            if (badge.textContent !== `${percent}%`) badge.textContent = `${percent}%`;
-            badge.title = `${workflow.title}: ${percent}% workflow progress${work.closed ? ' (closed)' : ''}`;
+            if (isFreestyle(work)) {
+                badge.textContent = workflow.title;
+                badge.title = workflow.title;
+            } else {
+                const { percent } = workflowProgress(work, workflow);
+                if (badge.textContent !== `${percent}%`) badge.textContent = `${percent}%`;
+                badge.title = `${workflow.title}: ${percent}% workflow progress${work.closed ? ' (closed)' : ''}`;
+            }
             button.setAttribute('aria-label', `${work.title}, ${badge.title}`);
             if (row !== next) items.insertBefore(row, next);
             next = row.nextElementSibling;
@@ -586,7 +593,7 @@ function showProjectSetup(active) {
     if (chat.keepsSetupOpen(sessionId)) return;
     if (chat.isOpen()) chat.close();
     clearActiveContent(active);
-    active.className = 'project-skill-setup';
+    active.className = 'inline-chat project-skill-setup';
     const work = { id: 'project-skill-setup', title: 'Set up repository skills', sessionId };
     const step = { title: 'Setup', skill };
     const workflow = { title: 'Repository', accent: 'orange', steps: [step] };
@@ -640,7 +647,7 @@ function renderActive(force = false) {
     if (!force && key === activeView?.key) return;
     const sameWork = work && activeView?.workId === work.id;
     const oldGraph = sameWork && active.querySelector(':scope > .graph-viewport');
-    const graphKey = work && graphRenderKey(workflow, work);
+    const graphKey = work && !isFreestyle(work) && graphRenderKey(workflow, work);
     const reuseGraph = !state.skillSetup && oldGraph && activeView.graphKey === graphKey;
     const scroll = oldGraph ? [oldGraph.scrollLeft, oldGraph.scrollTop] : null;
     const focused = oldGraph?.contains?.(document.activeElement) ? document.activeElement : null;
@@ -651,7 +658,8 @@ function renderActive(force = false) {
         showProjectSetup(active);
         return;
     }
-    if (active.classList.contains('project-skill-setup')) {
+    if (active.classList.contains('project-skill-setup')
+        || (active.classList.contains('inline-chat') && (!isFreestyle(work) || !sameWork))) {
         chat.close();
     }
     clearActiveContent(active);
@@ -662,6 +670,11 @@ function renderActive(force = false) {
             element('h2', 'Make room for focused work.'),
             element('p', 'Choose a path above, describe the work, and move through each skill with a clear next step.'));
         active.append(empty);
+        return;
+    }
+    if (isFreestyle(work)) {
+        active.className = 'inline-chat';
+        if (!chat.keepsFreestyleOpen(work.id)) void chat.openFreestyle({ work, workflow });
         return;
     }
     active.className = workflow.accent;
@@ -765,6 +778,8 @@ function renderActive(force = false) {
 function syncCreateAccent(animate = false) {
     const button = $('#create-submit');
     const workflow = state?.workflows.find(candidate => candidate.id === $('#workflow').value);
+    const titleOnly = workflow?.id === freestyleWorkflow.id;
+    $('#context').hidden = $('label[for="context"]').hidden = titleOnly;
     const previousColor = getComputedStyle(button).backgroundColor;
     button.className = workflow ? `primary ${workflow.accent}` : 'primary';
     if (animate && getComputedStyle(button).backgroundColor !== previousColor) {
@@ -801,12 +816,12 @@ $('#create-form').onsubmit = async event => {
     $('#create-error').hidden = true;
     const created = await update('create', {
         revision: state.revision, workflow: $('#workflow').value,
-        title: $('#title').value, context: $('#context').value
+        title: $('#title').value,
+        ...($('#workflow').value !== freestyleWorkflow.id && { context: $('#context').value })
     });
     if (created) {
         $('#title').value = '';
         $('#context').value = '';
-        $('#new-work-dialog').close();
     } else if (!$('#error').hidden) {
         $('#create-error').textContent = $('#error').textContent;
         $('#create-error').hidden = false;

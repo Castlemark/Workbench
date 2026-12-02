@@ -832,51 +832,51 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
         return result.prompt;
     }
 
+    async function createSession(settings, { previousSessionId, reserveSession }) {
+        const ordinaryClient = await client();
+        const epoch = fixtureEpoch;
+        const { directory: fixture, reason } = computerUseEnabled ? await fixtureAvailability() : {};
+        requireValue(!reason, reason, 'FORBIDDEN');
+        if (previousSessionId) await remove(previousSessionId);
+        const sessionId = reserveSession ? await reserveSession() : randomUUID();
+        const fixtureOwner = fixture ? {} : undefined;
+        if (fixtureOwner) {
+            requireValue(epoch === fixtureEpoch, 'Desktop computer use fixture was disabled.', 'FORBIDDEN');
+            fixtureIds.add(sessionId);
+        }
+        try {
+            return await register(sessionId, async onEvent => {
+                const copilot = fixture ? (fixtureOwner.client = await computerUse.createFixtureClient({ workingDirectory: repo, logLevel: 'error' }))
+                    : ordinaryClient;
+                if (fixture) {
+                    await copilot.start();
+                    const block = fixturePolicyBlock();
+                    requireValue(epoch === fixtureEpoch && live.has(sessionId) && !block,
+                        block ?? 'The desktop computer use fixture session was closed.', 'FORBIDDEN');
+                }
+                return copilot.createSession({
+                    ...sessionConfig(settings), sessionId, onEvent, ...(fixture ? { pluginDirectories: [fixture] } : {})
+                });
+            }, settings, undefined, fixtureOwner);
+        } catch (error) {
+            if (fixtureOwner?.client && !closingDesktopSessions.has(sessionId)) await stopOwnedClient(fixtureOwner.client);
+            throw Object.assign(new AgentError('AGENT_UNAVAILABLE', `Cannot create the session: ${error.message}`), { previousDeleted: Boolean(previousSessionId) });
+        }
+    }
+
     async function start({ previousSessionId = null, reuse = false, settings: requested, prompt, skill, attachments, reserveSession, generatedRequest }) {
         const settings = validateSettings(requested, await loadCatalog());
         const files = validateAttachments(attachments);
         requireValue(typeof prompt === 'string' && prompt.trim(), 'A prompt is required.');
         requireValue(skill === undefined || (typeof skill === 'string' && /^[\w.:-]{1,120}$/.test(skill)), 'Invalid skill name.');
-        await remember(settings, generatedRequest?.kind !== 'setup' && requested?.permissionMode !== undefined);
+        const rememberPermissionMode = generatedRequest?.kind !== 'setup' && requested?.permissionMode !== undefined;
+        await remember(settings, rememberPermissionMode);
         requireValue(previousSessionId === null || sessionIdText(previousSessionId), 'Invalid previous session.');
         requireValue(!reuse || previousSessionId, 'There is no previous session to continue.');
-        let entry;
-        if (reuse) {
-            entry = generatedRequest ? await attachWithoutDesktop(previousSessionId) : await attach(previousSessionId);
-            await configure(previousSessionId, settings, { rememberPermissionMode: generatedRequest?.kind !== 'setup' && requested?.permissionMode !== undefined });
-        } else {
-            const ordinaryClient = await client();
-            const epoch = fixtureEpoch;
-            const { directory: fixture, reason } = computerUseEnabled ? await fixtureAvailability() : {};
-            requireValue(!reason, reason, 'FORBIDDEN');
-            if (previousSessionId) {
-                await remove(previousSessionId);
-            }
-            const sessionId = reserveSession ? await reserveSession() : randomUUID();
-            const fixtureOwner = fixture ? {} : undefined;
-            if (fixtureOwner) {
-                requireValue(epoch === fixtureEpoch, 'Desktop computer use fixture was disabled.', 'FORBIDDEN');
-                fixtureIds.add(sessionId);
-            }
-            try {
-                entry = await register(sessionId, async onEvent => {
-                    const copilot = fixture ? (fixtureOwner.client = await computerUse.createFixtureClient({ workingDirectory: repo, logLevel: 'error' }))
-                        : ordinaryClient;
-                    if (fixture) {
-                        await copilot.start();
-                        const block = fixturePolicyBlock();
-                        requireValue(epoch === fixtureEpoch && live.has(sessionId) && !block,
-                            block ?? 'The desktop computer use fixture session was closed.', 'FORBIDDEN');
-                    }
-                    return copilot.createSession({
-                        ...sessionConfig(settings), sessionId, onEvent, ...(fixture ? { pluginDirectories: [fixture] } : {})
-                    });
-                }, settings, undefined, fixtureOwner);
-            } catch (error) {
-                if (fixtureOwner?.client && !closingDesktopSessions.has(sessionId)) await stopOwnedClient(fixtureOwner.client);
-                throw Object.assign(new AgentError('AGENT_UNAVAILABLE', `Cannot create the session: ${error.message}`), { previousDeleted: Boolean(previousSessionId) });
-            }
-        }
+        const entry = reuse
+            ? generatedRequest ? await attachWithoutDesktop(previousSessionId) : await attach(previousSessionId)
+            : await createSession(settings, { previousSessionId, reserveSession });
+        if (reuse) await configure(previousSessionId, settings, { rememberPermissionMode });
         try {
             requireValue(!generatedRequest || !entry.connection.client, 'Reopen this chat without desktop use to start a workflow step.', 'SESSION_BUSY');
             if (entry.fixture) requireOpenFixture(entry);
@@ -894,7 +894,7 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
         }
     }
 
-    async function send(sessionId, { prompt, attachments, mode, clientTurnId, skill, command, resume }, { workflowChat = false } = {}) {
+    async function send(sessionId, { prompt, attachments, mode, clientTurnId, skill, command, resume }, { workflowChat = false, firstTurn } = {}) {
         requireValue(typeof prompt === 'string' && (prompt.trim() || attachments?.length), 'Write a message or attach a file.');
         requireValue(mode === undefined || agentModes.includes(mode), 'Unknown agent mode.');
         requireValue(clientTurnId === undefined || sessionIdText(clientTurnId), 'Invalid client turn ID.');
@@ -910,7 +910,15 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
             requireValue(spec.input ? Boolean(input) : !input, spec.input ? `Provide a ${spec.input} after /${command}.` : `/${command} does not take arguments.`);
             requireValue(spec.outcome !== 'text' || !files.length, `/${command} does not accept attachments.`);
         }
-        let entry = await ((workflowChat && live.get(sessionId)?.applyingDesktopDefault) || attach(sessionId, { workflowChat }));
+        let entry;
+        if (firstTurn) {
+            const settings = validateSettings(firstTurn.settings ?? {}, await loadCatalog());
+            await remember(settings, firstTurn.settings?.permissionMode !== undefined);
+            entry = await createSession(settings, { reserveSession: firstTurn.reserveSession });
+            if (settings.mode !== 'interactive') await entry.session.rpc.mode.set({ mode: settings.mode });
+        } else {
+            entry = await ((workflowChat && live.get(sessionId)?.applyingDesktopDefault) || attach(sessionId, { workflowChat }));
+        }
         if (workflowChat && spec?.outcome !== 'text') entry = await applyDesktopDefault(entry);
         requireValue(!entry.summarizing, 'Wait for the workflow summary to finish.', 'SESSION_BUSY');
         if (spec?.outcome === 'text') {

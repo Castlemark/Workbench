@@ -461,7 +461,12 @@ the transcript. A transcript acknowledgment can confirm a send whose HTTP
 result was lost, without affecting a different chat's draft.
 Skill-start feedback also survives snapshot replay and is replaced when the
 matching generated request appears, not when the session connects.
-Modal chat and inline setup use the same mounted chat without reparenting it.
+Modal chat, inline setup, and Freestyle use the same mounted chat without
+reparenting it. A Freestyle Work queue item has no workflow step state. Its
+first explicit send reserves the Copilot session ID in dashboard storage
+under the per-item delivery lock before creating the SDK session. Later
+sends use that ID, even after an uncertain delivery. Unlike guided step
+delivery, Freestyle does not create, switch, or enforce a Git branch.
 [Pending request paging](src/chat-requests.mjs) and
 [composer attachments](src/chat-attachments.mjs) have separate interfaces.
 The [transcript

@@ -154,13 +154,13 @@ const permissionIconKinds = {
 };
 
 export function chatActions({ readOnly, starting, stepSkill, completing, loading, submitting, attaching, deliveryUncertain,
-    compacting, status, sessionId, hasSnapshot, waiting, finishStatus, resuming }) {
+    compacting, status, sessionId, hasSnapshot, waiting, finishStatus, resuming, freestyle }) {
     const editable = !readOnly && !completing;
     const canSubmit = editable && !waiting && !loading && !submitting && !attaching && !deliveryUncertain && !compacting;
-    const resumeOnly = !starting && !readOnly && (status === 'stopped' || resuming);
+    const resumeOnly = !freestyle && !starting && !readOnly && (status === 'stopped' || resuming);
     const send = canSubmit && !resumeOnly;
     const inputDisabled = resumeOnly || Boolean(waiting || (starting && !acceptsStepSkillInput(stepSkill)));
-    const panel = sessionFinishPanel({
+    const panel = freestyle ? null : sessionFinishPanel({
         status, ready: !readOnly && sessionId && hasSnapshot && !loading && !waiting, canComplete: hasStepDelivery(finishStatus)
     });
     return {
@@ -357,7 +357,8 @@ export function createChat({ token, request, restoreChat }) {
     }
 
     function sessionInteractionReady() {
-        return !session.loading && !context?.desktopConnecting && Boolean(context?.starting ? context.catalogReady : session.hasSnapshot);
+        const draftOnly = context?.starting || (context?.freestyle && !context.sessionId);
+        return !session.loading && !context?.desktopConnecting && Boolean(draftOnly ? context.catalogReady : session.hasSnapshot);
     }
 
     function currentActions() {
@@ -367,7 +368,8 @@ export function createChat({ token, request, restoreChat }) {
             submitting: session.submitting, attaching: projectFileAttachment !== undefined && projectFileAttachment === context,
             deliveryUncertain: session.deliveryUncertain, compacting: info?.compacting,
             status: view?.status, sessionId: context?.sessionId, hasSnapshot: session.hasSnapshot,
-            waiting: view?.pending.size > 0 || Boolean(context?.branchQuestion), finishStatus: finish?.status, resuming: session.resuming
+            waiting: view?.pending.size > 0 || Boolean(context?.branchQuestion), finishStatus: finish?.status, resuming: session.resuming,
+            freestyle: context?.freestyle
         });
     }
 
@@ -2311,8 +2313,9 @@ export function createChat({ token, request, restoreChat }) {
         session.reset();
         $('#chat-eyebrow').textContent = `${workflow.title.toUpperCase()} / ${step ? `${step.title.toUpperCase()} \u00b7 /${step.skill}` : 'CHAT'}`;
         $('#chat-title').textContent = work.title;
-        dialog.className = `chat-dialog chat-frame ${workflow.accent}${context.setup ? ' surface-reveal' : ''}`;
-        dialog.setAttribute('closedby', context.setup ? 'none' : 'any');
+        const inline = context.setup || context.freestyle;
+        dialog.className = `chat-dialog chat-frame ${workflow.accent}${inline ? ' surface-reveal' : ''}`;
+        dialog.setAttribute('closedby', inline ? 'none' : 'any');
         delete dialog.dataset.leaving;
         attachments.clear();
         input.value = '';
@@ -2346,7 +2349,7 @@ export function createChat({ token, request, restoreChat }) {
 
     async function show(opening) {
         if (!dialog.open) {
-            if (opening.setup) dialog.show();
+            if (opening.setup || opening.freestyle) dialog.show();
             else dialog.showModal();
         }
         input.focus();
@@ -2443,12 +2446,12 @@ export function createChat({ token, request, restoreChat }) {
         }
     }
 
-    async function openLive({ work, step, workflow, finish: onFinish, readOnly = false, setup = false }) {
-        readOnly = readOnly || (!setup && !canEditLiveChat(work, step));
+    async function openLive({ work, step, workflow, finish: onFinish, readOnly = false, setup = false, freestyle = false }) {
+        readOnly = readOnly || (!setup && !freestyle && !canEditLiveChat(work, step));
         if (context?.sessionId === work.sessionId && !context.starting && context.readOnly === readOnly && dialog.open) {
             return;
         }
-        context = { workId: work.id, stepId: step?.id, sessionId: work.sessionId, starting: false, readOnly, setup };
+        context = { workId: work.id, stepId: step?.id, sessionId: work.sessionId, starting: false, readOnly, setup, freestyle };
         finish = readOnly ? null : onFinish ?? null;
         prepare(work, step, workflow);
         syncRestore(work);
@@ -2616,10 +2619,20 @@ export function createChat({ token, request, restoreChat }) {
                 pendingSkill.status.textContent = 'Loading session\u2026';
                 connectStartedSession(sessionId, pendingSkill);
             } else {
-                const send = () => request('agent/send', {
-                    sessionId: opening.sessionId, prompt: message, clientTurnId: clientTurnId ?? undefined,
-                    attachments: payload, skill, command: command?.name, resume: resume ? true : undefined
-                });
+                const send = async () => {
+                    const turn = { prompt: message, clientTurnId: clientTurnId ?? undefined,
+                        attachments: payload, skill, command: command?.name, resume: resume ? true : undefined
+                    };
+                    if (!opening.freestyle || opening.sessionId) {
+                        return request('agent/send', { ...turn, sessionId: opening.sessionId });
+                    }
+                    const result = await request('freestyle/send', { ...turn, workId: opening.workId, settings });
+                    if (context === opening && dialog.open) {
+                        opening.sessionId = result.sessionId;
+                        connect();
+                    }
+                    return result;
+                };
                 if (pendingMessage) {
                     const delivery = await session.deliver(clientTurnId, { ...pendingMessage, clearDraft: clearSubmittedDraft }, send);
                     if (!delivery || context !== opening || !dialog.open) return;
@@ -3086,7 +3099,7 @@ export function createChat({ token, request, restoreChat }) {
             return;
         }
         if (subagentPreview.hide()) return;
-        if (!context?.setup) close();
+        if (!context?.setup && !context?.freestyle) close();
     });
 
     function watchCompletion(sessionId, target, reportProgress) {
@@ -3116,8 +3129,21 @@ export function createChat({ token, request, restoreChat }) {
         return (opening.work.sessionId ? openLive : openStart)({ ...opening, setup: true });
     }
 
+    function openFreestyle({ work, workflow }) {
+        if (work.sessionId) return openLive({ work, workflow, freestyle: true });
+        context = { workId: work.id, starting: false, readOnly: false, freestyle: true };
+        finish = null;
+        prepare(work, undefined, workflow);
+        $('#chat-start').hidden = true;
+        $('#chat-session-choice').hidden = true;
+        setSendAction();
+        setStatus('idle');
+        return show(context);
+    }
+
     return {
-        openStart, openLive, openSetup, close, updateTickets, watchCompletion, showError, isOpen: () => dialog.open,
+        openStart, openLive, openSetup, openFreestyle, close, updateTickets, watchCompletion, showError, isOpen: () => dialog.open,
+        keepsFreestyleOpen: workId => Boolean(dialog.open && context?.freestyle && context.workId === workId),
         keepsSetupOpen: sessionId => dialog.open && context?.setup
             && (!sessionId || context.sessionId === sessionId || session.submitting || session.deliveryUncertain),
         async leaveSetup() {

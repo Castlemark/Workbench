@@ -35,9 +35,9 @@ dialog.chat-dialog { max-width: 980px; width: calc(100% - 64px); height: calc(10
 #chat-dialog { --accent: var(--pink); --chat-composer-inset: 16px; --chat-read-only-height: calc(1.6 * 12px + 15px); }
 #chat-dialog:has(#chat-read-only:not([hidden]) > #chat-restore:not([hidden])) { --chat-read-only-height: 36px; }
 dialog.chat-frame[open] { display: flex; }
-.project-skill-setup { display: flex; flex-direction: column; }
-.project-skill-setup > dialog.chat-dialog { position: relative; inset: auto; margin: 0; width: 100%; height: auto; min-height: 440px; flex: 1; }
-.project-skill-setup #chat-close { display: none; }
+.inline-chat { display: flex; flex-direction: column; }
+.inline-chat > dialog.chat-dialog { position: relative; inset: auto; margin: 0; width: 100%; height: auto; min-height: 440px; flex: 1; }
+.inline-chat #chat-close { display: none; }
 dialog.chat-frame::backdrop { background: rgb(8 8 14 / 70%); }
 @container workbench-motion style(--motion: full) {
     dialog.chat-dialog:not(.surface-reveal) {
