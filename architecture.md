@@ -465,7 +465,10 @@ Modal chat, inline setup, and Freestyle use the same mounted chat without
 reparenting it. A Freestyle Work queue item has no workflow step state. Its
 first explicit send reserves the Copilot session ID in dashboard storage
 under the per-item delivery lock after preparing the SDK request and before
-issuing it. An exit during preparation leaves the item unstarted; once the
+issuing it. The project and hub must still own the request after reservation;
+otherwise creation is skipped and the unused reservation is cleared. Chat
+settings stay fixed until first-send initialization or recovery resolves.
+An exit during preparation leaves the item unstarted; once the
 ID is durably reserved, a crash may be indistinguishable from an SDK request
 with a lost result, so the ID is preserved. Later
 sends use that ID, even after an uncertain delivery. Reopen and first-send

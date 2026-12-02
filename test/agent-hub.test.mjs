@@ -173,7 +173,7 @@ test('Freestyle reopens the saved conversation after a delivery process exits ab
     assert.deepEqual(await link.json(), { sessionId });
 });
 
-async function freestyleFixture(t) {
+async function freestyleFixture(t, { wrapReservation } = {}) {
     const root = path.resolve('.scratch', `freestyle-test-${randomUUID()}`);
     await mkdir(root, { recursive: true });
     t.after(() => rm(root, { recursive: true, force: true }));
@@ -200,6 +200,11 @@ async function freestyleFixture(t) {
         await close();
         const hub = createAgentHub({ repo: root, attachmentDirectory: path.join(root, 'attachments'), createClient: async () => sdk });
         const board = newBoard();
+        if (wrapReservation) {
+            const send = board.sendFreestyle;
+            board.sendFreestyle = (workId, sendTurn) => send(workId, (id, reserve) =>
+                sendTurn(id, reserve && (sessionId => wrapReservation(reserve, sessionId))));
+        }
         board.skillSetup = createProjectSkillSetup(root, hub, path.join(root, 'setup-attempt'));
         const live = await serveWorkbench(board, error => {
             if (!['AGENT_UNAVAILABLE', 'DELIVERY_FAILED', 'SESSION_UNAVAILABLE'].includes(error.code)) assert.fail(error);
@@ -236,9 +241,9 @@ async function freestyleFixture(t) {
                 await reader.cancel();
             }
         }
-        return { get, post, reopen };
+        return { get, post, reopen, leave: () => live.setProject(null, null), stopHub: () => hub.stop() };
     }
-    const { get, post } = await restart(client);
+    const { get, post, leave, stopHub } = await restart(client);
     const snapshot = await (await get('state')).json();
     const input = { revision: snapshot.revision, workflow: 'freestyle', title: '  Explore the project  ' };
     const configure = async () => {
@@ -247,8 +252,37 @@ async function freestyleFixture(t) {
         await writeFile(path.join(docs, 'issue-tracker.md'), '# Local tracker');
         await writeFile(path.join(docs, 'domain.md'), '# Domain docs');
     };
-    return { client, newBoard, get, post, input, configure, git, restart, artifact };
+    return { client, newBoard, get, post, input, configure, git, restart, artifact, leave, stopHub };
 }
+
+test('Freestyle does not create an SDK session after the project closes during reservation', async t => {
+    for (const closure of ['leave', 'stopHub']) await t.test(closure, async t => {
+        const reserved = Promise.withResolvers();
+        const resume = Promise.withResolvers();
+        const fixture = await freestyleFixture(t, {
+            async wrapReservation(reserve, sessionId) {
+                const id = await reserve(sessionId);
+                reserved.resolve();
+                await resume.promise;
+                return id;
+            }
+        });
+        await fixture.configure();
+        const { createdId: workId } = await (await fixture.post('create', fixture.input)).json();
+        const sending = fixture.post('freestyle/send', { workId, prompt: 'Start a conversation.', settings });
+        try {
+            await reserved.promise;
+            await fixture[closure]();
+        } finally {
+            resume.resolve();
+        }
+        assert.equal((await sending).status, 503);
+        assert.equal(fixture.client.sessions.size, 0);
+        const cold = await fixture.restart(fixture.client);
+        const link = await cold.get(`freestyle/conversation?workId=${workId}`);
+        assert.deepEqual(await link.json(), { sessionId: null });
+    });
+});
 
 test('authenticated Freestyle creation queues title-only work without touching Git or starting chat', async t => {
     const { client, newBoard, post, input, configure, git } = await freestyleFixture(t);

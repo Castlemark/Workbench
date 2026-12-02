@@ -863,9 +863,10 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
                 };
                 if (recoverFirstTurn) {
                     await reserveSession(sessionId);
+                    requireValue(live.has(sessionId), 'The session was closed before creation.', 'SESSION_UNAVAILABLE');
                     if (fixture) {
                         const block = fixturePolicyBlock();
-                        requireValue(epoch === fixtureEpoch && live.has(sessionId) && !block,
+                        requireValue(epoch === fixtureEpoch && !block,
                             block ?? 'The desktop computer use fixture was closed.', 'FORBIDDEN');
                     }
                 }

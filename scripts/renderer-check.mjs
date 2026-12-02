@@ -346,7 +346,7 @@ const hub = {
     respond: async (_id, answer) => { responses.push(answer); return {}; },
     async send(id, input, { firstTurn } = {}) {
         if (journey === 'freestyle') {
-            assert.equal(id ?? await firstTurn.reserveSession(), freestyleSession);
+            assert.equal(id ?? await firstTurn.reserveSession(freestyleSession), freestyleSession);
             if (freestyleCreating) {
                 freestyleCreating.reserved.resolve();
                 await freestyleCreating.release.promise;
@@ -3860,6 +3860,9 @@ async function checkFreestyle(contents) {
         await send('What is in this repo?');
         const deadline = delay(10000, 'timeout', { ref: false });
         assert.notEqual(await Promise.race([creating.reserved.promise, deadline]), 'timeout', 'First send reserved an ID');
+        const settingsFrozen = await execute(`['#chat-mode', '#chat-model', '#chat-permissions']
+            .every(selector => document.querySelector(selector).disabled)`);
+        assert.equal(settingsFrozen, true, 'Settings stay fixed while the first send opens the session');
         // Reload sees the reserved ID in dashboard state before SDK creation finishes.
         await window.loadURL(live.url);
         await until(`document.querySelector('[data-work-id="${workId}"] .item-select')`);

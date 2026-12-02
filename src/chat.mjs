@@ -358,7 +358,9 @@ export function createChat({ token, request, restoreChat }) {
 
     function sessionInteractionReady() {
         const draftOnly = context?.starting || (context?.freestyle && !context.sessionId);
-        return !session.loading && !context?.desktopConnecting
+        const openingFreestyle = context?.freestyle && !context.sessionId
+            && (session.submitting || session.deliveryUncertain);
+        return !session.loading && !context?.desktopConnecting && !openingFreestyle
             && Boolean(draftOnly ? context.catalogReady && !context.checkingFreestyle : session.hasSnapshot);
     }
 
