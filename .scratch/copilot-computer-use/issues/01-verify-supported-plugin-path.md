@@ -4,7 +4,9 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** claimed
+
+**Worktree:** `C:\Users\Marc\Git\workbench-computer-use-ticket-01`
 
 - [ ] Record exact SDK, runtime, and plugin versions and evidence for supported activation and tool exposure, application identification and scope enforcement, Workbench-only saved application grants and revocation, managed policy, protected targets, and cancellation.
 - [ ] Establish an authorized path to obtain pinned and verified assets on both targets and document the proposed update and rollback behavior. First-party VS Code usage and successful Windows registration are precedents, not proof.
