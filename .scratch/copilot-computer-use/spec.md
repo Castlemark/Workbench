@@ -40,4 +40,4 @@ Add a default-off experiment for local Workbench-hosted sessions on Windows x64 
 
 ## Further Notes
 
-This revision supersedes the earlier production-parity and legacy-retirement plan. The [feasibility report](supported-plugin-path.md) remains the evidence baseline; its no-go applies to the original guarantees, and its asset authorization gap still applies to real assets. Windows registration alone did not establish activation, safe action execution, or packaged compatibility. Download or bundling is a requirement of the experiment, not evidence that either is already authorized.
+This revision supersedes the earlier production-parity and legacy-retirement plan. The [feasibility report](supported-plugin-path.md) remains the evidence baseline for the original guarantees. [Ticket 03](issues/03-save-and-revoke-application-grants.md) records the maintainer's confirmation of authorization for direct download, local caching, and SDK loading; bundling remains out of scope. Windows registration alone did not establish activation, safe action execution, or packaged compatibility.

@@ -4,11 +4,25 @@
 
 **Blocked by:** None (authorization can proceed alongside fixture work)
 
-**Status:** needs-info
+**Status:** claimed
 
-- [ ] Document authorization from the rights holder or applicable terms for the exact route and target. Public availability or first-party use alone is not authorization.
+**Worktree:** `C:\Users\Marc\Git\workbench-computer-use-real-source`
+
+- [x] Document authorization from the rights holder or applicable terms for the exact route and target. Public availability or first-party use alone is not authorization.
 - [ ] Record compatible SDK, runtime, and plugin versions, trusted source, per-target digests, expected publisher signing identity, and update and rollback behavior.
 - [ ] Do not fetch or bundle any real plugin before authorization applies to that route and target. Any later download requires explicit user consent.
 - [ ] Keep unauthorized or unverified targets unavailable. Workbench-managed saved application grants are out of scope.
 
 Parent: [Revised spec](../spec.md)
+
+## Comments
+
+**2026-12-02 — Authorization scope reported by the Workbench maintainer.** The maintainer confirmed that GitHub gave permission for Workbench to initiate a user-approved download directly from GitHub Releases, cache the unmodified signed assets locally, and load them through the Copilot SDK on Windows x64 and macOS arm64. This is the maintainer's account of GitHub's confirmation, not a public license grant. Bundling and redistribution are not part of this route.
+
+Both `v0.1.102` archives matched the SHA-256 pins in the [feasibility report](../supported-plugin-path.md#distribution-a-pin-exists-authorization-does-not-follow). Windows Authenticode returned `Valid` for both executables with signer `GitHub, Inc.` (observed certificate thumbprint `0D436DED65496AF567A836DB58FFC920A8BB34B3`). macOS native signature and notarization verification remain outstanding. Neither asset was executed or installed; temporary copies were removed. The compatible SDK/runtime/plugin tuple and real-asset update and rollback behavior are still open. Keep both targets unavailable in Workbench until their verification gates pass.
+
+**Update and rollback plan (not yet implemented).** Treat SDK, runtime, plugin version, archive digest, and publisher verification rules as one reviewed pin per target. Publish verified installs atomically into versioned Workbench storage. A new pin requires the same consent and verification as the first install; never switch a live experimental session to it. Disable the experiment and close affected Workbench sessions before switching versions. Roll back only to a previously approved and reverified tuple that remains compatible with the installed runtime and any shared native helper. If helper compatibility cannot be established, leave the feature off; do not overwrite or re-sign another host's helper. Preserve the user's preferences separately from installed versions.
+
+**Windows registration-only probe.** With SDK `1.0.34` (runtime snapshot `1.0.112`, negotiated protocol `3`), the verified `v0.1.102` Windows asset registered through `builtinPluginDirectories` and was listed as `source: "builtin"`, `enabled: false`. The probe used a fresh temporary profile with logged-in-user authentication disabled; it created no session, sent no model prompt, and did not activate computer use or issue desktop actions. The SDK was stopped and temporary files removed. This establishes registration for the current pin, not activation or policy enforcement.
+
+**Compatibility references.** [The SDK exposes effective policy resolution](https://github.com/microsoft/copilot-sdk/blob/v1.0.34/nodejs/src/generated/rpc.ts#L50439-L50460) and [the retained session policy snapshot](https://github.com/microsoft/copilot-sdk/blob/v1.0.34/nodejs/src/generated/rpc.ts#L54752-L54758). Neither proves runtime enforcement. The same VS Code revision that [pins plugin `v0.1.102`](https://github.com/microsoft/vscode/blob/9ae533a5ef3a6d11228aa7534e09f21b9373c917/src/vs/platform/agentHost/node/copilot/copilotComputerUsePlugin.ts) uses [SDK `2.0.6-preview.0`](https://github.com/microsoft/vscode/blob/9ae533a5ef3a6d11228aa7534e09f21b9373c917/package.json#L119), a fallback candidate if the current SDK fails qualification, not a reason to upgrade preemptively. macOS still requires an asset-specific signer expectation and native verification.
