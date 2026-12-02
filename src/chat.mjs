@@ -950,22 +950,25 @@ export function createChat({ token, request, restoreChat }) {
         }
         const opening = context;
         const previous = settings;
-        settings = { ...settings, [key]: value || null };
+        const next = { ...settings, [key]: value || null };
         if (key === 'model') {
-            const efforts = catalog.models.find(model => model.id === settings.model)?.efforts ?? [];
-            settings.effort = efforts.includes(settings.effort) ? settings.effort : null;
-            settings.contextTier = null;
+            const efforts = catalog.models.find(model => model.id === next.model)?.efforts ?? [];
+            next.effort = efforts.includes(next.effort) ? next.effort : null;
+            next.contextTier = null;
         }
         if (key === 'mode' || key === 'permissionMode') {
-            settings[key] = value;
+            next[key] = value;
         }
+        const liveChat = opening.sessionId && !opening.starting;
+        const waitForConfirmation = liveChat && key === 'permissionMode';
+        if (!waitForConfirmation) settings = next;
         syncPickers();
-        if (!context?.sessionId || context.starting) {
+        if (!liveChat) {
             return;
         }
         try {
             showError(null);
-            const changes = key === 'model' ? { model: settings.model, effort: settings.effort, contextTier: null } : { [key]: settings[key] };
+            const changes = key === 'model' ? { model: next.model, effort: next.effort, contextTier: null } : { [key]: next[key] };
             const result = await request('agent/settings', { sessionId: opening.sessionId, ...changes });
             if (context !== opening || !dialog.open) return;
             settings = result.settings;
@@ -975,7 +978,7 @@ export function createChat({ token, request, restoreChat }) {
             }
         } catch (error) {
             if (context !== opening || !dialog.open) return;
-            settings = previous;
+            if (!waitForConfirmation) settings = previous;
             syncPickers();
             showError(error.message);
         }

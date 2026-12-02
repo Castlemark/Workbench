@@ -45,6 +45,7 @@ const stepStarts = [];
 const freestyleSession = 'freestyle-renderer-session';
 let freestyleTurns = [];
 let freestyleSkill;
+let freestyleFirstPermission;
 let freestyleSkillDiscovery;
 let freestyleFeed;
 let freestyleMissing = false;
@@ -351,6 +352,7 @@ const hub = {
     respond: async (_id, answer) => { responses.push(answer); return {}; },
     async send(id, input, { firstTurn } = {}) {
         if (journey === 'freestyle') {
+            if (firstTurn) freestyleFirstPermission = firstTurn.settings.permissionMode;
             assert.equal(id ?? await firstTurn.reserveSession(freestyleSession), freestyleSession);
             if (freestyleCreating) {
                 freestyleCreating.reserved.resolve();
@@ -4095,6 +4097,34 @@ async function checkFreestyle(contents) {
     })()`);
     const displayedPermission = await execute(`document.querySelector('#chat-permissions').value`);
     assert.equal(displayedPermission, 'manual', 'Late settings must not overwrite the selected chat');
+
+    await send('Start a chat with manual permissions.');
+    await until(`document.querySelector('#chat-log').textContent.includes('Start a chat with manual permissions.')
+        && !document.querySelector('#chat-input').value`);
+    freestyleFeed(event('session.permissions_changed', { permissionMode: 'manual' }));
+    await until(`document.querySelector('#chat-permissions').value === 'manual'`);
+    await execute(`(() => {
+        const fetch = window.fetch;
+        window.fetch = (...args) => {
+            if (args[0] !== '/api/agent/settings') return fetch(...args);
+            window.fetch = fetch;
+            return new Promise(resolve => {
+                window.rejectFreestyleSettings = () => resolve(Response.json({ error: 'Permission update rejected.' }, { status: 409 }));
+            });
+        };
+        const picker = document.querySelector('#chat-permissions');
+        picker.value = 'allow-all';
+        picker.dispatchEvent(new Event('change'));
+    })()`);
+    await until(`typeof window.rejectFreestyleSettings === 'function'`);
+    await createFreestyle(contents);
+    await execute(`window.rejectFreestyleSettings()`);
+    await send('Start a different Freestyle conversation.');
+    await until(`document.querySelector('#chat-log').textContent.includes('Start a different Freestyle conversation.')
+        && !document.querySelector('#chat-input').value`);
+    assert.equal(freestyleFirstPermission, 'manual', 'A rejected permission change must not reach another first send');
+
+    queue.pop();
     queue.pop();
     queue.pop();
     freestyleTurns = [];

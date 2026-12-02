@@ -468,6 +468,8 @@ under the per-item delivery lock after preparing the SDK request and before
 issuing it. The project and hub must still own the request after reservation;
 otherwise creation is skipped and the unused reservation is cleared. Chat
 settings stay fixed until first-send initialization or recovery resolves.
+A pending permission change in a live chat does not carry into a new composer;
+only confirmed permission settings can carry over.
 An exit during preparation leaves the item unstarted; once the
 ID is durably reserved, a crash may be indistinguishable from an SDK request
 with a lost result, so the ID is preserved. Later
