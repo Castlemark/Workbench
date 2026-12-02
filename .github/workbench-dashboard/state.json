@@ -1,7 +1,7 @@
 {
   "format": "workbench-dashboard",
   "version": 2,
-  "revision": 63,
+  "revision": 68,
   "items": [
     {
       "id": "6507286d-4dbe-4813-af45-c872ca1dee2e",
@@ -162,22 +162,29 @@
       "workflow": "feature",
       "title": "Integrate computer-use copilot plugin",
       "context": "",
-      "currentStepId": "spec",
+      "currentStepId": "tickets",
       "history": [
         {
           "stepId": "shape",
           "nextStepId": "spec",
           "confirmedAt": "2026-12-02T09:28:07.619Z",
           "notes": "## Shape outcome — Integrate computer-use Copilot plugin\n\n**Agreed scope.** Target VS Code desktop computer-use parity for local Workbench-hosted sessions on Windows x64 and macOS arm64, in development and packaged builds, including the VS Code side tab. This supersedes the Windows-first proposal. Cover desktop window discovery, inspection, screenshots, and supported pointer, keyboard, text, and scroll actions. Exclude VS Code’s integrated browser, remote/cloud sessions, Linux plugin support, and other architectures. Keep `workbench_browser` and its local-origin isolation unchanged.\n\n**Agreed consent.** Start off; remember explicit Workbench activation separately from grants. Turning off hides the tools and stops active desktop use without deleting saved grants. Users may deny, grant for the session, or explicitly save an application grant in Workbench. A grant covers ordinary reads and mutations across windows of that app without legacy per-action prompts; it never grants another app. Managed policy and protected-target restrictions take precedence. Never silently inherit grants from CLI or another host. Revocation removes future access; it does not end a live run. Explain that distinction and direct users to Stop for a running session.\n\n**Agreed integration and retirement.** Reuse the shared permission prompt and Stop/session-release wiring where supported; add app-grant controls rather than reusing the selected-window chooser. Denial, cancellation, and policy blocks never trigger legacy fallback. Remove legacy accessibility in the first plugin release only after its replacement checks pass. Screenshot retirement has a separate, relaxed gate: app-granted screenshots are sufficient on the new targets; standalone window capture may disappear elsewhere. Do not remove legacy tools on the strength of registration alone.\n\n**Release gates.** In isolated profiles and clean packaged installs on both targets, record exact SDK, runtime, plugin, and build versions. Use a disposable fixture with two windows from one app and a separate foreground app. Verify default-off, activation, policy denial, no action on decline/dismiss, access within the granted app only (including focus, modal, and closed-target cases), saved-grant reuse and revocation, and no inherited grants. Verify existing accessibility operations and app-granted screenshots; regress browser isolation. Stop and session release must invalidate pending approvals and prevent further desktop actions after acknowledgement; record latency without a fixed threshold. Verify asset integrity and visible failure for missing, invalid, or incompatible assets.\n\n**Open release blockers.** Confirm supported SDK surfaces for activation, app-scoped prompts and enforcement, Workbench-only saved grants and revocation, managed policy, and cancellation. Confirm authorized distribution or fetching of pinned, verified assets for both targets; define update and rollback once the supported asset path is known. No private RPCs, direct helper invocation, or partial rollout as a workaround. The prior Windows probe only established disabled built-in registration (SDK 1.0.34, reported runtime 1.0.112, plugin 0.1.97); no activation, desktop action, or packaged verification was performed in shape.\n\n**References.** [Original research and primary-source links](.scratch/copilot-computer-use/handoff.md) (its proposals are superseded where noted above), [VS Code comparison](vscode-agent-actions.md#2-desktop-computer-use), [tool surface](src/agent-browser.mjs), [session lifecycle](src/agent-hub.mjs), [desktop release matrix](.github/workflows/release-desktop.yml), and [glossary](GLOSSARY.md). Glossary-only commit `bbacb4eabb52bea4dddae3e9de0601ef2c293334` on `feature/copilot-computer-use`. Dashboard artifact excluded; no implementation or spec file created."
+        },
+        {
+          "stepId": "spec",
+          "nextStepId": "tickets",
+          "confirmedAt": "2026-12-02T10:10:44.999Z",
+          "notes": "The user approved [spec.md](.scratch/copilot-computer-use/spec.md) and its testing approach. Spec-only commit: `312705725c965094560dc987068aa4082b307896` on `feature/copilot-computer-use`. No implementation or dashboard changes were made in this step.\n\nThe spec supersedes the earlier proposals in [handoff.md](.scratch/copilot-computer-use/handoff.md): local desktop parity on Windows x64 and macOS arm64, explicit Workbench opt-in and Workbench-only application grants, no legacy fallback after denial or cancellation, and separate retirement gates for accessibility and screenshots. Workbench’s isolated browser stays unchanged.\n\nResolve the supported SDK contract and authorized asset path on both platforms before release. Windows registration alone did not verify activation, app-scope enforcement, grant isolation or revocation, managed policy, or cancellation. Use the existing Agent Hub fake-client seam for Workbench-visible behavior and retain browser isolation regressions. Real-plugin runs with disposable fixtures and clean packaged builds on both platforms are required to prove enforcement and justify legacy retirement. This step did not run those checks."
         }
       ],
-      "status": "ready",
-      "messageId": null,
+      "status": "awaiting-confirmation",
+      "messageId": "c56ed518-3f47-40b5-a8dd-6c1a6e10e43b",
       "error": null,
-      "updatedAt": "2026-12-02T09:28:07.653Z",
+      "updatedAt": "2026-12-02T10:11:00.303Z",
       "targetBranch": "main",
       "workflowBranch": "feature/copilot-computer-use",
-      "sessionId": "56b61f04-2f40-483c-8545-8b7335f340e9"
+      "sessionId": "56b61f04-2f40-483c-8545-8b7335f340e9",
+      "trackerFolder": ".scratch/copilot-computer-use"
     }
   ]
 }

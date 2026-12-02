@@ -6,6 +6,7 @@ import { stripVTControlCharacters } from 'node:util';
 import { sessionTurnStatus } from './session-status.mjs';
 import { activitySummary, clip } from './agent-presentation.mjs';
 import { eventNormalizer, normalizeEvent, pickerModelId, replayable, replayNormalizer } from './agent-events.mjs';
+import { createTurnEdits } from './agent-turn-edits.mjs';
 import { generatedTurnId } from './generated-request.mjs';
 import { createLanguageTool } from './language-tool.mjs';
 import { readHandoffDraft } from './markdown.mjs';
@@ -330,7 +331,9 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
             return;
         }
         const normalized = entry.normalize(event);
+        const turnDiff = entry.turnEdits.complete(event);
         if (normalized) {
+            if (turnDiff) normalized.data.turnDiff = turnDiff;
             emit(entry, normalized);
         }
     }
@@ -461,6 +464,14 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
             // Registering a handler tells the runtime someone can approve; without it every request is denied.
             // "no-result" leaves the request pending so the chat's permission card answers it.
             onPermissionRequest: () => ({ kind: 'no-result' }),
+            hooks: {
+                onPreToolUse: (input, { sessionId }) => {
+                    if (input.sessionId === sessionId) return live.get(sessionId)?.turnEdits.before(input);
+                },
+                onPostToolUse: (input, { sessionId }) => {
+                    if (input.sessionId === sessionId) return live.get(sessionId)?.turnEdits.after(input);
+                }
+            },
             permissionMode: settings.permissionMode,
             ...(settings.model ? { model: settings.model } : {}),
             ...(settings.model === 'fusion' ? { capi: { fusionTier } } : {}),
@@ -474,7 +485,7 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
         const entry = {
             sessionId, session: null, events: [], listeners: new Set(), pending: new Map(), assisting: new Set(),
             status: 'idle', seq: 0, historyKey: randomUUID(), settings, deliveries: 0, compacting: false, replaying,
-            normalize: eventNormalizer(fusionRoutingIds)
+            normalize: eventNormalizer(fusionRoutingIds), turnEdits: createTurnEdits(path.resolve(repo), log)
         };
         live.set(sessionId, entry);
         try {

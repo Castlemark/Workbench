@@ -522,7 +522,7 @@ export function createTranscriptRenderer({ log, showDiffPreview, summaryIcon, to
         list.textContent = files.size > 1 ? `${files.size} files changed` : list.title;
     }
 
-    function renderDiffButton(summary, edits) {
+    function renderDiffButton(summary, edits, label = 'Preview total changes') {
         if (!edits.length) {
             return;
         }
@@ -536,13 +536,27 @@ export function createTranscriptRenderer({ log, showDiffPreview, summaryIcon, to
             button.setAttribute('aria-controls', 'diff-preview');
             summary.append(button);
         }
-        button.title = 'Preview total changes';
+        button.title = label;
         button.setAttribute('aria-label', `${added} added, ${removed} removed`);
         button.replaceChildren(element('span', `+${added}`, 'diff-added'), element('span', `\u2212${removed}`, 'diff-removed'));
         button.onclick = event => {
             event.preventDefault();
             showDiffPreview(button, edits);
         };
+        return button;
+    }
+
+    function renderTurnDiff(container, diff) {
+        const oldButton = container.firstElementChild;
+        const edits = diff?.patches?.length ? [diff] : [];
+        container.hidden = !edits.length && !diff?.unavailable;
+        if (edits.length) {
+            const button = renderDiffButton(container, edits, 'Preview net changes from file edits in this request');
+            showDiffPreview(button, edits, { refresh: true });
+        } else {
+            if (oldButton) showDiffPreview(oldButton, [], { refresh: true });
+            container.textContent = diff?.unavailable ? 'Net diff unavailable' : '';
+        }
     }
 
     const rowTone = row => ['succeeded', 'failed', 'neutral'].find(tone => row.classList.contains(tone));
@@ -856,6 +870,6 @@ export function createTranscriptRenderer({ log, showDiffPreview, summaryIcon, to
     return { append, markdown, nearBottom, duringReplay, isReplaying: () => replaying, stackSummary, createTranscript,
         appendPreviousStepDivider, withMotion, trackResize: track,
         appendMessageAttachments, appendResumed, groupFinishedSummaries, updateToolGroup, renderMessage, makeToolRow, finishToolRow,
-        linkDependentAction, describeRow, showProgress, clearProgress, stampMessage, stampSummary, syncStackTime,
+        linkDependentAction, describeRow, showProgress, clearProgress, stampMessage, stampSummary, syncStackTime, renderTurnDiff,
         dropQueuedTranscriptRenders, flushQueuedTranscriptRenders };
 }

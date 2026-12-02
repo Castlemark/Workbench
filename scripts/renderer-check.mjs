@@ -2532,11 +2532,14 @@ async function checkChat(contents) {
     await contents.executeJavaScript(`document.querySelector('#chat-close').click()`);
     await open();
     await verifyNarration();
+    emit('assistant.turn_start', {});
     emit('tool.execution_start', { toolCallId: 'diff-fixture', toolName: 'apply_patch', title: 'Update fixture' });
+    const firstDiff = { added: 1, removed: 1, patches: [{ name: 'fixture.md', text: '@@ -1 +1 @@\n-before\n+after', added: 1, removed: 1 }] };
     emit('tool.execution_complete', {
         toolCallId: 'diff-fixture', success: true, modifiedFiles: ['fixture.md'],
-        diffStats: { added: 1, removed: 1, patches: [{ name: 'fixture.md', text: '@@ -1 +1 @@\n-before\n+after', added: 1, removed: 1 }] }
+        diffStats: firstDiff, turnDiff: firstDiff
     });
+    await until(`document.querySelector('#chat-turn-diff button')?.getAttribute('aria-label') === '1 added, 1 removed'`);
     await until(`document.querySelector('#chat-log .chat-diff-button')`);
     assert.equal(await contents.executeJavaScript(`document.querySelector('#chat-log .chat-modified-files').textContent`), 'fixture.md');
     await contents.executeJavaScript(`document.querySelector('#chat-log .chat-diff-button').click()`);
@@ -2549,6 +2552,10 @@ async function checkChat(contents) {
         'Captured diffs are previewed in Workbench only');
     await escape();
     await until(`!document.querySelector('#diff-preview:popover-open') && document.querySelector('#chat-dialog').open`);
+    await contents.executeJavaScript(`document.querySelector('#chat-turn-diff button').click()`);
+    await until(`document.querySelector('#diff-preview:popover-open .diff-added')?.textContent === '+after'`);
+    emit('assistant.turn_end', {});
+    emit('assistant.turn_start', {});
     const patches = Array.from({ length: 13 }, (_, index) => ({
         name: `fixture-with-a-long-filename-${index}.md`, text: '@@ -1 +1 @@\n-before\n+after',
         added: index === 12 ? 8 : 10, removed: index === 12 ? 3 : 5
@@ -2556,8 +2563,11 @@ async function checkChat(contents) {
     emit('tool.execution_start', { toolCallId: 'multi-diff-fixture', toolName: 'apply_patch', title: 'Update fixtures' });
     emit('tool.execution_complete', {
         toolCallId: 'multi-diff-fixture', success: true, modifiedFiles: patches.map(patch => patch.name),
-        diffStats: { added: 128, removed: 63, patches }
+        diffStats: { added: 128, removed: 63, patches },
+        turnDiff: { added: 2, removed: 0, patches: [{ name: 'net.md', text: '@@ -0,0 +1,2 @@\n+one\n+two', added: 2, removed: 0 }] }
     });
+    await until(`document.querySelector('#chat-turn-diff button')?.getAttribute('aria-label') === '2 added, 0 removed'
+        && document.querySelector('#diff-preview:popover-open .file-change h4')?.textContent === 'net.md'`);
     await until(`[...document.querySelectorAll('#chat-log .chat-modified-files')].some(item => item.textContent === '13 files changed')`);
     assert.deepEqual(await contents.executeJavaScript(`(() => {
         const [single, multiple] = [...document.querySelectorAll('#chat-log .chat-modified-files')].slice(-2)
@@ -2570,6 +2580,8 @@ async function checkChat(contents) {
             totals.length, totals[0].getAttribute('aria-label'),
             multiple.parentElement.querySelectorAll('.chat-file-changes .file-change').length];
     })()`), [28, 28, 28, 1, '128 added, 63 removed', 13]);
+    emit('user.message', { content: 'Start a new request' });
+    await until(`document.querySelector('#chat-turn-diff').hidden && !document.querySelector('#diff-preview:popover-open')`);
     emit('assistant.turn_start', {});
     emit('assistant.intent', { intent: 'About to stop' });
     await until(`document.querySelector('#chat-log > .chat-progress')?.textContent === 'About to stop'`);

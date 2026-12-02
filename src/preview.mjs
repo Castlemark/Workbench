@@ -416,8 +416,10 @@ export function installDiffPreview(dialog, log) {
         }
     });
 
-    return (trigger, edits) => {
-        if (anchor === trigger && panel.matches(':popover-open')) {
+    return (trigger, edits, { refresh = false } = {}) => {
+        const openedHere = anchor === trigger && panel.matches(':popover-open');
+        if (refresh && !openedHere) return;
+        if (openedHere && (!refresh || !edits.length)) {
             panel.hidePopover();
             return;
         }
@@ -428,8 +430,10 @@ export function installDiffPreview(dialog, log) {
             shown.length < edits.length ? `Showing ${shown.length} of ${edits.length} diffs` : ''
         ].filter(Boolean).join(' / ');
         body.replaceChildren(...shown.map(edit => renderFileChanges(edit)));
-        panel.showPopover({ source: trigger });
-        body.scrollTop = 0;
+        if (!refresh) {
+            panel.showPopover({ source: trigger });
+            body.scrollTop = 0;
+        }
         place();
     };
 }

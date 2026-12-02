@@ -317,6 +317,13 @@ and its indented action; both rows still open independently. Completed file
 edits show a filename or a count of changed files on one line, with total
 added and removed lines when a diff is available. Open the row to see changes
 under each filename, or click the line totals to open the diff preview.
+The chat header's **+/−** button shows the net change from the main agent's
+built-in file edits for the current request. It updates as each edit tool finishes,
+and later reverts reduce the counts. It does not count proposed edits, shell
+writes, or subagent edits. The total resets on the next request. If Workbench
+cannot capture a confirmed edit (for example, a binary or oversized file),
+the header reports that the net diff is unavailable; individual tool results
+remain in the transcript.
 Expanded summary bodies share padding, borders, and backgrounds, with 10 px
 above and below their content and a shared 260 px scroll cap. Expanded rows
 inside groups use the same 8 px side insets as standalone rows. A chevron shows

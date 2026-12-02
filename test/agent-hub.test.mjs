@@ -150,6 +150,56 @@ async function hubFixture(t, options) {
 
 const settings = { agent: 'planner', mode: 'plan', permissionMode: 'manual', model: 'smart', effort: 'high' };
 
+test('turn diffs update on confirmed writes and subtract changes reverted by a later patch', async t => {
+    const repo = await mkdtemp(path.join(os.tmpdir(), 'workbench-turn-edits-'));
+    t.after(() => rm(repo, { recursive: true, force: true }));
+    const first = path.join(repo, 'first.txt');
+    const second = path.join(repo, 'second.txt');
+    await writeFile(first, 'saved before the turn\n');
+    const { hub, client } = await hubFixture(t, { repo });
+    const { sessionId } = await hub.start({ settings, prompt: 'Edit the fixtures' });
+    const session = client.sessions.get(sessionId);
+    const { onPreToolUse, onPostToolUse } = session.config.hooks;
+    const events = [];
+    await hub.subscribe(sessionId, event => events.push(event));
+    session.emit('assistant.turn_start', {});
+    const totals = () => events.filter(event => event.data?.turnDiff).map(event => event.data.turnDiff);
+    const patch = async (toolCallId, toolArgs, write, fileEdits) => {
+        const hook = { sessionId, toolCallId, toolName: 'apply_patch', toolArgs, workingDirectory: repo };
+        await onPreToolUse(hook, { sessionId });
+        session.emit('tool.execution_start', { toolCallId, toolName: hook.toolName, arguments: toolArgs });
+        const previous = totals().length;
+        await write();
+        await onPostToolUse(hook, { sessionId });
+        assert.equal(totals().length, previous, 'File snapshots are not shown before the completion event');
+        session.emit('tool.execution_complete', { toolCallId, success: true, fileEdits });
+        return totals().at(-1);
+    };
+    const edit = { path: first, kind: 'modify' };
+    const create = { path: second, kind: 'create' };
+    const both = await patch('first', '*** Begin Patch\n*** Update File: first.txt\n*** Add File: second.txt\n*** End Patch',
+        () => Promise.all([writeFile(first, 'changed\n'), writeFile(second, 'new\n')]), [edit, create]);
+    assert.deepEqual([both.added, both.removed, both.patches.map(file => file.name)], [2, 1, ['first.txt', 'second.txt']]);
+    session.emit('assistant.turn_end', {});
+    session.emit('assistant.turn_start', {});
+    const reverted = await patch('second', { input: '*** Begin Patch\n*** Update File: first.txt\n*** End Patch' },
+        () => writeFile(first, 'saved before the turn\n'), [edit]);
+    assert.deepEqual([reverted.added, reverted.removed, reverted.patches.map(file => file.name)], [1, 0, ['second.txt']]);
+    assert.match(reverted.patches[0].text, /\+new/);
+    const cleared = await patch('third', '*** Begin Patch\n*** Delete File: second.txt\n*** End Patch',
+        () => rm(second), [{ ...create, kind: 'delete' }]);
+    assert.deepEqual(cleared, { added: 0, removed: 0, patches: [] });
+
+    session.emit('tool.execution_complete', { toolCallId: 'without-snapshot', success: true, fileEdits: [edit] });
+    assert.deepEqual(totals().at(-1), { unavailable: true }, 'A confirmed edit without a baseline must not produce misleading totals');
+    session.emit('session.idle', {});
+    session.emit('user.message', { content: 'Make another edit' });
+    session.emit('assistant.turn_start', {});
+    const next = await patch('next', '*** Begin Patch\n*** Update File: first.txt\n*** End Patch',
+        () => writeFile(first, 'next\n'), [edit]);
+    assert.deepEqual([next.added, next.removed], [1, 1]);
+});
+
 const dotnetSdk = spawnSync('dotnet', ['--version'], { encoding: 'utf8' }).stdout?.trim().match(/^(\d+)\./)?.[1];
 
 // ZIP containing Workbench.Fixture.nuspec (version 1.0.0) and lib/any/_._.
