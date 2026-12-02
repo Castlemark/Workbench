@@ -1,4 +1,5 @@
-.graph-viewport { overflow-x: auto; overflow-y: hidden; margin: 16px 0; border: 1px solid var(--line); border-radius: 10px; }
+.graph-viewport { overflow-x: auto; overflow-y: hidden; margin: 16px 0; }
+:is(.graph-viewport, .ticket-graph-frame) { border: 1px solid var(--line); border-radius: 10px; }
 .workflow-graph { --available-tint: 34%; --available-hover-tint: 38%; position: relative; }
 .graph-edges { position: absolute; inset: 0; pointer-events: none; color: var(--accent); }
 .graph-edges .descending { color: var(--info); }

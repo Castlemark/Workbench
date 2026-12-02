@@ -1,7 +1,7 @@
 {
   "format": "workbench-dashboard",
   "version": 2,
-  "revision": 68,
+  "revision": 72,
   "items": [
     {
       "id": "6507286d-4dbe-4813-af45-c872ca1dee2e",
@@ -162,7 +162,7 @@
       "workflow": "feature",
       "title": "Integrate computer-use copilot plugin",
       "context": "",
-      "currentStepId": "tickets",
+      "currentStepId": "implement-spec",
       "history": [
         {
           "stepId": "shape",
@@ -175,12 +175,18 @@
           "nextStepId": "tickets",
           "confirmedAt": "2026-12-02T10:10:44.999Z",
           "notes": "The user approved [spec.md](.scratch/copilot-computer-use/spec.md) and its testing approach. Spec-only commit: `312705725c965094560dc987068aa4082b307896` on `feature/copilot-computer-use`. No implementation or dashboard changes were made in this step.\n\nThe spec supersedes the earlier proposals in [handoff.md](.scratch/copilot-computer-use/handoff.md): local desktop parity on Windows x64 and macOS arm64, explicit Workbench opt-in and Workbench-only application grants, no legacy fallback after denial or cancellation, and separate retirement gates for accessibility and screenshots. Workbench’s isolated browser stays unchanged.\n\nResolve the supported SDK contract and authorized asset path on both platforms before release. Windows registration alone did not verify activation, app-scope enforcement, grant isolation or revocation, managed policy, or cancellation. Use the existing Agent Hub fake-client seam for Workbench-visible behavior and retain browser isolation regressions. Real-plugin runs with disposable fixtures and clean packaged builds on both platforms are required to prove enforcement and justify legacy retirement. This step did not run those checks."
+        },
+        {
+          "stepId": "tickets",
+          "nextStepId": "implement-spec",
+          "confirmedAt": "2026-12-02T10:58:21.062Z",
+          "notes": "The user approved seven `ready-for-agent` tickets based on the [approved spec](.scratch/copilot-computer-use/spec.md). Ticket-only commit: `75282988e62c94d706ac7419ae2d8289ce5a51e4` on `feature/copilot-computer-use`. No implementation or dashboard updates were made.\n\nStart with [01: Verify the supported plugin path](.scratch/copilot-computer-use/issues/01-verify-supported-plugin-path.md), the only unblocked ticket. Require evidence for supported SDK contracts and authorized, verified assets on both Windows x64 and macOS arm64 before unblocking implementation. Prior Windows registration alone is insufficient. If feasibility is unresolved, record the blocker and keep legacy tools in place.\n\nAfter 01, ticket 02 demonstrates opt-in and a session-scoped read. It unblocks 03 (saved grants) and 04 (desktop interactions and screenshots), which can proceed independently. Both block [05: Verify the packaged replacement](.scratch/copilot-computer-use/issues/05-verify-packaged-replacement.md). Ticket 05 requires real-plugin evidence on both platforms; Agent Hub fake-client tests cover Workbench behavior, not plugin enforcement. Tickets 06 and 07 have separate legacy removal gates after 05. Keep Workbench’s isolated browser unchanged. No release checks were run in this step."
         }
       ],
       "status": "awaiting-confirmation",
-      "messageId": "c56ed518-3f47-40b5-a8dd-6c1a6e10e43b",
+      "messageId": "8f25911b-7ae2-4e1e-9e55-7b006f17ad9c",
       "error": null,
-      "updatedAt": "2026-12-02T10:11:00.303Z",
+      "updatedAt": "2026-12-02T11:15:33.770Z",
       "targetBranch": "main",
       "workflowBranch": "feature/copilot-computer-use",
       "sessionId": "56b61f04-2f40-483c-8545-8b7335f340e9",

@@ -399,7 +399,7 @@ function ticketLayout(tickets) {
     });
     const layout = layoutGraph(nodes, {
         headed: () => false, nodeWidth: () => 190, extraHeight: () => 0,
-        verticalGap: rowGap / 2, topPadding: 16, bottomPadding: 20
+        verticalGap: rowGap / 2, topPadding: 16, bottomPadding: 16
     });
     const edges = tickets.flatMap(({ source: to, blockedBy = [] }) => blockedBy.flatMap(number => {
         const from = numbers.get(number);
@@ -420,6 +420,7 @@ function ticketLayout(tickets) {
 export function createTicketGraph(panel, attachPreview) {
     const count = panel.querySelector('summary span');
     let structure;
+    let frame;
     let viewport;
     const nodes = new Map();
     return (tickets, live = false) => {
@@ -430,9 +431,10 @@ export function createTicketGraph(panel, attachPreview) {
         if (key !== structure) {
             structure = key;
             const scroll = [viewport?.scrollLeft ?? 0, viewport?.scrollTop ?? 0];
-            viewport?.remove();
+            frame?.remove();
             nodes.clear();
             if (!tickets.length) {
+                frame = undefined;
                 viewport = undefined;
                 return;
             }
@@ -457,7 +459,10 @@ export function createTicketGraph(panel, attachPreview) {
                 attachPreview(source, node);
                 nodes.set(source, { node, link, status, worktree });
             }
-            panel.append(viewport);
+            frame = document.createElement('div');
+            frame.className = 'ticket-graph-frame';
+            frame.append(viewport);
+            panel.append(frame);
             viewport.scrollTo(...scroll);
         }
         for (const { ticket, status: state, waitingOn } of ticketStatuses(tickets)) {

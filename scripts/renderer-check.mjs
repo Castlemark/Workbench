@@ -2741,6 +2741,39 @@ async function checkChat(contents) {
         assert.ok(sendReachable, `The send button is reachable in the ${chat}px chat`);
     }
     assert.ok(graphSizes.compact.scrolls, 'The graph still scrolls when the tickets do not fit');
+    const shortGraph = await contents.executeJavaScript(`(async () => {
+        const { createTicketGraph } = await import('/graph.mjs');
+        const tickets = document.querySelector('#chat-tickets');
+        const panel = tickets.cloneNode(false);
+        panel.removeAttribute('id');
+        panel.style.inlineSize = '220px';
+        panel.append(tickets.querySelector('summary').cloneNode(true));
+        tickets.after(panel);
+        try {
+            createTicketGraph(panel, () => {})(${JSON.stringify(work.project.tickets.slice(0, 1))});
+            const viewport = panel.querySelector('.ticket-graph-viewport');
+            const graph = viewport.firstElementChild;
+            const node = graph.querySelector('.ticket-graph-node');
+            const frame = getComputedStyle(viewport.parentElement);
+            await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+            return {
+                viewport: viewport.clientHeight,
+                content: graph.offsetHeight,
+                scrolls: viewport.scrollHeight > viewport.clientHeight,
+                belowCap: panel.offsetHeight * 2 < panel.closest('dialog').clientHeight,
+                insets: [node.offsetTop, graph.offsetHeight - node.offsetTop - node.offsetHeight],
+                horizontalFade: (${edgeFades})(viewport)[1],
+                frame: [parseFloat(frame.borderRightWidth) > 0, frame.maskImage, frame.overflow]
+            };
+        } finally {
+            panel.remove();
+        }
+    })()`);
+    assert.ok(shortGraph.content > 0 && shortGraph.viewport === shortGraph.content && !shortGraph.scrolls && shortGraph.belowCap,
+        `A short ticket graph fits without blank space or vertical scrolling: ${JSON.stringify(shortGraph)}`);
+    assert.equal(shortGraph.insets[1], shortGraph.insets[0], 'The ticket canvas has equal top and bottom padding');
+    assert.ok(shortGraph.horizontalFade > 0, 'The fixture fades the horizontally overflowing graph content');
+    assert.deepEqual(shortGraph.frame, [true, 'none', 'clip'], 'The graph fade does not affect the surrounding frame');
     const [previewVisible, previewDivider, headerDivider] = await contents.executeJavaScript(`(() => {
         const preview = document.querySelector('#chat-start');
         const header = document.querySelector('#chat-dialog .chat-header');

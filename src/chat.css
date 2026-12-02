@@ -353,11 +353,16 @@ dialog.completion-dialog:has(.completion-progress:not([hidden])) { height: min(5
 }
 .chat-tickets:not([hidden]) { flex: none; border-block-start: var(--tickets-border) solid var(--line); padding-inline: 20px; }
 .chat-tickets > summary { display: flex; align-items: center; gap: 8px; width: fit-content; block-size: var(--tickets-summary-height); font-size: 12px; }
-.chat-tickets > .ticket-graph-viewport {
-    block-size: calc(50cqb - var(--tickets-border) - var(--tickets-summary-height) - var(--tickets-bottom-gap));
-    overflow: auto;
+.chat-tickets > .ticket-graph-frame {
+    max-block-size: calc(50cqb - var(--tickets-border) - var(--tickets-summary-height) - var(--tickets-bottom-gap));
     margin: 0 0 var(--tickets-bottom-gap);
+    display: flex;
+    flex-direction: column;
+    overflow: clip;
 }
+.ticket-graph-frame > .ticket-graph-viewport { overflow: auto; margin: 0; border: 0; border-radius: 0; }
+.ticket-graph-frame > .ticket-graph-viewport:focus-visible { outline: none; }
+.ticket-graph-frame:has(> .ticket-graph-viewport:focus-visible) { outline: 3px solid var(--focus-ring); outline-offset: 4px; }
 .ticket-graph-node > a { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: inherit; font-size: 12px; font-weight: 650; }
 .ticket-graph-node > small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-subagents > summary:has(.chat-intent:not([hidden])) > #chat-delegated-count::before { content: '\00b7'; margin-inline-end: 8px; }

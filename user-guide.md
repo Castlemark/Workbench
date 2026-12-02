@@ -593,9 +593,10 @@ Every **implementation choice** branches to either:
 
 The chat's **Tickets** section shows the workflow's ticket dependencies and
 tracker statuses. It opens by default during implementation and is hidden when
-there are no tickets. When expanded, the section occupies half the chat height,
-including its heading. The graph scrolls if the tickets do not fit. While implementing, status changes update
-as Workbench refreshes the tracker. If a ticket has a `Worktree:` header, its node
+there are no tickets. When expanded, the section fits the graph up to half the
+chat height, including its heading. Taller graphs scroll within that limit.
+While implementing, status changes update as Workbench refreshes the tracker.
+If a ticket has a `Worktree:` header, its node
 shows that value; Workbench does not inspect or manage worktrees. Hover or focus
 a ticket node to preview a current or finished subagent whose dispatch in this chat
 included `Ticket: <repo-relative ticket Markdown path>`. Older dispatches become
