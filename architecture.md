@@ -464,7 +464,10 @@ matching generated request appears, not when the session connects.
 Modal chat, inline setup, and Freestyle use the same mounted chat without
 reparenting it. A Freestyle Work queue item has no workflow step state. Its
 first explicit send reserves the Copilot session ID in dashboard storage
-under the per-item delivery lock before creating the SDK session. Later
+under the per-item delivery lock after preparing the SDK request and before
+issuing it. An exit during preparation leaves the item unstarted; once the
+ID is durably reserved, a crash may be indistinguishable from an SDK request
+with a lost result, so the ID is preserved. Later
 sends use that ID, even after an uncertain delivery. Reopen and first-send
 recovery read the link under that same lock before attaching. Freestyle uses
 an owner-marked delivery lock distinct from guided step locks. It can reclaim

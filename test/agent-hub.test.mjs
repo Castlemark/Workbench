@@ -385,6 +385,36 @@ test('Freestyle cold reopen leaves a durable unsent item empty without contactin
     assert.deepEqual(await link.json(), { sessionId: null });
 });
 
+test('Freestyle remains unstarted when the process exits while preparing SDK creation', async t => {
+    const { client, post, input, configure, restart, artifact } = await freestyleFixture(t);
+    await configure();
+    const { createdId: workId } = await (await post('create', input)).json();
+    const child = spawnSync(process.execPath, ['--input-type=module', '-e', `
+        import { createWorkbench } from './src/store.mjs';
+        import { createAgentHub } from './src/agent-hub.mjs';
+        const [artifact, workId] = process.argv.slice(1);
+        const board = createWorkbench(artifact);
+        const hub = createAgentHub({
+            repo: process.cwd(),
+            agentBrowser: { get tools() { process.exit(42); } },
+            createClient: async () => ({
+                start: async () => {},
+                getAuthStatus: async () => ({ isAuthenticated: true }),
+                rpc: { models: { list: async () => ({ models: [] }) },
+                    agents: { discover: async () => ({ agents: [] }) } }
+            })
+        });
+        await board.sendFreestyle(workId, (id, reserveSession) =>
+            hub.send(id, { prompt: 'Start a conversation.' }, { firstTurn: { reserveSession } }));
+    `, artifact, workId], { encoding: 'utf8', timeout: 5000 });
+    assert.equal(child.status, 42, child.stderr);
+
+    const cold = await restart(client);
+    assert.deepEqual(await (await cold.get(`freestyle/conversation?workId=${workId}`)).json(), { sessionId: null });
+    const retry = await cold.post('freestyle/send', { workId, prompt: 'Start a conversation.', settings });
+    assert.equal(retry.status, 200);
+});
+
 test('Freestyle can retry after the SDK definitively rejects session creation', async t => {
     const { client, get, post, input, configure } = await freestyleFixture(t);
     await configure();

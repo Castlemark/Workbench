@@ -495,9 +495,9 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
                         assertActive();
                         return hub.send(sessionId, input, {
                             workflowChat: true,
-                            firstTurn: reserveSession && { settings, reserveSession: () => {
+                            firstTurn: reserveSession && { settings, reserveSession: id => {
                                 assertActive();
-                                return reserveSession();
+                                return reserveSession(id);
                             } }
                         });
                     })),

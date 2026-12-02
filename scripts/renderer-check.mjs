@@ -48,6 +48,7 @@ let freestyleSkill;
 let freestyleFeed;
 let freestyleMissing = false;
 let freestyleRejectFirst = false;
+let freestyleRejectSkill = false;
 let freestyleCreating;
 let workflowDeliveryCalls = 0;
 let workflowCommitCalls = 0;
@@ -354,6 +355,10 @@ const hub = {
                 freestyleRejectFirst = false;
                 throw new WorkbenchError('DELIVERY_FAILED', 'The agent did not record the message.');
             }
+            if (freestyleRejectSkill) {
+                freestyleRejectSkill = false;
+                throw new WorkbenchError('SKILL_UNAVAILABLE', 'The selected skill is unavailable.');
+            }
             freestyleTurns.push(event('user.message', { content: input.prompt, clientTurnId: input.clientTurnId }));
             freestyleSkill = input.skill;
             freestyleFeed?.(freestyleTurns.at(-1));
@@ -381,7 +386,8 @@ const hub = {
             freestyleCreating?.selection.resolve('attach');
             if (freestyleMissing) throw new Error('Cannot resume the session: Saved session is missing.');
             freestyleFeed = write;
-            write(event('workbench.snapshot', { events: freestyleTurns, pending: [], status: 'busy' }));
+            write(event('workbench.snapshot', { events: freestyleTurns, pending: [],
+                settings: { mode: 'interactive', permissionMode: 'allow-all' }, status: 'busy' }));
             return () => { freestyleFeed = undefined; };
         }
         if (journey === 'skill-recommendations') {
@@ -508,7 +514,7 @@ async function openDashboard(desktopWindow = journey === 'dashboard') {
         });
     }
     live = await serveWorkbench(null, error => {
-        if (journey !== 'freestyle' || error.code !== 'DELIVERY_FAILED' || error.message !== 'The agent did not record the message.') throw error;
+        if (journey !== 'freestyle' || !['DELIVERY_FAILED', 'SKILL_UNAVAILABLE'].includes(error.code)) throw error;
     }, null, {
         list: async () => ({ current: active ? project.path : null, lastOpened: project.path, busy: 0, projects: [project] }),
         open: async ({ path }) => {
@@ -3985,6 +3991,48 @@ async function checkFreestyle(contents) {
     assert.equal(freestyleSkill, 'fixture-skill', 'The selected first-turn skill is sent for expansion');
     queue.pop();
     freestyleTurns = [];
+
+    await createFreestyle(contents);
+    freestyleRejectSkill = true;
+    await execute(`(() => {
+        const picker = document.querySelector('#chat-permissions');
+        picker.value = 'manual';
+        picker.dispatchEvent(new Event('change'));
+    })()`);
+    await send('/fixture-skill');
+    await until(`document.querySelector('#chat-error').textContent.includes('The selected skill is unavailable.')`);
+    await until(`document.querySelector('#chat-permissions').value === 'allow-all'
+        && document.querySelector('#chat-input').value === '/fixture-skill'
+        && !document.querySelector('#chat-stop').hidden`);
+    assert.deepEqual(freestyleTurns, []);
+    await execute(`(() => {
+        const fetch = window.fetch;
+        window.fetch = (...args) => {
+            if (args[0] !== '/api/agent/settings') return fetch(...args);
+            window.fetch = fetch;
+            return new Promise(resolve => {
+                window.finishFreestyleSettings = () => resolve(Response.json({
+                    settings: { mode: 'interactive', model: 'large', permissionMode: 'assisted' }
+                }));
+            });
+        };
+        const picker = document.querySelector('#chat-permissions');
+        picker.value = 'assisted';
+        picker.dispatchEvent(new Event('change'));
+    })()`);
+    await until(`typeof window.finishFreestyleSettings === 'function'`);
+    await createFreestyle(contents);
+    await execute(`(() => {
+        const picker = document.querySelector('#chat-permissions');
+        picker.value = 'manual';
+        picker.dispatchEvent(new Event('change'));
+        window.finishFreestyleSettings();
+        return new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    })()`);
+    const displayedPermission = await execute(`document.querySelector('#chat-permissions').value`);
+    assert.equal(displayedPermission, 'manual', 'Late settings must not overwrite the selected chat');
+    queue.pop();
+    queue.pop();
 }
 
 app.whenReady().then(async () => {

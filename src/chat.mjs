@@ -946,6 +946,7 @@ export function createChat({ token, request, restoreChat }) {
         if (!allowInteraction() || !context.catalogReady) {
             return;
         }
+        const opening = context;
         const previous = settings;
         settings = { ...settings, [key]: value || null };
         if (key === 'model') {
@@ -963,13 +964,15 @@ export function createChat({ token, request, restoreChat }) {
         try {
             showError(null);
             const changes = key === 'model' ? { model: settings.model, effort: settings.effort, contextTier: null } : { [key]: settings[key] };
-            const result = await request('agent/settings', { sessionId: context.sessionId, ...changes });
+            const result = await request('agent/settings', { sessionId: opening.sessionId, ...changes });
+            if (context !== opening || !dialog.open) return;
             settings = result.settings;
             syncPickers();
             if (key === 'model' || key === 'contextTier') {
                 queueSessionInfo();
             }
         } catch (error) {
+            if (context !== opening || !dialog.open) return;
             settings = previous;
             syncPickers();
             showError(error.message);
@@ -2551,7 +2554,12 @@ export function createChat({ token, request, restoreChat }) {
     async function recoverFreestyleSend(opening, clientTurnId, pending) {
         session.requireRecovery(() => freestyleConversation(opening.workId));
         const check = button('Check conversation', 'quiet', recover);
-        pending.bubble.append(check);
+        const notice = $('#chat-reopen-error');
+        if (pending) pending.bubble.append(check);
+        else {
+            notice.replaceChildren(check);
+            notice.hidden = false;
+        }
         await recover();
 
         async function recover() {
@@ -2560,20 +2568,25 @@ export function createChat({ token, request, restoreChat }) {
                 const linked = await session.recover();
                 if (!linked || context !== opening || !dialog.open) return;
                 check.remove();
+                if (!pending) notice.hidden = true;
                 if (linked.sessionId) {
                     opening.sessionId = linked.sessionId;
-                    opening.unconfirmedTurn = clientTurnId;
-                    pending.bubble.append(button('Dismiss unconfirmed turn', 'quiet', () => {
-                        if (context !== opening || opening.unconfirmedTurn !== clientTurnId) return;
-                        opening.unconfirmedTurn = undefined;
-                        session.acknowledge(clientTurnId, false);
-                        syncInteractionControls();
-                    }));
-                    showError(null);
+                    if (pending) {
+                        opening.unconfirmedTurn = clientTurnId;
+                        pending.bubble.append(button('Dismiss unconfirmed turn', 'quiet', () => {
+                            if (context !== opening || opening.unconfirmedTurn !== clientTurnId) return;
+                            opening.unconfirmedTurn = undefined;
+                            session.acknowledge(clientTurnId, false);
+                            syncInteractionControls();
+                        }));
+                        showError(null);
+                    }
                     connect();
                 } else {
-                    session.acknowledge(clientTurnId, false);
-                    showError('The conversation has not started. Try sending again.');
+                    if (pending) {
+                        session.acknowledge(clientTurnId, false);
+                        showError('The conversation has not started. Try sending again.');
+                    }
                     syncInteractionControls();
                 }
             } catch (error) {
@@ -2693,6 +2706,7 @@ export function createChat({ token, request, restoreChat }) {
                         pendingMessage.status.textContent = 'Sent \u00b7 waiting for transcript';
                     } else if (delivery.state === 'rejected') {
                         showError(delivery.error.message);
+                        if (opening.freestyle && !opening.sessionId) await recoverFreestyleSend(opening);
                     } else {
                         pendingMessage.status.className = 'chat-error';
                         pendingMessage.status.setAttribute('role', 'alert');

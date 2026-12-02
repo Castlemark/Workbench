@@ -261,11 +261,11 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
     function sendFreestyle(workId, sendTurn) {
         return withFreestyle(workId, async work => {
             let sessionId = work.sessionId;
-            const reserveSession = sessionId ? undefined : () => locked(async () => {
+            const reserveSession = sessionId ? undefined : id => locked(async () => {
                 const state = await read();
                 const saved = state.items.find(item => item.id === workId);
                 // Reserve before creating the SDK session: an ambiguous failure must not start a replacement.
-                saved.sessionId = randomUUID();
+                saved.sessionId = id;
                 saved.updatedAt = new Date().toISOString();
                 await commit(state);
                 return sessionId = saved.sessionId;

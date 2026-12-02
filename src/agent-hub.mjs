@@ -838,7 +838,7 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
         const { directory: fixture, reason } = computerUseEnabled ? await fixtureAvailability() : {};
         requireValue(!reason, reason, 'FORBIDDEN');
         if (previousSessionId) await remove(previousSessionId);
-        const sessionId = reserveSession ? await reserveSession() : randomUUID();
+        const sessionId = reserveSession && !recoverFirstTurn ? await reserveSession() : randomUUID();
         const fixtureOwner = fixture ? {} : undefined;
         if (fixtureOwner) {
             if (epoch !== fixtureEpoch) {
@@ -861,6 +861,14 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
                 const config = {
                     ...sessionConfig(settings), sessionId, onEvent, ...(fixture ? { pluginDirectories: [fixture] } : {})
                 };
+                if (recoverFirstTurn) {
+                    await reserveSession(sessionId);
+                    if (fixture) {
+                        const block = fixturePolicyBlock();
+                        requireValue(epoch === fixtureEpoch && live.has(sessionId) && !block,
+                            block ?? 'The desktop computer use fixture was closed.', 'FORBIDDEN');
+                    }
+                }
                 creationRequested = true;
                 return copilot.createSession(config);
             }, settings, undefined, fixtureOwner);
