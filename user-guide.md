@@ -21,8 +21,8 @@ future skill runs; it does not import existing ticket-only directories.
 The desktop app asks before quitting if a Copilot session is running or waiting for
 approval. Choose **Keep Workbench open** to continue the run. Quitting keeps
 the saved chat, but the current run may not resume.
-The desktop header stays above the scrollable page. Drag its empty space to move
-the window.
+The desktop header stays above the scrollable page. Drag its exposed empty
+space to move the window, even while the chat popup is open.
 The window controls are native; on Windows and Linux, press Alt to show the
 application menu.
 The desktop app starts at 120% zoom. Use **Settings** in the header or
@@ -429,6 +429,9 @@ same durable, explicit confirmations as created work. Later tracker edits update
 ticket details but never override an invoked step or a manually chosen path.
 When a step creates a spec or map, the agent proposes its folder in the handoff.
 Workbench shows the **Tracker folder** field when it needs a selection.
+After **Grill with docs**, it only shows the field if Workbench has discovered
+the proposed folder's spec or map, or has already linked a tracker to the
+workflow. A planned path alone does not require confirmation.
 If a folder is already selected, use **More** to review or change it.
 Completing the step saves the selected folder on the workflow. Workbench reads
 its spec, map, and numbered tickets from there.

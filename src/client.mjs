@@ -334,6 +334,7 @@ function finishFor(work, step, workflow) {
                 return {
                     saved: latest?.trackerFolder,
                     suggested: latest?.project?.folder,
+                    allowUnlinkedSelection: !['shape', 'design'].includes(step.id),
                     folders: state.projectWorkflows.filter(project => project.folder).map(project => project.folder)
                 };
             } : undefined,

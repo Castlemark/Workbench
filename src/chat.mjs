@@ -446,7 +446,10 @@ export function createChat({ token, request }) {
     function renderTrackerFolder(show) {
         const tracker = show && finish?.tracker?.();
         const proposed = proposedTrackerFolder();
-        trackerRow.hidden = !tracker || Boolean(tracker.saved) || (!tracker.folders.length && !proposed);
+        trackerRow.hidden = !tracker || Boolean(tracker.saved)
+            || (!tracker.suggested && !(tracker.allowUnlinkedSelection
+                ? proposed || tracker.folders.length
+                : tracker.folders.includes(proposed)));
         if (trackerRow.hidden) {
             trackerSelect.value = '';
             return;

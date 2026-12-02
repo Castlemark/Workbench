@@ -1233,6 +1233,30 @@ async function checkDashboard(contents) {
     await until(`window.readyPulse.playState === 'running' && window.readyPulse.currentTime > ${pausedAt}`);
     assert.ok(await contents.executeJavaScript(`${readyNode}.getAnimations().includes(window.readyPulse)`),
         'Returning to view resumes the same animation');
+    await contents.debugger.sendCommand('Emulation.setDeviceMetricsOverride', {
+        width: 1600, height: 1000, deviceScaleFactor: 1, mobile: false
+    });
+    await contents.executeJavaScript(`document.querySelector('#chat-dialog').showModal()`);
+    await until(`getComputedStyle(document.querySelector('#chat-dialog')).transform === 'none'`);
+    const closeHit = await contents.executeJavaScript(`(() => {
+        const header = document.querySelector('.desktop-titlebar');
+        const chat = document.querySelector('#chat-dialog');
+        const close = document.querySelector('#chat-close');
+        const { top, right, width, height } = close.getBoundingClientRect();
+        const x = right - width / 2;
+        const y = top + height / 2;
+        return {
+            overlapsTitlebar: y < header.getBoundingClientRect().bottom
+                && ![...header.querySelectorAll('.home-link, .project-picker')].some(control => {
+                    const bounds = control.getBoundingClientRect();
+                    return x >= bounds.left && x < bounds.right && y >= bounds.top && y < bounds.bottom;
+                }),
+            regions: [header, chat, close.closest('.chat-header')].map(element => getComputedStyle(element).getPropertyValue('-webkit-app-region')),
+            closeAtPoint: close.contains(document.elementFromPoint(x, y))
+        };
+    })()`);
+    assert.deepEqual(closeHit, { overlapsTitlebar: true, regions: ['drag', 'none', 'no-drag'], closeAtPoint: true },
+        'The chat header masks the drag region beneath its close button without including the modal backdrop');
 }
 
 async function checkSkillRecommendations(contents) {
@@ -2840,14 +2864,22 @@ async function checkChat(contents) {
     }));
     await contents.executeJavaScript(`document.querySelector('#refresh').click()`);
     const note = '- Keep **saved files only**.';
-    emit('assistant.message', { messageId: 'missing-tracker', content: draft('Tracker folder: .scratch/missing') });
+    emit('assistant.message', { messageId: 'shape-without-tracker', content: draft('Decisions recorded; write the spec next.') });
     sessionStatus = 'idle';
     emit('session.idle', {});
-    await until(`(() => {
-        const row = document.querySelector('#chat-finish-tracker');
-        return !row.hidden && !row.closest('[inert]') && row.querySelector('select').value === ''
-            && row.textContent.includes('.scratch/missing');
-    })()`);
+    await until(`!document.querySelector('#chat-finish-complete').disabled
+        && document.querySelector('#chat-log').textContent.includes('Decisions ready.')`);
+    assert.equal(await contents.executeJavaScript(`document.querySelector('#chat-finish-tracker').hidden`), true,
+        'Grill with docs without a tracker does not offer unrelated tracker folders');
+    emit('assistant.turn_start', {});
+    emit('assistant.message', { messageId: 'missing-tracker', content: draft('Tracker folder: .scratch/missing\n\nNo spec or map exists yet.')
+        .replace('Decisions ready.', 'Decisions ready; tracker planned.') });
+    sessionStatus = 'idle';
+    emit('session.idle', {});
+    await until(`!document.querySelector('#chat-finish-complete').disabled
+        && document.querySelector('#chat-log').textContent.includes('Decisions ready; tracker planned.')`);
+    assert.equal(await contents.executeJavaScript(`document.querySelector('#chat-finish-tracker').hidden`), true,
+        'A proposed path without a spec or map does not show the tracker picker after grilling');
     emit('assistant.turn_start', {});
     emit('assistant.message', { messageId: 'legitimate-handoff', content: draft(`Tracker folder: .scratch/proposed\n\n${note}`) });
     sessionStatus = 'idle';

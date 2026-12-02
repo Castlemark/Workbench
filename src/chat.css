@@ -28,6 +28,8 @@
 .completion-dialog.lavender .chat-log { --accent: var(--lavender); }
 .chat-log { background: var(--popover-surface); }
 html:has(dialog.chat-frame:modal) { overflow: hidden; }
+/* Keep the modal backdrop out of Electron's drag-region exclusion. */
+dialog.chat-frame:modal > .chat-header { -webkit-app-region: no-drag; }
 dialog.chat-frame { --chat-summary-padding-block: 10px; --chat-summary-max-height: 260px; padding: 0; border: 1px solid var(--overlay-border); border-top: 3px solid var(--accent, var(--pink)); display: none; flex-direction: column; overflow: hidden; }
 dialog.chat-dialog { max-width: 980px; width: calc(100% - 64px); height: calc(100% - 32px); max-height: none; }
 #chat-dialog { --accent: var(--pink); --chat-composer-inset: 16px; --chat-read-only-height: calc(1.6 * 12px + 15px); }
