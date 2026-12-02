@@ -403,8 +403,10 @@ guided workflow, enter a title and context; the new item is selected automatical
 The **Pick your path** section starts collapsed and can be expanded from its heading.
 For **Freestyle**, enter only a title. The new item opens an empty chat beside the
 Work queue, with no progress graph or Finish action. The first message starts the
-conversation; select the item again to resume it. Stopping a turn leaves the item
-open. Freestyle does not create, switch, or require a Git branch.
+conversation; select the item again to resume it, even after restarting Workbench.
+If the saved conversation is unavailable, Workbench shows an error without starting
+a replacement. Stopping a turn leaves the item open. Freestyle does not create,
+switch, or require a Git branch.
 On reload or reopen, Workbench restores the last open workflow you selected in
 that repository. Viewing a completed or closed workflow doesn't replace it. If
 the remembered workflow is no longer open, Workbench uses the usual default.

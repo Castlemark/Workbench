@@ -164,22 +164,60 @@ async function freestyleFixture(t) {
     git('init', '-b', 'chosen');
     git('-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '--allow-empty', '-m', 'Initial');
     const client = reconnectingClient();
-    const hub = createAgentHub({ repo: root, attachmentDirectory: path.join(root, 'attachments'), createClient: async () => client });
-    t.after(() => hub.stop());
     const artifact = path.join(root, 'state.json');
-    const newBoard = () => createWorkbench(artifact, hub.start, { projectRoot: root, manageWorkflowBranches: true });
-    const board = newBoard();
-    board.skillSetup = createProjectSkillSetup(root, hub, path.join(root, 'setup-attempt'));
-    const live = await serveWorkbench(board, error => {
-        if (error.code !== 'DELIVERY_FAILED') assert.fail(error);
-    }, hub);
-    t.after(() => live.close());
-    const page = await (await fetch(live.url)).text();
-    const headers = { 'X-Workbench-Token': page.match(/name="workbench-token" content="([^"]+)"/)[1] };
-    const get = route => fetch(new URL(`api/${route}`, live.url), { headers });
-    const post = (route, input) => fetch(new URL(`api/${route}`, live.url), {
-        method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify(input)
-    });
+    const newBoard = () => createWorkbench(artifact, undefined, { projectRoot: root, manageWorkflowBranches: true });
+    let active;
+    const close = async () => {
+        if (!active) return;
+        const { live, hub } = active;
+        active = undefined;
+        await live.close();
+        await hub.stop();
+    };
+    t.after(close);
+    async function restart(sdk) {
+        await close();
+        const hub = createAgentHub({ repo: root, attachmentDirectory: path.join(root, 'attachments'), createClient: async () => sdk });
+        const board = newBoard();
+        board.skillSetup = createProjectSkillSetup(root, hub, path.join(root, 'setup-attempt'));
+        const live = await serveWorkbench(board, error => {
+            if (!['DELIVERY_FAILED', 'SESSION_UNAVAILABLE'].includes(error.code)) assert.fail(error);
+        }, hub);
+        active = { live, hub };
+        const page = await (await fetch(live.url)).text();
+        const token = page.match(/name="workbench-token" content="([^"]+)"/)[1];
+        const headers = { 'X-Workbench-Token': token };
+        const get = route => fetch(new URL(`api/${route}`, live.url), { headers });
+        const post = (route, input) => fetch(new URL(`api/${route}`, live.url), {
+            method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify(input)
+        });
+        async function reopen(sessionId) {
+            const query = new URLSearchParams({ sessionId, token, history: 'early', page: 'latest' });
+            const response = await fetch(new URL(`api/agent/events?${query}`, live.url), { signal: AbortSignal.timeout(5000) });
+            assert.equal(response.status, 200);
+            const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+            let buffer = '';
+            try {
+                for (;;) {
+                    const { value, done } = await reader.read();
+                    assert.ok(!done, 'The chat feed ended without a snapshot or error');
+                    buffer += value;
+                    let end;
+                    while ((end = buffer.indexOf('\n\n')) !== -1) {
+                        const frame = buffer.slice(0, end);
+                        buffer = buffer.slice(end + 2);
+                        if (!frame.startsWith('data: ')) continue;
+                        const update = JSON.parse(frame.slice(6));
+                        if (['workbench.snapshot', 'workbench.error'].includes(update.type)) return update;
+                    }
+                }
+            } finally {
+                await reader.cancel();
+            }
+        }
+        return { get, post, reopen };
+    }
+    const { get, post } = await restart(client);
     const snapshot = await (await get('state')).json();
     const input = { revision: snapshot.revision, workflow: 'freestyle', title: '  Explore the project  ' };
     const configure = async () => {
@@ -188,7 +226,7 @@ async function freestyleFixture(t) {
         await writeFile(path.join(docs, 'issue-tracker.md'), '# Local tracker');
         await writeFile(path.join(docs, 'domain.md'), '# Domain docs');
     };
-    return { client, newBoard, get, post, input, configure, git };
+    return { client, newBoard, get, post, input, configure, git, restart };
 }
 
 test('authenticated Freestyle creation queues title-only work without touching Git or starting chat', async t => {
@@ -273,6 +311,87 @@ test('authenticated Freestyle sends share the saved session across concurrent re
     assert.equal(creations, 1);
     assert.equal((await (await get('state')).json()).items.find(item => item.id === workId).sessionId, stored.sessionId);
     assert.equal(git('branch', '--list'), '* another\n  chosen');
+});
+
+test('Freestyle cold reopen recovers the saved transcript and sends the follow-up to that session', async t => {
+    const { post, input, configure, restart } = await freestyleFixture(t);
+    await configure();
+    const { createdId: workId } = await (await post('create', input)).json();
+    const prompt = 'What is in this repo?';
+    const sent = await post('freestyle/send', { workId, prompt, settings });
+    assert.equal(sent.status, 200);
+    const { sessionId } = await sent.json();
+    const cold = reconnectingClient();
+    const loadSession = cold.resumeSession;
+    const resumed = [];
+    cold.resumeSession = async (id, config) => {
+        resumed.push(id);
+        assert.equal(id, sessionId);
+        const session = await loadSession(id, config);
+        session.getEvents = async () => [
+            { type: 'user.message', data: { content: prompt } },
+            { type: 'assistant.message', data: { messageId: 'original', content: 'It contains project documentation.' } },
+            { type: 'session.idle', data: {} }
+        ];
+        return session;
+    };
+    const reopened = await restart(cold);
+    const link = await reopened.get(`freestyle/conversation?workId=${workId}`);
+    assert.equal(link.status, 200);
+    assert.deepEqual(await link.json(), { sessionId });
+    assert.deepEqual(resumed, [], 'Looking up the link does not start or attach a session');
+    const snapshot = await reopened.reopen(sessionId);
+    assert.equal(snapshot.type, 'workbench.snapshot');
+    assert.deepEqual(snapshot.data.events.filter(event => event.type.endsWith('.message')).map(event => event.data.content),
+        [prompt, 'It contains project documentation.']);
+    assert.equal((await reopened.post('agent/send', { sessionId, prompt: 'List the docs.' })).status, 200);
+    assert.deepEqual(resumed, [sessionId]);
+    assert.deepEqual([...cold.sessions.keys()], [sessionId]);
+    assert.ok(cold.sessions.get(sessionId).calls.some(([kind, value]) => kind === 'send' && value.prompt === 'List the docs.'));
+});
+
+test('Freestyle cold reopen leaves a durable unsent item empty without contacting Copilot', async t => {
+    const { post, input, configure, restart } = await freestyleFixture(t);
+    await configure();
+    const { createdId: workId } = await (await post('create', input)).json();
+    const cold = await restart({
+        start: async () => assert.fail('Reopening an unsent item contacted Copilot')
+    });
+    const state = await (await cold.get('state')).json();
+    assert.equal(state.items.find(item => item.id === workId).title, 'Explore the project');
+    const link = await cold.get(`freestyle/conversation?workId=${workId}`);
+    assert.equal(link.status, 200);
+    assert.deepEqual(await link.json(), { sessionId: null });
+});
+
+test('Freestyle missing session surfaces an error and retry retains the same saved link', async t => {
+    const { post, input, configure, restart } = await freestyleFixture(t);
+    await configure();
+    const { createdId: workId } = await (await post('create', input)).json();
+    const sent = await post('freestyle/send', { workId, prompt: 'Keep this conversation.', settings });
+    assert.equal(sent.status, 200);
+    const { sessionId } = await sent.json();
+    const resumed = [];
+    const cold = await restart({
+        ...fakeClient(),
+        createSession: async () => assert.fail('Created a replacement conversation'),
+        resumeSession: async id => {
+            resumed.push(id);
+            throw new Error('Saved session is missing.');
+        }
+    });
+    const event = await cold.reopen(sessionId);
+    assert.equal(event.type, 'workbench.error');
+    assert.match(event.data.message, /Cannot resume the session: Saved session is missing/);
+    for (const [route, destination] of [['agent/send', { sessionId }], ['freestyle/send', { workId }]]) {
+        const retry = await cold.post(route, { ...destination, prompt: 'Try again.', settings });
+        assert.equal(retry.status, 503);
+        assert.equal((await retry.json()).code, 'SESSION_UNAVAILABLE');
+    }
+    assert.equal((await cold.reopen(sessionId)).type, 'workbench.error');
+    assert.deepEqual(resumed, [sessionId, sessionId, sessionId, sessionId]);
+    const saved = await (await cold.get('state')).json();
+    assert.equal(saved.items.find(item => item.id === workId).sessionId, sessionId);
 });
 
 function reconnectingClient(client = fakeClient()) {

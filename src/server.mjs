@@ -418,6 +418,7 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
                 ...(board ? { '/api/state': dashboardState } : {})
             };
             const queryReads = board ? {
+                '/api/freestyle/conversation': () => board.freestyleConversation(parameter('workId', 'Provide exactly one work item.')),
                 '/api/agent/catalog': () => hub.catalog({ includePricing: url.searchParams.get('pricing') !== 'deferred' }),
                 '/api/settings/workflow-delivery': async () => ({ mode: await board.workflowDeliveryMode?.() ?? 'pr' }),
                 '/api/agent/history': async () => hub.olderHistory(await readSession(), url.searchParams.get('before')),

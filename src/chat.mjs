@@ -358,7 +358,8 @@ export function createChat({ token, request, restoreChat }) {
 
     function sessionInteractionReady() {
         const draftOnly = context?.starting || (context?.freestyle && !context.sessionId);
-        return !session.loading && !context?.desktopConnecting && Boolean(draftOnly ? context.catalogReady : session.hasSnapshot);
+        return !session.loading && !context?.desktopConnecting
+            && Boolean(draftOnly ? context.catalogReady && !context.checkingFreestyle : session.hasSnapshot);
     }
 
     function currentActions() {
@@ -580,14 +581,15 @@ export function createChat({ token, request, restoreChat }) {
         if (status === 'released') {
             context.readOnly = true;
         }
-        const state = !context?.sessionId ? 'next' : isReadOnly() ? 'released' : view.pending.size ? 'waiting' : status;
+        const state = context?.checkingFreestyle || status === 'unavailable' ? status
+            : !context?.sessionId ? 'next' : isReadOnly() ? 'released' : view.pending.size ? 'waiting' : status;
         if (status !== 'busy' || state === 'released') {
             intentLabel.textContent = defaultIntent;
             clearProgress();
         }
         if (isReplaying()) return;
         const label = { next: 'Not started', waiting: 'Needs your input', busy: 'Working', released: 'Closed',
-            stopped: 'Stopped', loading: 'Connecting', idle: 'Idle' }[state] ?? 'Idle';
+            stopped: 'Stopped', loading: 'Connecting', unavailable: 'Unavailable', idle: 'Idle' }[state] ?? 'Idle';
         const pill = $('#chat-status');
         pill.textContent = label;
         pill.dataset.state = state;
@@ -2288,6 +2290,7 @@ export function createChat({ token, request, restoreChat }) {
                 if (!terminal) return;
                 session.acknowledge(pendingSkillTurn, false);
                 log.querySelector('.chat-start-feedback')?.remove();
+                if (opening.freestyle) setStatus('unavailable');
                 showError(message);
             }
         });
@@ -3129,16 +3132,35 @@ export function createChat({ token, request, restoreChat }) {
         return (opening.work.sessionId ? openLive : openStart)({ ...opening, setup: true });
     }
 
-    function openFreestyle({ work, workflow }) {
+    async function openFreestyle({ work, workflow }) {
         if (work.sessionId) return openLive({ work, workflow, freestyle: true });
-        context = { workId: work.id, starting: false, readOnly: false, freestyle: true };
+        const opening = context = { workId: work.id, starting: false, readOnly: false, freestyle: true, checkingFreestyle: true };
         finish = null;
         prepare(work, undefined, workflow);
         $('#chat-start').hidden = true;
         $('#chat-session-choice').hidden = true;
         setSendAction();
-        setStatus('idle');
-        return show(context);
+        setStatus('loading');
+        const showing = show(opening);
+        try {
+            const { sessionId } = await request(`freestyle/conversation?${new URLSearchParams({ workId: work.id })}`);
+            if (context !== opening || !dialog.open) return;
+            opening.checkingFreestyle = false;
+            if (sessionId) {
+                opening.sessionId = sessionId;
+                setStatus('loading');
+                session.setLoading(true);
+                connect();
+            } else {
+                setStatus('idle');
+            }
+        } catch (error) {
+            if (context === opening && dialog.open) {
+                setStatus('unavailable');
+                showError(error.message);
+            }
+        }
+        await showing;
     }
 
     return {

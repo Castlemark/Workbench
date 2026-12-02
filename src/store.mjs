@@ -244,11 +244,22 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
         return { ...await getState(), createdId };
     }
 
-    async function sendFreestyle(workId, sendTurn) {
+    async function withFreestyle(workId, operation) {
         requireValue(text(workId, 100), 'A work item is required.');
         return storage.deliver(workId, async () => {
             const work = (await read()).items.find(item => item.id === workId && isFreestyle(item));
             requireValue(work, 'Freestyle work item not found.', 'NOT_FOUND');
+            return operation(work);
+        });
+    }
+
+    function freestyleConversation(workId) {
+        // A first send may be reserving the link while the user switches away and back.
+        return withFreestyle(workId, work => ({ sessionId: work.sessionId ?? null }));
+    }
+
+    function sendFreestyle(workId, sendTurn) {
+        return withFreestyle(workId, async work => {
             let sessionId = work.sessionId;
             const reserveSession = sessionId ? undefined : () => locked(async () => {
                 const state = await read();
@@ -757,7 +768,7 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
         return (await read()).items.some(work => work.sessionId === sessionId && !work.closed);
     }
 
-    return { initialize, ownsSession, getState, createWork, sendFreestyle, startStep, confirmStep, completeStep, restoreChat, choosePath, finishWorkflow,
+    return { initialize, ownsSession, getState, createWork, freestyleConversation, sendFreestyle, startStep, confirmStep, completeStep, restoreChat, choosePath, finishWorkflow,
         workflowDelivery, workflowDeliveryMode: loadDeliveryMode, setWorkflowDeliveryMode, allowRetry, closeWork, getDocument,
         updateContext, updateOutcomeNotes, getGitActivity, listProjectFiles, getProjectAttachment };
 }

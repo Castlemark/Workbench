@@ -45,6 +45,7 @@ const stepStarts = [];
 const freestyleSession = 'freestyle-renderer-session';
 let freestyleTurns = [];
 let freestyleFeed;
+let freestyleMissing = false;
 let workflowDeliveryCalls = 0;
 let workflowCommitCalls = 0;
 const completionSource = '.scratch/fixture/issues/workflow-completion-summary.md';
@@ -97,6 +98,11 @@ const board = {
         const createdId = randomUUID();
         queue.push({ id: createdId, workflow: input.workflow, title: input.title });
         return { ...await getState(), createdId };
+    },
+    async freestyleConversation(workId) {
+        const item = queue.find(candidate => candidate.id === workId && candidate.workflow === 'freestyle');
+        assert.ok(item);
+        return { sessionId: item.sessionId ?? null };
     },
     async sendFreestyle(workId, sendTurn) {
         const item = queue.find(candidate => candidate.id === workId && candidate.workflow === 'freestyle');
@@ -352,6 +358,7 @@ const hub = {
     activityFor: async () => ({ status: journey === 'skill-recommendations' ? 'idle' : 'stopped' }),
     async subscribe(id, write, { paged } = {}) {
         if (id === freestyleSession) {
+            if (freestyleMissing) throw new Error('Cannot resume the session: Saved session is missing.');
             freestyleFeed = write;
             write(event('workbench.snapshot', { events: freestyleTurns, pending: [], status: 'busy' }));
             return () => { freestyleFeed = undefined; };
@@ -489,6 +496,7 @@ async function openDashboard(desktopWindow = journey === 'dashboard') {
         }
     }, {
         desktopWindow,
+        ...(journey === 'freestyle' && !desktopWindow ? { onLastTabClosed() {} } : {}),
         computerUse: computerUseReleaseFixture ?? computerUseFixture,
         updates: releaseNotifications,
         motionPreference: {
@@ -3791,7 +3799,19 @@ async function checkFreestyle(contents) {
         && !document.querySelector('#chat-log').textContent.trim()
         && document.querySelector('#chat-start').hidden
         && document.querySelector('#chat-finish-reveal').inert`));
+    const workId = queue.at(-1).id;
+    const selectGuided = () => execute(`document.querySelector('[data-work-id="fixture"] .item-select').click()`);
+    const selectFreestyle = () => execute(`document.querySelector('[data-work-id="${workId}"] .item-select').click()`);
+    assert.equal(queue.at(-1).sessionId, undefined);
+    await window.loadURL(live.url);
+    await until(`document.querySelector('[data-work-id="${workId}"] .item-select')`);
+    await selectFreestyle();
+    await until(`document.querySelector('#chat-dialog').open && !document.querySelector('#chat-input').disabled
+        && !document.querySelector('#chat-input').readOnly`);
+    assert.ok(await execute(`!document.querySelector('#chat-log').textContent.trim()
+        && document.querySelector('#chat-input').value === ''`));
     assert.equal(freestyleTurns.length, 0);
+    assert.equal(queue.at(-1).sessionId, undefined);
     const send = prompt => execute(`(() => {
         const input = document.querySelector('#chat-input');
         input.value = ${JSON.stringify(prompt)};
@@ -3807,10 +3827,41 @@ async function checkFreestyle(contents) {
     await until(`document.querySelector('#chat-log').textContent.includes('List the docs.')
         && !document.querySelector('#chat-input').value`);
     assert.deepEqual(freestyleTurns.map(turn => turn.data.content), ['What is in this repo?', 'List the docs.']);
-    await execute(`document.querySelector('[data-work-id="fixture"] .item-select').click()`);
+    await selectGuided();
     await until(`!document.querySelector('#chat-dialog').open && document.querySelector('.workflow-graph .step.current')`);
+    await selectFreestyle();
+    const restored = `document.querySelector('#chat-dialog').open
+        && document.querySelector('#open-work').checkVisibility()
+        && !document.querySelector('#active .workflow-graph')
+        && document.querySelector('#chat-finish-reveal').inert
+        && document.querySelector('#chat-log').textContent.includes('What is in this repo?')
+        && document.querySelector('#chat-log').textContent.includes('List the docs.')`;
+    await until(restored);
+    await window.loadURL(live.url);
+    await until(`document.querySelector('[data-work-id="${workId}"] .item-select')`);
+    await selectFreestyle();
+    await until(restored);
+    await execute(`document.querySelector('#chat-stop').click()`);
+    await until(`document.querySelector('#chat-stop').hidden && !document.querySelector('#chat-input').disabled`);
+    await send('Continue the same conversation.');
+    await until(`document.querySelector('#chat-log').textContent.includes('Continue the same conversation.')
+        && !document.querySelector('#chat-input').value`);
+    freestyleMissing = true;
+    for (let attempt = 0; attempt < 2; attempt++) {
+        await selectGuided();
+        await until(`!document.querySelector('#chat-dialog').open && document.querySelector('.workflow-graph .step.current')`);
+        await selectFreestyle();
+        await until(`!document.querySelector('#chat-error').hidden
+            && document.querySelector('#chat-error').textContent.includes('Saved session is missing.')
+            && document.querySelector('#chat-status').textContent === 'Unavailable'
+            && document.querySelector('#chat-input').readOnly
+            && document.querySelector('#chat-send').disabled`);
+    }
+    assert.equal(freestyleTurns.length, 3);
+    assert.equal(queue.at(-1).sessionId, freestyleSession);
     queue.pop();
     freestyleTurns = [];
+    freestyleMissing = false;
 }
 
 app.whenReady().then(async () => {
