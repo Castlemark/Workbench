@@ -45,6 +45,7 @@ const stepStarts = [];
 const freestyleSession = 'freestyle-renderer-session';
 let freestyleTurns = [];
 let freestyleSkill;
+let freestyleSkillDiscovery;
 let freestyleFeed;
 let freestyleMissing = false;
 let freestyleRejectFirst = false;
@@ -313,12 +314,15 @@ const hub = {
         }
         return journey === 'chat' ? { ...catalog, defaults: { ...catalog.defaults, mode: 'plan' } } : catalog;
     },
-    listSkills: async sessionId => [
-        ...(journey === 'skill-recommendations' && sessionId === work.sessionId && performanceSkillAvailable
-            ? [{ name: 'analyzing-dotnet-performance', recommended: adapters.dotnet === true }] : []),
-        { name: 'fixture-skill', description: 'A fixture suggestion' },
-        ...Array.from({ length: 12 }, (_, index) => ({ name: `example-${index}`, description: 'An example suggestion' }))
-    ],
+    listSkills: async sessionId => {
+        if (freestyleSkillDiscovery) await freestyleSkillDiscovery.promise;
+        return [
+            ...(journey === 'skill-recommendations' && sessionId === work.sessionId && performanceSkillAvailable
+                ? [{ name: 'analyzing-dotnet-performance', recommended: adapters.dotnet === true }] : []),
+            { name: 'fixture-skill', description: 'A fixture suggestion' },
+            ...Array.from({ length: 12 }, (_, index) => ({ name: `example-${index}`, description: 'An example suggestion' }))
+        ];
+    },
     listCommands: async () => [],
     async olderHistory(id, before) {
         assert.equal(id, work.sessionId);
@@ -3846,12 +3850,18 @@ async function checkFreestyle(contents) {
         && document.querySelector('#chat-input').value === ''`));
     assert.equal(freestyleTurns.length, 0);
     assert.equal(queue.at(-1).sessionId, undefined);
-    const send = prompt => execute(`(() => {
+    const skillOption = `document.querySelector('#chat-skill-options [role="option"]')`;
+    const typePrompt = prompt => execute(`(() => {
         const input = document.querySelector('#chat-input');
         input.value = ${JSON.stringify(prompt)};
+        input.setSelectionRange(input.value.length, input.value.length);
         input.dispatchEvent(new Event('input'));
-        document.querySelector('#chat-composer').requestSubmit();
     })()`);
+    const submit = () => execute(`document.querySelector('#chat-composer').requestSubmit()`);
+    const send = async prompt => {
+        await typePrompt(prompt);
+        await submit();
+    };
     const creating = freestyleCreating = {
         reserved: Promise.withResolvers(), selection: Promise.withResolvers(), release: Promise.withResolvers(),
         catalog: Promise.withResolvers()
@@ -3981,14 +3991,18 @@ async function checkFreestyle(contents) {
     freestyleTurns = [];
 
     await createFreestyle(contents);
-    await execute(`(() => {
-        const input = document.querySelector('#chat-input');
-        input.value = '/fixture';
-        input.setSelectionRange(input.value.length, input.value.length);
-        input.dispatchEvent(new Event('input'));
-    })()`);
-    const skillOption = `document.querySelector('#chat-skill-options [role="option"]')`;
+    freestyleSkillDiscovery = Promise.withResolvers();
+    try {
+        await send('/fixture-skill');
+        await until(`document.querySelector('#chat-error').textContent.includes('Wait for slash suggestions')
+            && document.querySelector('#chat-input').value === '/fixture-skill'`);
+        assert.deepEqual(freestyleTurns, []);
+    } finally {
+        freestyleSkillDiscovery.resolve();
+        freestyleSkillDiscovery = undefined;
+    }
     await until(`${skillOption}?.textContent.includes('/fixture-skill')`);
+    assert.deepEqual(freestyleTurns, []);
     await execute(`${skillOption}.click(); document.querySelector('#chat-composer').requestSubmit();`);
     await until(`document.querySelector('#chat-log .user:not(.chat-outgoing)')?.textContent.includes('/fixture-skill')`);
     assert.equal(freestyleSkill, 'fixture-skill', 'The selected first-turn skill is sent for expansion');
@@ -4002,7 +4016,9 @@ async function checkFreestyle(contents) {
         picker.value = 'manual';
         picker.dispatchEvent(new Event('change'));
     })()`);
-    await send('/fixture-skill');
+    await typePrompt('/fixture-skill');
+    await until(`${skillOption}?.textContent.includes('/fixture-skill')`);
+    await submit();
     await until(`document.querySelector('#chat-error').textContent.includes('The selected skill is unavailable.')`);
     await until(`document.querySelector('#chat-permissions').value === 'allow-all'
         && document.querySelector('#chat-input').value === '/fixture-skill'

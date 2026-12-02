@@ -495,12 +495,15 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
                         assertActive();
                         return hub.send(sessionId, input, {
                             workflowChat: true,
-                            firstTurn: reserveSession && { settings, reserveSession: async id => {
-                                assertActive();
-                                const reservedId = await reserveSession(id);
-                                assertActive();
-                                return reservedId;
-                            } }
+                            firstTurn: reserveSession && {
+                                settings, assertProjectActive: assertActive,
+                                reserveSession: async id => {
+                                    assertActive();
+                                    const reservedId = await reserveSession(id);
+                                    assertActive();
+                                    return reservedId;
+                                }
+                            }
                         });
                     })),
                 '/api/agent/send': attachmentRoute(async ({ sessionId, ...input }) => hub.send(await ownedSession(sessionId), input, {

@@ -701,7 +701,7 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
         return results;
     }
 
-    async function sendTo(entry, { prompt, skill, command, displayPrompt = prompt, attachments = [], mode, clientTurnId, stepStart }) {
+    async function sendTo(entry, { prompt, skill, command, displayPrompt = prompt, attachments = [], mode, clientTurnId, stepStart, assertActive }) {
         requireValue(!entry.desktopConnecting, 'Wait for desktop computer use to connect.', 'SESSION_BUSY');
         requireValue(!entry.deleting, 'Wait for the setup session to finish closing.', 'SESSION_BUSY');
         requireValue(!entry.compacting, 'Wait for conversation compaction to finish.', 'SESSION_BUSY');
@@ -713,8 +713,11 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
                 await entry.session.rpc.mode.set({ mode });
                 entry.settings = { ...entry.settings, mode };
             }
+            const files = await toAttachments(entry.sessionId, attachments).catch(error => {
+                throw new AgentError('DELIVERY_FAILED', error.message);
+            });
+            assertActive?.(entry);
             try {
-                const files = await toAttachments(entry.sessionId, attachments);
                 const lastTurnEvent = entry.lastTurnEvent;
                 if (entry.fixture) requireOpenFixture(entry);
                 const messageId = await entry.session.send({
@@ -933,15 +936,21 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
             requireValue(spec.outcome !== 'text' || !files.length, `/${command} does not accept attachments.`);
         }
         let entry;
+        const assertFirstTurnActive = firstTurn && (current => {
+            firstTurn.assertProjectActive();
+            requireValue(live.get(current.sessionId) === current, 'The session was closed before sending.', 'SESSION_UNAVAILABLE');
+        });
         if (firstTurn) {
             const settings = validateSettings(firstTurn.settings ?? {}, await loadCatalog());
             await remember(settings, firstTurn.settings?.permissionMode !== undefined);
             entry = await createSession(settings, { reserveSession: firstTurn.reserveSession, recoverFirstTurn: true });
+            assertFirstTurnActive(entry);
             if (settings.mode !== 'interactive') await entry.session.rpc.mode.set({ mode: settings.mode });
         } else {
             entry = await ((workflowChat && live.get(sessionId)?.applyingDesktopDefault) || attach(sessionId, { workflowChat }));
         }
         if (workflowChat && spec?.outcome !== 'text') entry = await applyDesktopDefault(entry);
+        assertFirstTurnActive?.(entry);
         requireValue(!entry.summarizing, 'Wait for the workflow summary to finish.', 'SESSION_BUSY');
         if (spec?.outcome === 'text') {
             requireValue(!entry.desktopConnecting, 'Wait for desktop computer use to connect.', 'SESSION_BUSY');
@@ -956,7 +965,8 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
         if (spec) requireValue(entry.status !== 'busy' && entry.deliveries === 0, 'Wait for the agent to finish before starting research.', 'SESSION_BUSY');
         return { messageId: await sendTo(entry, {
             prompt: slash ? input : prompt || 'See the attached files.', skill, command, displayPrompt: prompt,
-            attachments: files, mode, clientTurnId: resume ? generatedTurnId({ kind: 'resume' }, clientTurnId) : clientTurnId
+            attachments: files, mode, assertActive: assertFirstTurnActive,
+            clientTurnId: resume ? generatedTurnId({ kind: 'resume' }, clientTurnId) : clientTurnId
         }) };
     }
 

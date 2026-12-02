@@ -2652,7 +2652,8 @@ export function createChat({ token, request, restoreChat }) {
             askWorkflowBranch(opening);
             return;
         }
-        if (opening.sessionId && leadingSlash(draft) && skillLookup?.sessionId === opening.sessionId && !skillLookup.entries) {
+        if ((opening.sessionId || opening.freestyle) && leadingSlash(draft) &&
+            skillLookup && skillLookup.sessionId === opening.sessionId && !skillLookup.entries) {
             showError('Wait for slash suggestions to finish loading, then try again.');
             return;
         }

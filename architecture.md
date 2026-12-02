@@ -476,8 +476,11 @@ recovery read the link under that same lock before attaching. Freestyle uses
 an owner-marked delivery lock distinct from guided step locks. It can reclaim
 the lock after its local owner process exits; a live or unverified owner is
 left alone. A busy reopen offers a retry independently of catalog errors,
-without attaching early. A skill selected before the first send uses the
-same expansion as a skill selected in an open session. Recovery
+without attaching early. A slash draft waits for pending skill discovery
+before the first send, and a resolved skill uses the same expansion as in an
+open session. Before dispatching the first prompt, Workbench checks that the
+project and session are still active. If either closed after SDK creation was
+requested, the saved link stays intact. Recovery
 reconnects the transcript with the pending turn ID intact. A matching message
 clears the provisional turn; otherwise the user can dismiss it and keep the
 draft. Recovery never resends automatically. Only a definite creation rejection

@@ -284,6 +284,35 @@ test('Freestyle does not create an SDK session after the project closes during r
     });
 });
 
+test('Freestyle preserves the session but does not send its first prompt after closure during SDK creation', async t => {
+    for (const [closure, status] of [['leave', 403], ['stopHub', 503]]) await t.test(closure, async t => {
+        const fixture = await freestyleFixture(t);
+        await fixture.configure();
+        const { createdId: workId } = await (await fixture.post('create', fixture.input)).json();
+        const requested = Promise.withResolvers();
+        const release = Promise.withResolvers();
+        const createSession = fixture.client.createSession;
+        fixture.client.createSession = async config => {
+            requested.resolve(config.sessionId);
+            await release.promise;
+            return createSession(config);
+        };
+        const sending = fixture.post('freestyle/send', { workId, prompt: 'Start a conversation.', settings });
+        const sessionId = await requested.promise;
+        try {
+            await fixture[closure]();
+        } finally {
+            release.resolve();
+        }
+        const response = await sending;
+        assert.deepEqual(fixture.client.sessions.get(sessionId).calls.filter(([call]) => call === 'send'), []);
+        assert.equal(response.status, status);
+        const cold = await fixture.restart(fixture.client);
+        const link = await cold.get(`freestyle/conversation?workId=${workId}`);
+        assert.deepEqual(await link.json(), { sessionId });
+    });
+});
+
 test('authenticated Freestyle creation queues title-only work without touching Git or starting chat', async t => {
     const { client, newBoard, post, input, configure, git } = await freestyleFixture(t);
     assert.equal((await post('create', input)).status, 409);
