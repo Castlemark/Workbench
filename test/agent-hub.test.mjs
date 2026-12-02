@@ -313,6 +313,22 @@ test('Freestyle preserves the session but does not send its first prompt after c
     });
 });
 
+test('a text-only command cannot start a Freestyle conversation', async t => {
+    const { client, get, post, input, configure } = await freestyleFixture(t);
+    const createSession = client.createSession;
+    client.createSession = async config => {
+        const session = await createSession(config);
+        session.rpc.commands.invoke = async () => ({ kind: 'text', text: 'Session usage' });
+        return session;
+    };
+    await configure();
+    const { createdId: workId } = await (await post('create', input)).json();
+    const response = await post('freestyle/send', { workId, prompt: '/usage', command: 'usage', settings });
+    assert.deepEqual(await (await get(`freestyle/conversation?workId=${workId}`)).json(), { sessionId: null });
+    assert.equal(client.sessions.size, 0);
+    assert.equal(response.status, 400);
+});
+
 test('authenticated Freestyle creation queues title-only work without touching Git or starting chat', async t => {
     const { client, newBoard, post, input, configure, git } = await freestyleFixture(t);
     assert.equal((await post('create', input)).status, 409);

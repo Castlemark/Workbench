@@ -475,15 +475,18 @@ sends use that ID, even after an uncertain delivery. Reopen and first-send
 recovery read the link under that same lock before attaching. Freestyle uses
 an owner-marked delivery lock distinct from guided step locks. It can reclaim
 the lock after its local owner process exits; a live or unverified owner is
-left alone. A busy reopen offers a retry independently of catalog errors,
-without attaching early. A slash draft waits for pending skill discovery
+left alone. A busy or interrupted network lookup offers a retry independently
+of catalog errors, without attaching early. A slash draft waits for pending skill discovery
 before the first send, and a resolved skill uses the same expansion as in an
-open session. Before dispatching the first prompt, Workbench checks that the
+open session. After a first-turn skill rejection, retrying the unchanged draft
+still invokes the skill; a text-only command cannot start a conversation.
+Before dispatching the first prompt, Workbench checks that the
 project and session are still active. If either closed after SDK creation was
 requested, the saved link stays intact. Recovery
 reconnects the transcript with the pending turn ID intact. A matching message
 clears the provisional turn; otherwise the user can dismiss it and keep the
-draft. Recovery never resends automatically. Only a definite creation rejection
+draft even if attach fails after showing provisional history. Recovery never
+resends automatically. Only a definite creation rejection
 clears a fresh reservation so the item can start on retry. Unlike guided step delivery, Freestyle does
 not create, switch, or enforce a Git branch.
 [Pending request paging](src/chat-requests.mjs) and

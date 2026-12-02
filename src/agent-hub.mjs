@@ -932,6 +932,7 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
         const files = validateAttachments(attachments);
         const spec = command === undefined ? null : slashCommands[command];
         if (spec) {
+            requireValue(!firstTurn || spec.outcome !== 'text', 'Send a message before running a text-only command.');
             requireValue(spec.input ? Boolean(input) : !input, spec.input ? `Provide a ${spec.input} after /${command}.` : `/${command} does not take arguments.`);
             requireValue(spec.outcome !== 'text' || !files.length, `/${command} does not accept attachments.`);
         }

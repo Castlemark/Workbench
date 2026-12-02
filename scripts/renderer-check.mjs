@@ -48,6 +48,7 @@ let freestyleSkill;
 let freestyleSkillDiscovery;
 let freestyleFeed;
 let freestyleMissing = false;
+let freestyleFailRecovery = false;
 let freestyleRejectFirst = false;
 let freestyleRejectSkill = false;
 let freestyleCreating;
@@ -388,6 +389,12 @@ const hub = {
     async subscribe(id, write, { paged } = {}) {
         if (id === freestyleSession) {
             freestyleCreating?.selection.resolve('attach');
+            if (freestyleFailRecovery) {
+                write(event('workbench.history', { events: [
+                    event('assistant.message', { messageId: 'freestyle-preview', content: 'Provisional Freestyle history' })
+                ] }));
+                throw new Error('Freestyle attach failed after loading history.');
+            }
             if (freestyleMissing) throw new Error('Cannot resume the session: Saved session is missing.');
             freestyleFeed = write;
             write(event('workbench.snapshot', { events: freestyleTurns, pending: [],
@@ -3936,6 +3943,24 @@ async function checkFreestyle(contents) {
     await send('Continue the same conversation.');
     await until(`document.querySelector('#chat-log').textContent.includes('Continue the same conversation.')
         && !document.querySelector('#chat-input').value`);
+    await selectGuided();
+    await until(`!document.querySelector('#chat-dialog').open`);
+    await execute(`(() => {
+        const fetch = window.fetch;
+        window.fetch = (...args) => {
+            if (!args[0].startsWith('/api/freestyle/conversation?')) return fetch(...args);
+            window.fetch = fetch;
+            return Promise.reject(new TypeError('Temporary connection failure.'));
+        };
+    })()`);
+    await selectFreestyle();
+    const reopenRetry = `document.querySelector('#chat-reopen-error button')`;
+    await until(`['Retry needed', 'Unavailable'].includes(document.querySelector('#chat-status').textContent)`);
+    assert.ok(await execute(`${reopenRetry}?.textContent === 'Retry' && ${reopenRetry}.checkVisibility()`),
+        'A transient saved-link lookup failure offers Retry in place');
+    assert.ok(await execute(`document.querySelector('#chat-send').disabled`));
+    await execute(`${reopenRetry}.click()`);
+    await until(restored);
     freestyleMissing = true;
     for (let attempt = 0; attempt < 2; attempt++) {
         await selectGuided();
@@ -3991,6 +4016,22 @@ async function checkFreestyle(contents) {
     freestyleTurns = [];
 
     await createFreestyle(contents);
+    freestyleRejectFirst = freestyleFailRecovery = true;
+    await send('Keep this draft even if attach fails.');
+    await until(`document.querySelector('#chat-log').textContent.includes('Provisional Freestyle history')
+        && document.querySelector('#chat-error').textContent.includes('Freestyle attach failed')`);
+    const dismissTurn = `Array.from(document.querySelectorAll('#chat-dialog button'))
+        .find(button => button.textContent === 'Dismiss unconfirmed turn')`;
+    assert.ok(await execute(`Boolean(${dismissTurn}?.checkVisibility())`), 'Dismissal survives failed attach');
+    await execute(`${dismissTurn}.click()`);
+    await until(`!document.querySelector('#chat-log .chat-outgoing')
+        && document.querySelector('#chat-input').value === 'Keep this draft even if attach fails.'
+        && document.querySelector('#chat-send').disabled`);
+    assert.deepEqual(freestyleTurns, []);
+    freestyleFailRecovery = false;
+    queue.pop();
+
+    await createFreestyle(contents);
     freestyleSkillDiscovery = Promise.withResolvers();
     try {
         await send('/fixture-skill');
@@ -4024,6 +4065,10 @@ async function checkFreestyle(contents) {
         && document.querySelector('#chat-input').value === '/fixture-skill'
         && !document.querySelector('#chat-stop').hidden`);
     assert.deepEqual(freestyleTurns, []);
+    await until(`!document.querySelector('#chat-send').disabled`);
+    await submit();
+    await until(`document.querySelector('#chat-log .user:not(.chat-outgoing)')?.textContent.includes('/fixture-skill')`);
+    assert.equal(freestyleSkill, 'fixture-skill', 'Retry preserves the skill invocation without editing the draft');
     await execute(`(() => {
         const fetch = window.fetch;
         window.fetch = (...args) => {
@@ -4052,6 +4097,7 @@ async function checkFreestyle(contents) {
     assert.equal(displayedPermission, 'manual', 'Late settings must not overwrite the selected chat');
     queue.pop();
     queue.pop();
+    freestyleTurns = [];
 }
 
 app.whenReady().then(async () => {

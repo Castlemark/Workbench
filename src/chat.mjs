@@ -2261,6 +2261,11 @@ export function createChat({ token, request, restoreChat }) {
                 resetView();
                 duringReplay(() => {
                     for (const past of event.data.events) renderTranscriptEvent(past, view);
+                    if (opening.unconfirmedTurn) {
+                        session.replayPending(({ bubble }, key) => {
+                            if (key === opening.unconfirmedTurn) append(bubble);
+                        });
+                    }
                 });
                 log.scrollTop = log.scrollHeight;
                 measureTranscript('provisional');
@@ -2671,6 +2676,7 @@ export function createChat({ token, request, restoreChat }) {
         const payload = files.map(({ size, ...item }) => item);
         const clearSubmittedDraft = () => {
             if (resume) return;
+            if (opening.rejectedSkill?.draft === draft) opening.rejectedSkill = undefined;
             if (input.value === draft) {
                 input.value = '';
                 renderSkillHighlight();
@@ -2709,7 +2715,10 @@ export function createChat({ token, request, restoreChat }) {
                         pendingMessage.status.textContent = 'Sent \u00b7 waiting for transcript';
                     } else if (delivery.state === 'rejected') {
                         showError(delivery.error.message);
-                        if (opening.freestyle && !opening.sessionId) await recoverFreestyleSend(opening);
+                        if (opening.freestyle && !opening.sessionId) {
+                            if (skill && delivery.error.code === 'SKILL_UNAVAILABLE') opening.rejectedSkill = { draft, entry };
+                            await recoverFreestyleSend(opening);
+                        }
                     } else {
                         pendingMessage.status.className = 'chat-error';
                         pendingMessage.status.setAttribute('role', 'alert');
@@ -2762,6 +2771,7 @@ export function createChat({ token, request, restoreChat }) {
         if (context?.starting) return null;
         const match = leadingSlash(value);
         if (!match) return null;
+        if (context?.rejectedSkill?.draft === value) return { match, entry: context.rejectedSkill.entry };
         const remote = skillLookup?.sessionId === context?.sessionId ? skillLookup?.entries : null;
         const action = slashActions.find(item => item.name === match[1]);
         const entry = action ? (actionAvailable(action) ? action : null) : remote?.find(item => item.name === match[1]);
@@ -3231,9 +3241,11 @@ export function createChat({ token, request, restoreChat }) {
                 }
             } catch (error) {
                 if (context !== opening || !dialog.open) return;
-                if (error.code === 'STORAGE_BUSY') {
+                if (error.code === 'STORAGE_BUSY' || error.code === 'NETWORK_ERROR') {
                     setStatus('retry-open');
-                    notice.append('This conversation is busy. ', button('Retry', 'quiet', lookup));
+                    const message = error.code === 'STORAGE_BUSY' ? 'This conversation is busy.'
+                        : `Could not check the saved conversation. ${error.message}`;
+                    notice.append(`${message} `, button('Retry', 'quiet', lookup));
                     notice.hidden = false;
                 } else {
                     setStatus('unavailable');
