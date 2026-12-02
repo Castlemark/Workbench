@@ -2,6 +2,11 @@
 
 Workbench guides agents and users through engineering workflows in local projects.
 
+## Workflows
+
+**Freestyle workflow**:
+A Work queue item with one resumable agent conversation and no prescribed workflow steps.
+
 ## Language analysis
 
 **Language adapter**:
