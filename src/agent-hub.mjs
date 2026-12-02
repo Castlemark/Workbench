@@ -1012,9 +1012,12 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
         return entry;
     }
 
-    async function confirmPermissionMode(session, mode) {
-        const applied = session.permissionModeResult ?? await session.rpc.permissions.setMode({ mode });
+    function requireAppliedPermissionMode(applied, mode) {
         requireValue(applied?.success && applied.mode === mode, 'Copilot did not apply the selected permission mode.', 'FORBIDDEN');
+    }
+
+    async function confirmPermissionMode(session, mode) {
+        requireAppliedPermissionMode(session.permissionModeResult ?? await session.rpc.permissions.setMode({ mode }), mode);
     }
 
     async function setDesktopForChat(sessionId, enabled) {
@@ -1191,8 +1194,7 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
         }
         if (changes.permissionMode !== undefined && changes.permissionMode !== entry.settings.permissionMode) {
             const applied = await session.rpc.permissions.setMode({ mode: next.permissionMode });
-            requireValue(!entry.connection.client || (applied?.success && applied.mode === next.permissionMode),
-                'Copilot did not apply the selected permission mode.', 'FORBIDDEN');
+            requireAppliedPermissionMode(applied, next.permissionMode);
         }
         if (next.model && (next.model !== entry.settings.model || next.effort !== entry.settings.effort || contextChanged)) {
             const options = { reasoningSummary,

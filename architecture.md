@@ -469,7 +469,8 @@ issuing it. The project and hub must still own the request after reservation;
 otherwise creation is skipped and the unused reservation is cleared. Chat
 settings stay fixed until first-send initialization or recovery resolves.
 A pending permission change in a live chat does not carry into a new composer;
-only confirmed permission settings can carry over.
+only confirmed permission settings can carry over. Live permission updates
+must be confirmed by Copilot before the hub reports or saves the new mode.
 An exit during preparation leaves the item unstarted; once the
 ID is durably reserved, a crash may be indistinguishable from an SDK request
 with a lost result, so the ID is preserved. Later

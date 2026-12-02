@@ -119,7 +119,10 @@ function fakeClient() {
                     mode: { set: async options => calls.push(['mode', options]), get: async () => 'interactive' },
                     agent: { select: async options => calls.push(['agent', options]), deselect: async () => calls.push(['deselect']), getCurrent: async () => ({ agent: null }) },
                     permissions: {
-                        setMode: async options => calls.push(['permissions', options]),
+                        setMode: async options => {
+                            calls.push(['permissions', options]);
+                            return { success: true, mode: options.mode };
+                        },
                         pendingRequests: async () => ({ items: [] }),
                         handlePendingPermissionRequest: async options => {
                             calls.push(['permission', options]);
@@ -173,7 +176,7 @@ test('Freestyle reopens the saved conversation after a delivery process exits ab
     assert.deepEqual(await link.json(), { sessionId });
 });
 
-async function freestyleFixture(t, { wrapReservation } = {}) {
+async function freestyleFixture(t, { wrapReservation, preferences } = {}) {
     const root = path.resolve('.scratch', `freestyle-test-${randomUUID()}`);
     await mkdir(root, { recursive: true });
     t.after(() => rm(root, { recursive: true, force: true }));
@@ -198,7 +201,7 @@ async function freestyleFixture(t, { wrapReservation } = {}) {
     t.after(close);
     async function restart(sdk) {
         await close();
-        const hub = createAgentHub({ repo: root, attachmentDirectory: path.join(root, 'attachments'), createClient: async () => sdk });
+        const hub = createAgentHub({ repo: root, attachmentDirectory: path.join(root, 'attachments'), createClient: async () => sdk, preferences });
         const board = newBoard();
         if (wrapReservation) {
             const send = board.sendFreestyle;
@@ -311,6 +314,30 @@ test('Freestyle preserves the session but does not send its first prompt after c
         const link = await cold.get(`freestyle/conversation?workId=${workId}`);
         assert.deepEqual(await link.json(), { sessionId });
     });
+});
+
+test('a permission change declined by Copilot does not become the new Freestyle default', async t => {
+    let savedPermission = 'manual';
+    const { client, get, post, input, configure } = await freestyleFixture(t, {
+        preferences: {
+            load: async () => ({ permissionMode: savedPermission }),
+            save: async (chat, { rememberPermissionMode }) => {
+                if (rememberPermissionMode) savedPermission = chat.permissionMode;
+            }
+        }
+    });
+    await configure();
+    const { createdId: workId } = await (await post('create', input)).json();
+    const started = await post('freestyle/send', { workId, prompt: 'Start a conversation.', settings });
+    assert.equal(started.status, 200);
+    const { sessionId } = await started.json();
+    client.sessions.get(sessionId).rpc.permissions.setMode = async () => ({ success: false, mode: 'manual' });
+
+    const response = await post('agent/settings', { sessionId, permissionMode: 'allow-all' });
+    assert.equal(response.status, 403);
+    assert.equal((await response.json()).code, 'FORBIDDEN');
+    const catalog = await (await get('agent/catalog')).json();
+    assert.equal(catalog.defaults.permissionMode, 'manual');
 });
 
 test('a text-only command cannot start a Freestyle conversation', async t => {
