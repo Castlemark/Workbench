@@ -895,9 +895,9 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
         requireValue(typeof prompt === 'string' && prompt.trim(), 'A prompt is required.');
         requireValue(skill === undefined || (typeof skill === 'string' && /^[\w.:-]{1,120}$/.test(skill)), 'Invalid skill name.');
         const rememberPermissionMode = generatedRequest?.kind !== 'setup' && requested?.permissionMode !== undefined;
-        await remember(settings, rememberPermissionMode);
         requireValue(previousSessionId === null || sessionIdText(previousSessionId), 'Invalid previous session.');
         requireValue(!reuse || previousSessionId, 'There is no previous session to continue.');
+        if (!reuse) await remember(settings, rememberPermissionMode);
         const entry = reuse
             ? generatedRequest ? await attachWithoutDesktop(previousSessionId) : await attach(previousSessionId)
             : await createSession(settings, { previousSessionId, reserveSession });
@@ -943,8 +943,13 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
         });
         if (firstTurn) {
             const settings = validateSettings(firstTurn.settings ?? {}, await loadCatalog());
-            await remember(settings, firstTurn.settings?.permissionMode !== undefined);
             entry = await createSession(settings, { reserveSession: firstTurn.reserveSession, recoverFirstTurn: true });
+            assertFirstTurnActive(entry);
+            const applied = await initialPermissionMode(entry.session, settings.permissionMode);
+            assertFirstTurnActive(entry);
+            if (permissionModes.includes(applied?.mode)) entry.settings = { ...entry.settings, permissionMode: applied.mode };
+            requireAppliedPermissionMode(applied, settings.permissionMode);
+            await remember(settings, firstTurn.settings?.permissionMode !== undefined);
             assertFirstTurnActive(entry);
             if (settings.mode !== 'interactive') await entry.session.rpc.mode.set({ mode: settings.mode });
         } else {
@@ -1016,8 +1021,12 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
         requireValue(applied?.success && applied.mode === mode, 'Copilot did not apply the selected permission mode.', 'FORBIDDEN');
     }
 
+    async function initialPermissionMode(session, mode) {
+        return session.permissionModeResult ?? session.rpc.permissions.setMode({ mode });
+    }
+
     async function confirmPermissionMode(session, mode) {
-        requireAppliedPermissionMode(session.permissionModeResult ?? await session.rpc.permissions.setMode({ mode }), mode);
+        requireAppliedPermissionMode(await initialPermissionMode(session, mode), mode);
     }
 
     async function setDesktopForChat(sessionId, enabled) {
@@ -1195,6 +1204,7 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
         if (changes.permissionMode !== undefined && changes.permissionMode !== entry.settings.permissionMode) {
             const applied = await session.rpc.permissions.setMode({ mode: next.permissionMode });
             requireAppliedPermissionMode(applied, next.permissionMode);
+            entry.settings = { ...entry.settings, permissionMode: applied.mode };
         }
         if (next.model && (next.model !== entry.settings.model || next.effort !== entry.settings.effort || contextChanged)) {
             const options = { reasoningSummary,
@@ -1211,8 +1221,9 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
                 await session.setModel(next.model, options);
             }
         }
-        entry.settings = next;
-        await remember(next, rememberPermissionMode);
+        // A model RPC can finish after a newer permission change; keep the confirmed mode.
+        entry.settings = { ...next, permissionMode: entry.settings.permissionMode };
+        await remember(entry.settings, rememberPermissionMode);
         return snapshot(entry);
     }
 

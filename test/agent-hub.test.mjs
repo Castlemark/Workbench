@@ -189,7 +189,9 @@ async function freestyleFixture(t, { wrapReservation, preferences } = {}) {
     git('-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '--allow-empty', '-m', 'Initial');
     const client = reconnectingClient();
     const artifact = path.join(root, 'state.json');
-    const newBoard = () => createWorkbench(artifact, undefined, { projectRoot: root, manageWorkflowBranches: true });
+    const newBoard = hub => createWorkbench(artifact, hub && (input => hub.start(input)), {
+        projectRoot: root, manageWorkflowBranches: true, release: hub && (sessionId => hub.release(sessionId))
+    });
     let active;
     const close = async () => {
         if (!active) return;
@@ -202,7 +204,7 @@ async function freestyleFixture(t, { wrapReservation, preferences } = {}) {
     async function restart(sdk) {
         await close();
         const hub = createAgentHub({ repo: root, attachmentDirectory: path.join(root, 'attachments'), createClient: async () => sdk, preferences });
-        const board = newBoard();
+        const board = newBoard(hub);
         if (wrapReservation) {
             const send = board.sendFreestyle;
             board.sendFreestyle = (workId, sendTurn) => send(workId, (id, reserve) =>
@@ -246,7 +248,7 @@ async function freestyleFixture(t, { wrapReservation, preferences } = {}) {
         }
         return { get, post, reopen, leave: () => live.setProject(null, null), stopHub: () => hub.stop() };
     }
-    const { get, post, leave, stopHub } = await restart(client);
+    const { get, post, reopen, leave, stopHub } = await restart(client);
     const snapshot = await (await get('state')).json();
     const input = { revision: snapshot.revision, workflow: 'freestyle', title: '  Explore the project  ' };
     const configure = async () => {
@@ -255,7 +257,7 @@ async function freestyleFixture(t, { wrapReservation, preferences } = {}) {
         await writeFile(path.join(docs, 'issue-tracker.md'), '# Local tracker');
         await writeFile(path.join(docs, 'domain.md'), '# Domain docs');
     };
-    return { client, newBoard, get, post, input, configure, git, restart, artifact, leave, stopHub };
+    return { client, newBoard, get, post, reopen, input, configure, git, restart, artifact, leave, stopHub };
 }
 
 test('Freestyle does not create an SDK session after the project closes during reservation', async t => {
@@ -338,6 +340,121 @@ test('a permission change declined by Copilot does not become the new Freestyle 
     assert.equal((await response.json()).code, 'FORBIDDEN');
     const catalog = await (await get('agent/catalog')).json();
     assert.equal(catalog.defaults.permissionMode, 'manual');
+});
+
+test('Freestyle preserves the conversation without sending when Copilot declines its initial permission mode', async t => {
+    let savedPermission = 'manual';
+    const { client, get, post, input, configure, reopen } = await freestyleFixture(t, {
+        preferences: {
+            load: async () => ({ permissionMode: savedPermission }),
+            save: async (chat, { rememberPermissionMode }) => {
+                if (rememberPermissionMode) savedPermission = chat.permissionMode;
+            }
+        }
+    });
+    const createSession = client.createSession;
+    client.createSession = async config => {
+        const session = await createSession(config);
+        assert.equal(config.permissionMode, 'allow-all');
+        session.permissionModeResult = { success: false, mode: 'manual' };
+        return session;
+    };
+    await configure();
+    const { createdId: workId } = await (await post('create', input)).json();
+    const response = await post('freestyle/send', {
+        workId, prompt: 'Start a conversation.', settings: { ...settings, permissionMode: 'allow-all' }
+    });
+    assert.equal(response.status, 403);
+    assert.equal((await response.json()).code, 'FORBIDDEN');
+    const { sessionId } = await (await get(`freestyle/conversation?workId=${workId}`)).json();
+    const session = client.sessions.get(sessionId);
+    assert.ok(session, 'The saved link still points to the created session');
+    assert.equal(session.calls.some(([call]) => call === 'send'), false);
+    assert.equal((await (await get('agent/catalog')).json()).defaults.permissionMode, 'manual');
+    const snapshot = await reopen(sessionId);
+    assert.equal(snapshot.type, 'workbench.snapshot');
+    assert.equal(snapshot.data.settings.permissionMode, 'manual');
+});
+
+test('a permission change declined on Guided Continue does not become the shared default', async t => {
+    let savedPermission = 'manual';
+    const { client, get, post, input, configure, git } = await freestyleFixture(t, {
+        preferences: {
+            load: async () => ({ permissionMode: savedPermission }),
+            save: async (chat, { rememberPermissionMode }) => {
+                if (rememberPermissionMode) savedPermission = chat.permissionMode;
+            }
+        }
+    });
+    await configure();
+    git('add', '--', 'docs');
+    git('-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-m', 'Set up project');
+    const created = await post('create', { ...input, workflow: 'feature', context: '' });
+    assert.equal(created.status, 200);
+    const { createdId: workId, revision } = await created.json();
+    const started = await post('start', { revision, workId, stepId: 'shape', workflowBranch: 'feature/guided', settings });
+    assert.equal(started.status, 200);
+    const first = await started.json();
+    const { sessionId } = first.items.find(item => item.id === workId);
+    const confirmed = await post('confirm', { revision: first.revision, workId, stepId: 'shape', confirmed: true, notes: '' });
+    assert.equal(confirmed.status, 200);
+    const next = await confirmed.json();
+    const resumeSession = client.resumeSession;
+    client.resumeSession = async (...args) => {
+        const session = await resumeSession(...args);
+        session.rpc.permissions.getMode = async () => ({ mode: 'manual' });
+        session.rpc.permissions.setMode = async ({ mode }) => ({ success: mode === 'manual', mode: 'manual' });
+        return session;
+    };
+
+    const response = await post('start', {
+        revision: next.revision, workId, stepId: 'spec', session: 'continue',
+        settings: { ...settings, permissionMode: 'allow-all' }
+    });
+    assert.notEqual(response.status, 200);
+    assert.match((await response.json()).error, /did not apply the selected permission mode/);
+    assert.equal(client.sessions.get(sessionId).calls.some(([call]) => call === 'send'), false);
+    assert.equal((await (await get('agent/catalog')).json()).defaults.permissionMode, 'manual');
+});
+
+test('a slow model change does not undo a confirmed Freestyle permission change', { timeout: 5000 }, async t => {
+    const { client, post, input, configure } = await freestyleFixture(t);
+    await configure();
+    const { createdId: workId } = await (await post('create', input)).json();
+    const started = await post('freestyle/send', { workId, prompt: 'Start a conversation.', settings });
+    assert.equal(started.status, 200);
+    const { sessionId } = await started.json();
+    const session = client.sessions.get(sessionId);
+    const modelChanging = Promise.withResolvers();
+    const finishModelChange = Promise.withResolvers();
+    session.setModel = async () => {
+        modelChanging.resolve();
+        await finishModelChange.promise;
+    };
+    let activePermission = 'manual';
+    session.rpc.permissions.setMode = async ({ mode }) => {
+        activePermission = mode;
+        return { success: true, mode };
+    };
+
+    const modelChange = post('agent/settings', { sessionId, effort: 'low' });
+    try {
+        await modelChanging.promise;
+        const response = await post('agent/settings', { sessionId, permissionMode: 'allow-all' });
+        assert.equal(response.status, 200);
+        assert.equal((await response.json()).settings.permissionMode, 'allow-all');
+    } finally {
+        finishModelChange.resolve();
+    }
+    const modelResponse = await modelChange;
+    assert.equal(modelResponse.status, 200);
+    const modelSnapshot = await modelResponse.json();
+    const manual = await post('agent/settings', { sessionId, permissionMode: 'manual' });
+    assert.equal(manual.status, 200);
+    assert.equal(activePermission, 'manual', 'Selecting Manual must restore it at the SDK');
+    assert.equal(modelSnapshot.settings.permissionMode, 'allow-all');
+    assert.equal(modelSnapshot.settings.effort, 'low');
+    assert.equal((await manual.json()).settings.permissionMode, 'manual');
 });
 
 test('a text-only command cannot start a Freestyle conversation', async t => {
