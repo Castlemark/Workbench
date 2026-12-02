@@ -10,8 +10,8 @@ import { createTurnEdits } from './agent-turn-edits.mjs';
 import { generatedTurnId } from './generated-request.mjs';
 import { createLanguageTool } from './language-tool.mjs';
 import { createPrerequisiteDownload } from './prerequisite-download.mjs';
-import { createComputerUseAcquisition } from './computer-use-acquisition.mjs';
 import { desktopPolicyBlock } from './computer-use-profile.mjs';
+import { desktopApprovalForm } from './desktop-approval.mjs';
 import { readHandoffDraft } from './markdown.mjs';
 import { createChatMediaStore } from './chat-media-store.mjs';
 
@@ -149,7 +149,7 @@ function modelListNotices(model) {
     };
 }
 
-export function createAgentHub({ repo, attachmentDirectory, createClient, agentBrowser, languageAdapters, loadTypeScript, roslynDirectory, dotnetScopeFile, dotnetHost, readSavedHistory = savedSessionHistory, preferences = { load: async () => ({}), save: async () => {} }, computerUse, desktopProfile, log = () => {} }) {
+export function createAgentHub({ repo, attachmentDirectory, createClient, agentBrowser, languageAdapters, loadTypeScript, roslynDirectory, dotnetScopeFile, dotnetHost, readSavedHistory = savedSessionHistory, preferences = { load: async () => ({}), save: async () => {} }, computerUse, desktopProfile, isWorkflowChat, log = () => {} }) {
     const chatMedia = createChatMediaStore();
     const languageTool = createLanguageTool({ repo, languageAdapters, loadTypeScript, roslynDirectory, dotnetScopeFile,
         chooseDotnetScope, dotnetHost, runDownload, log });
@@ -163,11 +163,12 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
     const attaching = new Map();
     const savedStatuses = new Map();
     // Test harness only: neither effective policy nor a compatible plugin is available to the production host.
-    const acquisition = computerUse && createComputerUseAcquisition(computerUse);
+    const acquisition = computerUse?.fixture;
     let computerUseEnabled = false;
     let fixtureEpoch = 0;
+    let desktopEpoch = 0;
     const fixtureIds = new Set();
-    const closingFixtures = new Map();
+    const closingDesktopSessions = new Map();
 
     function fixturePolicyBlock() {
         let policy;
@@ -194,20 +195,20 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
             const epoch = fixtureEpoch;
             const { reason } = await fixtureAvailability();
             requireValue(!reason, reason);
-            requireValue(epoch === fixtureEpoch && !closingFixtures.size, 'The fixture session is closing.', 'SESSION_BUSY');
+            requireValue(epoch === fixtureEpoch && !closingDesktopSessions.size, 'The fixture session is closing.', 'SESSION_BUSY');
             computerUseEnabled = true;
         } else {
             computerUseEnabled = false;
             fixtureEpoch += 1;
             for (const [id, entry] of live) if (entry.fixture) void release(id);
-            await Promise.all(closingFixtures.values());
+            await Promise.all(closingDesktopSessions.values());
         }
         return computerUseState();
     }
 
     function requireOpenFixture(entry) {
         requireValue(live.get(entry.sessionId) === entry, 'The desktop computer use fixture session was closed.', 'NOT_FOUND');
-        const reason = entry.fixture?.profile ? undefined : fixturePolicyBlock();
+        const reason = fixturePolicyBlock();
         if (reason) {
             void release(entry.sessionId);
             throw new AgentError('FORBIDDEN', reason);
@@ -521,18 +522,18 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
     }
 
     async function register(sessionId, open, settings, replaying, fixture) {
+        const connection = {};
         const entry = {
             sessionId, session: null, events: [], listeners: new Set(), pending: new Map(), assisting: new Set(),
             status: 'idle', seq: 0, historyKey: randomUUID(), settings, deliveries: 0, compacting: false, replaying,
             normalize: eventNormalizer(fusionRoutingIds, {
-                image: (mimeType, data) => chatMedia.image(sessionId, null, mimeType, data),
                 attachment: (item, name) => chatMedia.attachment(sessionId, item, name)
-            }), turnEdits: createTurnEdits(path.resolve(repo), log), fixture
+            }), turnEdits: createTurnEdits(path.resolve(repo), log), fixture, connection
         };
         live.set(sessionId, entry);
         try {
             const opening = open(event => {
-                if (!entry.desktopReplaced) handle(entry, event);
+                if (ownsConnection(entry, connection)) handle(entry, event);
             });
             if (fixture) entry.opening = opening;
             entry.session = await opening;
@@ -551,7 +552,7 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
         let opening;
         try {
             let permissionMode = 'manual';
-            if (workflowChat) {
+            if (isWorkflowChat?.(sessionId) ?? workflowChat) {
                 try {
                     const saved = (await preferences.load())?.permissionMode;
                     if (permissionModes.includes(saved)) permissionMode = saved;
@@ -649,7 +650,7 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
 
     async function attach(sessionId, { workflowChat = false } = {}) {
         requireValue(sessionIdText(sessionId), 'A valid session ID is required.');
-        if (closingFixtures.has(sessionId)) await closingFixtures.get(sessionId);
+        if (closingDesktopSessions.has(sessionId)) await closingDesktopSessions.get(sessionId);
         if (attaching.has(sessionId)) return attaching.get(sessionId).ready;
         const existing = live.get(sessionId);
         requireValue(!existing?.desktopConnecting, 'Wait for desktop computer use to connect.', 'SESSION_BUSY');
@@ -872,12 +873,12 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
                     });
                 }, settings, undefined, fixtureOwner);
             } catch (error) {
-                if (fixtureOwner?.client && !closingFixtures.has(sessionId)) await stopFixtureClient(fixtureOwner.client);
+                if (fixtureOwner?.client && !closingDesktopSessions.has(sessionId)) await stopOwnedClient(fixtureOwner.client);
                 throw Object.assign(new AgentError('AGENT_UNAVAILABLE', `Cannot create the session: ${error.message}`), { previousDeleted: Boolean(previousSessionId) });
             }
         }
         try {
-            requireValue(!generatedRequest || !entry.fixture?.profile, 'Reopen this chat without desktop use to start a workflow step.', 'SESSION_BUSY');
+            requireValue(!generatedRequest || !entry.connection.client, 'Reopen this chat without desktop use to start a workflow step.', 'SESSION_BUSY');
             if (entry.fixture) requireOpenFixture(entry);
             if (!reuse && settings.mode !== 'interactive') {
                 await entry.session.rpc.mode.set({ mode: settings.mode });
@@ -932,40 +933,22 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
     function desktopApproval(entry, request) {
         const decline = { action: 'decline' };
         if (request.sessionId !== entry.sessionId || request.elicitationSource !== 'computer-use' ||
-            live.get(entry.sessionId) !== entry || !entry.fixture?.profile) return decline;
-        const { message, requestedSchema: schema, mode, url } = request;
-        const validText = (text, max) => typeof text === 'string' && text.trim() && text.length <= max;
-        const unsupported = () => {
+            live.get(entry.sessionId) !== entry || !entry.connection?.client) return decline;
+        const form = desktopApprovalForm(request);
+        if (!form) {
             interactionEvent(entry, 'error', { message: 'Workbench could not display this desktop computer-use request. It was declined.' });
             return decline;
-        };
-        if ((mode !== undefined && mode !== 'form') || url || !validText(message, 4000) ||
-            schema?.type !== 'object' || !schema.properties || typeof schema.properties !== 'object' ||
-            Array.isArray(schema.properties)) return unsupported();
-        const fields = Object.entries(schema.properties);
-        const [key, field] = fields[0] ?? [];
-        const options = !field ? [] : Array.isArray(field.oneOf) ?
-            field.oneOf.map(option => [option?.const, option?.title]) :
-            Array.isArray(field.enum) ? field.enum.map((value, index) => [value, field.enumNames?.[index] ?? value]) : [];
-        if (fields.length > 1 || (fields.length && (field?.type !== 'string' || !options.length)) ||
-            (schema.required !== undefined && (!Array.isArray(schema.required) || schema.required.some(name => name !== key))) ||
-            options.length > 12 || options.some(([value, label]) => !validText(value, 256) || !validText(label, 256)) ||
-            new Set(options.map(([value]) => value)).size !== options.length ||
-            new Set(options.map(([, label]) => label.trim())).size !== options.length) return unsupported();
+        }
 
         return new Promise(resolve => {
-            const pending = registerInteraction(entry, 'desktopApproval', { message, choices: options.map(([, label]) => label) }, {
+            const pending = registerInteraction(entry, 'desktopApproval', { message: form.message, choices: form.choices }, {
                 resolve,
                 cancel: request => settleInteraction(entry, request, { decision: 'dismiss' }, { action: 'cancel' })
             });
             pending.decide = ({ decision, choice }) => {
                 requireValue(['submit', 'decline', 'dismiss'].includes(decision), 'Choose how to respond to the desktop request.');
-                requireValue(decision === 'submit' && options.length ?
-                    Number.isInteger(choice) && choice >= 0 && choice < options.length : choice === undefined,
-                    'Select one of the displayed choices.');
-                const result = decision === 'submit' ? {
-                    action: 'accept', ...(options.length && { content: { [key]: options[choice][0] } })
-                } : { action: decision === 'decline' ? 'decline' : 'cancel' };
+                const result = form.answer(decision, choice);
+                requireValue(result, 'Select one of the displayed choices.');
                 settleInteraction(entry, pending, { decision }, { ...result, decisionContext: humanDecision });
             };
         });
@@ -979,18 +962,13 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
 
     async function attachWithoutDesktop(sessionId) {
         const entry = await attach(sessionId);
-        if (!entry.fixture?.profile) return entry;
-        const message = 'Wait for the desktop computer use chat to finish.';
-        requireValue(chatIsIdle(entry), message, 'SESSION_BUSY');
-        entry.desktopConnecting = true;
-        try {
-            const { processing } = await entry.session.rpc.metadata.isProcessing();
-            requireValue(!processing && chatIsIdle(entry), message, 'SESSION_BUSY');
-            await release(sessionId);
-            return await attach(sessionId);
-        } finally {
-            entry.desktopConnecting = false;
+        if (entry.connection.client) {
+            await replaceDesktopConnection(entry, false, { cancelPrevious: true });
+            agentBrowser?.close(sessionId);
+            entry.desktopDefaultApplied = false;
+            publishDesktopUse(entry);
         }
+        return entry;
     }
 
     async function confirmPermissionMode(session, mode) {
@@ -1000,139 +978,139 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
 
     async function setDesktopForChat(sessionId, enabled) {
         const entry = await attach(sessionId);
-        const result = enabled ? await connectDesktop(entry) : await disconnectDesktop(entry);
+        await replaceDesktopConnection(entry, enabled);
+        requireValue(live.get(sessionId) === entry, 'The chat was closed while reconnecting.', 'NOT_FOUND');
         entry.desktopDefaultApplied = true;
-        await preferences.saveDesktopDefault?.(enabled);
-        return result;
+        try {
+            await preferences.saveDesktopDefault?.(enabled);
+            entry.desktopDefault = enabled;
+            entry.desktopReason = undefined;
+        } finally {
+            if (live.get(sessionId) === entry) publishDesktopUse(entry);
+        }
+        return snapshot(entry);
     }
 
-    async function disconnectDesktop(entry) {
+    function ownsConnection(entry, connection) {
+        return live.get(entry.sessionId) === entry && entry.connection === connection;
+    }
+
+    function desktopUseState(entry) {
+        const enabled = Boolean(entry.connection?.client);
+        return { enabled, saved: entry.desktopDefault ?? null, reason: entry.desktopReason ??
+            (entry.desktopDefault && !enabled ? 'The saved desktop preference has not been applied to this chat.' : undefined) };
+    }
+
+    function publishDesktopUse(entry) {
+        interactionEvent(entry, 'desktopComputerUse', desktopUseState(entry));
+    }
+
+    async function replaceDesktopConnection(entry, enabled, { epoch = desktopEpoch, cancelPrevious = false } = {}) {
         const { sessionId } = entry;
-        const owner = entry.fixture;
-        if (!owner?.profile) return snapshot(entry);
-        const busy = 'Wait for this chat to finish before turning off desktop computer use.';
-        requireValue(!entry.desktopConnecting && chatIsIdle(entry), busy, 'SESSION_BUSY');
-        entry.desktopConnecting = true;
+        requireValue(desktopProfile && !entry.fixture, 'Desktop computer use is unavailable.', 'FORBIDDEN');
+        const busy = 'Wait for this chat to finish before changing desktop computer use.';
+        requireValue(!entry.desktopConnecting, busy, 'SESSION_BUSY');
+        if (Boolean(entry.connection.client) === enabled) return;
+        requireValue(chatIsIdle(entry), busy, 'SESSION_BUSY');
+        const previous = entry.connection;
+        const original = entry.session;
+        const next = {};
+        const buffered = [];
         let resumed;
-        let reconnecting = false;
-        try {
-            const copilot = await client();
-            const { processing } = await entry.session.rpc.metadata.isProcessing();
-            requireValue(!processing && chatIsIdle(entry), busy, 'SESSION_BUSY');
-            reconnecting = true;
-            owner.detaching = true;
-            await entry.session.disconnect();
-            await owner.client.stop();
+        let buffering = true;
+        const ensureCurrent = () => {
             requireValue(live.get(sessionId) === entry, 'The chat was closed while reconnecting.', 'NOT_FOUND');
-            const buffered = [];
-            let connected = false;
+            requireValue(!enabled || desktopEpoch === epoch,
+                'Desktop computer use was disabled while the chat was connecting.', 'FORBIDDEN');
+        };
+        const transition = (async () => {
+            const { processing } = await original.rpc.metadata.isProcessing();
+            ensureCurrent();
+            requireValue(!processing && chatIsIdle(entry), busy, 'SESSION_BUSY');
+            const copilot = enabled ? (next.client = await desktopProfile.openClient()) : await client();
+            requireValue(copilot, 'Enable desktop computer use in Copilot setup and check managed policy first.', 'FORBIDDEN');
+            const latest = await original.rpc.metadata.isProcessing();
+            ensureCurrent();
+            requireValue(!latest.processing && chatIsIdle(entry), busy, 'SESSION_BUSY');
+            entry.connection = null;
+            entry.session = null;
+            try {
+                if (cancelPrevious) await requestDesktopCancellation(original);
+                await original.disconnect();
+            } finally {
+                await stopOwnedClient(previous.client);
+            }
+            ensureCurrent();
             resumed = await copilot.resumeSession(sessionId, {
                 ...sessionConfig(entry.settings),
+                ...(enabled && { onElicitationRequest: request => ownsConnection(entry, next)
+                    ? desktopApproval(entry, request) : { action: 'decline' } }),
                 onEvent: event => {
-                    if (live.get(sessionId) !== entry) return;
-                    if (!connected) buffered.push(event);
-                    else if (entry.session === resumed && !entry.fixture) handle(entry, event);
+                    if (ownsConnection(entry, next)) handle(entry, event);
+                    else if (buffering && live.get(sessionId) === entry) buffered.push(event);
                 }
             });
-            await confirmPermissionMode(resumed, entry.settings.permissionMode);
-            requireValue(live.get(sessionId) === entry, 'The chat was closed while reconnecting.', 'NOT_FOUND');
-            entry.session = resumed;
-            entry.fixture = undefined;
-            entry.opening = undefined;
-            connected = true;
-            const known = new Set(entry.events.map(event => event.id));
-            for (const event of buffered) if (!known.has(event.id)) handle(entry, event);
-            interactionEvent(entry, 'desktopComputerUse', { enabled: false });
-            return snapshot(entry);
-        } catch (error) {
-            if (reconnecting) {
-                await resumed?.disconnect().catch(error => log(`Disconnect failed: ${error.message}`));
-                if (live.get(sessionId) === entry) await release(sessionId);
+            if (enabled) {
+                const reason = desktopPolicyBlock(await resumed.rpc.managedSettings.get());
+                requireValue(!reason, reason, 'FORBIDDEN');
             }
+            await confirmPermissionMode(resumed, entry.settings.permissionMode);
+            ensureCurrent();
+            entry.session = resumed;
+            entry.connection = next;
+            const known = new Set(entry.events.map(event => event.id));
+            for (const event of buffered) {
+                if (event.id && known.has(event.id)) continue;
+                if (event.id) known.add(event.id);
+                handle(entry, event);
+            }
+        })().catch(async error => {
+            await closeConnection(resumed, next.client);
             throw error;
-        } finally {
-            entry.desktopConnecting = false;
-        }
-    }
-
-    async function connectDesktop(entry, epoch = fixtureEpoch) {
-        requireValue(desktopProfile, 'Desktop computer use is unavailable.', 'FORBIDDEN');
-        const { sessionId } = entry;
-        if (entry.fixture?.profile) return snapshot(entry);
-        const idle = () => !entry.fixture && chatIsIdle(entry);
-        const busy = 'Wait for this chat to finish before enabling desktop computer use.';
-        requireValue(!entry.desktopConnecting && idle(), busy, 'SESSION_BUSY');
-        entry.desktopConnecting = true;
-        const original = entry.session;
-        let desktopClient;
+        }).finally(() => {
+            buffering = false;
+            buffered.length = 0;
+        });
+        entry.desktopConnecting = transition;
         try {
-            const { processing } = await original.rpc.metadata.isProcessing();
-            requireValue(!processing && idle(), busy, 'SESSION_BUSY');
-            desktopClient = await desktopProfile.openClient();
-            requireValue(desktopClient, 'Enable desktop computer use in Copilot setup and check managed policy first.', 'FORBIDDEN');
-            const latest = await original.rpc.metadata.isProcessing();
-            const disabled = 'Desktop computer use was disabled while the chat was connecting.';
-            requireValue(epoch === fixtureEpoch, disabled, 'FORBIDDEN');
-            requireValue(!latest.processing && idle(), busy, 'SESSION_BUSY');
-
-            const buffered = [];
-            let connected = false;
-            entry.desktopReplaced = true;
-            const owner = entry.fixture = { client: desktopClient, profile: true };
-            const opening = entry.opening = (async () => {
-                await original.disconnect();
-                requireValue(live.get(sessionId) === entry && epoch === fixtureEpoch,
-                    disabled, 'FORBIDDEN');
-                return desktopClient.resumeSession(sessionId, {
-                    ...sessionConfig(entry.settings),
-                    onElicitationRequest: request => connected && entry.fixture === owner && !owner.detaching
-                        ? desktopApproval(entry, request) : { action: 'decline' },
-                    onEvent: event => {
-                        if (live.get(sessionId) !== entry || entry.fixture !== owner || owner.detaching) return;
-                        if (connected) handle(entry, event);
-                        else buffered.push(event);
-                    }
-                });
-            })();
-            const resumed = await opening;
-            const reason = desktopPolicyBlock(await resumed.rpc.managedSettings.get());
-            requireValue(!reason, reason, 'FORBIDDEN');
-            await confirmPermissionMode(resumed, entry.settings.permissionMode);
-            requireValue(live.get(sessionId) === entry && epoch === fixtureEpoch, disabled, 'FORBIDDEN');
-            entry.session = resumed;
-            connected = true;
-            const known = new Set(entry.events.map(event => event.id));
-            for (const event of buffered) if (!known.has(event.id)) handle(entry, event);
-            interactionEvent(entry, 'desktopComputerUse', { enabled: true });
-            return snapshot(entry);
+            await transition;
         } catch (error) {
-            if (entry.fixture?.client === desktopClient && desktopClient) {
+            if ((!entry.connection || entry.connection === next) && live.get(sessionId) === entry) {
+                entry.connection = null;
+                entry.session = null;
+                entry.desktopConnecting = undefined;
                 await release(sessionId);
-            } else if (desktopClient) {
-                await stopFixtureClient(desktopClient);
             }
             throw error;
         } finally {
-            entry.desktopConnecting = false;
+            entry.desktopConnecting = undefined;
         }
     }
 
     async function applyDesktopDefault(entry) {
         if (entry.applyingDesktopDefault) return entry.applyingDesktopDefault;
         if (!desktopProfile || !preferences.loadDesktopDefault || entry.desktopDefaultApplied || entry.fixture || !chatIsIdle(entry)) return entry;
-        const epoch = fixtureEpoch;
+        const epoch = desktopEpoch;
         entry.applyingDesktopDefault = (async () => {
             try {
-                if (await preferences.loadDesktopDefault() === true) {
-                    if (epoch !== fixtureEpoch || entry.desktopDefaultApplied || !chatIsIdle(entry) || entry.desktopConnecting) return entry;
-                    await connectDesktop(entry, epoch);
+                const enabled = await preferences.loadDesktopDefault() === true;
+                requireValue(live.get(entry.sessionId) === entry, 'The chat was closed while applying desktop preferences.', 'NOT_FOUND');
+                if (entry.desktopDefaultApplied || !chatIsIdle(entry) || entry.desktopConnecting) return entry;
+                entry.desktopDefault = enabled;
+                if (enabled) {
+                    await replaceDesktopConnection(entry, true, { epoch });
                 }
                 entry.desktopDefaultApplied = true;
+                publishDesktopUse(entry);
                 return entry;
             } catch (error) {
                 if (error.code === 'SESSION_BUSY') return entry;
+                if (error.code === 'NOT_FOUND') throw error;
                 const current = live.get(entry.sessionId) === entry ? entry : await attach(entry.sessionId, { workflowChat: true });
                 current.desktopDefaultApplied = true;
+                current.desktopDefault = entry.desktopDefault;
+                current.desktopReason = error.message;
+                publishDesktopUse(current);
                 interactionEvent(current, 'error', { message: `Desktop computer use was not enabled: ${error.message}` });
                 return current;
             }
@@ -1172,7 +1150,7 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
         }
         if (changes.permissionMode !== undefined && changes.permissionMode !== entry.settings.permissionMode) {
             const applied = await session.rpc.permissions.setMode({ mode: next.permissionMode });
-            requireValue(!entry.fixture?.profile || (applied?.success && applied.mode === next.permissionMode),
+            requireValue(!entry.connection.client || (applied?.success && applied.mode === next.permissionMode),
                 'Copilot did not apply the selected permission mode.', 'FORBIDDEN');
         }
         if (next.model && (next.model !== entry.settings.model || next.effort !== entry.settings.effort || contextChanged)) {
@@ -1197,7 +1175,7 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
 
     async function summarize(sessionId, prompt) {
         const entry = await attachWithoutDesktop(sessionId);
-        requireValue(!entry.fixture?.profile, 'Automatic summaries are unavailable in desktop computer use chats.', 'FORBIDDEN');
+        requireValue(!entry.connection.client, 'Automatic summaries are unavailable in desktop computer use chats.', 'FORBIDDEN');
         const busy = () => entry.status === 'busy' || entry.deliveries || entry.configuring
             || entry.compacting || entry.pending.size || entry.assisting.size;
         const busyMessage = 'Wait for the current agent turn to finish before generating a summary.';
@@ -1302,7 +1280,7 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
     function snapshot(entry) {
         return {
             sessionId: entry.sessionId, status: entry.status, settings: entry.settings,
-            ...(desktopProfile && { desktopComputerUse: Boolean(entry.fixture?.profile) }),
+            ...(desktopProfile && { desktopUse: desktopUseState(entry) }),
             pending: [...entry.pending.values()].map(({ kind, data }) => ({ ...data, kind }))
         };
     }
@@ -1529,7 +1507,7 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
     }
 
     async function abort(sessionId) {
-        if (fixtureIds.has(sessionId) || live.get(sessionId)?.fixture?.profile || live.get(sessionId)?.desktopConnecting) {
+        if (fixtureIds.has(sessionId) || live.get(sessionId)?.connection?.client || live.get(sessionId)?.desktopConnecting) {
             await release(sessionId);
             return { ok: true };
         }
@@ -1544,7 +1522,7 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
     async function release(sessionId) {
         const entry = live.get(sessionId);
         if (!entry) {
-            return closingFixtures.get(sessionId);
+            return closingDesktopSessions.get(sessionId);
         }
         live.delete(sessionId);
         savedStatuses.delete(sessionId);
@@ -1553,7 +1531,8 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
         for (const pending of entry.pending.values()) {
             pending.resolve?.({ answer: 'The user closed this session.', wasFreeform: true, approved: false });
         }
-        if (entry.fixture) {
+        const ownsDesktop = entry.fixture || entry.connection?.client || entry.desktopConnecting;
+        if (ownsDesktop) {
             for (const pending of entry.pending.values()) {
                 settleInteraction(entry, pending, { dismissed: true });
             }
@@ -1561,24 +1540,31 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
         }
         emit(entry, { type: 'workbench.released', id: randomUUID(), timestamp: new Date().toISOString(), data: {} });
         entry.listeners.clear();
-        if (entry.fixture) {
-            const closing = closeFixture(entry).finally(() => closingFixtures.delete(sessionId));
-            closingFixtures.set(sessionId, closing);
+        if (ownsDesktop) {
+            const closing = (async () => {
+                await entry.desktopConnecting?.catch(() => {});
+                const session = entry.fixture ? await entry.opening.catch(() => null) : entry.session;
+                await closeConnection(session, entry.fixture?.client ?? entry.connection?.client);
+            })().finally(() => closingDesktopSessions.delete(sessionId));
+            closingDesktopSessions.set(sessionId, closing);
             return closing;
         }
         await entry.session?.disconnect().catch(error => log(`Disconnect failed: ${error.message}`));
     }
 
-    async function stopFixtureClient(client) {
-        await client?.stop().catch(error => log(`Desktop fixture client shutdown request failed: ${error.message}`));
+    async function stopOwnedClient(client) {
+        await client?.stop().catch(error => log(`Desktop client shutdown request failed: ${error.message}`));
     }
 
-    async function closeFixture(entry) {
-        const session = await entry.opening.catch(() => null);
+    async function requestDesktopCancellation(session) {
         // These SDK calls request cancellation and detach the chat, not native-helper quiescence.
-        await session?.abort().catch(error => log(`Desktop fixture cancellation request failed: ${error.message}`));
-        await session?.disconnect().catch(error => log(`Desktop fixture disconnect failed: ${error.message}`));
-        await stopFixtureClient(entry.fixture.client);
+        await session?.abort().catch(error => log(`Desktop cancellation request failed: ${error.message}`));
+    }
+
+    async function closeConnection(session, client) {
+        if (client) await requestDesktopCancellation(session);
+        await session?.disconnect().catch(error => log(`Disconnect failed: ${error.message}`));
+        await stopOwnedClient(client);
     }
 
     async function hasSession(sessionId) {
@@ -1587,7 +1573,11 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
     }
 
     async function remove(sessionId, { strict = false, requireIdle = false, allowMissing = false } = {}) {
-        if (!strict && fixtureIds.has(sessionId)) return release(sessionId);
+        const removeMedia = () => chatMedia.remove(sessionId).catch(error => log(`Removing chat media failed: ${error.message}`));
+        if (!strict && fixtureIds.has(sessionId)) {
+            await release(sessionId);
+            return removeMedia();
+        }
         if (allowMissing && !await hasSession(sessionId)) return;
         if (strict) {
             const entry = requireIdle ? await attach(sessionId) : undefined;
@@ -1606,6 +1596,7 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
                 const copilot = await client();
                 await copilot.deleteSession(sessionId);
                 await release(sessionId);
+                await removeMedia();
             } finally {
                 if (entry) entry.deleting = false;
             }
@@ -1613,22 +1604,24 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
         }
         await release(sessionId);
         const copilot = await client();
-        await copilot.deleteSession(sessionId).catch(error => log(`Delete session ${sessionId} failed: ${error.message}`));
+        await copilot.deleteSession(sessionId).then(removeMedia,
+            error => log(`Delete session ${sessionId} failed: ${error.message}`));
     }
 
     async function stop() {
         if (acquisition) await setComputerUseEnabled(false);
         await closeDesktopSessions();
         await Promise.all([...live.keys()].map(release));
+        chatMedia.clear();
         if (clientPromise) {
             await (await clientPromise.catch(() => null))?.stop();
         }
     }
 
     async function closeDesktopSessions() {
-        fixtureEpoch += 1;
-        await Promise.all([...live].filter(([, entry]) => entry.fixture?.profile).map(([id]) => release(id)));
-        await Promise.all(closingFixtures.values());
+        desktopEpoch += 1;
+        await Promise.all([...live].filter(([, entry]) => entry.connection?.client || entry.desktopConnecting).map(([id]) => release(id)));
+        await Promise.all(closingDesktopSessions.values());
     }
 
     const busyCount = () => [...live.values()].filter(entry => entry.status === 'busy' || entry.pending.size || entry.compacting || entry.summarizing).length;

@@ -189,7 +189,7 @@ export function createComputerUseRelease({
         }
     }
 
-    async function state() {
+    async function state(inspect) {
         try {
             await regularDirectory(directory);
             await regularDirectory(cache);
@@ -201,10 +201,10 @@ export function createComputerUseRelease({
         }
         try {
             await verifyInstall(installDir);
-            return installed;
         } catch (error) {
             return { state: 'unavailable', message: `Cached plugin could not be verified. ${error.message}` };
         }
+        return inspect ? { ...installed, experiment: await inspect(path.join(installDir, 'plugin'), pin.pluginVersion) } : installed;
     }
 
     async function install({ signal, progress }) {

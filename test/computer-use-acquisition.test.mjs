@@ -5,6 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { serveWorkbench } from '../src/server.mjs';
 import { releaseUrl, releaseZip, validSigner } from '../scripts/fixtures/computer-use-release.mjs';
+import { createComputerUseFixture } from '../scripts/fixtures/computer-use-acquisition.mjs';
 
 const tuple = { sdkVersion: 'fixture-sdk', runtimeVersion: 'fixture-runtime', pluginVersion: 'fixture-plugin' };
 const { privateKey, publicKey } = generateKeyPairSync('ed25519');
@@ -18,11 +19,12 @@ async function harness(t, target, makeFixture = () => ({})) {
         publisherKey: publicKey, signature: sign(null, asset, privateKey) };
     let retrievals = 0;
     const fixture = await makeFixture({ pin, asset, directory });
+    const { release, profileClient, ...fixtureOptions } = fixture.options ?? {};
     const live = await serveWorkbench(null, assert.fail, null, null, {
-        computerUse: { directory, target, ...tuple, pin, retrieve: ({ signal }) => {
+        computerUse: release ? { release, profileClient } : { fixture: createComputerUseFixture({ directory, target, ...tuple, pin, retrieve: ({ signal }) => {
             retrievals++;
             return fixture.retrieve ? fixture.retrieve(signal) : asset;
-        }, ...fixture.options }
+        }, ...fixtureOptions }) }
     });
     t.after(() => live.close());
     const token = (await (await fetch(live.url)).text()).match(/name="workbench-token" content="([^"]+)"/)[1];
@@ -179,6 +181,9 @@ test('Settings will not install without an authorized source or on an unsupporte
         assert.equal(installed.experiment.scope, 'profile');
         assert.equal(installed.experiment.enabled, false);
         assert.equal(installed.experiment.available, false);
+        const before = app.inspected.length;
+        assert.equal((await app.settings()).experiment.enabled, false);
+        assert.deepEqual(app.inspected.slice(before).sort(), ['a.exe', 'b.exe']);
         assert.equal((await app.request('/computer-use/opt-in', { enabled: true })).status, 403);
         assert.deepEqual(changes, []);
         denied = false;

@@ -11,7 +11,7 @@ import { eventNormalizer, normalizeEvent, replayNormalizer } from '../src/agent-
 import { discoverRoslynSdk } from '../src/roslyn-diagnostics.mjs';
 import { createWorkbench } from '../src/store.mjs';
 import { serveWorkbench } from '../src/server.mjs';
-import { createComputerUseAcquisition } from '../src/computer-use-acquisition.mjs';
+import { createComputerUseFixture } from '../scripts/fixtures/computer-use-acquisition.mjs';
 
 test('completed file edits report line counts before the preview is clipped', () => {
     const diff = [
@@ -151,14 +151,18 @@ async function hubFixture(t, options) {
 
 const settings = { agent: 'planner', mode: 'plan', permissionMode: 'manual', model: 'smart', effort: 'high' };
 
-test('an existing workflow chat can opt into desktop use only while idle and keeps its transcript', async t => {
-    const desktop = fakeClient();
-    desktop.resumeSession = async (sessionId, config) => {
-        const session = await desktop.createSession({ sessionId, ...config });
+function reconnectingClient(client = fakeClient()) {
+    client.resumeSession = async (sessionId, config) => {
+        const session = await client.createSession({ sessionId, ...config });
         session.rpc.managedSettings = { get: async () => ({ source: 'none', failClosed: false }) };
         session.rpc.permissions.setMode = async ({ mode }) => ({ success: true, mode });
         return session;
     };
+    return client;
+}
+
+test('an existing workflow chat can opt into desktop use only while idle and keeps its transcript', async t => {
+    const desktop = reconnectingClient();
     const { hub, client } = await hubFixture(t, { desktopProfile: { openClient: async () => desktop } });
     const { sessionId } = await hub.start({ settings, prompt: 'Workflow step', generatedRequest: { kind: 'step' } });
     const original = client.sessions.get(sessionId);
@@ -169,7 +173,7 @@ test('an existing workflow chat can opt into desktop use only while idle and kee
     assert.equal(desktop.sessions.size, 0);
     original.rpc.metadata.isProcessing = async () => ({ processing: false });
     const result = await hub.enableDesktopForChat(sessionId);
-    assert.equal(result.desktopComputerUse, true);
+    assert.equal(result.desktopUse.enabled, true);
     assert.equal(result.settings.permissionMode, 'manual');
     assert.deepEqual(original.calls.at(-1), ['disconnect']);
     const events = [];
@@ -251,7 +255,7 @@ test('only explicit opt-in loads the profile plugin; policy denial and disable l
     assert.equal((await hub.configure(sessionId, { permissionMode: 'assisted' })).settings.permissionMode, 'assisted');
     session.emit('assistant.message', { content: 'Keep this after switching off' });
     const switched = await hub.disableDesktopForChat(sessionId);
-    assert.equal(switched.desktopComputerUse, false);
+    assert.equal(switched.desktopUse.enabled, false);
     assert.equal(switched.settings.permissionMode, 'assisted');
     assert.equal(ordinary.sessions.get(sessionId).config.permissionMode, 'assisted');
     assert.ok(events.some(event => event.type === 'workbench.desktopComputerUse' && event.data.enabled === false));
@@ -279,16 +283,8 @@ test('only explicit opt-in loads the profile plugin; policy denial and disable l
 test('workflow chats remember desktop enablement and disablement across hub restarts', async t => {
     let savedDefault;
     let profileEnabled = true;
-    const ordinary = fakeClient();
-    const desktop = fakeClient();
-    for (const copilot of [ordinary, desktop]) {
-        copilot.resumeSession = async (sessionId, config) => {
-            const session = await copilot.createSession({ sessionId, ...config });
-            session.rpc.managedSettings = { get: async () => ({ source: 'none', failClosed: false }) };
-            session.rpc.permissions.setMode = async ({ mode }) => ({ success: true, mode });
-            return session;
-        };
-    }
+    const ordinary = reconnectingClient();
+    const desktop = reconnectingClient();
     const options = {
         createClient: async () => ordinary,
         desktopProfile: { openClient: async () => profileEnabled ? desktop : undefined },
@@ -298,22 +294,22 @@ test('workflow chats remember desktop enablement and disablement across hub rest
             saveDesktopDefault: async enabled => { savedDefault = enabled; }
         }
     };
-    async function desktopEnabled(hub, sessionId, workflowChat = true) {
+    async function desktopState(hub, sessionId, workflowChat = true) {
         const events = [];
         const unsubscribe = await hub.subscribe(sessionId, event => events.push(event), { workflowChat });
         unsubscribe();
-        return events.find(event => event.type === 'workbench.snapshot').data.desktopComputerUse;
+        return events.find(event => event.type === 'workbench.snapshot').data.desktopUse;
     }
     const { hub: first } = await hubFixture(t, options);
     const { sessionId } = await first.start({ settings, prompt: 'First workflow' });
-    assert.equal(await desktopEnabled(first, sessionId), false);
+    assert.equal((await desktopState(first, sessionId)).enabled, false);
     await first.enableDesktopForChat(sessionId);
     await first.stop();
 
     const { hub: restarted } = await hubFixture(t, options);
-    assert.equal(await desktopEnabled(restarted, sessionId), true);
+    assert.deepEqual(await desktopState(restarted, sessionId), { enabled: true, saved: true, reason: undefined });
     const setup = await restarted.start({ settings, prompt: 'Project setup', generatedRequest: { kind: 'setup' } });
-    assert.equal(await desktopEnabled(restarted, setup.sessionId, false), false);
+    assert.equal((await desktopState(restarted, setup.sessionId, false)).enabled, false);
     const fresh = await restarted.start({ settings, prompt: 'Generated workflow step', generatedRequest: { kind: 'step' } });
     assert.equal(desktop.sessions.has(fresh.sessionId), false);
     ordinary.sessions.get(fresh.sessionId).emit('session.idle', {});
@@ -322,7 +318,10 @@ test('workflow chats remember desktop enablement and disablement across hub rest
 
     profileEnabled = false;
     await restarted.closeDesktopSessions();
-    assert.equal(await desktopEnabled(restarted, sessionId), false);
+    const blocked = await desktopState(restarted, sessionId);
+    assert.equal(blocked.enabled, false);
+    assert.equal(blocked.saved, true);
+    assert.match(blocked.reason, /managed policy/);
     assert.equal(savedDefault, true);
     profileEnabled = true;
     await restarted.enableDesktopForChat(sessionId);
@@ -330,18 +329,20 @@ test('workflow chats remember desktop enablement and disablement across hub rest
     await restarted.stop();
 
     const { hub: restartedOff } = await hubFixture(t, options);
-    assert.equal(await desktopEnabled(restartedOff, sessionId), false);
+    assert.deepEqual(await desktopState(restartedOff, sessionId), { enabled: false, saved: false, reason: undefined });
 });
 
 test('a cold workflow chat uses the saved permission mode without changing setup resumes', async t => {
     let defaults = { ...settings, permissionMode: 'assisted' };
+    const workflowId = randomUUID();
+    const setupId = randomUUID();
     const { hub, client } = await hubFixture(t, {
+        isWorkflowChat: id => id === workflowId,
         preferences: { load: async () => defaults, save: async next => { defaults = next; } }
     });
     client.resumeSession = async (sessionId, config) => client.createSession({ sessionId, ...config });
-    const workflowId = randomUUID();
-    const setupId = randomUUID();
     const events = [];
+    await hub.sessionInfo(workflowId);
     await hub.subscribe(workflowId, event => events.push(event), { workflowChat: true });
     assert.equal(client.sessions.get(workflowId).config.permissionMode, 'assisted');
     assert.equal(events[0].data.settings.permissionMode, 'assisted');
@@ -353,6 +354,42 @@ test('a cold workflow chat uses the saved permission mode without changing setup
     assert.equal(client.sessions.get(workflowId).config.permissionMode, 'allow-all');
 });
 
+test('profile disable cancels a connection still opening without accepting its events or saving the default', async t => {
+    const desktop = reconnectingClient();
+    const ordinary = reconnectingClient();
+    const opening = Promise.withResolvers();
+    const finish = Promise.withResolvers();
+    const resume = desktop.resumeSession;
+    desktop.resumeSession = async (...args) => {
+        const session = await resume(...args);
+        opening.resolve(session);
+        await finish.promise;
+        return session;
+    };
+    let stops = 0;
+    desktop.stop = async () => { stops++; };
+    const { hub } = await hubFixture(t, {
+        createClient: async () => ordinary,
+        desktopProfile: { openClient: async () => desktop },
+        preferences: { load: async () => ({}), save: async () => {},
+            saveDesktopDefault: async () => assert.fail('A cancelled toggle must not overwrite the saved preference') }
+    });
+    const { sessionId } = await hub.start({ settings, prompt: 'Workflow' });
+    const events = [];
+    await hub.subscribe(sessionId, event => events.push(event));
+    const enabling = hub.enableDesktopForChat(sessionId);
+    const rejected = assert.rejects(enabling, { code: 'NOT_FOUND' });
+    const stale = await opening.promise;
+    const disabling = hub.closeDesktopSessions();
+    stale.emit('assistant.message', { content: 'Do not publish this' });
+    finish.resolve();
+    await Promise.all([rejected, disabling]);
+    assert.equal(stops, 1);
+    assert.ok(stale.calls.some(([call]) => call === 'abort'));
+    assert.ok(events.some(event => event.type === 'workbench.released'));
+    assert.ok(!events.some(event => event.data.content === 'Do not publish this'));
+});
+
 async function desktopFixture(t) {
     const directory = path.resolve('.scratch', `hub-desktop-${randomUUID()}`);
     t.after(() => rm(directory, { recursive: true, force: true }));
@@ -361,13 +398,14 @@ async function desktopFixture(t) {
     const { privateKey, publicKey } = generateKeyPairSync('ed25519');
     const source = { directory, ...tuple, retrieve: async () => bytes, pin: { ...tuple, publisherKey: publicKey,
         sha256: createHash('sha256').update(bytes).digest('hex'), signature: sign(null, bytes, privateKey) } };
-    await createComputerUseAcquisition(source).install({ signal: new AbortController().signal, progress() {} });
+    const fixture = createComputerUseFixture(source);
+    await fixture.install({ signal: new AbortController().signal, progress() {} });
     const client = fakeClient();
     const desktop = fakeClient();
     let policy = 'allowed';
     const hub = createAgentHub({
         repo: directory, attachmentDirectory: directory, createClient: async () => client,
-        computerUse: { ...source, policy: () => policy, createFixtureClient: async () => desktop }
+        computerUse: { fixture, policy: () => policy, createFixtureClient: async () => desktop }
     });
     t.after(() => hub.stop());
     return { hub, client, desktop, directory, source, setPolicy: value => { policy = value; } };

@@ -11,8 +11,7 @@ export function createComputerUseProfile(acquisition, withClient, createClient) 
     let tail = Promise.resolve();
 
     function run(action) {
-        const next = tail.then(() => acquisition.withVerifiedPlugin((directory, version) =>
-            withClient(directory, rpc => action(rpc, version, directory))));
+        const next = tail.then(action);
         tail = next.catch(() => {});
         return next;
     }
@@ -34,9 +33,9 @@ export function createComputerUseProfile(acquisition, withClient, createClient) 
         return desktopPolicyBlock(policy.resolved);
     }
 
-    async function state() {
+    async function inspect(directory, version) {
         try {
-            return await run(async (rpc, version) => {
+            return await withClient(directory, async rpc => {
                 const enabled = await current(rpc, version);
                 try {
                     const reason = await policyBlock(rpc);
@@ -51,7 +50,7 @@ export function createComputerUseProfile(acquisition, withClient, createClient) 
     }
 
     function set(enabled) {
-        return run(async (rpc, version, workingDirectory) => {
+        return run(() => acquisition.withVerifiedPlugin((workingDirectory, version) => withClient(workingDirectory, async rpc => {
             const previous = await current(rpc, version);
             if (enabled) {
                 const reason = await policyBlock(rpc);
@@ -61,14 +60,12 @@ export function createComputerUseProfile(acquisition, withClient, createClient) 
                 await rpc.plugins[enabled ? 'enable' : 'disable']({ names: ['computer-use'], workingDirectory });
                 requireValue(await current(rpc, version) === enabled, 'Copilot did not apply the requested profile change.');
             }
-        });
+        })));
     }
 
     async function openClient() {
         if (!createClient) return;
-        const status = await state();
-        if (!status.available || !status.enabled) return;
-        return acquisition.withVerifiedPlugin(async (directory, version) => {
+        return run(() => acquisition.withVerifiedPlugin(async (directory, version) => {
             const client = createClient(directory);
             let keep = false;
             try {
@@ -78,8 +75,8 @@ export function createComputerUseProfile(acquisition, withClient, createClient) 
             } finally {
                 if (!keep) await client.stop();
             }
-        });
+        }));
     }
 
-    return { state, set, openClient };
+    return { state: () => run(() => acquisition.state(inspect)), set, openClient };
 }

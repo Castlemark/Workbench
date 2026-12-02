@@ -157,10 +157,10 @@
                 <div class="chat-options">
                     <button id="chat-attach" type="button" class="chat-icon-button" aria-label="Attach files" title="Attach files"><span class="icon-plus" aria-hidden="true"></span></button>
                     <input id="chat-files" type="file" multiple hidden>
-                    <label id="chat-desktop-computer-use-control" class="settings-switch-row" title="Turn desktop computer use on or off for this chat and remember it for future workflow chats. App access is requested separately." hidden>
+                    <label id="chat-desktop-computer-use-control" class="native-switch chat-switch" hidden>
                         <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="9" rx="1.5"/><path d="M8 11.5v2m-3 0h6"/></svg>
-                        <input id="chat-desktop-computer-use" type="checkbox" role="switch" aria-label="Desktop computer use in this chat">
-                        <span class="settings-switch" aria-hidden="true"></span>
+                        <input id="chat-desktop-computer-use" type="checkbox" role="switch" aria-label="Desktop computer use in this chat" aria-description="Remembered for future workflow chats. App access is requested separately.">
+                        <span class="native-switch-track" aria-hidden="true"></span>
                     </label>
                     <label class="chat-picker"><span class="visually-hidden">Agent</span><select id="chat-agent" title="Agent profile"></select></label>
                     <div class="chat-picker-group" role="group" aria-label="Mode and permissions">

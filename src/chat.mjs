@@ -403,10 +403,11 @@ export function createChat({ token, request, restoreChat }) {
         $('#chat-files').disabled = waitingForSession || !actions.attach;
         $('#chat-attachments').inert = waitingForSession || !actions.attach;
         $('#chat-session-change').disabled = readOnly;
-        desktopUseControl.hidden = readOnly || starting || context?.setup || typeof context?.desktopComputerUse !== 'boolean';
+        desktopUseControl.hidden = readOnly || starting || context?.setup || !context?.desktopUse;
         desktopUse.disabled = waitingForSession || context?.desktopConnecting ||
             view?.pending.size > 0 || !['idle', 'stopped'].includes(view?.status);
-        desktopUse.checked = Boolean(context?.desktopConnecting ? context.desktopRequested : context?.desktopComputerUse);
+        desktopUse.checked = context?.desktopUse?.enabled === true;
+        desktopUseControl.title = context?.desktopUse?.reason ?? 'Desktop computer use';
         for (const [key, picker] of Object.entries(pickers)) {
             picker.disabled = readOnly || waitingForSession || !context.catalogReady ||
                 (key === 'effort'
@@ -982,14 +983,13 @@ export function createChat({ token, request, restoreChat }) {
             return;
         }
         const enabled = desktopUse.checked;
-        opening.desktopRequested = enabled;
         opening.desktopConnecting = true;
         syncInteractionControls();
         try {
             showError(null);
             const result = await request('agent/desktop-computer-use', { sessionId: opening.sessionId, enabled });
             if (context !== opening || !dialog.open) return;
-            opening.desktopComputerUse = result.desktopComputerUse;
+            opening.desktopUse = result.desktopUse;
             settings = result.settings;
             syncPickers();
         } catch (error) {
@@ -1898,7 +1898,7 @@ export function createChat({ token, request, restoreChat }) {
         switch (event.type) {
             case 'workbench.snapshot':
                 resetView(true);
-                context.desktopComputerUse = data.desktopComputerUse;
+                context.desktopUse = data.desktopUse;
                 handoffStep = Boolean(data.handoff && data.handoff.workId === context.workId && data.handoff.stepId === context.stepId);
                 handoffDraft = handoffStep && finish && !context.starting && !context.readOnly ? data.handoff.draft : null;
                 duringReplay(() => {
@@ -2104,7 +2104,7 @@ export function createChat({ token, request, restoreChat }) {
             }
             case 'workbench.desktopComputerUse':
                 if (!replaying) {
-                    context.desktopComputerUse = data.enabled;
+                    context.desktopUse = data;
                     syncInteractionControls();
                 }
                 break;

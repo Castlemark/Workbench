@@ -271,6 +271,7 @@ async function prepareProject(repository, server) {
     const hub = createAgentHub({
         repo: repository, attachmentDirectory,
         desktopProfile: server.desktopProfile,
+        isWorkflowChat: sessionId => !board.skillSetup.ownsSession(sessionId),
         languageAdapters: languageAdapters.load,
         roslynDirectory: path.join(app.getPath('userData'), 'roslyn'),
         dotnetScopeFile: path.join(app.getPath('userData'), 'dotnet-scopes', `${repositoryKey}.json`),

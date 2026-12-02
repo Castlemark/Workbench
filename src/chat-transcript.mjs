@@ -56,6 +56,7 @@ export function createTranscriptRenderer({ log, showDiffPreview, summaryIcon, to
     const pairGroups = new WeakMap();
     const resizing = new WeakMap();
     const following = new WeakMap();
+    const loadingMedia = new Map();
     let changes;
     let progress;
 
@@ -359,25 +360,42 @@ export function createTranscriptRenderer({ log, showDiffPreview, summaryIcon, to
         append(element('div', `Previous step: ${title}`, 'chat-step-divider'), target);
     }
 
+    function fetchMedia(media) {
+        const key = JSON.stringify([media.sessionId, media.id]);
+        let pending = loadingMedia.get(key);
+        if (!pending) {
+            pending = Promise.resolve().then(() => loadMedia(media)).finally(() => loadingMedia.delete(key));
+            loadingMedia.set(key, pending);
+        }
+        return pending;
+    }
+
     function mediaPreview(media, parentDisclosure) {
         const container = element('div', undefined, 'chat-media');
         const status = element('p', undefined, 'chat-media-status');
         status.setAttribute('role', 'status');
+        const unavailable = 'Attachment is no longer available.';
+        let downloadFailed = false;
+        let previewStatus = '';
+        const updateStatus = () => { status.textContent = downloadFailed ? unavailable : previewStatus; };
         const download = element('button', 'Download');
         download.type = 'button';
         download.setAttribute('aria-label', `Download ${media.name}`);
         download.onclick = async () => {
             download.disabled = true;
+            downloadFailed = false;
+            updateStatus();
             try {
-                const blob = await loadMedia(media);
+                const blob = await fetchMedia(media);
                 const url = URL.createObjectURL(blob);
+                setTimeout(() => URL.revokeObjectURL(url), 1000);
                 const link = element('a');
                 link.href = url;
                 link.download = media.name;
                 link.click();
-                setTimeout(() => URL.revokeObjectURL(url), 1000);
             } catch {
-                status.textContent = 'Attachment is no longer available.';
+                downloadFailed = true;
+                updateStatus();
             } finally {
                 download.disabled = false;
             }
@@ -385,27 +403,35 @@ export function createTranscriptRenderer({ log, showDiffPreview, summaryIcon, to
         container.append(download, status);
         if (!media.preview) return container;
         const body = element('div', undefined, 'chat-media-body');
+        body.dataset.preview = media.preview;
         container.append(body);
-        async function preview() {
+        let previewRequest = 0;
+        async function preview(request) {
+            const current = () => request === previewRequest && parentDisclosure.open && container.isConnected;
             try {
-                const blob = await loadMedia(media);
-                if (!container.isConnected) return;
+                const blob = await fetchMedia(media);
+                if (!current()) return;
                 if (media.preview === 'image') {
                     const image = element('img');
                     image.alt = media.name;
                     const url = URL.createObjectURL(blob);
-                    image.onload = () => URL.revokeObjectURL(url);
-                    image.onerror = () => {
+                    try {
+                        image.src = url;
+                        await image.decode();
+                        if (current()) body.append(image);
+                    } catch {
+                        if (current()) {
+                            previewStatus = 'Image preview unavailable.';
+                            updateStatus();
+                        }
+                    } finally {
                         URL.revokeObjectURL(url);
-                        image.remove();
-                        status.textContent = 'Image preview unavailable.';
-                    };
-                    image.src = url;
-                    body.append(image);
+                    }
                     return;
                 }
                 const limit = 64 * 1024;
                 const text = await blob.slice(0, limit).text();
+                if (!current()) return;
                 if (media.preview === 'markdown') {
                     const template = element('template');
                     template.innerHTML = renderMarkdown(text);
@@ -414,18 +440,34 @@ export function createTranscriptRenderer({ log, showDiffPreview, summaryIcon, to
                     body.classList.add('markdown-body');
                     body.append(template.content);
                 } else body.append(element('pre', text));
-                if (blob.size > limit) status.textContent = 'Preview truncated. Download for the full file.';
+                if (blob.size > limit) {
+                    previewStatus = 'Preview truncated. Download for the full file.';
+                    updateStatus();
+                }
             } catch {
-                status.textContent = 'Attachment is no longer available.';
+                if (current()) {
+                    previewStatus = unavailable;
+                    updateStatus();
+                }
             }
         }
-        function onOpen() {
-            if (!parentDisclosure.open) return;
-            parentDisclosure.removeEventListener('toggle', onOpen);
-            void preview();
+        let wasOpen = false;
+        function onToggle() {
+            const open = parentDisclosure.open && container.isConnected;
+            if (open === wasOpen) return;
+            wasOpen = open;
+            previewRequest += 1;
+            previewStatus = '';
+            if (open) {
+                downloadFailed = false;
+                void preview(previewRequest);
+            } else {
+                body.replaceChildren();
+            }
+            updateStatus();
         }
-        parentDisclosure.addEventListener('toggle', onOpen);
-        if (parentDisclosure.open) queueMicrotask(onOpen);
+        parentDisclosure.addEventListener('toggle', onToggle);
+        if (parentDisclosure.open) queueMicrotask(onToggle);
         return container;
     }
 
@@ -438,7 +480,7 @@ export function createTranscriptRenderer({ log, showDiffPreview, summaryIcon, to
             } else {
                 const item = element('li', undefined, 'chat-media-item');
                 const details = element('details');
-                details.append(element('summary', media.name), mediaPreview(media, details));
+                details.append(element('summary', media.name, 'transcript-summary'), mediaPreview(media, details));
                 item.append(details);
                 list.append(item);
             }

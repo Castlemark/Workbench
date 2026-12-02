@@ -2,17 +2,14 @@ import { createHash, randomUUID, verify } from 'node:crypto';
 import { renameSync } from 'node:fs';
 import { lstat, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { createComputerUseRelease } from './computer-use-release.mjs';
 
 const targets = ['win32-x64', 'darwin-arm64'];
 const fields = ['target', 'sdkVersion', 'runtimeVersion', 'pluginVersion'];
 const maxFixtureBytes = 16_384;
 
-export function createComputerUseAcquisition({
-    target = `${process.platform}-${process.arch}`, sdkVersion, runtimeVersion, directory, pin, retrieve, release
+export function createComputerUseFixture({
+    target = `${process.platform}-${process.arch}`, sdkVersion, runtimeVersion, directory, pin, retrieve
 } = {}) {
-    if (release) return createComputerUseRelease(release);
-    // The fixture source is supplied only through the in-process test seam.
     const unavailable = !targets.includes(target) ? 'Fixtures require Windows x64 or macOS arm64.'
         : !pin || !directory || typeof retrieve !== 'function' ? 'No authorized desktop computer use download source is configured.'
         : pin.target !== target || !sdkVersion || !runtimeVersion || pin.sdkVersion !== sdkVersion ||

@@ -129,34 +129,36 @@ body:has(> #dashboard:not([hidden])) #refresh { display: grid; }
 .settings-language { display: grid; gap: 6px; margin-block: 14px; padding-block-start: 12px; border-block-start: 1px solid var(--line); }
 .settings-language h3 { margin: 0; font-size: 13px; }
 .settings-language .hint { margin: 0; font-size: 12px; }
-.settings-switch-row:not([hidden]) {
-    position: relative; display: flex; align-items: center; justify-content: space-between; gap: 10px;
-    margin: 0; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; color: var(--text); font-size: 13px;
-}
-.settings-switch-hint { display: block; margin-block-start: 2px; color: var(--muted); font-size: 12px; }
-.settings-switch-row:has(input:enabled) { cursor: pointer; }
-.settings-switch-row:has(input:enabled):hover { background: var(--surface-hover); }
-.settings-switch-row:has(input:disabled) { color: var(--muted); }
-.settings-switch-row:has(input:focus-visible) { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
-.settings-switch-row input { position: absolute; inset-inline-end: 10px; width: 48px; height: 24px; margin: 0; padding: 0; opacity: 0; cursor: inherit; }
-.settings-switch {
+.native-switch { position: relative; }
+.native-switch[hidden] { display: none; }
+.native-switch:has(> input:enabled) { cursor: pointer; }
+.native-switch:has(> input:enabled):hover { background: var(--surface-hover); }
+.native-switch:has(> input:disabled) { color: var(--muted); }
+.native-switch:has(> input:focus-visible) { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.native-switch > input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 0; opacity: 0; cursor: inherit; }
+.native-switch-track {
     --switch-thumb: 12px; --switch-inset: 4px;
     position: relative; flex: none; display: flex; align-items: center; justify-content: end;
     width: 48px; height: 24px; padding-inline: 5px; border: 1px solid var(--control-border);
     border-radius: 20px; background: var(--canvas); color: var(--muted); font-size: 10px; font-weight: 650;
 }
-.settings-switch::before { content: ''; position: absolute; inset-inline-start: var(--switch-inset); width: var(--switch-thumb); height: var(--switch-thumb); border-radius: 50%; background: currentColor; }
-.settings-switch::after { content: 'Off'; }
-.settings-switch-row input:checked + .settings-switch { justify-content: start; border-color: var(--pink); color: var(--pink); }
-.settings-switch-row input:checked + .settings-switch::before { inset-inline-start: calc(100% - var(--switch-inset) - var(--switch-thumb)); }
-.settings-switch-row input:checked + .settings-switch::after { content: 'On'; }
+.native-switch-track::before { content: ''; position: absolute; inset-inline-start: var(--switch-inset); width: var(--switch-thumb); height: var(--switch-thumb); border-radius: 50%; background: currentColor; }
+.native-switch-track::after { content: 'Off'; }
+.native-switch > input:checked + .native-switch-track { justify-content: start; border-color: var(--pink); color: var(--pink); }
+.native-switch > input:checked + .native-switch-track::before { inset-inline-start: calc(100% - var(--switch-inset) - var(--switch-thumb)); }
+.native-switch > input:checked + .native-switch-track::after { content: 'On'; }
 @container workbench-motion style(--motion: full) {
-    .settings-switch::before { transition: inset-inline-start var(--fold-duration) var(--fold-easing); }
+    .native-switch-track::before { transition: inset-inline-start var(--fold-duration) var(--fold-easing); }
 }
 @media (forced-colors: active) {
-    .settings-switch-row input { position: static; width: auto; height: auto; opacity: 1; }
-    .settings-switch { display: none; }
+    .native-switch > input { position: static; flex: none; width: auto; height: auto; opacity: 1; }
+    .native-switch-track { display: none; }
 }
+.settings-switch-row:not([hidden]) {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    margin: 0; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; color: var(--text); font-size: 13px;
+}
+.settings-switch-hint { display: block; margin-block-start: 2px; color: var(--muted); font-size: 12px; }
 #settings-status { margin: 12px 0 0; font-size: 12px; }
 #settings-language-status { color: var(--danger); }
 #settings-language-status:empty { position: absolute; }

@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { WorkbenchError, requireValue } from './errors.mjs';
 import { createNemotronDictation, maxDictationBytes } from './nemotron-dictation.mjs';
-import { createComputerUseAcquisition } from './computer-use-acquisition.mjs';
+import { createComputerUseRelease } from './computer-use-release.mjs';
 import { createComputerUseProfile } from './computer-use-profile.mjs';
 import { createPrerequisiteDownload } from './prerequisite-download.mjs';
 import manifest from '../package.json' with { type: 'json' };
@@ -79,7 +79,9 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
     let connectedTabs = 0;
     let tabCloseTimer;
     let closing = false;
-    const acquisition = createComputerUseAcquisition(computerUse);
+    const acquisition = computerUse?.release ? createComputerUseRelease(computerUse.release) : computerUse?.fixture;
+    const readInstallation = () => acquisition?.state() ?? { state: 'unavailable',
+        message: 'No authorized desktop computer use download source is configured.' };
     const createProfileClient = computerUse?.createProfileClient;
     const withProfileClient = computerUse?.profileClient ?? (createProfileClient && (async (directory, use) => {
         const client = createProfileClient(directory);
@@ -90,15 +92,14 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
             await client.stop();
         }
     }));
-    const profile = acquisition.withVerifiedPlugin && withProfileClient
+    const profile = acquisition?.withVerifiedPlugin && withProfileClient
         ? createComputerUseProfile(acquisition, withProfileClient, createProfileClient) : undefined;
     let acquisitionRequest;
     let acquisitionMessage;
     async function acquisitionState() {
         if (acquisitionRequest) return { state: 'pending', offer: acquisitionRequest.offer };
-        const state = await acquisition.state();
-        const experiment = profile && state.state === 'installed' ? await profile.state()
-            : computerUse && !computerUse.release && await active.hub?.computerUseState?.();
+        const state = profile ? await profile.state() : await readInstallation();
+        const experiment = computerUse?.fixture && await active.hub?.computerUseState?.();
         return acquisitionRequest ? { state: 'pending', offer: acquisitionRequest.offer }
             : { ...state, ...(acquisitionMessage && state.state === 'available' ? { message: acquisitionMessage } : {}),
                 ...(experiment && { experiment }) };
@@ -155,7 +156,7 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
                 }
                 return acquisitionState();
             }
-            requireValue(!closing && computerUse && !computerUse.release && context.hub?.setComputerUseEnabled,
+            requireValue(!closing && computerUse?.fixture && context.hub?.setComputerUseEnabled,
                 'The desktop computer use experiment is unavailable.', 'FORBIDDEN');
             await context.hub.setComputerUseEnabled(input?.enabled);
             requireValue(context === active && !closing, 'The project has changed. Reload Workbench.', 'FORBIDDEN');
@@ -163,7 +164,7 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
         }),
         '/api/settings/computer-use/start': jsonRoute(async () => {
             const context = active;
-            const state = await acquisitionState();
+            const state = await readInstallation();
             requireValue(context === active, 'The project has changed. Reload Workbench.', 'FORBIDDEN');
             requireValue(!closing && !acquisitionRequest && state.state === 'available',
                 state.message ?? 'A download request is already in progress.');

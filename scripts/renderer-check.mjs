@@ -9,6 +9,7 @@ import { createAgentHub, validateSettings } from '../src/agent-hub.mjs';
 import { WorkbenchError } from '../src/errors.mjs';
 import { serveWorkbench } from '../src/server.mjs';
 import { workflows } from '../src/workflows.mjs';
+import { createComputerUseFixture } from './fixtures/computer-use-acquisition.mjs';
 import { releaseUrl, releaseZip, validSigner } from './fixtures/computer-use-release.mjs';
 import manifest from '../package.json' with { type: 'json' };
 
@@ -235,6 +236,13 @@ let publish;
 let snapshotPending = [];
 let sessionStatus = 'stopped';
 let chatDesktopUse = false;
+let savedChatDesktopUse = null;
+const desktopUseState = () => ({ enabled: chatDesktopUse, saved: savedChatDesktopUse });
+const changeChatDesktopUse = enabled => {
+    chatDesktopUse = savedChatDesktopUse = enabled;
+    return { desktopUse: desktopUseState(), settings: { mode: 'interactive', model: 'large', permissionMode: 'assisted' } };
+};
+const chatImageFixture = Promise.withResolvers();
 const sent = [];
 const responses = [];
 const resumeAck = Promise.withResolvers();
@@ -249,15 +257,18 @@ const hub = {
     busyCount: () => 0,
     async readChatMedia(sessionId, id) {
         assert.equal(sessionId, work.sessionId);
-        if (id === 'image-fixture') return {
-            mimeType: 'image/png',
-            bytes: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aDb0AAAAASUVORK5CYII=', 'base64')
-        };
+        if (id === 'image-fixture') {
+            await chatImageFixture.promise;
+            return {
+                mimeType: 'image/png',
+                bytes: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aDb0AAAAASUVORK5CYII=', 'base64')
+            };
+        }
         assert.equal(id, 'markdown-fixture');
         return { mimeType: 'application/octet-stream', bytes: Buffer.from('# Attached notes\n\n![Outside](https://example.invalid/image.png)') };
     },
-    enableDesktopForChat: async () => ({ desktopComputerUse: chatDesktopUse = true, settings: { mode: 'interactive', model: 'large', permissionMode: 'assisted' } }),
-    disableDesktopForChat: async () => ({ desktopComputerUse: chatDesktopUse = false, settings: { mode: 'interactive', model: 'large', permissionMode: 'assisted' } }),
+    enableDesktopForChat: async () => changeChatDesktopUse(true),
+    disableDesktopForChat: async () => changeChatDesktopUse(false),
     catalog: async ({ includePricing }) => {
         if (journey === 'chat') await chatCatalog.promise;
         if (includePricing) {
@@ -339,7 +350,7 @@ const hub = {
         }
         const replayCount = attached || journey === 'completion' ? rows.length : journey === 'chat' ? 1 : 0;
         write(event('workbench.snapshot', { events: rows.slice(0, replayCount), pending: snapshotPending, status: sessionStatus,
-            ...(journey === 'chat' ? { desktopComputerUse: chatDesktopUse, settings: { mode: 'interactive', model: 'large' } } : {}) }));
+            ...(journey === 'chat' ? { desktopUse: desktopUseState(), settings: { mode: 'interactive', model: 'large' } } : {}) }));
         if (!attached && journey !== 'completion') {
             rows.slice(replayCount).forEach(write);
             write(event('permission.requested', {
@@ -2615,8 +2626,18 @@ async function checkChat(contents) {
         document.querySelector('.chat-media-item summary').click();
         document.querySelector('[aria-label="Download screenshot.png"]').closest('details').open = true;
     })()`);
+    const imageFrameSize = `document.querySelector('[aria-label="Download screenshot.png"]')
+        .parentElement.querySelector('.chat-media-body').getBoundingClientRect().height`;
+    let loadingFrame;
+    try {
+        loadingFrame = await contents.executeJavaScript(imageFrameSize);
+        assert.ok(loadingFrame > 0, 'An open screenshot reserves space before its bytes arrive');
+    } finally {
+        chatImageFixture.resolve();
+    }
     await until(`document.querySelector('.chat-media-item h1')?.textContent === 'Attached notes'
         && document.querySelector('img[alt="screenshot.png"]')?.naturalWidth === 1`);
+    assert.equal(await contents.executeJavaScript(imageFrameSize), loadingFrame, 'A loaded screenshot keeps the reserved space');
     assert.equal(await contents.executeJavaScript(`document.querySelector('.chat-media-item img')`), null);
     emit('assistant.turn_start', {});
     emit('tool.execution_start', { toolCallId: 'diff-fixture', toolName: 'apply_patch', title: 'Update fixture' });
@@ -3005,7 +3026,39 @@ async function checkChat(contents) {
         'Grill with docs without a tracker does not offer unrelated tracker folders');
     const desktopSwitch = `document.querySelector('#chat-desktop-computer-use')`;
     await until(`${desktopSwitch}.matches(':enabled') && !${desktopSwitch}.closest('label').hidden`);
-    assert.match(await contents.executeJavaScript(`${desktopSwitch}.closest('label').title`), /app access is requested separately/i);
+    assert.match(await contents.executeJavaScript(`${desktopSwitch}.getAttribute('aria-description')`), /app access is requested separately/i);
+    const toolbarSize = window.getContentSize();
+    try {
+        window.setContentSize(460, 760);
+        await until(`document.querySelector('.chat-composer').clientWidth < 480`);
+        assert.ok(await contents.executeJavaScript(`(() => {
+            const toolbar = document.querySelector('.chat-toolbar');
+            const bounds = toolbar.getBoundingClientRect();
+            return ['#chat-desktop-computer-use-control', '#chat-mode', '#chat-permissions', '#chat-send'].every(selector => {
+                const control = toolbar.querySelector(selector);
+                const rect = control.getBoundingClientRect();
+                return rect.width > 0 && rect.left >= bounds.left - 1 && rect.right <= bounds.right + 1
+                    && control.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
+            });
+        })()`), 'The narrow toolbar fits and keeps both Mode and Permissions reachable');
+        await contents.executeJavaScript(`document.querySelector('#chat-permissions').click()`);
+        await until(`document.querySelector('#chat-picker-menu:popover-open .picker-section-header[aria-expanded="true"]')
+            ?.textContent.includes('Permissions')`);
+        await escape();
+        await contents.debugger.sendCommand('Emulation.setEmulatedMedia', {
+            features: [{ name: 'prefers-reduced-motion', value: 'reduce' }, { name: 'forced-colors', value: 'active' }]
+        });
+        assert.deepEqual(await contents.executeJavaScript(`[
+            getComputedStyle(${desktopSwitch}).opacity,
+            ${desktopSwitch}.getBoundingClientRect().width > 0,
+            ${desktopSwitch}.nextElementSibling.checkVisibility()
+        ]`), ['1', true, false], 'Forced colors show the native checkbox instead of the decorative track');
+    } finally {
+        await contents.debugger.sendCommand('Emulation.setEmulatedMedia', {
+            features: [{ name: 'prefers-reduced-motion', value: 'reduce' }]
+        });
+        window.setContentSize(...toolbarSize);
+    }
     await contents.executeJavaScript(`${desktopSwitch}.click()`);
     await until(`${desktopSwitch}.checked && !${desktopSwitch}.disabled
         && document.querySelector('#chat-permissions').value === 'assisted' && !document.querySelector('#chat-permissions').disabled`);
@@ -3695,13 +3748,15 @@ app.whenReady().then(async () => {
             const bytes = Buffer.from(JSON.stringify({ kind: 'workbench-computer-use-fixture', ...tuple }));
             fixtureRetrievals = 0;
             fixturePolicy = undefined;
-            computerUseFixture = { ...tuple, directory, pin: { ...tuple, publisherKey: publicKey,
-                sha256: createHash('sha256').update(bytes).digest('hex'), signature: sign(null, bytes, privateKey) },
-            retrieve: async ({ signal }) => {
-                if (++fixtureRetrievals === 1) await delay(15_000, undefined, { signal });
-                if (fixtureRetrievals === 2) throw new Error('Fixture asset is missing.');
-                return bytes;
-            } };
+            computerUseFixture = { fixture: createComputerUseFixture({
+                ...tuple, directory, pin: { ...tuple, publisherKey: publicKey,
+                    sha256: createHash('sha256').update(bytes).digest('hex'), signature: sign(null, bytes, privateKey) },
+                retrieve: async ({ signal }) => {
+                    if (++fixtureRetrievals === 1) await delay(15_000, undefined, { signal });
+                    if (fixtureRetrievals === 2) throw new Error('Fixture asset is missing.');
+                    return bytes;
+                }
+            }) };
             try {
                 await check(await openDashboard(desktopWindow));
             } finally {

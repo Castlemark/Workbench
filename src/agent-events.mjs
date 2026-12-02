@@ -254,7 +254,6 @@ export function replayable({ type, data }) {
 export function eventNormalizer(fusionRoutingIds, media) {
     const commands = new Map();
     const calls = new Map();
-    const assets = new Map();
     return event => {
         const normalized = normalizeEvent(event, fusionRoutingIds);
         const { type, data } = event;
@@ -273,24 +272,19 @@ export function eventNormalizer(fusionRoutingIds, media) {
             calls.delete(data.toolCallId);
         }
         if (media && type === 'session.binary_asset' && data.type === 'image' && typeof data.assetId === 'string') {
-            const image = media.image(data.mimeType, data.data);
-            if (image) assets.set(data.assetId, image);
-            if (assets.size > 256) assets.delete(assets.keys().next().value);
+            media.attachment(data);
         } else if (media && normalized && type === 'tool.execution_complete' && data.success) {
             const contents = data.result?.contents?.filter(item => item.type === 'image');
-            const images = contents?.some(item => item.data) ? contents
-                : data.result?.binaryResultsForLlm?.filter(item => item.type === 'image') ?? contents;
-            if (images?.length) {
-                normalized.data.media = images.slice(0, 4)
-                    .map(item => assets.get(item.assetId) ?? media.image(item.mimeType, item.data)).filter(Boolean);
+            const binary = data.result?.binaryResultsForLlm?.filter(item => item.type === 'image');
+            if (contents?.length || binary?.length) {
+                const resolve = images => images?.slice(0, 4).map(item => media.attachment(item)).filter(Boolean) ?? [];
+                const primary = resolve(contents);
+                normalized.data.media = primary.length ? primary : resolve(binary);
                 if (!normalized.data.media.length) normalized.data.mediaUnavailable = true;
             }
         } else if (media && normalized && type === 'user.message' && !event.agentId && !data.parentToolCallId) {
-            normalized.data.attachments = normalized.data.attachments.map((name, index) => {
-                const item = data.attachments[index];
-                const image = item.type === 'blob' && assets.get(item.assetId);
-                return image ? { ...image, name } : media.attachment(item, name) ?? name;
-            });
+            normalized.data.attachments = normalized.data.attachments.map((name, index) =>
+                media.attachment(data.attachments[index], name) ?? name);
         }
         return normalized;
     };

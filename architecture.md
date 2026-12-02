@@ -49,8 +49,8 @@ activation, and registration-only evidence does not qualify the tuple for use.
 The [source and cache rules](.scratch/copilot-computer-use/issues/03-save-and-revoke-application-grants.md)
 record the pin, update and rollback boundaries.
 
-The test harness can still supply a synthetic asset and signing key; Workbench
-verifies the pinned tuple, digest and fixture signature before publishing it to
+The test harness supplies a separate acquisition adapter with a synthetic asset
+and signing key. That adapter verifies the pinned tuple, digest and fixture signature before publishing it to
 the separate fixture cache. The Agent Hub test seam requires a fake SDK factory, an explicit
 allow from the injected policy fixture, and a fresh Settings opt-in. Verified
 fixtures use the SDK's per-session plugin-directory option only with the fake
@@ -67,6 +67,12 @@ requests require a separate response. The chat switch saves a Workbench default
 independently of Copilot profile enablement. New or cold-reopened workflow chats
 apply it when idle, after the same availability and policy checks as a manual
 toggle. Generated workflow turns and project setup do not inherit that default.
+Settings and chat use the same native switch appearance with separate row and
+toolbar layouts. In a narrow composer, Mode and Permissions remain separate
+icon triggers for their shared picker.
+The Agent Hub replaces an idle chat connection through the same transition in
+both directions. Only the current connection can deliver events or desktop
+requests. The chat reports active access separately from the saved default.
 
 ## UI colors
 
@@ -106,6 +112,8 @@ updates its summary but defers Markdown for the body until it opens. Final
 events and turn end flush pending visible content without waiting for a frame;
 closing or rebuilding the transcript discards queued renders. History replay
 and auxiliary transcripts still render synchronously.
+Attachment previews use the transcript disclosure. An opened image preview
+reserves its frame before loading the bytes, so decoding does not resize the row.
 
 Scrollbars on the desktop and in the VS Code side tab share one implementation.
 They keep their native gutters and drag behavior; thumbs appear during scrolling

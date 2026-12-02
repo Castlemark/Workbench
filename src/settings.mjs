@@ -15,7 +15,7 @@ const computerUseToggleLabel = document.querySelector('#settings-computer-use-to
 const computerUseLimitations = document.querySelector('#settings-computer-use-limitations');
 const computerUseFixtureLimitations = computerUseLimitations.textContent;
 let computerUseTask;
-let computerUseOffer;
+let computerUseRevision = 0;
 let computerUseEnabled = false;
 setupUpdates();
 const status = document.querySelector('#settings-status');
@@ -67,7 +67,8 @@ const answerComputerUse = (offer, decision, keepalive = false) =>
     request(`${computerUseRoute}/respond`, { requestId: offer.requestId, decision }, { keepalive });
 
 function dismissComputerUse() {
-    if (computerUseOffer) void answerComputerUse(computerUseOffer, 'cancel', true).catch(() => {});
+    const offer = computerUseTask?.offer;
+    if (offer) void answerComputerUse(offer, 'cancel', true).catch(() => {});
 }
 window.addEventListener('pagehide', dismissComputerUse);
 
@@ -98,10 +99,20 @@ function renderComputerUse(state) {
     computerUseStatus.dataset.status = state.state === 'installed' ? 'complete' : '';
 }
 
-computerUseToggle.onchange = async () => {
+async function updateComputerUse(action) {
+    if (computerUseTask) return;
+    const task = computerUseTask = {};
+    computerUseRevision += 1;
+    try {
+        await action(task);
+    } finally {
+        computerUseTask = undefined;
+    }
+}
+
+computerUseToggle.onchange = () => updateComputerUse(async () => {
     const enabled = computerUseToggle.checked;
     computerUseToggle.disabled = true;
-    computerUseTask = true;
     try {
         renderComputerUse(await request(`${computerUseRoute}/opt-in`, { enabled }));
     } catch (error) {
@@ -111,17 +122,14 @@ computerUseToggle.onchange = async () => {
             computerUseToggle.disabled = false;
         }
         computerUseStatus.textContent = error.message;
-    } finally {
-        computerUseTask = undefined;
     }
-};
+});
 
-computerUseButton.onclick = async () => {
+computerUseButton.onclick = () => updateComputerUse(async task => {
     computerUseButton.disabled = true;
-    computerUseTask = true;
     try {
         const { offer } = await request(`${computerUseRoute}/start`, {});
-        computerUseOffer = offer;
+        task.offer = offer;
         if (!panel.matches(':popover-open')) dismissComputerUse();
         computerUseStatus.textContent = '';
         computerUseButton.hidden = true;
@@ -155,9 +163,8 @@ computerUseButton.onclick = async () => {
         computerUseConsent.replaceChildren();
         computerUseConsent.hidden = true;
         computerUseButton.disabled = false;
-        computerUseTask = computerUseOffer = undefined;
     }
-};
+});
 
 panel.addEventListener('toggle', event => {
     if (!setup) {
@@ -171,9 +178,10 @@ panel.addEventListener('toggle', event => {
     setup?.refresh();
     status.textContent = 'Loading settings\u2026';
     queueLanguageTask(async () => {
+        const revision = computerUseTask ? null : computerUseRevision;
         try {
             const settings = await request('settings');
-            if (!computerUseTask) renderComputerUse(settings.computerUse);
+            if (revision === computerUseRevision) renderComputerUse(settings.computerUse);
             confirmedAdapters = settings.languageAdapters;
             document.querySelector('#settings-version').textContent = settings.version;
             document.querySelector('#settings-runtime').textContent = settings.desktop ? 'Desktop app' : 'Browser / VS Code side tab';
