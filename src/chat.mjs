@@ -2330,6 +2330,9 @@ export function createChat({ token, request, restoreChat }) {
         input.value = '';
         renderSkillHighlight();
         showError(null);
+        const reopenNotice = $('#chat-reopen-error');
+        reopenNotice.hidden = true;
+        reopenNotice.replaceChildren();
         resetView();
         context.liveTickets = isTicketImplementation();
         ticketPanel.open = context.liveTickets;
@@ -2641,7 +2644,7 @@ export function createChat({ token, request, restoreChat }) {
         const files = resume ? [] : attachments.snapshot();
         if (!opening.starting && !message && !files.length) return;
         const entry = draftSlash(draft)?.entry;
-        const skill = opening.sessionId && entry?.category === 'skill' ? entry.name : undefined;
+        const skill = (opening.sessionId || opening.freestyle) && entry?.category === 'skill' ? entry.name : undefined;
         const command = opening.sessionId && entry?.category === 'command' ? entry : null;
         const commandOutput = command && !command.sendsMessage;
         hideSkillMenu();
@@ -3195,7 +3198,9 @@ export function createChat({ token, request, restoreChat }) {
 
         async function lookup() {
             setStatus('loading');
-            showError(null);
+            const notice = $('#chat-reopen-error');
+            notice.hidden = true;
+            notice.replaceChildren();
             try {
                 const { sessionId } = await freestyleConversation(work.id);
                 if (context !== opening || !dialog.open) return;
@@ -3211,8 +3216,8 @@ export function createChat({ token, request, restoreChat }) {
                 if (context !== opening || !dialog.open) return;
                 if (error.code === 'STORAGE_BUSY') {
                     setStatus('retry-open');
-                    showError('This conversation is busy. Retry to open it.');
-                    $('#chat-error').append(' ', button('Retry', 'quiet', lookup));
+                    notice.append('This conversation is busy. ', button('Retry', 'quiet', lookup));
+                    notice.hidden = false;
                 } else {
                     setStatus('unavailable');
                     showError(error.message);

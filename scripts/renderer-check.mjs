@@ -44,6 +44,7 @@ const getState = async () => ({ revision: 1, items: queue,
 const stepStarts = [];
 const freestyleSession = 'freestyle-renderer-session';
 let freestyleTurns = [];
+let freestyleSkill;
 let freestyleFeed;
 let freestyleMissing = false;
 let freestyleRejectFirst = false;
@@ -299,6 +300,10 @@ const hub = {
     disableDesktopForChat: async () => changeChatDesktopUse(false),
     catalog: async ({ includePricing }) => {
         if (journey === 'chat') await chatCatalog.promise;
+        if (freestyleCreating) {
+            await freestyleCreating.catalog.promise;
+            return { ...catalog, auth: { authenticated: false } };
+        }
         if (includePricing) {
             pricingRequests++;
             return { ...catalog, models: catalog.models.map(model => ({
@@ -350,6 +355,7 @@ const hub = {
                 throw new WorkbenchError('DELIVERY_FAILED', 'The agent did not record the message.');
             }
             freestyleTurns.push(event('user.message', { content: input.prompt, clientTurnId: input.clientTurnId }));
+            freestyleSkill = input.skill;
             freestyleFeed?.(freestyleTurns.at(-1));
             return { messageId: `freestyle-${freestyleTurns.length}` };
         }
@@ -3841,7 +3847,8 @@ async function checkFreestyle(contents) {
         document.querySelector('#chat-composer').requestSubmit();
     })()`);
     const creating = freestyleCreating = {
-        reserved: Promise.withResolvers(), selection: Promise.withResolvers(), release: Promise.withResolvers()
+        reserved: Promise.withResolvers(), selection: Promise.withResolvers(), release: Promise.withResolvers(),
+        catalog: Promise.withResolvers()
     };
     try {
         await send('What is in this repo?');
@@ -3853,13 +3860,19 @@ async function checkFreestyle(contents) {
         await selectFreestyle();
         assert.equal(await Promise.race([creating.selection.promise, deadline]), 'lookup',
             'Reopen waits for the locked link before attaching');
-        await until(`document.querySelector('#chat-error button')?.textContent === 'Retry' &&
+        await until(`Array.from(document.querySelectorAll('#chat-composer button')).some(button => button.textContent === 'Retry') &&
             document.querySelector('#chat-status').textContent !== 'Unavailable'`);
+        creating.catalog.resolve();
+        await until(`document.querySelector('#chat-error').textContent.includes('Copilot is not signed in')`);
+        const retryVisible = await execute(`Array.from(document.querySelectorAll('#chat-composer button'))
+            .some(button => button.textContent === 'Retry' && button.checkVisibility())`);
+        assert.equal(retryVisible, true, 'A late catalog error must leave Retry visible');
     } finally {
         freestyleCreating = undefined;
         creating.release.resolve();
+        creating.catalog.resolve();
     }
-    await execute(`document.querySelector('#chat-error button').click()`);
+    await execute(`Array.from(document.querySelectorAll('#chat-composer button')).find(button => button.textContent === 'Retry').click()`);
     await until(`document.querySelector('#chat-log').textContent.includes('What is in this repo?')
         && !document.querySelector('#chat-stop').hidden`);
     await execute(`document.querySelector('#chat-stop').click()`);
@@ -3955,6 +3968,21 @@ async function checkFreestyle(contents) {
     await until(`!document.querySelector('#chat-log .chat-outgoing')
         && document.querySelector('#chat-log .user')?.textContent.includes('This turn was not recorded.')`);
     assert.deepEqual(freestyleTurns.map(turn => turn.data.content), ['This turn was not recorded.']);
+    queue.pop();
+    freestyleTurns = [];
+
+    await createFreestyle(contents);
+    await execute(`(() => {
+        const input = document.querySelector('#chat-input');
+        input.value = '/fixture';
+        input.setSelectionRange(input.value.length, input.value.length);
+        input.dispatchEvent(new Event('input'));
+    })()`);
+    const skillOption = `document.querySelector('#chat-skill-options [role="option"]')`;
+    await until(`${skillOption}?.textContent.includes('/fixture-skill')`);
+    await execute(`${skillOption}.click(); document.querySelector('#chat-composer').requestSubmit();`);
+    await until(`document.querySelector('#chat-log .user:not(.chat-outgoing)')?.textContent.includes('/fixture-skill')`);
+    assert.equal(freestyleSkill, 'fixture-skill', 'The selected first-turn skill is sent for expansion');
     queue.pop();
     freestyleTurns = [];
 }

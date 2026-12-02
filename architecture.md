@@ -469,7 +469,9 @@ sends use that ID, even after an uncertain delivery. Reopen and first-send
 recovery read the link under that same lock before attaching. Freestyle uses
 an owner-marked delivery lock distinct from guided step locks. It can reclaim
 the lock after its local owner process exits; a live or unverified owner is
-left alone. A busy reopen offers a retry without attaching early. Recovery
+left alone. A busy reopen offers a retry independently of catalog errors,
+without attaching early. A skill selected before the first send uses the
+same expansion as a skill selected in an open session. Recovery
 reconnects the transcript with the pending turn ID intact. A matching message
 clears the provisional turn; otherwise the user can dismiss it and keep the
 draft. Recovery never resends automatically. Only a definite creation rejection
