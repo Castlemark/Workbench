@@ -966,9 +966,9 @@ export function createChat({ token, request, restoreChat }) {
         if (!liveChat) {
             return;
         }
+        const changes = key === 'model' ? { model: next.model, effort: next.effort, contextTier: null } : { [key]: next[key] };
         try {
             showError(null);
-            const changes = key === 'model' ? { model: next.model, effort: next.effort, contextTier: null } : { [key]: next[key] };
             const result = await request('agent/settings', { sessionId: opening.sessionId, ...changes });
             if (context !== opening || !dialog.open) return;
             settings = result.settings;
@@ -978,7 +978,10 @@ export function createChat({ token, request, restoreChat }) {
             }
         } catch (error) {
             if (context !== opening || !dialog.open) return;
-            if (!waitForConfirmation) settings = previous;
+            if (!waitForConfirmation) {
+                const rollback = Object.keys(changes).filter(field => settings[field] === next[field]);
+                settings = { ...settings, ...Object.fromEntries(rollback.map(field => [field, previous[field]])) };
+            }
             syncPickers();
             showError(error.message);
         }

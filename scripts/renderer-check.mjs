@@ -4103,6 +4103,43 @@ async function checkFreestyle(contents) {
         && !document.querySelector('#chat-input').value`);
     freestyleFeed(event('session.permissions_changed', { permissionMode: 'manual' }));
     await until(`document.querySelector('#chat-permissions').value === 'manual'`);
+    const previousModel = await execute(`(() => {
+        const model = document.querySelector('#chat-model');
+        const previous = model.value;
+        const alternate = Array.from(model.options).find(option => option.value !== previous).value;
+        const fetch = window.fetch;
+        window.fetch = (...args) => {
+            if (args[0] !== '/api/agent/settings') return fetch(...args);
+            const changes = JSON.parse(args[1].body);
+            if (Object.hasOwn(changes, 'model')) {
+                return new Promise(resolve => {
+                    window.rejectFreestyleModel = () => resolve(Response.json({ error: 'Model update rejected.' }, { status: 409 }));
+                });
+            }
+            if (changes.permissionMode === 'manual') {
+                window.freestyleRestoredManual = true;
+                window.fetch = fetch;
+            }
+            return Promise.resolve(Response.json({
+                settings: { mode: 'interactive', model: previous || null, permissionMode: changes.permissionMode }
+            }));
+        };
+        model.value = alternate;
+        model.dispatchEvent(new Event('change'));
+        return previous;
+    })()`);
+    await until(`typeof window.rejectFreestyleModel === 'function'`);
+    const permissionPicker = `document.querySelector('#chat-permissions')`;
+    const choosePermission = mode => execute(`${permissionPicker}.value = '${mode}'; ${permissionPicker}.dispatchEvent(new Event('change'));`);
+    await choosePermission('allow-all');
+    await until(`${permissionPicker}.value === 'allow-all'`);
+    await execute(`window.rejectFreestyleModel()`);
+    await until(`document.querySelector('#chat-error').textContent.includes('Model update rejected.')`);
+    assert.equal(await execute(`document.querySelector('#chat-model').value`), previousModel, 'The failed model choice rolls back');
+    assert.equal(await execute(`${permissionPicker}.value`), 'allow-all', 'Model rollback must preserve confirmed permissions');
+    await choosePermission('manual');
+    await until(`window.freestyleRestoredManual && ${permissionPicker}.value === 'manual'`);
+
     await execute(`(() => {
         const fetch = window.fetch;
         window.fetch = (...args) => {

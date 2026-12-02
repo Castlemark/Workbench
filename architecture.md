@@ -473,8 +473,9 @@ only confirmed permission settings can carry over. Freestyle confirms the
 initial mode before sending the first prompt or saving the default. If Copilot
 declines after creating the session, Workbench keeps the saved link and reports
 the mode Copilot returned. Guided Continue saves the default only after live
-configuration succeeds. Live permission updates must be confirmed by Copilot;
-a later model response does not overwrite the confirmed mode.
+configuration succeeds. Live permission updates must be confirmed by Copilot.
+The hub preserves the confirmed mode across model updates, and a failed model
+request in the renderer rolls back only its own settings.
 An exit during preparation leaves the item unstarted; once the
 ID is durably reserved, a crash may be indistinguishable from an SDK request
 with a lost result, so the ID is preserved. Later
