@@ -86,6 +86,50 @@ export function createChatSession(token, onChange, EventStream) {
     let submission;
     let recovery;
     let scope = Symbol();
+    let conversation;
+    let conversationAdapter;
+
+    function setConversation(next, feedback) {
+        conversation = next;
+        conversationAdapter.render(conversation, feedback);
+    }
+
+    function attachConversation(sessionId, turnId, feedback) {
+        setConversation({ phase: 'linked', sessionId, turnId }, { ...feedback, attaching: true });
+        conversationAdapter.attach(sessionId);
+    }
+
+    async function lookupConversation({ checkingTurn = false, turnId } = {}) {
+        const expected = scope;
+        setConversation({ phase: checkingTurn ? 'checking-turn' : 'looking-up', turnId });
+        let link;
+        try {
+            link = await conversationAdapter.lookup();
+        } catch (error) {
+            if (scope !== expected) return;
+            const retryable = ['STORAGE_BUSY', 'NETWORK_ERROR'].includes(error.code);
+            setConversation({
+                phase: checkingTurn ? 'check-turn-failed' : retryable ? 'lookup-failed' : 'unavailable',
+                turnId, error
+            }, checkingTurn || !retryable ? { error: error.message } : undefined);
+            return;
+        }
+        if (scope !== expected) return;
+        if (link.sessionId) {
+            attachConversation(link.sessionId, turnId, turnId ? { error: null } : undefined);
+        } else {
+            if (turnId) acknowledge(turnId, false);
+            setConversation({ phase: 'draft' }, turnId ? { error: 'The conversation has not started. Try sending again.' } : undefined);
+        }
+    }
+
+    function resetActivity() {
+        scope = Symbol();
+        submission = recovery = undefined;
+        pending.clear();
+        feed.close();
+        loading = hasSnapshot = false;
+    }
 
     function setLoading(value) {
         loading = value;
@@ -104,6 +148,10 @@ export function createChatSession(token, onChange, EventStream) {
         pending.delete(id);
         message.bubble.remove();
         if (delivered) message.clearDraft?.();
+        if (conversation?.sessionId && conversation.turnId === id) {
+            conversation = { ...conversation, turnId: undefined };
+            onChange();
+        }
     }
 
     function trackPending(id, message) {
@@ -115,13 +163,59 @@ export function createChatSession(token, onChange, EventStream) {
         get hasSnapshot() { return hasSnapshot; },
         get submitting() { return Boolean(submission); },
         get resuming() { return submission?.resume ?? false; },
-        get deliveryUncertain() { return Boolean(recovery); },
+        get deliveryUncertain() {
+            return Boolean(recovery || ['checking-turn', 'check-turn-failed'].includes(conversation?.phase));
+        },
+        get conversation() { return conversation; },
         reset() {
-            scope = Symbol();
-            submission = recovery = undefined;
-            pending.clear();
-            feed.close();
-            loading = hasSnapshot = false;
+            resetActivity();
+            conversation = conversationAdapter = undefined;
+        },
+        openConversation(adapter) {
+            conversationAdapter = adapter;
+            return lookupConversation();
+        },
+        async sendFirstTurn(send) {
+            const expected = scope;
+            const result = await send();
+            if (scope === expected) attachConversation(result.sessionId);
+            return result;
+        },
+        checkFirstTurn(turnId) {
+            return lookupConversation({ checkingTurn: true, turnId });
+        },
+        conversationDisconnected() {
+            if (conversation?.phase === 'linked') {
+                setConversation({ ...conversation, phase: 'connection-failed' });
+            } else if (conversation?.phase === 'restarting') {
+                conversation = { ...conversation, resumePhase: 'connection-failed' };
+            }
+        },
+        retryConversation() {
+            if (conversation.phase === 'lookup-failed') return lookupConversation();
+            if (conversation.phase === 'check-turn-failed') return lookupConversation({ checkingTurn: true, turnId: conversation.turnId });
+            if (conversation.phase === 'connection-failed') {
+                attachConversation(conversation.sessionId, conversation.turnId, { error: null });
+            }
+        },
+        dismissUnconfirmedTurn(id) {
+            if (conversation?.sessionId && conversation.turnId === id) acknowledge(id, false);
+        },
+        async restartConversation() {
+            const expected = scope;
+            const { phase, sessionId, turnId } = conversation;
+            setConversation({ phase: 'restarting', resumePhase: phase, sessionId, turnId });
+            try {
+                await conversationAdapter.restart(sessionId);
+            } catch (error) {
+                if (scope === expected) {
+                    setConversation({ phase: conversation.resumePhase, sessionId, turnId: conversation.turnId }, { error: error.message });
+                }
+                return;
+            }
+            if (scope !== expected) return;
+            resetActivity();
+            setConversation({ phase: 'draft' }, { restarted: true, error: null });
         },
         disconnect,
         setLoading,
@@ -164,7 +258,12 @@ export function createChatSession(token, onChange, EventStream) {
             recovery = undefined;
             return result;
         },
-        replayPending: render => pending.forEach(render),
+        replayPending(render, { unconfirmedOnly = false } = {}) {
+            if (unconfirmedOnly) {
+                const message = pending.get(conversation?.turnId);
+                if (message) render(message, conversation.turnId);
+            } else pending.forEach(render);
+        },
         trackPending,
         acknowledge,
         async deliver(id, message, send) {

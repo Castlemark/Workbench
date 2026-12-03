@@ -243,6 +243,11 @@ aside { display: flex; flex-direction: column; contain: size; background: var(--
 aside > .list-group, aside details[open], aside details[open]::details-content { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
 aside > .list-group:not(:has(> details[open])) { flex-grow: 0; }
 #active { padding: 15px; min-width: 0; background: var(--work-surface); }
+:where(#active:has(> dialog[data-presentation="inline"][open])) {
+    --inline-chat-min-size: 440px;
+    display: flex;
+    flex-direction: column;
+}
 .item-list { display: grid; align-content: start; gap: 8px; margin-top: 12px; flex: 1 1 auto; min-height: calc-size(max-content, min(size, 104px)); overflow: auto; }
 /* Use the queue padding for the paired gutters instead of narrowing the cards. */
 .item-list { margin-inline: calc(-1 * min(var(--scrollbar-size, 0px), var(--work-queue-padding))); }
@@ -330,14 +335,14 @@ aside > details + details, aside > .list-group + details { margin-top: 16px; }
 dialog.neutral-dialog.new-work-dialog { max-width: 520px; }
 .new-work-dialog .primary { margin-top: 0; }
 #create-submit { background: var(--accent, var(--pink)); }
-#create-submit.wipe { --wipe-image: linear-gradient(45deg, transparent 50%, var(--wipe-from) 50%); }
 @keyframes accent-wipe {
     from, to { background-image: var(--wipe-image); background-size: var(--wipe-size, 200% 200%); background-clip: var(--wipe-clip, border-box); -webkit-text-fill-color: var(--wipe-text-fill, currentColor); }
     from { background-position: 100% 0%; }
     to { background-position: 0% 100%; }
 }
 @container workbench-motion style(--motion: full) {
-    #create-submit.wipe, #welcome-project:not([data-setup-locked]), :is(.welcome-step p, .welcome-status)[data-status="complete"], #project-button:enabled { animation: accent-wipe .45s ease-in-out; }
+    #create-submit { transition: background-color var(--fold-duration) var(--fold-easing); }
+    #welcome-project:not([data-setup-locked]), :is(.welcome-step p, .welcome-status)[data-status="complete"], #project-button:enabled { animation: accent-wipe .45s ease-in-out; }
 }
 #create-error { margin: 14px 0 0; padding: 10px 12px; border: 1px solid var(--error-border); border-radius: 8px; color: var(--danger-text); font-size: 12px; white-space: pre-wrap; }
 :root {
@@ -362,8 +367,8 @@ dialog.neutral-dialog.new-work-dialog { max-width: 520px; }
     transform-origin: top center;
 }
 @container workbench-motion style(--motion: full) {
-    .surface-reveal { animation: surface-reveal var(--surface-reveal-duration) ease-out both; }
-    .surface-reveal[data-leaving] { animation: surface-dismiss var(--fold-duration) ease-in both; }
+    :is(.surface-reveal, dialog.chat-dialog[data-presentation="inline"][open]) { animation: surface-reveal var(--surface-reveal-duration) ease-out both; }
+    :is(.surface-reveal, dialog.chat-dialog[data-presentation="inline"][open])[data-leaving] { animation: surface-dismiss var(--fold-duration) ease-in both; }
     .project-chevron { transition: rotate var(--fold-duration) var(--fold-easing); }
     .picker-popover {
         opacity: 0;

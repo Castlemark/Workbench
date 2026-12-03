@@ -103,3 +103,38 @@ test('closing a chat ignores recovery and send results from the previous draft',
     session.endSubmission(current);
     assert.equal(session.submitting, false);
 });
+
+test('conversation recovery retries only the operation that failed and never sends again', async () => {
+    const calls = [];
+    const session = createChatSession('token', () => {}, EventStream);
+    const fail = code => Object.assign(new Error(code), { code });
+    const links = [fail('STORAGE_BUSY'), {}, fail('NETWORK_ERROR'), { sessionId: 'original' }];
+    await session.openConversation({
+        async lookup() {
+            calls.push('lookup');
+            const result = links.shift();
+            if (result instanceof Error) throw result;
+            return result;
+        },
+        attach: id => calls.push(`attach:${id}`),
+        restart: id => calls.push(`restart:${id}`),
+        render() {}
+    });
+    await session.retryConversation();
+    const rejected = await session.deliver('turn', {
+        bubble: { remove: () => calls.push('remove') }, clearDraft: assert.fail
+    }, () => session.sendFirstTurn(async () => {
+        calls.push('send');
+        throw fail('NETWORK_ERROR');
+    }));
+    assert.equal(rejected.state, 'uncertain');
+    await session.checkFirstTurn('turn');
+    await session.retryConversation();
+    session.conversationDisconnected();
+    await session.retryConversation();
+    session.dismissUnconfirmedTurn('turn');
+    await session.restartConversation();
+    assert.deepEqual(calls, ['lookup', 'lookup', 'send', 'lookup', 'lookup', 'attach:original',
+        'attach:original', 'remove', 'restart:original']);
+    assert.equal(session.conversation.sessionId, undefined);
+});

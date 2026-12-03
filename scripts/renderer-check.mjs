@@ -43,17 +43,7 @@ const getState = async () => ({ revision: 1, items: queue,
     ...(fixtureBranch !== undefined ? { currentBranch: fixtureBranch } : {}) });
 const stepStarts = [];
 const freestyleSession = 'freestyle-renderer-session';
-let freestyleTurns = [];
-let freestyleSkill;
-let freestyleFirstPermission;
-let freestyleSkillDiscovery;
-let freestyleFeed;
-let freestyleMissing = false;
-let freestyleFailRecovery = false;
-let freestyleRejectFirst = false;
-let freestyleRejectPermission = false;
-let freestyleRejectSkill = false;
-let freestyleCreating;
+let freestyle = { turns: [] };
 let workflowDeliveryCalls = 0;
 let workflowCommitCalls = 0;
 const completionSource = '.scratch/fixture/issues/workflow-completion-summary.md';
@@ -110,11 +100,19 @@ const board = {
     async freestyleConversation(workId) {
         const item = queue.find(candidate => candidate.id === workId && candidate.workflow === 'freestyle');
         assert.ok(item);
-        if (freestyleCreating) {
-            freestyleCreating.selection.resolve('lookup');
+        if (freestyle.creating) {
+            freestyle.creating.selection.resolve('lookup');
             throw new WorkbenchError('STORAGE_BUSY', 'Another dashboard is writing.');
         }
         return { sessionId: item.sessionId ?? null };
+    },
+    async restartFreestyle({ workId, sessionId, confirmed }) {
+        const item = queue.find(candidate => candidate.id === workId && candidate.workflow === 'freestyle');
+        assert.ok(item);
+        assert.equal(item.sessionId, sessionId);
+        assert.equal(confirmed, true);
+        delete item.sessionId;
+        return { sessionId: null };
     },
     async sendFreestyle(workId, sendTurn) {
         const item = queue.find(candidate => candidate.id === workId && candidate.workflow === 'freestyle');
@@ -305,8 +303,8 @@ const hub = {
     disableDesktopForChat: async () => changeChatDesktopUse(false),
     catalog: async ({ includePricing }) => {
         if (journey === 'chat') await chatCatalog.promise;
-        if (freestyleCreating) {
-            await freestyleCreating.catalog.promise;
+        if (freestyle.creating) {
+            await freestyle.creating.catalog.promise;
             return { ...catalog, auth: { authenticated: false } };
         }
         if (includePricing) {
@@ -318,7 +316,7 @@ const hub = {
         return journey === 'chat' ? { ...catalog, defaults: { ...catalog.defaults, mode: 'plan' } } : catalog;
     },
     listSkills: async sessionId => {
-        if (freestyleSkillDiscovery) await freestyleSkillDiscovery.promise;
+        if (freestyle.skillDiscovery) await freestyle.skillDiscovery.promise;
         return [
             ...(journey === 'skill-recommendations' && sessionId === work.sessionId && performanceSkillAvailable
                 ? [{ name: 'analyzing-dotnet-performance', recommended: adapters.dotnet === true }] : []),
@@ -353,28 +351,28 @@ const hub = {
     respond: async (_id, answer) => { responses.push(answer); return {}; },
     async send(id, input, { firstTurn } = {}) {
         if (journey === 'freestyle') {
-            if (firstTurn) freestyleFirstPermission = firstTurn.settings.permissionMode;
+            if (firstTurn) freestyle.firstPermission = firstTurn.settings.permissionMode;
             assert.equal(id ?? await firstTurn.reserveSession(freestyleSession), freestyleSession);
-            if (freestyleCreating) {
-                freestyleCreating.reserved.resolve();
-                await freestyleCreating.release.promise;
+            if (freestyle.creating) {
+                freestyle.creating.reserved.resolve();
+                await freestyle.creating.release.promise;
             }
-            if (freestyleRejectFirst) {
-                freestyleRejectFirst = false;
+            if (freestyle.rejectFirst) {
+                freestyle.rejectFirst = false;
                 throw new WorkbenchError('DELIVERY_FAILED', 'The agent did not record the message.');
             }
-            if (freestyleRejectPermission) {
-                freestyleRejectPermission = false;
+            if (freestyle.rejectPermission) {
+                freestyle.rejectPermission = false;
                 throw new WorkbenchError('PERMISSION_MODE_REJECTED', 'Copilot did not apply the selected permission mode.');
             }
-            if (freestyleRejectSkill) {
-                freestyleRejectSkill = false;
+            if (freestyle.rejectSkill) {
+                freestyle.rejectSkill = false;
                 throw new WorkbenchError('SKILL_UNAVAILABLE', 'The selected skill is unavailable.');
             }
-            freestyleTurns.push(event('user.message', { content: input.prompt, clientTurnId: input.clientTurnId }));
-            freestyleSkill = input.skill;
-            freestyleFeed?.(freestyleTurns.at(-1));
-            return { messageId: `freestyle-${freestyleTurns.length}` };
+            freestyle.turns.push(event('user.message', { content: input.prompt, clientTurnId: input.clientTurnId }));
+            freestyle.skill = input.skill;
+            freestyle.feed?.(freestyle.turns.at(-1));
+            return { messageId: `freestyle-${freestyle.turns.length}` };
         }
         sent.push({ id, ...input });
         const message = event('user.message', { content: input.prompt, clientTurnId: input.clientTurnId });
@@ -388,25 +386,25 @@ const hub = {
     },
     async abort(id) {
         assert.equal(id, freestyleSession);
-        freestyleFeed(event('abort', {}));
+        freestyle.feed(event('abort', {}));
         return {};
     },
     sessionInfo: async () => ({}),
     activityFor: async () => ({ status: journey === 'skill-recommendations' ? 'idle' : 'stopped' }),
     async subscribe(id, write, { paged } = {}) {
         if (id === freestyleSession) {
-            freestyleCreating?.selection.resolve('attach');
-            if (freestyleFailRecovery) {
+            freestyle.creating?.selection.resolve('attach');
+            if (freestyle.failRecovery) {
                 write(event('workbench.history', { events: [
                     event('assistant.message', { messageId: 'freestyle-preview', content: 'Provisional Freestyle history' })
                 ] }));
                 throw new Error('Freestyle attach failed after loading history.');
             }
-            if (freestyleMissing) throw new Error('Cannot resume the session: Saved session is missing.');
-            freestyleFeed = write;
-            write(event('workbench.snapshot', { events: freestyleTurns, pending: [],
+            if (freestyle.missing) throw new Error('Cannot resume the session: Saved session is missing.');
+            freestyle.feed = write;
+            write(event('workbench.snapshot', { events: freestyle.turns, pending: [],
                 settings: { mode: 'interactive', permissionMode: 'allow-all' }, status: 'busy' }));
-            return () => { freestyleFeed = undefined; };
+            return () => { freestyle.feed = undefined; };
         }
         if (journey === 'skill-recommendations') {
             write(event('workbench.snapshot', { events: [], pending: [], status: 'idle' }));
@@ -768,7 +766,7 @@ async function checkSetup(contents) {
             && [...document.querySelectorAll('.workflow-card')].every(button => button.disabled)
             && chat.querySelector('#chat-eyebrow').textContent.includes('/${setupSkill}');
     })()`), 'Unconfigured repositories show an inline skill chat and disable workflow creation');
-    const tallWorkArea = await contents.insertCSS('#active.project-skill-setup { min-height: 1100px; }');
+    const tallWorkArea = await contents.insertCSS('#active:has(> [data-presentation="inline"][open]) { min-height: 1100px; }');
     try {
         const gap = await contents.executeJavaScript(`(() => {
             const active = document.querySelector('#active');
@@ -848,7 +846,7 @@ async function checkSetup(contents) {
         'Workflow creation stays disabled while setup exits');
     await until(`document.querySelector('.workflow-graph .step.current')`);
     assert.ok(await contents.executeJavaScript(`!document.querySelector('#new-work-button').disabled
-        && !document.querySelector('#chat-dialog').open && !document.querySelector('#active.project-skill-setup')`),
+        && !document.querySelector('#chat-dialog').open`),
     'Finishing setup restores the normal dashboard and unlocks workflow creation');
 }
 
@@ -3838,7 +3836,7 @@ async function createFreestyle(contents) {
         const queue = document.querySelector('#open-work');
         const input = chat.querySelector('#chat-input');
         return !document.querySelector('#new-work-dialog').open && chat.open && !chat.matches(':modal')
-            && queue.checkVisibility() && queue.getBoundingClientRect().right <= chat.getBoundingClientRect().left
+            && queue.checkVisibility()
             && queue.querySelector('.item-select[aria-pressed="true"]')?.textContent === 'Freestyle fixture'
             && !input.disabled && !input.readOnly && input.value === '';
     })()`);
@@ -3848,8 +3846,62 @@ async function createFreestyle(contents) {
         && document.querySelector('#chat-finish-reveal').inert`));
 }
 
-async function checkFreestyle(contents) {
+const startFresh = `document.querySelector('#chat-freestyle-restart')`;
+const skillOption = `document.querySelector('#chat-skill-options [role="option"]')`;
+
+function freestyleControls(contents) {
     const execute = script => contents.executeJavaScript(script);
+    const typePrompt = prompt => execute(`(() => {
+        const input = document.querySelector('#chat-input');
+        input.value = ${JSON.stringify(prompt)};
+        input.setSelectionRange(input.value.length, input.value.length);
+        input.dispatchEvent(new Event('input'));
+    })()`);
+    const submit = () => execute(`document.querySelector('#chat-composer').requestSubmit()`);
+    return { execute, typePrompt, submit, async send(prompt) { await typePrompt(prompt); await submit(); } };
+}
+
+async function checkFreestyleLayout(contents) {
+    const { execute } = freestyleControls(contents);
+    await execute(`document.documentElement.dataset.motionPreference = 'reduce'`);
+    await createFreestyle(contents);
+    assert.ok(await execute(`${startFresh}.checkVisibility() && ${startFresh}.disabled`),
+        'Start fresh is visible but disabled before the first send');
+    assert.ok(await execute(`(() => {
+        const chat = document.querySelector('#chat-dialog');
+        return chat.getAnimations().length === 0
+            && document.querySelector('#open-work').getBoundingClientRect().right <= chat.getBoundingClientRect().left;
+    })()`), 'Wide inline chat sits beside the queue and skips its entrance under reduced motion');
+    const wideWorkspace = await contents.insertCSS('.workspace { inline-size: 1450px; }');
+    try {
+        await until(`(() => {
+            const active = document.querySelector('#active');
+            const width = active.clientWidth - 2 * parseFloat(getComputedStyle(active).paddingInlineStart);
+            const chat = active.querySelector('#chat-dialog');
+            return width > 980 && Math.abs(chat.getBoundingClientRect().width - width) < 1;
+        })()`);
+    } finally {
+        await contents.removeInsertedCSS(wideWorkspace);
+    }
+    const wide = window.getContentSize();
+    try {
+        window.setContentSize(410, 620);
+        await until(`(() => {
+            const chat = document.querySelector('#chat-dialog');
+            const header = chat.querySelector('.chat-header');
+            const action = ${startFresh}.getBoundingClientRect();
+            return matchMedia('(max-width: 430px)').matches
+                && document.querySelector('#open-work').getBoundingClientRect().bottom <= chat.getBoundingClientRect().top
+                && action.right <= header.getBoundingClientRect().right
+                && header.scrollWidth === header.clientWidth;
+        })()`);
+    } finally {
+        window.setContentSize(...wide);
+    }
+}
+
+async function checkFreestyleReopen(contents) {
+    const { execute, send, typePrompt } = freestyleControls(contents);
     await createFreestyle(contents);
     const workId = queue.at(-1).id;
     const selectGuided = () => execute(`document.querySelector('[data-work-id="fixture"] .item-select').click()`);
@@ -3862,21 +3914,23 @@ async function checkFreestyle(contents) {
         && !document.querySelector('#chat-input').readOnly`);
     assert.ok(await execute(`!document.querySelector('#chat-log').textContent.trim()
         && document.querySelector('#chat-input').value === ''`));
-    assert.equal(freestyleTurns.length, 0);
+    assert.equal(freestyle.turns.length, 0);
     assert.equal(queue.at(-1).sessionId, undefined);
-    const skillOption = `document.querySelector('#chat-skill-options [role="option"]')`;
-    const typePrompt = prompt => execute(`(() => {
-        const input = document.querySelector('#chat-input');
-        input.value = ${JSON.stringify(prompt)};
-        input.setSelectionRange(input.value.length, input.value.length);
-        input.dispatchEvent(new Event('input'));
+    await typePrompt('Unsent through refresh');
+    queue.at(-1).updatedAt = new Date().toISOString();
+    await execute(`(() => {
+        const chat = document.querySelector('#chat-dialog');
+        window.freestyleFrame = chat;
+        chat.querySelector('#chat-input').focus();
+        document.querySelector('#refresh-status').textContent = '';
+        document.querySelector('#refresh').click();
     })()`);
-    const submit = () => execute(`document.querySelector('#chat-composer').requestSubmit()`);
-    const send = async prompt => {
-        await typePrompt(prompt);
-        await submit();
-    };
-    const creating = freestyleCreating = {
+    await until(`document.querySelector('#refresh-status').textContent === 'Dashboard refreshed.'`);
+    assert.ok(await execute(`window.freestyleFrame === document.querySelector('#chat-dialog')
+        && document.activeElement === document.querySelector('#chat-input')
+        && document.querySelector('#chat-input').value === 'Unsent through refresh'`),
+    'Refresh preserves the selected composer, draft, and focus');
+    const creating = freestyle.creating = {
         reserved: Promise.withResolvers(), selection: Promise.withResolvers(), release: Promise.withResolvers(),
         catalog: Promise.withResolvers()
     };
@@ -3901,7 +3955,7 @@ async function checkFreestyle(contents) {
             .some(button => button.textContent === 'Retry' && button.checkVisibility())`);
         assert.equal(retryVisible, true, 'A late catalog error must leave Retry visible');
     } finally {
-        freestyleCreating = undefined;
+        freestyle.creating = undefined;
         creating.release.resolve();
         creating.catalog.resolve();
     }
@@ -3913,7 +3967,7 @@ async function checkFreestyle(contents) {
     await send('List the docs.');
     await until(`document.querySelector('#chat-log').textContent.includes('List the docs.')
         && !document.querySelector('#chat-input').value`);
-    assert.deepEqual(freestyleTurns.map(turn => turn.data.content), ['What is in this repo?', 'List the docs.']);
+    assert.deepEqual(freestyle.turns.map(turn => turn.data.content), ['What is in this repo?', 'List the docs.']);
     await selectGuided();
     await until(`!document.querySelector('#chat-dialog').open && document.querySelector('.workflow-graph .step.current')`);
     await selectFreestyle();
@@ -3968,7 +4022,25 @@ async function checkFreestyle(contents) {
     assert.ok(await execute(`document.querySelector('#chat-send').disabled`));
     await execute(`${reopenRetry}.click()`);
     await until(restored);
-    freestyleMissing = true;
+    await selectGuided();
+    await execute(`(() => {
+        const fetch = window.fetch;
+        window.fetch = (...args) => {
+            if (!args[0].startsWith('/api/freestyle/conversation?')) return fetch(...args);
+            window.fetch = fetch;
+            return new Promise(resolve => {
+                window.finishFreestyleLookup = () => resolve(Response.json({ sessionId: ${JSON.stringify(freestyleSession)} }));
+            });
+        };
+    })()`);
+    await selectFreestyle();
+    await until(`typeof window.finishFreestyleLookup === 'function'`);
+    await selectGuided();
+    await execute(`window.finishFreestyleLookup();
+        new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));`);
+    assert.ok(await execute(`!document.querySelector('#chat-dialog').open
+        && document.querySelector('.workflow-graph .step.current')`), 'Late lookup must not reopen an unselected item');
+    freestyle.missing = true;
     for (let attempt = 0; attempt < 2; attempt++) {
         await selectGuided();
         await until(`!document.querySelector('#chat-dialog').open && document.querySelector('.workflow-graph .step.current')`);
@@ -3979,12 +4051,12 @@ async function checkFreestyle(contents) {
             && document.querySelector('#chat-input').readOnly
             && document.querySelector('#chat-send').disabled`);
     }
-    assert.equal(freestyleTurns.length, 3);
+    assert.equal(freestyle.turns.length, 3);
     assert.equal(queue.at(-1).sessionId, freestyleSession);
-    queue.pop();
-    freestyleTurns = [];
-    freestyleMissing = false;
+}
 
+async function checkFreestyleRecovery(contents) {
+    const { execute, typePrompt, submit, send } = freestyleControls(contents);
     await createFreestyle(contents);
     await execute(`(() => {
         const fetch = window.fetch;
@@ -4001,12 +4073,12 @@ async function checkFreestyle(contents) {
         && !document.querySelector('#chat-log .chat-outgoing')
         && !document.querySelector('#chat-input').value
         && !document.querySelector('#chat-stop').hidden`);
-    assert.deepEqual(freestyleTurns.map(turn => turn.data.content), ['Recover this first turn.']);
+    assert.deepEqual(freestyle.turns.map(turn => turn.data.content), ['Recover this first turn.']);
     queue.pop();
-    freestyleTurns = [];
+    freestyle.turns = [];
 
     await createFreestyle(contents);
-    freestyleRejectPermission = true;
+    freestyle.rejectPermission = true;
     await execute(`(() => {
         const files = document.querySelector('#chat-files');
         const transfer = new DataTransfer();
@@ -4026,22 +4098,22 @@ async function checkFreestyle(contents) {
     await until(`!document.querySelector('#chat-send').disabled && !document.querySelector('#chat-stop').hidden`);
     assert.ok(await execute(`document.querySelector('#chat-input').value === ${JSON.stringify(skillDraft)}
         && document.querySelector('#chat-attachments').textContent.includes('notes.txt')`));
-    assert.deepEqual(freestyleTurns, []);
+    assert.deepEqual(freestyle.turns, []);
     assert.equal(queue.at(-1).sessionId, freestyleSession);
     await submit();
     await until(`document.querySelector('#chat-log .user:not(.chat-outgoing)')?.textContent.includes('/fixture-skill')`);
-    assert.equal(freestyleSkill, 'fixture-skill', 'An unchanged retry after permission refusal invokes the selected skill');
-    assert.equal(freestyleTurns.length, 1);
+    assert.equal(freestyle.skill, 'fixture-skill', 'An unchanged retry after permission refusal invokes the selected skill');
+    assert.equal(freestyle.turns.length, 1);
     assert.equal(queue.at(-1).sessionId, freestyleSession);
     queue.pop();
-    freestyleTurns = [];
+    freestyle.turns = [];
 
     await createFreestyle(contents);
-    freestyleRejectFirst = true;
+    freestyle.rejectFirst = true;
     await send('This turn was not recorded.');
     await until(`document.querySelector('#chat-log .chat-outgoing button')?.textContent === 'Dismiss unconfirmed turn'
         && document.querySelector('#chat-send').disabled`);
-    assert.deepEqual(freestyleTurns, []);
+    assert.deepEqual(freestyle.turns, []);
     await execute(`document.querySelector('#chat-log .chat-outgoing button').click()`);
     await until(`!document.querySelector('#chat-log .chat-outgoing')
         && document.querySelector('#chat-input').value === 'This turn was not recorded.'
@@ -4049,12 +4121,12 @@ async function checkFreestyle(contents) {
     await send('This turn was not recorded.');
     await until(`!document.querySelector('#chat-log .chat-outgoing')
         && document.querySelector('#chat-log .user')?.textContent.includes('This turn was not recorded.')`);
-    assert.deepEqual(freestyleTurns.map(turn => turn.data.content), ['This turn was not recorded.']);
+    assert.deepEqual(freestyle.turns.map(turn => turn.data.content), ['This turn was not recorded.']);
     queue.pop();
-    freestyleTurns = [];
+    freestyle.turns = [];
 
     await createFreestyle(contents);
-    freestyleRejectFirst = freestyleFailRecovery = true;
+    freestyle.rejectFirst = freestyle.failRecovery = true;
     await send('Keep this draft even if attach fails.');
     await until(`document.querySelector('#chat-log').textContent.includes('Provisional Freestyle history')
         && document.querySelector('#chat-error').textContent.includes('Freestyle attach failed')`);
@@ -4065,31 +4137,47 @@ async function checkFreestyle(contents) {
     await until(`!document.querySelector('#chat-log .chat-outgoing')
         && document.querySelector('#chat-input').value === 'Keep this draft even if attach fails.'
         && document.querySelector('#chat-send').disabled`);
-    assert.deepEqual(freestyleTurns, []);
-    freestyleFailRecovery = false;
+    assert.deepEqual(freestyle.turns, []);
+    const reconnect = `document.querySelector('#chat-reopen-error:not([hidden]) button')`;
+    await execute(`${reconnect}.click()`);
+    await until(`${reconnect}?.textContent === 'Retry connection' && !${startFresh}.disabled`);
+    assert.ok(queue.at(-1).sessionId, 'Retry leaves the saved conversation linked');
+    await execute(`window.confirm = () => false; ${startFresh}.click()`);
+    assert.ok(queue.at(-1).sessionId, 'Cancelling does not clear the session link');
+    await execute(`window.confirm = () => true; ${startFresh}.click(); delete window.confirm`);
+    await until(`document.querySelector('#chat-reopen-error').hidden
+        && document.querySelector('#chat-input').value === 'Keep this draft even if attach fails.'
+        && !document.querySelector('#chat-send').disabled
+        && !document.querySelector('#chat-log').textContent.includes('Provisional Freestyle history')`);
+    assert.equal(queue.at(-1).sessionId, undefined);
+    assert.deepEqual(freestyle.turns, [], 'Restart does not send the preserved draft');
+    freestyle.failRecovery = false;
     queue.pop();
+}
 
+async function checkFreestyleSettings(contents) {
+    const { execute, typePrompt, submit, send } = freestyleControls(contents);
     await createFreestyle(contents);
-    freestyleSkillDiscovery = Promise.withResolvers();
+    freestyle.skillDiscovery = Promise.withResolvers();
     try {
         await send('/fixture-skill');
         await until(`document.querySelector('#chat-error').textContent.includes('Wait for slash suggestions')
             && document.querySelector('#chat-input').value === '/fixture-skill'`);
-        assert.deepEqual(freestyleTurns, []);
+        assert.deepEqual(freestyle.turns, []);
     } finally {
-        freestyleSkillDiscovery.resolve();
-        freestyleSkillDiscovery = undefined;
+        freestyle.skillDiscovery.resolve();
+        freestyle.skillDiscovery = undefined;
     }
     await until(`${skillOption}?.textContent.includes('/fixture-skill')`);
-    assert.deepEqual(freestyleTurns, []);
+    assert.deepEqual(freestyle.turns, []);
     await execute(`${skillOption}.click(); document.querySelector('#chat-composer').requestSubmit();`);
     await until(`document.querySelector('#chat-log .user:not(.chat-outgoing)')?.textContent.includes('/fixture-skill')`);
-    assert.equal(freestyleSkill, 'fixture-skill', 'The selected first-turn skill is sent for expansion');
+    assert.equal(freestyle.skill, 'fixture-skill', 'The selected first-turn skill is sent for expansion');
     queue.pop();
-    freestyleTurns = [];
+    freestyle.turns = [];
 
     await createFreestyle(contents);
-    freestyleRejectSkill = true;
+    freestyle.rejectSkill = true;
     await execute(`(() => {
         const picker = document.querySelector('#chat-permissions');
         picker.value = 'manual';
@@ -4102,11 +4190,11 @@ async function checkFreestyle(contents) {
     await until(`document.querySelector('#chat-permissions').value === 'allow-all'
         && document.querySelector('#chat-input').value === '/fixture-skill'
         && !document.querySelector('#chat-stop').hidden`);
-    assert.deepEqual(freestyleTurns, []);
+    assert.deepEqual(freestyle.turns, []);
     await until(`!document.querySelector('#chat-send').disabled`);
     await submit();
     await until(`document.querySelector('#chat-log .user:not(.chat-outgoing)')?.textContent.includes('/fixture-skill')`);
-    assert.equal(freestyleSkill, 'fixture-skill', 'Retry preserves the skill invocation without editing the draft');
+    assert.equal(freestyle.skill, 'fixture-skill', 'Retry preserves the skill invocation without editing the draft');
     await execute(`(() => {
         const fetch = window.fetch;
         window.fetch = (...args) => {
@@ -4137,7 +4225,7 @@ async function checkFreestyle(contents) {
     await send('Start a chat with manual permissions.');
     await until(`document.querySelector('#chat-log').textContent.includes('Start a chat with manual permissions.')
         && !document.querySelector('#chat-input').value`);
-    freestyleFeed(event('session.permissions_changed', { permissionMode: 'manual' }));
+    freestyle.feed(event('session.permissions_changed', { permissionMode: 'manual' }));
     await until(`document.querySelector('#chat-permissions').value === 'manual'`);
     const previousModel = await execute(`(() => {
         const model = document.querySelector('#chat-model');
@@ -4195,12 +4283,49 @@ async function checkFreestyle(contents) {
     await send('Start a different Freestyle conversation.');
     await until(`document.querySelector('#chat-log').textContent.includes('Start a different Freestyle conversation.')
         && !document.querySelector('#chat-input').value`);
-    assert.equal(freestyleFirstPermission, 'manual', 'A rejected permission change must not reach another first send');
+    assert.equal(freestyle.firstPermission, 'manual', 'A rejected permission change must not reach another first send');
+    const activeItem = queue.at(-1);
+    const turnsBeforeRestart = freestyle.turns.length;
+    assert.ok(await execute(`${startFresh}.disabled`), 'An active turn cannot be restarted');
+    freestyle.feed(event('session.idle', {}));
+    await until(`${startFresh}.checkVisibility() && !${startFresh}.disabled`);
+    await typePrompt('Keep this draft from a healthy chat.');
+    await execute(`(() => {
+        const fetch = window.fetch;
+        window.fetch = (...args) => {
+            if (args[0] !== '/api/freestyle/restart') return fetch(...args);
+            window.fetch = fetch;
+            return Promise.resolve(Response.json({ error: 'Could not start fresh.' }, { status: 409 }));
+        };
+        window.confirm = () => true;
+        ${startFresh}.click();
+        delete window.confirm;
+    })()`);
+    await until(`document.querySelector('#chat-error').textContent.includes('Could not start fresh.')
+        && document.querySelector('#chat-status').textContent === 'Idle' && !${startFresh}.disabled`);
+    await execute(`window.confirm = () => true; ${startFresh}.click(); delete window.confirm`);
+    await until(`${startFresh}.disabled && !document.querySelector('#chat-send').disabled
+        && document.querySelector('#chat-input').value === 'Keep this draft from a healthy chat.'
+        && !document.querySelector('#chat-log').textContent.trim()`);
+    assert.equal(queue.at(-1), activeItem);
+    assert.equal(activeItem.sessionId, undefined);
+    assert.equal(freestyle.turns.length, turnsBeforeRestart);
 
-    queue.pop();
-    queue.pop();
-    queue.pop();
-    freestyleTurns = [];
+}
+
+async function checkFreestyle(contents) {
+    const baseline = queue.length;
+    for (const scenario of [checkFreestyleLayout, checkFreestyleReopen, checkFreestyleRecovery, checkFreestyleSettings]) {
+        try {
+            await scenario(contents);
+        } finally {
+            queue.splice(baseline);
+            rememberedWorkflows.clear();
+            freestyle = { turns: [] };
+        }
+        await window.loadURL(live.url);
+        await until(`document.querySelector('.workflow-graph .step.current')`);
+    }
 }
 
 app.whenReady().then(async () => {

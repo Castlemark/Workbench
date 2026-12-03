@@ -1,7 +1,7 @@
 {
   "format": "workbench-dashboard",
   "version": 2,
-  "revision": 181,
+  "revision": 185,
   "items": [
     {
       "id": "6507286d-4dbe-4813-af45-c872ca1dee2e",
@@ -396,6 +396,13 @@
       "sessionId": "9ef80a4b-51a7-474d-bf79-a003fb5ed1d6",
       "trackerFolder": ".scratch/freestyle-workflow",
       "completionSummary": ".scratch/freestyle-workflow/issues/workflow-completion-summary.md"
+    },
+    {
+      "id": "a2364a9c-7cd1-4953-8024-455b8d62a9cd",
+      "workflow": "freestyle",
+      "title": "Freestyle",
+      "updatedAt": "2026-12-03T09:43:26.199Z",
+      "sessionId": "eb859784-06d3-4762-9071-2f3f4cb76f43"
     }
   ]
 }

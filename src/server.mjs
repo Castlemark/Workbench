@@ -490,6 +490,10 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
                     return board.workflowDelivery(input);
                 }),
                 '/api/settings/workflow-delivery': jsonRoute(board.setWorkflowDeliveryMode),
+                '/api/freestyle/restart': jsonRoute(input => {
+                    assertActive();
+                    return board.restartFreestyle(input);
+                }),
                 '/api/freestyle/send': attachmentRoute(({ workId, settings, ...input }) =>
                     board.sendFreestyle(workId, (sessionId, reserveSession) => {
                         assertActive();

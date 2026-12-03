@@ -462,8 +462,21 @@ result was lost, without affecting a different chat's draft.
 Skill-start feedback also survives snapshot replay and is replaced when the
 matching generated request appears, not when the session connects.
 Modal chat, inline setup, and Freestyle use the same mounted chat without
-reparenting it. A Freestyle Work queue item has no workflow step state. Its
-first explicit send reserves the Copilot session ID in dashboard storage
+reparenting it. The chat shell owns inline versus modal presentation and focus.
+The workspace provides the inline dimensions and stacks the queue above chat
+at narrow widths. Inline headers wrap according to their own available width.
+Dashboard refreshes keep a selected Freestyle chat mounted without reopening
+or replaying its entrance. Workflow accents apply to chat chrome, not the
+shared transcript palette. At creation or cold resume, Freestyle and guided chats choose
+the saved desktop profile if it is available and permitted. An unavailable
+profile leaves the chat on the standard connection with a reason shown in chat.
+An already connected chat does not switch profiles just because it is opened
+or sent another message. Setup and automatic summaries use the standard
+profile; explicit desktop toggles and policy changes can still reconnect or
+close a desktop connection.
+
+A Freestyle Work queue item has no workflow step state. Its first explicit
+send reserves the Copilot session ID in dashboard storage
 under the per-item delivery lock after preparing the SDK request and before
 issuing it. The project and hub must still own the request after reservation;
 otherwise creation is skipped and the unused reservation is cleared. Chat
@@ -496,7 +509,10 @@ command cannot start a conversation.
 Before dispatching the first prompt, Workbench checks that the
 project and session are still active. If either closed after SDK creation was
 requested, the saved link stays intact. Recovery
-reconnects the transcript with the pending turn ID intact. A matching message
+reconnects the transcript with the pending turn ID intact. The chat session
+controller keeps saved-link lookup, uncertain-turn recovery, and a failed
+transcript connection distinct so each retry repeats only its own operation.
+A matching message
 clears the provisional turn; otherwise the user can dismiss it and keep the
 draft even if attach fails after showing provisional history. Recovery never
 resends automatically. Only a definite creation rejection

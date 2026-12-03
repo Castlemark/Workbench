@@ -593,7 +593,7 @@ function showProjectSetup(active) {
     if (chat.keepsSetupOpen(sessionId)) return;
     if (chat.isOpen()) chat.close();
     clearActiveContent(active);
-    active.className = 'inline-chat project-skill-setup';
+    active.className = '';
     const work = { id: 'project-skill-setup', title: 'Set up repository skills', sessionId };
     const step = { title: 'Setup', skill };
     const workflow = { title: 'Repository', accent: 'orange', steps: [step] };
@@ -642,6 +642,16 @@ function renderActive(force = false) {
     const active = $('#active');
     const work = state.items.find(item => item.id === selected);
     const workflow = state.workflows.find(flow => flow.id === work?.workflow);
+    if (!state.skillSetup && isFreestyle(work)) {
+        if (chat.keepsInlineOpen(work.id)) return;
+        activeView?.stopGraphMotion?.();
+        activeView = { workId: work.id };
+        if (chat.isOpen()) chat.close();
+        clearActiveContent(active);
+        active.className = '';
+        void chat.openFreestyle({ work, workflow });
+        return;
+    }
     const references = work ? referenceContext(state) : undefined;
     const key = JSON.stringify([work, workflow, references && { ...references, documents: [...references.documents] }, state.skillSetup, state.currentBranch]);
     if (!force && key === activeView?.key) return;
@@ -658,10 +668,7 @@ function renderActive(force = false) {
         showProjectSetup(active);
         return;
     }
-    if (active.classList.contains('project-skill-setup')
-        || (active.classList.contains('inline-chat') && (!isFreestyle(work) || !sameWork))) {
-        chat.close();
-    }
+    chat.closeInline();
     clearActiveContent(active);
     active.className = '';
     if (!work) {
@@ -670,11 +677,6 @@ function renderActive(force = false) {
             element('h2', 'Make room for focused work.'),
             element('p', 'Choose a path above, describe the work, and move through each skill with a clear next step.'));
         active.append(empty);
-        return;
-    }
-    if (isFreestyle(work)) {
-        active.className = 'inline-chat';
-        if (!chat.keepsFreestyleOpen(work.id)) void chat.openFreestyle({ work, workflow });
         return;
     }
     active.className = workflow.accent;
@@ -775,25 +777,24 @@ function renderActive(force = false) {
     active.append(context);
 }
 
-function syncCreateAccent(animate = false) {
+function newWorkFields() {
+    const workflow = $('#workflow').value;
+    return { workflow, title: $('#title').value, ...(!isFreestyle({ workflow }) && { context: $('#context').value }) };
+}
+
+function syncCreateForm() {
     const button = $('#create-submit');
-    const workflow = state?.workflows.find(candidate => candidate.id === $('#workflow').value);
-    const titleOnly = workflow?.id === freestyleWorkflow.id;
-    $('#context').hidden = $('label[for="context"]').hidden = titleOnly;
-    const previousColor = getComputedStyle(button).backgroundColor;
+    const fields = newWorkFields();
+    const workflow = state?.workflows.find(candidate => candidate.id === fields.workflow);
+    $('#context').hidden = $('label[for="context"]').hidden = !Object.hasOwn(fields, 'context');
     button.className = workflow ? `primary ${workflow.accent}` : 'primary';
-    if (animate && getComputedStyle(button).backgroundColor !== previousColor) {
-        button.style.setProperty('--wipe-from', previousColor);
-        void button.offsetWidth; // Restart the wipe when switching again mid-animation.
-        button.classList.add('wipe');
-    }
 }
 
 function openNewWork() {
     if (!state || state.skillSetup) return;
     hideItemPreview();
     $('#create-error').hidden = true;
-    syncCreateAccent();
+    syncCreateForm();
     const dialog = $('#new-work-dialog');
     if (!dialog.open) {
         dialog.showModal();
@@ -814,11 +815,7 @@ $('#create-form').onsubmit = async event => {
     event.preventDefault();
     if (!state || state.skillSetup) return;
     $('#create-error').hidden = true;
-    const created = await update('create', {
-        revision: state.revision, workflow: $('#workflow').value,
-        title: $('#title').value,
-        ...($('#workflow').value !== freestyleWorkflow.id && { context: $('#context').value })
-    });
+    const created = await update('create', { revision: state.revision, ...newWorkFields() });
     if (created) {
         $('#title').value = '';
         $('#context').value = '';
@@ -892,8 +889,7 @@ refreshButton.onclick = async () => {
         failed: 'Could not refresh the dashboard.'
     }[result]);
 };
-$('#workflow').onchange = () => { syncCreateAccent(true); };
-$('#create-submit').addEventListener('animationend', event => { event.currentTarget.classList.remove('wipe'); });
+$('#workflow').onchange = syncCreateForm;
 await dashboardRefresh.refresh();
 setInterval(() => { if (!document.hidden) { void dashboardRefresh.refresh(); } }, 3000);
 

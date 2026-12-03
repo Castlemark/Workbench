@@ -17,20 +17,21 @@ export function linkProjects(items, projects) {
         projectByWork.set(work.id, project);
         claimed.add(project.source);
     };
-    for (const work of items) {
+    const guidedItems = items.filter(work => !isFreestyle(work));
+    for (const work of guidedItems) {
         if (work.trackerFolder) assign(work, projects.find(project => project.folder === work.trackerFolder));
     }
-    for (const work of items) {
+    for (const work of guidedItems) {
         if (!work.trackerFolder && work.source) assign(work, projects.find(project => project.source === work.source));
     }
-    for (const work of items) {
-        if (isFreestyle(work) || work.trackerFolder || work.source) continue;
+    for (const work of guidedItems) {
+        if (work.trackerFolder || work.source) continue;
         const context = tokens(work.context);
         assign(work, projects.find(project => context.has(project.source)));
     }
     const recovered = new Map();
-    for (const work of items) {
-        if (isFreestyle(work) || work.trackerFolder || work.source || projectByWork.has(work.id)) continue;
+    for (const work of guidedItems) {
+        if (work.trackerFolder || work.source || projectByWork.has(work.id)) continue;
         const notes = work.history.filter(entry => ['spec', 'tickets'].includes(entry.stepId)).map(entry => entry.notes ?? '');
         if (['spec', 'tickets'].includes(work.currentStepId)) notes.push(work.pendingOutcome?.notes ?? '');
         const references = tokens(notes.join('\n'));

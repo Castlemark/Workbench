@@ -176,7 +176,7 @@ test('Freestyle reopens the saved conversation after a delivery process exits ab
     assert.deepEqual(await link.json(), { sessionId });
 });
 
-async function freestyleFixture(t, { wrapReservation, preferences } = {}) {
+async function freestyleFixture(t, { wrapReservation, preferences, desktopProfile } = {}) {
     const root = path.resolve('.scratch', `freestyle-test-${randomUUID()}`);
     await mkdir(root, { recursive: true });
     t.after(() => rm(root, { recursive: true, force: true }));
@@ -203,7 +203,8 @@ async function freestyleFixture(t, { wrapReservation, preferences } = {}) {
     t.after(close);
     async function restart(sdk) {
         await close();
-        const hub = createAgentHub({ repo: root, attachmentDirectory: path.join(root, 'attachments'), createClient: async () => sdk, preferences });
+        const hub = createAgentHub({ repo: root, attachmentDirectory: path.join(root, 'attachments'),
+            createClient: async () => sdk, preferences, desktopProfile });
         const board = newBoard(hub);
         if (wrapReservation) {
             const send = board.sendFreestyle;
@@ -684,7 +685,34 @@ test('Freestyle preserves the reserved identity when the SDK loses the creation 
     assert.equal(result.sessionId, sessionId);
 });
 
-test('Freestyle missing session surfaces an error and retry retains the same saved link', async t => {
+test('Freestyle first send works with the saved desktop default before there is session history', async t => {
+    const desktop = reconnectingClient();
+    const createSession = desktop.createSession;
+    desktop.createSession = async config => {
+        const session = await createSession(config);
+        session.rpc.managedSettings = { get: async () => ({ source: 'none', failClosed: false }) };
+        return session;
+    };
+    const { client, post, input, configure, reopen } = await freestyleFixture(t, {
+        preferences: { loadDesktopDefault: async () => true },
+        desktopProfile: { openClient: async () => desktop }
+    });
+    await configure();
+    const { createdId: workId } = await (await post('create', input)).json();
+    const missing = () => { throw new Error('Failed to load session events: Session not found'); };
+    client.resumeSession = missing;
+    desktop.resumeSession = missing;
+    const sent = await post('freestyle/send', { workId, prompt: 'Start a conversation.', settings });
+    const result = await sent.json();
+    assert.equal(sent.status, 200, JSON.stringify(result));
+    assert.equal(client.sessions.size, 0);
+    const session = desktop.sessions.get(result.sessionId);
+    assert.equal(session.calls.filter(([method]) => method === 'send').length, 1);
+    assert.equal(typeof session.config.onElicitationRequest, 'function');
+    assert.equal((await reopen(result.sessionId)).data.desktopUse.enabled, true);
+});
+
+test('Freestyle missing session requires an explicit restart and keeps the work item', async t => {
     const { post, input, configure, restart } = await freestyleFixture(t);
     await configure();
     const { createdId: workId } = await (await post('create', input)).json();
@@ -692,14 +720,14 @@ test('Freestyle missing session surfaces an error and retry retains the same sav
     assert.equal(sent.status, 200);
     const { sessionId } = await sent.json();
     const resumed = [];
-    const cold = await restart({
-        ...fakeClient(),
-        createSession: async () => assert.fail('Created a replacement conversation'),
-        resumeSession: async id => {
-            resumed.push(id);
-            throw new Error('Saved session is missing.');
-        }
-    });
+    const sdk = reconnectingClient();
+    sdk.resumeSession = async id => {
+        resumed.push(id);
+        throw new Error('Saved session is missing.');
+    };
+    const deleted = [];
+    sdk.deleteSession = async id => { deleted.push(id); };
+    const cold = await restart(sdk);
     const event = await cold.reopen(sessionId);
     assert.equal(event.type, 'workbench.error');
     assert.match(event.data.message, /Cannot resume the session: Saved session is missing/);
@@ -710,8 +738,23 @@ test('Freestyle missing session surfaces an error and retry retains the same sav
     }
     assert.equal((await cold.reopen(sessionId)).type, 'workbench.error');
     assert.deepEqual(resumed, [sessionId, sessionId, sessionId, sessionId]);
+    const reset = (id, confirmed) => cold.post('freestyle/restart', { workId, sessionId: id, confirmed });
+    assert.equal((await reset(sessionId, false)).status, 400);
+    assert.equal((await reset(randomUUID(), true)).status, 409);
+    assert.deepEqual(await (await cold.get(`freestyle/conversation?workId=${workId}`)).json(), { sessionId });
+    assert.equal(sdk.sessions.size, 0, 'Neither opening nor retrying creates a replacement');
+    const restarted = await reset(sessionId, true);
+    assert.equal(restarted.status, 200);
+    assert.deepEqual(await restarted.json(), { sessionId: null });
+    assert.deepEqual(await (await cold.get(`freestyle/conversation?workId=${workId}`)).json(), { sessionId: null });
+    const sentAgain = await cold.post('freestyle/send', { workId, prompt: 'Start on this same item.', settings });
+    assert.equal(sentAgain.status, 200);
+    const fresh = await sentAgain.json();
+    assert.notEqual(fresh.sessionId, sessionId);
+    assert.equal((await reset(sessionId, true)).status, 409, 'A stale restart cannot unlink the replacement');
     const saved = await (await cold.get('state')).json();
-    assert.equal(saved.items.find(item => item.id === workId).sessionId, sessionId);
+    assert.equal(saved.items.find(item => item.id === workId).sessionId, fresh.sessionId);
+    assert.deepEqual(deleted, []);
 });
 
 function reconnectingClient(client = fakeClient()) {
@@ -838,9 +881,9 @@ test('only explicit opt-in loads the profile plugin; policy denial and disable l
     const beforeStep = desktop.sessions.get(sessionId);
     await hub.start({ previousSessionId: sessionId, reuse: true, settings, prompt: 'Next workflow step',
         generatedRequest: { kind: 'step' } });
-    assert.ok(beforeStep.calls.some(([call]) => call === 'abort'));
-    assert.ok(!beforeStep.calls.some(([call]) => call === 'send'));
-    assert.ok(ordinary.sessions.get(sessionId).calls.some(([call, options]) => call === 'send' && options.prompt === 'Next workflow step'));
+    assert.equal(desktop.sessions.get(sessionId), beforeStep);
+    assert.ok(!beforeStep.calls.some(([call]) => call === 'disconnect'));
+    assert.ok(beforeStep.calls.some(([call, options]) => call === 'send' && options.prompt === 'Next workflow step'));
 });
 
 test('workflow chats remember desktop enablement and disablement across hub restarts', async t => {
@@ -848,6 +891,25 @@ test('workflow chats remember desktop enablement and disablement across hub rest
     let profileEnabled = true;
     const ordinary = reconnectingClient();
     const desktop = reconnectingClient();
+    const createDesktop = desktop.createSession;
+    desktop.createSession = async config => {
+        const session = await createDesktop(config);
+        session.rpc.managedSettings = { get: async () => ({ source: 'none', failClosed: false }) };
+        session.rpc.permissions.setMode = async ({ mode }) => ({ success: true, mode });
+        return session;
+    };
+    const desktopResumes = [];
+    const resumeDesktop = desktop.resumeSession;
+    desktop.resumeSession = async (id, config) => {
+        desktopResumes.push(id);
+        return resumeDesktop(id, config);
+    };
+    const ordinaryResumes = [];
+    const resumeOrdinary = ordinary.resumeSession;
+    ordinary.resumeSession = async (id, config) => {
+        ordinaryResumes.push(id);
+        return resumeOrdinary(id, config);
+    };
     const options = {
         createClient: async () => ordinary,
         desktopProfile: { openClient: async () => profileEnabled ? desktop : undefined },
@@ -870,14 +932,25 @@ test('workflow chats remember desktop enablement and disablement across hub rest
     await first.stop();
 
     const { hub: restarted } = await hubFixture(t, options);
+    const ordinaryCount = ordinaryResumes.length;
+    const desktopCount = desktopResumes.length;
     assert.deepEqual(await desktopState(restarted, sessionId), { enabled: true, saved: true, reason: undefined });
+    assert.deepEqual(desktopResumes.slice(desktopCount), [sessionId]);
+    assert.equal(ordinaryResumes.length, ordinaryCount);
+    savedDefault = false;
+    assert.equal((await desktopState(restarted, sessionId)).enabled, true);
+    assert.deepEqual(desktopResumes.slice(desktopCount), [sessionId], 'Reopening a live chat does not reapply the default');
+    savedDefault = true;
     const setup = await restarted.start({ settings, prompt: 'Project setup', generatedRequest: { kind: 'setup' } });
     assert.equal((await desktopState(restarted, setup.sessionId, false)).enabled, false);
     const fresh = await restarted.start({ settings, prompt: 'Generated workflow step', generatedRequest: { kind: 'step' } });
-    assert.equal(desktop.sessions.has(fresh.sessionId), false);
-    ordinary.sessions.get(fresh.sessionId).emit('session.idle', {});
+    assert.equal(ordinary.sessions.has(fresh.sessionId), false);
+    const guided = desktop.sessions.get(fresh.sessionId);
+    guided.emit('session.idle', {});
     await restarted.send(fresh.sessionId, { prompt: 'My first manual follow-up' }, { workflowChat: true });
-    assert.ok(desktop.sessions.get(fresh.sessionId).calls.some(([call]) => call === 'send'));
+    assert.equal(desktop.sessions.get(fresh.sessionId), guided);
+    assert.deepEqual(guided.calls.filter(([call]) => call === 'send').map(([, request]) => request.prompt),
+        ['Generated workflow step', 'My first manual follow-up']);
 
     profileEnabled = false;
     await restarted.closeDesktopSessions();
@@ -2651,6 +2724,28 @@ test('a summary turn isolates Allow all and restores the session mode on success
     assert.deepEqual(session.calls.at(-1), ['abort']);
     assert.equal(hub.busyCount(), 0);
     assert.deepEqual(saved.map(item => item.permissionMode), ['assisted']);
+});
+
+test('a cold automatic summary never opens the saved desktop profile', async t => {
+    const client = reconnectingClient();
+    const resume = client.resumeSession;
+    const prompts = [];
+    let desktopOpens = 0;
+    client.resumeSession = async (id, config) => {
+        const session = await resume(id, config);
+        session.rpc.permissions.getMode = async () => ({ mode: 'manual' });
+        session.sendAndWait = async ({ prompt }) => { prompts.push(prompt); };
+        return session;
+    };
+    const { hub } = await hubFixture(t, {
+        createClient: async () => client,
+        isWorkflowChat: () => true,
+        preferences: { loadDesktopDefault: async () => true },
+        desktopProfile: { openClient: async () => { desktopOpens += 1; } }
+    });
+    await hub.summarize(randomUUID(), 'Summarize this transcript');
+    assert.deepEqual(prompts, ['Summarize this transcript']);
+    assert.equal(desktopOpens, 0);
 });
 
 test('MCP inventory reports effective server state and the offered tool names without returning configuration', async t => {

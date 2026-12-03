@@ -258,31 +258,41 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
         return withFreestyle(workId, work => ({ sessionId: work.sessionId ?? null }));
     }
 
+    function updateFreestyleLink(workId, expected, next) {
+        return locked(async () => {
+            const state = await read();
+            const work = state.items.find(item => item.id === workId && isFreestyle(item));
+            requireValue(work && work.sessionId === expected, 'The saved conversation changed. Reopen this item before trying again.', 'STALE_STATE');
+            if (next === undefined) delete work.sessionId;
+            else work.sessionId = next;
+            work.updatedAt = new Date().toISOString();
+            await commit(state);
+            return next;
+        });
+    }
+
+    function restartFreestyle(input) {
+        object(input, ['workId', 'sessionId', 'confirmed']);
+        requireValue(input.confirmed === true && typeof input.sessionId === 'string' && /^[\w.-]{1,200}$/.test(input.sessionId),
+            'Confirm starting a fresh Freestyle conversation.');
+        return withFreestyle(input.workId, async () => {
+            await updateFreestyleLink(input.workId, input.sessionId, undefined);
+            await release(input.sessionId);
+            return { sessionId: null };
+        });
+    }
+
     function sendFreestyle(workId, sendTurn) {
         return withFreestyle(workId, async work => {
             let sessionId = work.sessionId;
-            const reserveSession = sessionId ? undefined : id => locked(async () => {
-                const state = await read();
-                const saved = state.items.find(item => item.id === workId);
-                // Reserve before creating the SDK session: an ambiguous failure must not start a replacement.
-                saved.sessionId = id;
-                saved.updatedAt = new Date().toISOString();
-                await commit(state);
-                return sessionId = saved.sessionId;
-            });
+            // Reserve before creating the SDK session: an ambiguous failure must not start a replacement.
+            const reserveSession = sessionId ? undefined : async id => sessionId = await updateFreestyleLink(workId, undefined, id);
             try {
                 const result = await sendTurn(sessionId, reserveSession);
                 return { ...result, sessionId };
             } catch (error) {
-                if (reserveSession && sessionId && error.sessionNotCreated) {
-                    await locked(async () => {
-                        const state = await read();
-                        const saved = state.items.find(item => item.id === workId && item.sessionId === sessionId);
-                        if (!saved) return;
-                        delete saved.sessionId;
-                        saved.updatedAt = new Date().toISOString();
-                        await commit(state);
-                    });
+                if (reserveSession && sessionId && error.creationOutcome === 'not-created') {
+                    await updateFreestyleLink(workId, sessionId, undefined);
                 }
                 throw error;
             }
@@ -782,7 +792,7 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
         return (await read()).items.some(work => work.sessionId === sessionId && !work.closed);
     }
 
-    return { initialize, ownsSession, getState, createWork, freestyleConversation, sendFreestyle, startStep, confirmStep, completeStep, restoreChat, choosePath, finishWorkflow,
+    return { initialize, ownsSession, getState, createWork, freestyleConversation, restartFreestyle, sendFreestyle, startStep, confirmStep, completeStep, restoreChat, choosePath, finishWorkflow,
         workflowDelivery, workflowDeliveryMode: loadDeliveryMode, setWorkflowDeliveryMode, allowRetry, closeWork, getDocument,
         updateContext, updateOutcomeNotes, getGitActivity, listProjectFiles, getProjectAttachment };
 }

@@ -404,8 +404,13 @@ The **Pick your path** section starts collapsed and can be expanded from its hea
 For **Freestyle**, enter only a title. The new item opens an empty chat beside the
 Work queue, with no progress graph or Finish action. The first message starts the
 conversation; select the item again to resume it, even after restarting Workbench.
-If the saved conversation is unavailable, Workbench shows an error without starting
-a replacement. Stopping a turn leaves the item open. Freestyle does not create,
+If the saved conversation is unavailable, choose **Retry connection** to try again
+without changing it. The Freestyle chat header always shows **Start fresh**.
+You can use it once a conversation exists and no turn or request is active.
+Confirm to keep the queue item but begin a new conversation.
+Workbench keeps your unsent draft and attachments
+and does not delete the previous conversation. Your next send starts the new
+conversation; nothing is sent automatically. Stopping a turn leaves the item open. Freestyle does not create,
 switch, or require a Git branch.
 On reload or reopen, Workbench restores the last open workflow you selected in
 that repository. Viewing a completed or closed workflow doesn't replace it. If
