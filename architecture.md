@@ -465,8 +465,11 @@ Modal chat, inline setup, and Freestyle use the same mounted chat without
 reparenting it. The chat shell owns inline versus modal presentation and focus.
 The workspace provides the inline dimensions and stacks the queue above chat
 at narrow widths. Inline headers wrap according to their own available width.
-Dashboard refreshes keep a selected Freestyle chat mounted without reopening
-or replaying its entrance. Workflow accents apply to chat chrome, not the
+The mounted chat and replaceable workflow content occupy separate slots.
+Connection progress and retry actions sit above the transcript, outside the
+composer, without collapsing already visible history. Dashboard refreshes keep
+a selected Freestyle chat mounted without reopening or replaying its entrance.
+Workflow accents apply to chat chrome, not the
 shared transcript palette. At creation or cold resume, Freestyle and guided chats choose
 the saved desktop profile if it is available and permitted. An unavailable
 profile leaves the chat on the standard connection with a reason shown in chat.
@@ -512,6 +515,11 @@ requested, the saved link stays intact. Recovery
 reconnects the transcript with the pending turn ID intact. The chat session
 controller keeps saved-link lookup, uncertain-turn recovery, and a failed
 transcript connection distinct so each retry repeats only its own operation.
+A confirmed Start fresh checks for in-flight sends and a busy live session
+in the shared Agent Hub, including requests from another window. Once the
+item's link is cleared, failure to detach the old runtime connection is logged
+without treating the unlink as unsuccessful. Starting fresh does not delete
+the old Copilot conversation.
 A matching message
 clears the provisional turn; otherwise the user can dismiss it and keep the
 draft even if attach fails after showing provisional history. Recovery never

@@ -100,11 +100,15 @@ export const workflows = [
 ];
 
 export function workflowFor(id) {
-    return workflows.find(workflow => workflow.id === id);
+    const workflow = catalogWorkflowFor(id);
+    return hasWorkflowSteps(workflow) ? workflow : undefined;
 }
 
 export const freestyleWorkflow = { id: 'freestyle', title: 'Freestyle', accent: 'lavender', description: 'Chat with an agent without prescribed steps.' };
 export const isFreestyle = work => work?.workflow === freestyleWorkflow.id;
+export const workflowCatalog = [...workflows, freestyleWorkflow];
+export const hasWorkflowSteps = workflow => Array.isArray(workflow?.steps);
+export const catalogWorkflowFor = (id, catalog = workflowCatalog) => catalog.find(workflow => workflow.id === id);
 
 export function transitionsFor(workflow, stepId) {
     return workflow.edges.filter(edge => edge.from === stepId);

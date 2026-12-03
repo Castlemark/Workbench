@@ -492,7 +492,10 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
                 '/api/settings/workflow-delivery': jsonRoute(board.setWorkflowDeliveryMode),
                 '/api/freestyle/restart': jsonRoute(input => {
                     assertActive();
-                    return board.restartFreestyle(input);
+                    return board.restartFreestyle(input, (id, unlink) => hub.restartConversation(id, () => {
+                        assertActive();
+                        return unlink();
+                    }));
                 }),
                 '/api/freestyle/send': attachmentRoute(({ workId, settings, ...input }) =>
                     board.sendFreestyle(workId, (sessionId, reserveSession) => {
@@ -501,7 +504,7 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
                             workflowChat: true,
                             firstTurn: reserveSession && {
                                 settings, assertProjectActive: assertActive,
-                                reserveSession: async id => {
+                                persistSessionId: async id => {
                                     assertActive();
                                     const reservedId = await reserveSession(id);
                                     assertActive();
@@ -510,9 +513,13 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
                             }
                         });
                     })),
-                '/api/agent/send': attachmentRoute(async ({ sessionId, ...input }) => hub.send(await ownedSession(sessionId), input, {
-                    workflowChat: !board.skillSetup?.ownsSession(sessionId)
-                })),
+                '/api/agent/send': attachmentRoute(async ({ sessionId, ...input }) => {
+                    await ownedSession(sessionId);
+                    return hub.send(sessionId, input, {
+                        workflowChat: !board.skillSetup?.ownsSession(sessionId),
+                        assertOwned: () => ownedSession(sessionId)
+                    });
+                }),
                 '/api/agent/desktop-computer-use': jsonRoute(async ({ sessionId, enabled }) => {
                     await ownedSession(sessionId);
                     assertActive();

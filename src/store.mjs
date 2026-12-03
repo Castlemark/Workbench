@@ -3,7 +3,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { WorkbenchError, requireValue } from './errors.mjs';
 export { WorkbenchError } from './errors.mjs';
-import { acceptsStepSkillInput, freestyleWorkflow, isFreestyle, workflowFor, workflows, skillPrompt, transitionsFor } from './workflows.mjs';
+import { acceptsStepSkillInput, catalogWorkflowFor, hasWorkflowSteps, isFreestyle, workflowFor, workflowCatalog, skillPrompt, transitionsFor } from './workflows.mjs';
 import { hasStepDelivery, isStepDeliveryRejected, needsDeliveryVerification, restorableChat } from './step-state.mjs';
 import { closeProjectWorkflow, completionSummaryTarget, readCompletionSummary, readProjectDocument, scanProjectWorkflows } from './project-workflows.mjs';
 import { dashboardItems, isTrackerFolder, linkProjects } from './dashboard-projection.mjs';
@@ -207,7 +207,7 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
         const projectWorkflows = await scan();
         const items = dashboardItems(state.items, projectWorkflows);
         const branch = manageWorkflowBranches ? { currentBranch: await currentWorkflowBranch(projectRoot) } : {};
-        return { ...state, items, workflows: [...workflows, freestyleWorkflow], artifact: file, projectWorkflows, references: await references(), ...branch };
+        return { ...state, items, workflows: workflowCatalog, artifact: file, projectWorkflows, references: await references(), ...branch };
     }
 
     let repositoryUrl;
@@ -224,10 +224,11 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
 
     async function createWork(input) {
         object(input, ['revision', 'workflow', 'title', 'context']);
-        const freestyle = isFreestyle(input);
-        requireValue(freestyle || workflowFor(input.workflow), 'Unknown workflow.');
+        const workflow = catalogWorkflowFor(input.workflow);
+        requireValue(workflow, 'Unknown workflow.');
+        const guided = hasWorkflowSteps(workflow);
         requireValue(text(input.title, 160), 'Provide a title of 1-160 characters.');
-        if (freestyle) requireValue(input.context === undefined, 'Freestyle takes only a title.');
+        if (!guided) requireValue(input.context === undefined, 'Freestyle takes only a title.');
         else requireValue(text(input.context, 12000, true), 'Context must be text of at most 12000 characters.');
         let createdId;
         await mutate(input, state => {
@@ -235,8 +236,8 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
             state.items.push({
                 id: createdId, workflow: input.workflow, title: input.title.trim(),
                 updatedAt: new Date().toISOString(),
-                ...(!freestyle && {
-                    context: input.context, currentStepId: workflowFor(input.workflow).start, history: [], status: 'ready',
+                ...(guided && {
+                    context: input.context, currentStepId: workflow.start, history: [], status: 'ready',
                     messageId: null, error: null
                 })
             });
@@ -271,13 +272,13 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
         });
     }
 
-    function restartFreestyle(input) {
+    function restartFreestyle(input, restart) {
         object(input, ['workId', 'sessionId', 'confirmed']);
         requireValue(input.confirmed === true && typeof input.sessionId === 'string' && /^[\w.-]{1,200}$/.test(input.sessionId),
             'Confirm starting a fresh Freestyle conversation.');
-        return withFreestyle(input.workId, async () => {
-            await updateFreestyleLink(input.workId, input.sessionId, undefined);
-            await release(input.sessionId);
+        return withFreestyle(input.workId, async work => {
+            requireValue(work.sessionId === input.sessionId, 'The saved conversation changed. Reopen this item before trying again.', 'STALE_STATE');
+            await restart(input.sessionId, () => updateFreestyleLink(input.workId, input.sessionId, undefined));
             return { sessionId: null };
         });
     }

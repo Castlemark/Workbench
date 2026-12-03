@@ -24,11 +24,11 @@ test('repository setup gates workflow creation until the skill writes its config
     const reserved = Promise.withResolvers();
     const delivered = Promise.withResolvers();
     const hub = {
-        async start({ skill, prompt, attachments, reserveSession }) {
+        async start({ skill, prompt, attachments, acquireSessionId }) {
             assert.equal(skill, projectSetupSkill);
             assert.match(prompt, /Follow the skill's confirmation steps/);
             assert.equal(attachments[0].data.length, 80000);
-            sessionId = await reserveSession();
+            sessionId = await acquireSessionId();
             assert.equal(await readFile(attemptFile, 'utf8'), sessionId);
             reserved.resolve();
             await delivered.promise;

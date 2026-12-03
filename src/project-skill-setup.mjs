@@ -75,7 +75,7 @@ export function createProjectSkillSetup(repo, hub, attemptFile) {
                         settings, prompt: note ? `${prompt}\n\nMessage from the user for this step:\n\n${note}` : prompt,
                         skill: projectSetupSkill, attachments,
                         generatedRequest: { kind: 'setup', title: 'Set up repository skills', promptLength: prompt.length, noteLength: note?.length },
-                        reserveSession: async () => {
+                        acquireSessionId: async () => {
                             const id = randomUUID();
                             await mkdir(path.dirname(attemptFile), { recursive: true });
                             const temporary = `${attemptFile}.tmp`;

@@ -1,5 +1,5 @@
 import { graphRenderKey, observeWorkflowMotion, paintSessionActivity, renderGraph } from './graph.mjs';
-import { freestyleWorkflow, isFreestyle, skillPrompt, transitionsFor } from './workflows.mjs';
+import { catalogWorkflowFor, hasWorkflowSteps, isFreestyle, skillPrompt, transitionsFor } from './workflows.mjs';
 import { hasStepDelivery, isStepDeliveryRejected, isStepDeliveryUncertain, restorableChat } from './step-state.mjs';
 import { createChat } from './chat.mjs';
 import { installDocumentPreviews } from './preview.mjs';
@@ -27,6 +27,7 @@ let activity;
 let activitySessionId;
 const closeErrors = new Map();
 const activeSection = $('#active');
+const activeContent = $('#active-content');
 activeSection.append($('#chat-template').content.cloneNode(true));
 const chat = createChat({ token, request, restoreChat });
 const completionDialog = $('#complete-workflow-dialog');
@@ -92,7 +93,7 @@ async function confirmWorkflowCompletion(work, step) {
         : 'Record the workflow as complete. There is no workflow branch to deliver.';
     finishAndDeliver.hidden = true;
     finishAndDeliver.disabled = true;
-    completionDialog.className = `chat-frame completion-dialog ${$('#active').className}`;
+    completionDialog.className = `chat-frame completion-dialog ${state.workflows.find(flow => flow.id === work.workflow)?.accent ?? ''}`;
     cancel.onclick = close.onclick = () => {
         if (completionDialog.getAttribute('closedby') !== 'none') completionDialog.close();
     };
@@ -512,8 +513,8 @@ function renderCatalog() {
         const card = element('button', undefined, `workflow-card ${workflow.accent}`);
         card.type = 'button';
         card.disabled = Boolean(state.skillSetup);
-        card.append(element('span', workflow.id === freestyleWorkflow.id
-            ? `0${index + 1} / CHAT` : `0${index + 1} / ${workflow.steps.length} SKILL NODES`, 'number'),
+        card.append(element('span', hasWorkflowSteps(workflow)
+            ? `0${index + 1} / ${workflow.steps.length} SKILL NODES` : `0${index + 1} / CHAT`, 'number'),
             element('h3', workflow.title), element('p', workflow.description),
             element('span', 'Start a work item \u2192', 'choose'));
         card.onclick = () => {
@@ -588,12 +589,10 @@ function render() {
     renderActive();
 }
 
-function showProjectSetup(active) {
+function showProjectSetup() {
     const { skill, sessionId } = state.skillSetup;
     if (chat.keepsSetupOpen(sessionId)) return;
     if (chat.isOpen()) chat.close();
-    clearActiveContent(active);
-    active.className = '';
     const work = { id: 'project-skill-setup', title: 'Set up repository skills', sessionId };
     const step = { title: 'Setup', skill };
     const workflow = { title: 'Repository', accent: 'orange', steps: [step] };
@@ -606,7 +605,7 @@ function showProjectSetup(active) {
                 const next = await request('project-skill-setup/finish', {});
                 await chat.leaveSetup();
                 applySnapshot(next);
-                active.classList.add('surface-reveal');
+                activeContent.classList.add('surface-reveal');
                 $('#new-work-button').focus({ preventScroll: true });
             } finally {
                 busy = false;
@@ -632,44 +631,35 @@ function showProjectSetup(active) {
     });
 }
 
-function clearActiveContent(active) {
-    for (const child of [...active.children]) {
-        if (child.id !== 'chat-dialog') child.remove();
-    }
-}
-
 function renderActive(force = false) {
-    const active = $('#active');
+    const active = activeContent;
     const work = state.items.find(item => item.id === selected);
     const workflow = state.workflows.find(flow => flow.id === work?.workflow);
-    if (!state.skillSetup && isFreestyle(work)) {
-        if (chat.keepsInlineOpen(work.id)) return;
+    if (state.skillSetup || isFreestyle(work)) {
+        if (state.skillSetup ? chat.keepsSetupOpen(state.skillSetup.sessionId) : chat.keepsInlineOpen(work.id)) return;
         activeView?.stopGraphMotion?.();
-        activeView = { workId: work.id };
+        activeView = undefined;
         if (chat.isOpen()) chat.close();
-        clearActiveContent(active);
+        active.replaceChildren();
         active.className = '';
-        void chat.openFreestyle({ work, workflow });
+        if (state.skillSetup) showProjectSetup();
+        else void chat.openFreestyle({ work, workflow });
         return;
     }
     const references = work ? referenceContext(state) : undefined;
-    const key = JSON.stringify([work, workflow, references && { ...references, documents: [...references.documents] }, state.skillSetup, state.currentBranch]);
+    const key = JSON.stringify([work, workflow, references && { ...references, documents: [...references.documents] }, state.currentBranch]);
     if (!force && key === activeView?.key) return;
     const sameWork = work && activeView?.workId === work.id;
     const oldGraph = sameWork && active.querySelector(':scope > .graph-viewport');
-    const graphKey = work && !isFreestyle(work) && graphRenderKey(workflow, work);
-    const reuseGraph = !state.skillSetup && oldGraph && activeView.graphKey === graphKey;
+    const graphKey = work && graphRenderKey(workflow, work);
+    const reuseGraph = oldGraph && activeView.graphKey === graphKey;
     const scroll = oldGraph ? [oldGraph.scrollLeft, oldGraph.scrollTop] : null;
     const focused = oldGraph?.contains?.(document.activeElement) ? document.activeElement : null;
     const stopGraphMotion = reuseGraph ? activeView.stopGraphMotion : undefined;
     if (!reuseGraph) activeView?.stopGraphMotion?.();
     activeView = { key, graphKey, workId: work?.id, stopGraphMotion };
-    if (state.skillSetup) {
-        showProjectSetup(active);
-        return;
-    }
     chat.closeInline();
-    clearActiveContent(active);
+    active.replaceChildren();
     active.className = '';
     if (!work) {
         const empty = element('div', undefined, 'empty');
@@ -679,7 +669,7 @@ function renderActive(force = false) {
         active.append(empty);
         return;
     }
-    active.className = workflow.accent;
+    active.classList.add(workflow.accent);
     active.append(element('p', `${workflow.title.toUpperCase()} / ${work.closed ? 'CLOSED' : work.currentStepId === null ? 'COMPLETED' : 'IN PROGRESS'}`, 'eyebrow'));
     const heading = element('div', undefined, 'active-heading');
     heading.append(element('h2', work.title, 'active-title'), closeControl(work));
@@ -777,16 +767,14 @@ function renderActive(force = false) {
     active.append(context);
 }
 
-function newWorkFields() {
-    const workflow = $('#workflow').value;
-    return { workflow, title: $('#title').value, ...(!isFreestyle({ workflow }) && { context: $('#context').value }) };
+function selectedWorkflow() {
+    return state && catalogWorkflowFor($('#workflow').value, state.workflows);
 }
 
 function syncCreateForm() {
     const button = $('#create-submit');
-    const fields = newWorkFields();
-    const workflow = state?.workflows.find(candidate => candidate.id === fields.workflow);
-    $('#context').hidden = $('label[for="context"]').hidden = !Object.hasOwn(fields, 'context');
+    const workflow = selectedWorkflow();
+    $('#context').hidden = $('label[for="context"]').hidden = !hasWorkflowSteps(workflow);
     button.className = workflow ? `primary ${workflow.accent}` : 'primary';
 }
 
@@ -815,7 +803,11 @@ $('#create-form').onsubmit = async event => {
     event.preventDefault();
     if (!state || state.skillSetup) return;
     $('#create-error').hidden = true;
-    const created = await update('create', { revision: state.revision, ...newWorkFields() });
+    const workflow = selectedWorkflow();
+    const created = await update('create', {
+        revision: state.revision, workflow: $('#workflow').value, title: $('#title').value,
+        ...(hasWorkflowSteps(workflow) && { context: $('#context').value })
+    });
     if (created) {
         $('#title').value = '';
         $('#context').value = '';

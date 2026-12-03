@@ -160,6 +160,8 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
     let fusionTier;
     const fusionRoutingIds = new Set();
     const live = new Map();
+    const restartingConversations = new Set();
+    const sendingTurns = new Map();
     const attaching = new Map();
     const savedStatuses = new Map();
     // Test harness only: neither effective policy nor a compatible plugin is available to the production host.
@@ -669,6 +671,7 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
     async function attach(sessionId, { workflowChat = false, standard = false } = {}) {
         requireValue(sessionIdText(sessionId), 'A valid session ID is required.');
         if (closingDesktopSessions.has(sessionId)) await closingDesktopSessions.get(sessionId);
+        requireValue(!restartingConversations.has(sessionId), 'Wait for the conversation to finish closing.', 'SESSION_BUSY');
         if (attaching.has(sessionId)) return attaching.get(sessionId).ready;
         const existing = live.get(sessionId);
         requireValue(!existing?.desktopConnecting, 'Wait for desktop computer use to connect.', 'SESSION_BUSY');
@@ -853,13 +856,13 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
         return result.prompt;
     }
 
-    async function createSession(settings, { previousSessionId, reserveSession, recoverFirstTurn = false, workflowChat = false }) {
+    async function createSession(settings, { previousSessionId, acquireSessionId, persistSessionId, workflowChat = false }) {
         const ordinaryClient = await client();
         const epoch = fixtureEpoch;
         const { directory: fixture, reason } = computerUseEnabled ? await fixtureAvailability() : {};
         requireValue(!reason, reason, 'FORBIDDEN');
         if (previousSessionId) await remove(previousSessionId);
-        const sessionId = reserveSession && !recoverFirstTurn ? await reserveSession() : randomUUID();
+        const sessionId = acquireSessionId ? await acquireSessionId() : randomUUID();
         const fixtureOwner = fixture ? {} : undefined;
         if (fixtureOwner) {
             if (epoch !== fixtureEpoch) {
@@ -867,7 +870,7 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
             }
             fixtureIds.add(sessionId);
         }
-        let creationRequested = false;
+        let creationOutcome = 'not-created';
         const connection = await selectChatProfile(!fixture && workflowChat);
         try {
             const entry = await register(sessionId, async onEvent => {
@@ -883,9 +886,9 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
                     ...sessionConfig(settings), sessionId, onEvent, ...(fixture ? { pluginDirectories: [fixture] } : {}),
                     ...(connection.client && desktopElicitation(sessionId, connection))
                 };
-                if (recoverFirstTurn) {
+                if (persistSessionId) {
                     requireValue(live.has(sessionId), 'The session was closed before creation.', 'SESSION_UNAVAILABLE');
-                    await reserveSession(sessionId);
+                    await persistSessionId(sessionId);
                     requireValue(live.has(sessionId), 'The session was closed before creation.', 'SESSION_UNAVAILABLE');
                     if (fixture) {
                         const block = fixturePolicyBlock();
@@ -894,8 +897,13 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
                     }
                 }
                 requireCurrentProfile(connection);
-                creationRequested = true;
-                return copilot.createSession(config);
+                creationOutcome = 'unknown';
+                try {
+                    return await copilot.createSession(config);
+                } catch (error) {
+                    if ([-32601, -32602].includes(error.code)) creationOutcome = 'not-created';
+                    throw error;
+                }
             }, settings, undefined, fixtureOwner, connection);
             if (connection.client) {
                 try {
@@ -915,11 +923,7 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
                 await stopOwnedClient(fixtureOwner?.client ?? connection.client);
             }
             const message = `Cannot create the session: ${error.message}`;
-            if (recoverFirstTurn) {
-                // A protocol rejection (method not found or invalid params) did not execute creation.
-                // A disconnect, cancellation, or generic SDK error can arrive after creation.
-                const creationOutcome = !creationRequested || [-32601, -32602].includes(error.code)
-                    ? 'not-created' : 'unknown';
+            if (persistSessionId) {
                 throw Object.assign(new AgentError(creationOutcome === 'not-created' ? 'AGENT_UNAVAILABLE' : 'DELIVERY_FAILED', message),
                     { creationOutcome });
             }
@@ -927,7 +931,7 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
         }
     }
 
-    async function start({ previousSessionId = null, reuse = false, settings: requested, prompt, skill, attachments, reserveSession, generatedRequest }) {
+    async function start({ previousSessionId = null, reuse = false, settings: requested, prompt, skill, attachments, acquireSessionId, generatedRequest }) {
         const settings = validateSettings(requested, await loadCatalog());
         const files = validateAttachments(attachments);
         requireValue(typeof prompt === 'string' && prompt.trim(), 'A prompt is required.');
@@ -939,7 +943,7 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
         const workflowChat = generatedRequest?.kind === 'step';
         const entry = reuse
             ? generatedRequest?.kind === 'setup' ? await attachWithoutDesktop(previousSessionId) : await attach(previousSessionId, { workflowChat })
-            : await createSession(settings, { previousSessionId, reserveSession, workflowChat });
+            : await createSession(settings, { previousSessionId, acquireSessionId, workflowChat });
         if (reuse) await configure(previousSessionId, settings, {
             rememberPermissionMode, permissionRejectionCode: 'PERMISSION_MODE_REJECTED'
         });
@@ -964,7 +968,21 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
         }
     }
 
-    async function send(sessionId, { prompt, attachments, mode, clientTurnId, skill, command, resume }, { workflowChat = false, firstTurn } = {}) {
+    async function send(sessionId, input, options) {
+        if (!sessionId) return deliverTurn(sessionId, input, options);
+        requireValue(!restartingConversations.has(sessionId), 'Wait for the conversation to finish closing.', 'SESSION_BUSY');
+        sendingTurns.set(sessionId, (sendingTurns.get(sessionId) ?? 0) + 1);
+        try {
+            await options?.assertOwned?.();
+            return await deliverTurn(sessionId, input, options);
+        } finally {
+            const count = sendingTurns.get(sessionId) - 1;
+            if (count) sendingTurns.set(sessionId, count);
+            else sendingTurns.delete(sessionId);
+        }
+    }
+
+    async function deliverTurn(sessionId, { prompt, attachments, mode, clientTurnId, skill, command, resume }, { workflowChat = false, firstTurn } = {}) {
         requireValue(typeof prompt === 'string' && (prompt.trim() || attachments?.length), 'Write a message or attach a file.');
         requireValue(mode === undefined || agentModes.includes(mode), 'Unknown agent mode.');
         requireValue(clientTurnId === undefined || sessionIdText(clientTurnId), 'Invalid client turn ID.');
@@ -988,7 +1006,7 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
         });
         if (firstTurn) {
             const settings = validateSettings(firstTurn.settings ?? {}, await loadCatalog());
-            entry = await createSession(settings, { reserveSession: firstTurn.reserveSession, recoverFirstTurn: true, workflowChat });
+            entry = await createSession(settings, { persistSessionId: firstTurn.persistSessionId, workflowChat });
             assertFirstTurnActive(entry);
             const applied = await initialPermissionMode(entry.session, settings.permissionMode);
             assertFirstTurnActive(entry);
@@ -1674,6 +1692,33 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
         return live.has(sessionId) || Boolean(await (await client()).getSessionMetadata(sessionId));
     }
 
+    const idleForClosing = entry => ['idle', 'stopped'].includes(entry.status) && !entry.pending.size && !entry.deliveries
+        && !entry.configuring && !entry.compacting && !entry.summarizing && !entry.assisting.size && !entry.desktopConnecting;
+
+    async function restartConversation(sessionId, unlink) {
+        const message = 'Wait for the conversation to become idle before starting fresh.';
+        requireValue(!restartingConversations.has(sessionId) && !sendingTurns.has(sessionId), message, 'SESSION_BUSY');
+        restartingConversations.add(sessionId);
+        try {
+            try {
+                await attaching.get(sessionId)?.ready;
+            } catch (error) {
+                if (error.code !== 'SESSION_UNAVAILABLE') throw error;
+            }
+            const entry = live.get(sessionId);
+            if (entry?.opening && !entry.session) await entry.opening;
+            if (entry && live.get(sessionId) === entry) {
+                requireValue(idleForClosing(entry), message, 'SESSION_BUSY');
+                const { processing } = await entry.session.rpc.metadata.isProcessing();
+                requireValue(!processing && idleForClosing(entry), message, 'SESSION_BUSY');
+            }
+            await unlink();
+            await release(sessionId).catch(error => log(`Closing detached conversation failed: ${error.message}`));
+        } finally {
+            restartingConversations.delete(sessionId);
+        }
+    }
+
     async function remove(sessionId, { strict = false, requireIdle = false, allowMissing = false } = {}) {
         const removeMedia = () => chatMedia.remove(sessionId).catch(error => log(`Removing chat media failed: ${error.message}`));
         if (!strict && fixtureIds.has(sessionId)) {
@@ -1683,8 +1728,7 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
         if (allowMissing && !await hasSession(sessionId)) return;
         if (strict) {
             const entry = requireIdle ? await attach(sessionId) : undefined;
-            const idle = () => ['idle', 'stopped'].includes(entry.status) && !entry.pending.size && !entry.deliveries
-                && !entry.configuring && !entry.compacting && !entry.summarizing && !entry.assisting.size;
+            const idle = () => idleForClosing(entry);
             const message = 'Wait for the setup agent to finish.';
             if (entry) {
                 requireValue(!entry.deleting && idle(), message, 'SESSION_BUSY');
@@ -1751,5 +1795,5 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
         return live.has(sessionId) && !attaching.has(sessionId) ? activity()[sessionId] : saved;
     }
 
-    return { warmClient, catalog, listSkills, listCommands, start, send, configure, summarize, respond, subscribe, olderHistory, sessionInfo, mcpInfo, compact, abort, release, remove, hasSession, stop, busyCount, activity, activityFor, computerUseState, setComputerUseEnabled, enableDesktopForChat: id => setDesktopForChat(id, true), disableDesktopForChat: id => setDesktopForChat(id, false), closeDesktopSessions, readChatMedia: chatMedia.read, isLive: sessionId => live.has(sessionId) };
+    return { warmClient, catalog, listSkills, listCommands, start, send, configure, summarize, respond, subscribe, olderHistory, sessionInfo, mcpInfo, compact, abort, release, restartConversation, remove, hasSession, stop, busyCount, activity, activityFor, computerUseState, setComputerUseEnabled, enableDesktopForChat: id => setDesktopForChat(id, true), disableDesktopForChat: id => setDesktopForChat(id, false), closeDesktopSessions, readChatMedia: chatMedia.read, isLive: sessionId => live.has(sessionId) };
 }

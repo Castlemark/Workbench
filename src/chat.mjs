@@ -358,12 +358,9 @@ export function createChat({ token, request, restoreChat }) {
     }
 
     function sessionInteractionReady() {
-        const draftOnly = context?.starting || (context?.freestyle && !context.sessionId);
-        const conversationReady = !context?.freestyle || (context.sessionId
-            ? session.conversation.phase !== 'restarting'
-            : session.conversation?.phase === 'draft' && !session.submitting);
-        return !session.loading && !context?.desktopConnecting && conversationReady
-            && Boolean(draftOnly ? context.catalogReady : session.hasSnapshot);
+        if (session.loading || context?.desktopConnecting) return false;
+        if (context?.freestyle) return session.conversationReady && Boolean(context.sessionId || context.catalogReady);
+        return Boolean(context?.starting ? context.catalogReady : session.hasSnapshot);
     }
 
     function currentActions() {
@@ -371,7 +368,7 @@ export function createChat({ token, request, restoreChat }) {
             readOnly: isReadOnly(), starting: context?.starting, stepSkill: context?.skill, completing: context?.completing,
             loading: !sessionInteractionReady(),
             submitting: session.submitting, attaching: projectFileAttachment !== undefined && projectFileAttachment === context,
-            deliveryUncertain: session.deliveryUncertain || Boolean(session.conversation?.turnId), compacting: info?.compacting,
+            deliveryUncertain: session.deliveryUncertain || session.conversationBlocked, compacting: info?.compacting,
             status: view?.status, sessionId: context?.sessionId, hasSnapshot: session.hasSnapshot,
             waiting: view?.pending.size > 0 || Boolean(context?.branchQuestion), finishStatus: finish?.status, resuming: session.resuming,
             freestyle: context?.freestyle
@@ -401,8 +398,7 @@ export function createChat({ token, request, restoreChat }) {
         readOnlyBadge.hidden = !readOnly;
         syncRestoreButton();
         freestyleRestart.hidden = !context?.freestyle;
-        freestyleRestart.disabled = !context?.sessionId || session.conversation?.phase === 'restarting' || session.loading
-            || session.submitting || session.deliveryUncertain || context.desktopConnecting
+        freestyleRestart.disabled = !session.canRestartConversation || context?.desktopConnecting
             || info?.compacting || view?.status === 'busy'
             || (view?.status !== 'unavailable' && view?.pending.size > 0);
         input.readOnly = waitingForSession || !actions.editable;
@@ -560,9 +556,14 @@ export function createChat({ token, request, restoreChat }) {
 
     function syncSessionControls() {
         loading.hidden = !session.loading;
+        syncConnectionFeedback();
         log.setAttribute('aria-busy', String(session.loading));
         syncInteractionControls();
         syncWorkingIndicator();
+    }
+
+    function syncConnectionFeedback() {
+        $('#chat-feedback').hidden = loading.hidden && $('#chat-reopen-error').hidden;
     }
 
     function syncWorkingIndicator() {
@@ -2312,7 +2313,6 @@ export function createChat({ token, request, restoreChat }) {
                 if (!terminal) return;
                 session.acknowledge(pendingSkillTurn, false);
                 log.querySelector('.chat-start-feedback')?.remove();
-                if (opening.freestyle) session.conversationDisconnected();
                 showError(message);
             }
         });
@@ -2351,6 +2351,7 @@ export function createChat({ token, request, restoreChat }) {
         const reopenNotice = $('#chat-reopen-error');
         reopenNotice.hidden = true;
         reopenNotice.replaceChildren();
+        syncConnectionFeedback();
         resetView();
         context.liveTickets = isTicketImplementation();
         ticketPanel.open = context.liveTickets;
@@ -2379,7 +2380,10 @@ export function createChat({ token, request, restoreChat }) {
 
     async function show(opening) {
         if (!dialog.open) {
-            if (opening.presentation === 'inline') dialog.show();
+            if (opening.presentation === 'inline') {
+                dialog.classList.toggle('surface-reveal', motionAllowed());
+                dialog.show();
+            }
             else dialog.showModal();
         }
         input.focus();
@@ -2566,51 +2570,40 @@ export function createChat({ token, request, restoreChat }) {
 
     let conversationTurnAction;
 
-    function renderConversation({ phase, sessionId, turnId, error }, feedback) {
+    function renderConversation({ status, lookupError, retry, turnId, turnAction, restarted, ...feedback }) {
         const notice = $('#chat-reopen-error');
         notice.replaceChildren();
         notice.hidden = true;
         conversationTurnAction?.remove();
         conversationTurnAction = undefined;
-        const retry = label => button(label, 'quiet', () => session.retryConversation());
-        if (phase === 'lookup-failed') {
-            const message = error.code === 'STORAGE_BUSY' ? 'This conversation is busy.'
-                : `Could not check the saved conversation. ${error.message}`;
-            notice.append(`${message} `, retry('Retry'));
-        } else if (phase === 'connection-failed') {
-            notice.append(retry('Retry connection'));
-        } else if (phase === 'check-turn-failed' && !turnId) {
-            notice.append(retry('Check conversation'));
+        const retryButton = kind => button({ lookup: 'Retry', connect: 'Retry connection', check: 'Check conversation' }[kind],
+            'quiet', () => session.retryConversation());
+        if (lookupError) {
+            const message = lookupError.code === 'STORAGE_BUSY' ? 'This conversation is busy.'
+                : `Could not check the saved conversation. ${lookupError.message}`;
+            notice.append(`${message} `);
         }
+        if (retry && turnAction !== 'check') notice.append(retryButton(retry));
         notice.hidden = !notice.childNodes.length;
-        if (turnId && phase !== 'restarting') {
+        syncConnectionFeedback();
+        if (turnAction) {
             session.replayPending(({ bubble }, id) => {
                 if (id !== turnId) return;
-                conversationTurnAction = phase === 'check-turn-failed' ? retry('Check conversation')
-                    : sessionId ? button('Dismiss unconfirmed turn', 'quiet', () => session.dismissUnconfirmedTurn(id)) : undefined;
-                if (conversationTurnAction) bubble.append(conversationTurnAction);
+                conversationTurnAction = turnAction === 'check' ? retryButton('check')
+                    : button('Dismiss unconfirmed turn', 'quiet', () => session.dismissUnconfirmedTurn(id));
+                bubble.append(conversationTurnAction);
             });
         }
-        if (feedback?.restarted) {
+        if (restarted) {
             delete context.desktopUse;
             context.readOnly = false;
             clearSessionInfo();
             resetView();
         }
-        if (feedback && 'error' in feedback) showError(feedback.error);
-        switch (phase) {
-            case 'looking-up': setStatus('loading'); break;
-            case 'linked':
-                if (feedback?.attaching) setStatus('loading');
-                else syncInteractionControls();
-                break;
-            case 'lookup-failed': setStatus('retry-open'); break;
-            case 'connection-failed':
-            case 'unavailable': setStatus('unavailable'); break;
-            case 'draft': setStatus('idle'); break;
-            default: syncInteractionControls(); break;
-        }
-        if (feedback?.restarted) input.focus();
+        if ('error' in feedback) showError(feedback.error);
+        if (status) setStatus(status);
+        else syncInteractionControls();
+        if (restarted) input.focus();
     }
 
     freestyleRestart.onclick = () => {
@@ -2708,37 +2701,33 @@ export function createChat({ token, request, restoreChat }) {
                 pendingSkill.status.textContent = 'Loading session\u2026';
                 connectStartedSession(sessionId, pendingSkill);
             } else {
-                const send = async () => {
+                const firstTurn = opening.freestyle && !opening.sessionId;
+                const send = () => {
                     const turn = { prompt: message, clientTurnId: clientTurnId ?? undefined,
                         attachments: payload, skill, command: command?.name, resume: resume ? true : undefined
                     };
-                    if (!opening.freestyle || opening.sessionId) {
-                        return request('agent/send', { ...turn, sessionId: opening.sessionId });
-                    }
-                    return session.sendFirstTurn(() => request('freestyle/send', { ...turn, workId: opening.workId, settings }));
+                    return firstTurn ? request('freestyle/send', { ...turn, workId: opening.workId, settings })
+                        : request('agent/send', { ...turn, sessionId: opening.sessionId });
                 };
                 if (pendingMessage) {
-                    const delivery = await session.deliver(clientTurnId, { ...pendingMessage, clearDraft: clearSubmittedDraft }, send);
-                    if (!delivery || context !== opening || !dialog.open) return;
-                    if (delivery.state === 'sent') {
-                        pendingMessage.status.className = 'chat-notice';
-                        pendingMessage.status.textContent = 'Sent \u00b7 waiting for transcript';
-                    } else if (delivery.state === 'rejected') {
-                        showError(delivery.error.message);
-                        if (opening.freestyle && !opening.sessionId) {
-                            if (skill && ['SKILL_UNAVAILABLE', 'PERMISSION_MODE_REJECTED'].includes(delivery.error.code)) {
+                    function showDelivery(delivery) {
+                        if (!delivery || context !== opening || !dialog.open) return;
+                        if (delivery.state === 'sent') {
+                            pendingMessage.status.className = 'chat-notice';
+                            pendingMessage.status.textContent = 'Sent \u00b7 waiting for transcript';
+                        } else if (delivery.state === 'rejected') {
+                            showError(delivery.error.message);
+                            if (firstTurn && skill && ['SKILL_UNAVAILABLE', 'PERMISSION_MODE_REJECTED'].includes(delivery.error.code)) {
                                 opening.rejectedSkill = { draft, entry };
                             }
-                            await session.checkFirstTurn();
-                        }
-                    } else {
-                        pendingMessage.status.className = 'chat-error';
-                        pendingMessage.status.setAttribute('role', 'alert');
-                        pendingMessage.status.textContent = `Delivery unconfirmed. Check the conversation before resending. ${delivery.error.message}`;
-                        if (opening.freestyle && !opening.sessionId) {
-                            await session.checkFirstTurn(clientTurnId);
+                        } else {
+                            pendingMessage.status.className = 'chat-error';
+                            pendingMessage.status.setAttribute('role', 'alert');
+                            pendingMessage.status.textContent = `Delivery unconfirmed. Check the conversation before resending. ${delivery.error.message}`;
                         }
                     }
+                    showDelivery(await session.deliver(clientTurnId, { ...pendingMessage, clearDraft: clearSubmittedDraft },
+                        send, firstTurn ? { onFailure: showDelivery } : undefined));
                     return;
                 }
                 const result = await send();
@@ -2767,7 +2756,7 @@ export function createChat({ token, request, restoreChat }) {
         } finally {
             session.endSubmission(submission);
             if (context === opening && dialog.open && !opening.branchQuestion && !session.deliveryUncertain
-                && !session.conversation?.turnId && !input.disabled) input.focus();
+                && !session.conversationBlocked && !input.disabled) input.focus();
         }
     }
 
@@ -3099,6 +3088,11 @@ export function createChat({ token, request, restoreChat }) {
         dialog.close();
     }
     dialog.addEventListener('close', () => { if (!dialog.open) teardown(); });
+    function clearEntrance(event) {
+        if (event.target === dialog && event.animationName === 'surface-reveal') dialog.classList.remove('surface-reveal');
+    }
+    dialog.addEventListener('animationend', clearEntrance);
+    dialog.addEventListener('animationcancel', clearEntrance);
     $('#chat-close').onclick = () => { if (!context?.setup) close(); };
     restoreButton.onclick = async () => {
         const opening = context;
@@ -3227,7 +3221,7 @@ export function createChat({ token, request, restoreChat }) {
     async function openFreestyle({ work, workflow }) {
         const opening = context = {
             workId: work.id, starting: false, readOnly: false, freestyle: true, presentation: 'inline',
-            get sessionId() { return session.conversation?.sessionId; }
+            get sessionId() { return session.linkedSessionId; }
         };
         finish = null;
         prepare(work, undefined, workflow);
@@ -3251,7 +3245,8 @@ export function createChat({ token, request, restoreChat }) {
             && (!sessionId || context.sessionId === sessionId || session.submitting || session.deliveryUncertain),
         async leaveSetup() {
             dialog.dataset.leaving = '';
-            await Promise.allSettled(dialog.getAnimations().map(animation => animation.finished));
+            const dismiss = dialog.getAnimations().find(animation => animation.animationName === 'surface-dismiss');
+            if (dismiss) await Promise.allSettled([dismiss.finished]);
         }
     };
 }

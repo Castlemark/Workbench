@@ -116,25 +116,26 @@ test('conversation recovery retries only the operation that failed and never sen
             if (result instanceof Error) throw result;
             return result;
         },
-        attach: id => calls.push(`attach:${id}`),
+        attach(id) {
+            calls.push(`attach:${id}`);
+            session.connect(id, { mode: 'live', onError() {} });
+        },
         restart: id => calls.push(`restart:${id}`),
         render() {}
     });
     await session.retryConversation();
-    const rejected = await session.deliver('turn', {
+    await session.deliver('turn', {
         bubble: { remove: () => calls.push('remove') }, clearDraft: assert.fail
-    }, () => session.sendFirstTurn(async () => {
+    }, async () => {
         calls.push('send');
         throw fail('NETWORK_ERROR');
-    }));
-    assert.equal(rejected.state, 'uncertain');
-    await session.checkFirstTurn('turn');
+    }, { onFailure: result => assert.equal(result.state, 'uncertain') });
     await session.retryConversation();
-    session.conversationDisconnected();
+    EventStream.current.onerror();
     await session.retryConversation();
     session.dismissUnconfirmedTurn('turn');
     await session.restartConversation();
     assert.deepEqual(calls, ['lookup', 'lookup', 'send', 'lookup', 'lookup', 'attach:original',
         'attach:original', 'remove', 'restart:original']);
-    assert.equal(session.conversation.sessionId, undefined);
+    assert.equal(session.linkedSessionId, undefined);
 });

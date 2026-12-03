@@ -37,7 +37,7 @@
                     <div class="item-list scroll-edge-fade"></div>
                 </details>
             </aside>
-            <section id="active" aria-label="Active workflow"></section>
+            <section id="active" aria-label="Active workflow"><div id="active-content"></div></section>
         </section>
         <p id="error" role="alert" hidden></p>
     </main>
@@ -88,8 +88,13 @@
         <details id="chat-tickets" class="chat-tickets" hidden>
             <summary><span>Tickets</span></summary>
         </details>
-        <p id="chat-loading" class="chat-loading" role="status" hidden>Loading chat&hellip;</p>
-        <div id="chat-log" class="chat-log" role="log" aria-live="polite" aria-label="Chat transcript" tabindex="-1"></div>
+        <div class="chat-body">
+            <div id="chat-feedback" hidden>
+                <p id="chat-loading" class="chat-loading" role="status" hidden>Loading chat&hellip;</p>
+                <p id="chat-reopen-error" class="chat-error" aria-live="polite" hidden></p>
+            </div>
+            <div id="chat-log" class="chat-log" role="log" aria-live="polite" aria-label="Chat transcript" tabindex="-1"></div>
+        </div>
         <section id="chat-activity" class="chat-activity" aria-label="Agent activity">
             <span id="chat-intent" class="chat-intent" role="status" hidden><span>Analyzing</span></span>
             <details id="chat-subagents" class="chat-subagents" hidden>
@@ -255,7 +260,6 @@
             </div>
             <p id="chat-dictation-status" role="status"></p>
             <p id="chat-error" role="alert" hidden></p>
-            <p id="chat-reopen-error" class="chat-error" role="alert" hidden></p>
         </form>
         <div class="chat-drop" aria-hidden="true">Drop files to attach</div>
     </dialog>

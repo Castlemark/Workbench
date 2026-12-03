@@ -367,7 +367,7 @@ dialog.neutral-dialog.new-work-dialog { max-width: 520px; }
     transform-origin: top center;
 }
 @container workbench-motion style(--motion: full) {
-    :is(.surface-reveal, dialog.chat-dialog[data-presentation="inline"][open]) { animation: surface-reveal var(--surface-reveal-duration) ease-out both; }
+    .surface-reveal { animation: surface-reveal var(--surface-reveal-duration) ease-out both; }
     :is(.surface-reveal, dialog.chat-dialog[data-presentation="inline"][open])[data-leaving] { animation: surface-dismiss var(--fold-duration) ease-in both; }
     .project-chevron { transition: rotate var(--fold-duration) var(--fold-easing); }
     .picker-popover {

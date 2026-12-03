@@ -562,6 +562,58 @@ test('authenticated Freestyle sends share the saved session across concurrent re
     assert.equal(git('branch', '--list'), '* another\n  chosen');
 });
 
+test('Freestyle restart and follow-up sends cannot overlap on the saved session', async t => {
+    const { client, post, get, input, configure } = await freestyleFixture(t);
+    await configure();
+    const { createdId: workId } = await (await post('create', input)).json();
+    const first = await post('freestyle/send', { workId, prompt: 'Start here.', settings });
+    assert.equal(first.status, 200);
+    const { sessionId } = await first.json();
+    const session = client.sessions.get(sessionId);
+    const restart = () => post('freestyle/restart', { workId, sessionId, confirmed: true });
+    const followUp = () => post('agent/send', { sessionId, prompt: 'Follow up.' });
+    const link = async () => (await get(`freestyle/conversation?workId=${workId}`)).json();
+    session.emit('session.idle', {});
+
+    const originalSend = session.send;
+    const sending = Promise.withResolvers();
+    const finishSend = Promise.withResolvers();
+    session.send = async options => {
+        sending.resolve();
+        await finishSend.promise;
+        return originalSend(options);
+    };
+    const pending = followUp();
+    try {
+        await Promise.race([sending.promise, pending.then(() => assert.fail('Follow-up finished before reaching the SDK'))]);
+        const blocked = await restart();
+        assert.equal((await blocked.json()).code, 'SESSION_BUSY');
+        assert.deepEqual(await link(), { sessionId });
+    } finally {
+        finishSend.resolve();
+    }
+    assert.equal((await pending).status, 200);
+    session.emit('session.idle', {});
+
+    const checking = Promise.withResolvers();
+    const finishCheck = Promise.withResolvers();
+    session.rpc.metadata.isProcessing = async () => {
+        checking.resolve();
+        await finishCheck.promise;
+        return { processing: false };
+    };
+    const resetting = restart();
+    try {
+        await Promise.race([checking.promise, resetting.then(() => assert.fail('Restart skipped the idle check'))]);
+        assert.equal((await (await followUp()).json()).code, 'SESSION_BUSY');
+    } finally {
+        finishCheck.resolve();
+    }
+    assert.equal((await resetting).status, 200);
+    assert.deepEqual(await link(), { sessionId: null });
+    assert.equal((await followUp()).status, 404);
+});
+
 test('Freestyle cold reopen recovers the saved transcript and sends the follow-up to that session', async t => {
     const { post, input, configure, restart } = await freestyleFixture(t);
     await configure();
@@ -633,7 +685,7 @@ test('Freestyle remains unstarted when the process exits while preparing SDK cre
             })
         });
         await board.sendFreestyle(workId, (id, reserveSession) =>
-            hub.send(id, { prompt: 'Start a conversation.' }, { firstTurn: { reserveSession } }));
+            hub.send(id, { prompt: 'Start a conversation.' }, { firstTurn: { persistSessionId: reserveSession } }));
     `, artifact, workId], { encoding: 'utf8', timeout: 5000 });
     assert.equal(child.status, 42, child.stderr);
 

@@ -89,9 +89,20 @@ export function createChatSession(token, onChange, EventStream) {
     let conversation;
     let conversationAdapter;
 
-    function setConversation(next, feedback) {
+    function setConversation(next, feedback = {}) {
         conversation = next;
-        conversationAdapter.render(conversation, feedback);
+        const { phase, sessionId, turnId, error } = next;
+        const retry = phase === 'lookup-failed' ? 'lookup' : phase === 'check-turn-failed' ? 'check'
+            : phase === 'connection-failed' ? 'connect' : undefined;
+        const status = feedback.attaching || phase === 'looking-up' ? 'loading'
+            : phase === 'lookup-failed' ? 'retry-open'
+            : ['connection-failed', 'unavailable'].includes(phase) ? 'unavailable'
+            : phase === 'draft' ? 'idle' : undefined;
+        conversationAdapter.render({
+            status, lookupError: retry === 'lookup' ? error : undefined, retry,
+            turnId, turnAction: turnId && phase !== 'restarting' ? retry === 'check' ? 'check' : sessionId ? 'dismiss' : undefined : undefined,
+            ...feedback
+        });
     }
 
     function attachConversation(sessionId, turnId, feedback) {
@@ -131,6 +142,14 @@ export function createChatSession(token, onChange, EventStream) {
         loading = hasSnapshot = false;
     }
 
+    function conversationDisconnected() {
+        if (conversation.phase === 'linked') {
+            setConversation({ ...conversation, phase: 'connection-failed' });
+        } else if (conversation.phase === 'restarting') {
+            conversation = { ...conversation, resumePhase: 'connection-failed' };
+        }
+    }
+
     function setLoading(value) {
         loading = value;
         onChange();
@@ -163,10 +182,19 @@ export function createChatSession(token, onChange, EventStream) {
         get hasSnapshot() { return hasSnapshot; },
         get submitting() { return Boolean(submission); },
         get resuming() { return submission?.resume ?? false; },
-        get deliveryUncertain() {
-            return Boolean(recovery || ['checking-turn', 'check-turn-failed'].includes(conversation?.phase));
+        get deliveryUncertain() { return Boolean(recovery); },
+        get linkedSessionId() { return conversation?.sessionId; },
+        get conversationReady() {
+            if (!conversation) return false;
+            return conversation.sessionId ? conversation.phase !== 'restarting' && hasSnapshot
+                : conversation.phase === 'draft' && !submission;
         },
-        get conversation() { return conversation; },
+        get conversationBlocked() {
+            return Boolean(conversation?.turnId || ['checking-turn', 'check-turn-failed'].includes(conversation?.phase));
+        },
+        get canRestartConversation() {
+            return Boolean(conversation?.sessionId && conversation.phase !== 'restarting' && !loading && !submission);
+        },
         reset() {
             resetActivity();
             conversation = conversationAdapter = undefined;
@@ -174,22 +202,6 @@ export function createChatSession(token, onChange, EventStream) {
         openConversation(adapter) {
             conversationAdapter = adapter;
             return lookupConversation();
-        },
-        async sendFirstTurn(send) {
-            const expected = scope;
-            const result = await send();
-            if (scope === expected) attachConversation(result.sessionId);
-            return result;
-        },
-        checkFirstTurn(turnId) {
-            return lookupConversation({ checkingTurn: true, turnId });
-        },
-        conversationDisconnected() {
-            if (conversation?.phase === 'linked') {
-                setConversation({ ...conversation, phase: 'connection-failed' });
-            } else if (conversation?.phase === 'restarting') {
-                conversation = { ...conversation, resumePhase: 'connection-failed' };
-            }
         },
         retryConversation() {
             if (conversation.phase === 'lookup-failed') return lookupConversation();
@@ -232,6 +244,7 @@ export function createChatSession(token, onChange, EventStream) {
                 onError(message, { terminal }) {
                     hasSnapshot = false;
                     setLoading(!terminal);
+                    if (terminal && conversation && conversation.sessionId === id) conversationDisconnected();
                     onError(message, { terminal });
                 }
             });
@@ -266,24 +279,29 @@ export function createChatSession(token, onChange, EventStream) {
         },
         trackPending,
         acknowledge,
-        async deliver(id, message, send) {
+        async deliver(id, message, send, firstTurn) {
             const expected = scope;
             trackPending(id, message);
+            let result;
             try {
-                await send();
-                if (scope === expected && pending.has(id)) {
-                    const clearDraft = message.clearDraft;
-                    message.clearDraft = undefined;
-                    clearDraft();
-                    return { state: 'sent' };
-                }
+                result = await send();
             } catch (error) {
                 if (scope !== expected || !pending.has(id)) return;
-                if (rejectedDelivery.has(error.code)) {
-                    acknowledge(id, false);
-                    return { state: 'rejected', error };
-                }
-                return { state: 'uncertain', error };
+                const rejected = rejectedDelivery.has(error.code);
+                if (rejected) acknowledge(id, false);
+                const delivery = { state: rejected ? 'rejected' : 'uncertain', error };
+                if (!firstTurn) return delivery;
+                firstTurn.onFailure(delivery);
+                await lookupConversation({ checkingTurn: true, turnId: rejected ? undefined : id });
+                return;
+            }
+            if (scope !== expected) return;
+            if (firstTurn) attachConversation(result.sessionId);
+            if (pending.has(id)) {
+                const clearDraft = message.clearDraft;
+                message.clearDraft = undefined;
+                clearDraft();
+                return { state: 'sent' };
             }
         }
     };
