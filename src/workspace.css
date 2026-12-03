@@ -57,7 +57,7 @@
     padding: clamp(12px, 4vh, 32px) clamp(16px, 5vw, 38px);
 }
 #document-back { justify-self: start; -webkit-app-region: no-drag; }
-#document-scroll { min-block-size: 0; overflow: auto; overscroll-behavior: contain; }
+.surface-scroll-body { min-block-size: 0; overflow: auto; overscroll-behavior: contain; }
 #ticket-title { overflow-wrap: anywhere; }
 #document-overlay { inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; border-radius: 0; background: var(--canvas); }
 #document-overlay #document-kind { color: var(--muted); }
@@ -70,7 +70,8 @@ dialog .eyebrow { color: var(--danger-accent); }
 #close-warning { color: var(--danger-text); font-size: 13px; }
 .dialog-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 12px; margin-top: 24px; }
 .neutral-dialog .dialog-actions > :is(.quiet, .primary) { min-block-size: 36px; margin: 0; padding: 8px 14px; }
-#link-error-dialog { --dialog-width: 560px; }
+#link-error-dialog { --dialog-width: 560px; max-block-size: calc(100dvh - 24px); overflow: hidden; }
+#link-error-dialog[open] { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; }
 #link-issue-preview h3 { margin: 20px 0 4px; font-size: 14px; }
 #link-issue-preview .hint { margin: 0 0 12px; }
 .link-issue-fields { padding: 12px 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }

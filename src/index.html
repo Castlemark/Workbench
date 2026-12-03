@@ -46,17 +46,19 @@
         <div class="dialog-header">
             <div><p class="eyebrow">WORKBENCH / LINKS</p><h2 id="link-error-title"></h2></div>
         </div>
-        <p id="link-error-message" role="status"></p>
-        <section id="link-issue-preview" aria-labelledby="link-issue-heading" hidden>
-            <h3 id="link-issue-heading">GitHub issue preview</h3>
-            <p class="hint">Opens a prefilled issue in Castlemark/Workbench in your default browser. You can edit or discard it before submitting. Workbench does not send the original link or chat text.</p>
-            <div class="link-issue-fields">
-                <p class="eyebrow">TITLE</p>
-                <p id="link-issue-title"></p>
-                <p class="eyebrow">BODY</p>
-                <pre id="link-issue-body"></pre>
-            </div>
-        </section>
+        <div id="link-error-scroll" class="surface-scroll-body scroll-edge-fade" role="region" aria-label="Link details" tabindex="0">
+            <p id="link-error-message" role="status"></p>
+            <section id="link-issue-preview" aria-labelledby="link-issue-heading" hidden>
+                <h3 id="link-issue-heading">GitHub issue preview</h3>
+                <p class="hint">Opens a prefilled issue in Castlemark/Workbench in your default browser. You can edit or discard it before submitting. Workbench does not send the original link or chat text.</p>
+                <div class="link-issue-fields">
+                    <p class="eyebrow">TITLE</p>
+                    <p id="link-issue-title"></p>
+                    <p class="eyebrow">BODY</p>
+                    <pre id="link-issue-body"></pre>
+                </div>
+            </section>
+        </div>
         <div class="dialog-actions">
             <button id="link-error-close" type="button" class="quiet" autofocus>Close</button>
             <button id="link-open-issue" type="button" class="primary">Open issue on GitHub</button>
@@ -64,7 +66,7 @@
     </dialog>
     <main id="document-view" class="document-view" hidden>
         <button id="document-back" type="button" class="quiet">&larr; Back</button>
-        <div id="document-scroll">
+        <div id="document-scroll" class="surface-scroll-body scroll-edge-fade">
             <p id="document-kind" class="eyebrow">WORKBENCH / DOCUMENT</p>
             <h1 id="ticket-title" tabindex="-1">Loading document...</h1>
             <p id="ticket-source" class="hint" role="status"></p>

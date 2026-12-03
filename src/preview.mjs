@@ -1,4 +1,4 @@
-import { documentKind } from './document-content.mjs';
+import { documentKind, scrollToCitation } from './document-content.mjs';
 import { positionOverlay } from './overlay-position.mjs';
 import { linkTarget } from './link-target.mjs';
 import { describeLinkOutcome } from './link-outcome.mjs';
@@ -57,7 +57,7 @@ function previewTimers(hide, closeDelay = closeDelayMs) {
     };
 }
 
-const previewAnchors = new WeakMap();
+const previewOrigins = new WeakMap();
 const anchoredPreviews = new Map();
 let suppressedFocus;
 
@@ -80,10 +80,10 @@ function installPreviewDismissal() {
     }, true);
 }
 
-export function originatingPreviewAnchor(node) {
+export function originatingPreview(node) {
     for (let parent = node; parent; parent = parent.parentElement) {
-        const anchor = previewAnchors.get(parent);
-        if (anchor) return anchor;
+        const origin = previewOrigins.get(parent);
+        if (origin) return origin;
     }
     return null;
 }
@@ -94,13 +94,13 @@ export function createAnchoredPreview(panel, { onHide, closeDelay } = {}) {
     const timers = previewTimers(hide, closeDelay);
     function owns(node) {
         if (panel.contains(node) || anchor?.contains(node)) return true;
-        return panel.contains(originatingPreviewAnchor(node));
+        return panel.contains(originatingPreview(node)?.anchor ?? null);
     }
     function hide() {
         timers.cancel();
         const previous = anchor;
         anchor = null;
-        previewAnchors.delete(panel);
+        previewOrigins.delete(panel);
         panel.hidden = true;
         onHide?.(previous);
     }
@@ -128,9 +128,11 @@ export function createAnchoredPreview(panel, { onHide, closeDelay } = {}) {
         get anchor() { return anchor; },
         setAnchor(next) {
             anchor = next;
-            previewAnchors.set(panel, next);
+            const origin = { anchor: next, active: () => !panel.hidden && previewOrigins.get(panel) === origin };
+            previewOrigins.set(panel, origin);
             anchoredPreviews.delete(panel);
             anchoredPreviews.set(panel, dismiss);
+            return origin;
         },
         timers, hide
     };
@@ -150,11 +152,9 @@ export function installDocumentPreviews(loadDocument) {
     body.setAttribute('aria-live', 'polite');
     document.body.append(panel);
 
-    let request = 0;
     let hoverLink;
     const preview = createAnchoredPreview(panel, {
         onHide(anchor) {
-            request += 1;
             anchor?.removeAttribute('aria-describedby');
         }
     });
@@ -175,13 +175,12 @@ export function installDocumentPreviews(loadDocument) {
             return;
         }
         preview.anchor?.removeAttribute('aria-describedby');
-        preview.setAnchor(link);
+        const origin = preview.setAnchor(link);
         link.setAttribute('aria-describedby', panel.id);
         const host = link.closest(':modal, :popover-open') ?? document.body;
         if (panel.parentElement !== host) {
             host.append(panel);
         }
-        const current = ++request;
         eyebrow.textContent = `PREVIEW / ${documentKind(target)}`;
         title.textContent = target.kind === 'file' ? target.path : link.textContent.trim() || target.path;
         meta.textContent = '';
@@ -191,24 +190,22 @@ export function installDocumentPreviews(loadDocument) {
         body.scrollTop = 0;
         place();
         const result = await loadDocument(target, { preview: true });
-        if (current !== request) return;
+        if (!origin.active()) return;
         if (!link.checkVisibility()) {
             hide();
             return;
         }
+        const detail = describeLinkOutcome(result);
         if (result.status === 'ready') {
-            title.textContent = result.title;
-            meta.textContent = describeLinkOutcome(result).message;
+            title.textContent = detail.title;
+            meta.textContent = detail.message;
             body.replaceChildren(result.body);
         } else {
-            const detail = describeLinkOutcome(result);
             meta.textContent = detail.title;
             body.textContent = detail.message;
         }
         place();
-        if (target.heading && result.scrollTarget) {
-            body.scrollTop += result.scrollTarget.getBoundingClientRect().top - body.getBoundingClientRect().top;
-        }
+        if (target.heading) scrollToCitation(body, result.scrollTarget);
     }
 
     function linkFrom(element) {

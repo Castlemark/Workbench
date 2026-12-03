@@ -58,6 +58,13 @@ export function documentKind(target) {
     return target.path.endsWith('/spec.md') ? 'SPEC' : target.path.endsWith('/map.md') ? 'MAP' : 'TICKET';
 }
 
+export function scrollToCitation(scroller, target, { center = false } = {}) {
+    if (!target) return;
+    const { top, height } = target.getBoundingClientRect();
+    const offset = center ? Math.max(0, (scroller.clientHeight - height) / 2) : 0;
+    scroller.scrollTop += top - scroller.getBoundingClientRect().top - offset;
+}
+
 export function createDocumentLoader(request) {
     const reads = new Map();
     function read({ kind, path }) {

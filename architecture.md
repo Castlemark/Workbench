@@ -256,9 +256,12 @@ control their own spacing and scrolling.
 
 The [link destination module](src/link-target.mjs) resolves Markdown links and
 reads the same canonical viewer URLs for chat, previews, and document
-navigation. Explicit tracker paths resolve from the project root. Other
-relative citations resolve from the containing document, or from the project
-root in agent replies. Both entry points validate heading and line selectors
+navigation. Explicit tracker paths resolve from the project root with either
+slash style, including root-relative paths in viewer `source` routes.
+Absolute viewer `file` routes remain absolute. Other relative citations
+resolve from the containing document, or from the project
+root in agent replies. Both input adapters reject malformed URL encoding and
+send decoded paths and selectors through the same destination validation
 before requesting document content.
 
 The [document loader](src/document-content.mjs) shares in-flight reads between
@@ -275,9 +278,14 @@ navigation that did not originate from a renderer link.
 Anchored previews share hover timing, ownership, and dismissal. Escape closes
 the topmost anchored preview in the active surface, and previews fade without
 moving their anchors (or appear instantly with reduced motion). A preview
-renders in the link's active dialog or popover. The viewer keeps Back
-outside the document scroller; when opened from modal chat, it renders above
-the chat so Back preserves the session, draft, transcript, and invoking link.
+renders in the link's active dialog or popover. Dismissing or reanchoring it
+invalidates both its pending content and any pending fullscreen open. The
+viewer keeps Back outside the document scroller. When opened from modal chat,
+it renders above the chat so Back preserves the session, draft, transcript,
+and invoking link.
+Back can also focus a replacement link in the same workflow graph and step
+after a redraw; the graph owns that lookup. The link outcome dialog animates its frame, while only its
+message and issue draft scroll and use edge fades. Its actions stay visible.
 Blocked and missing destinations do not offer an issue draft. A valid citation
 to a heading or line that no longer exists still opens the document and shows
 a notice. Unsupported formats offer a previewable draft built from a

@@ -11,8 +11,8 @@ const blockedMessages = {
     'git-metadata': 'This link points to Git metadata. Workbench does not open files inside .git.'
 };
 
-export function describeLinkOutcome({ status, reason, message, notice, label }) {
-    if (status === 'ready') return { message: notice ?? label };
+export function describeLinkOutcome({ status, reason, title, message, notice, label }) {
+    if (status === 'ready') return { title, message: notice ?? label };
     if (status === 'unsupported') {
         const [type, example, explanation] = Object.hasOwn(formats, reason) ? formats[reason] : formats.path;
         const title = 'Link format not supported';

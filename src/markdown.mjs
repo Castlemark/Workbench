@@ -160,7 +160,7 @@ export function readHandoffDraft(contents) {
 }
 
 export function renderNotes(contents, references) {
-    return notesMarkdown.render(contents, { references });
+    return notesMarkdown.render(contents, { references, reportUnsupportedSchemes: true });
 }
 
 export function renderMarkdown(contents, source, { hideHandoff = false, sourceLinks = false, sourceKind } = {}) {

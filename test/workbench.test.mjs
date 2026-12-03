@@ -12,6 +12,7 @@ import { readHandoffDraft, renderMarkdown, renderNotes } from '../src/markdown.m
 import { handoffPrompt, parseBlockers, ticketGroups, workTimeline, workflowProgress } from '../src/insights.mjs';
 import { deliverWorkflowBranch, gitActivity, referencedPaths, repositoryJiraUrl, webUrl } from '../src/git.mjs';
 import { createNavigation } from '../src/navigation.mjs';
+import { createAnchoredPreview } from '../src/preview.mjs';
 import { readTarget, resolveLink, targetHref } from '../src/link-target.mjs';
 import { canEditLiveChat, canStartChat, chatActions, toolGroupTitle } from '../src/chat.mjs';
 import { permissionIconKind } from '../src/chat-transcript.mjs';
@@ -321,6 +322,13 @@ test('Markdown routes explicit tracker links to the viewer without a source docu
     assert.match(nested, /href="\/ticket.html#source=\.scratch%2Fauto-updates%2Fissues%2F05-macos-release-notification.md"/);
 });
 
+test('Markdown marks malformed tracker paths unsupported regardless of separator encoding', () => {
+    for (const path of ['.scratch/demo/%FF.md', '.scratch%5Cdemo%5C%FF.md', '%2F%2Escratch%2Fdemo%2F%FF.md']) {
+        assert.match(renderMarkdown(`[Tracker](${path})`), /href="#unsupported-link" data-unsupported-link="path"/, path);
+    }
+    assert.match(renderMarkdown('[Relative](docs/%FF.md)'), /href="docs\/%FF\.md"/);
+});
+
 test('Markdown viewer links preserve canonical routes and document-relative headings', () => {
     const hrefs = (text, source, options) => [...renderMarkdown(text, source, options).matchAll(/href="([^"]+)"/g)]
         .map(([, href]) => new URL(href.replaceAll('&amp;', '&'), 'https://workbench.invalid'))
@@ -340,8 +348,21 @@ test('Markdown viewer links preserve canonical routes and document-relative head
 
 test('direct viewer routes and source citations share one validation contract', () => {
     const read = hash => readTarget(new URL(`/ticket.html#${hash}`, 'https://workbench.invalid'));
-    const target = resolveLink('docs/guide.md#L2-L4', { sourceLinks: true });
-    assert.deepEqual(read(targetHref(target).split('#')[1]), target);
+    for (const [markdown, route, kind] of [
+        ['docs/guide.md#L2-L4', 'file=docs%2Fguide.md&line=2&endLine=4', 'file'],
+        ['./README.md', 'file=.%2FREADME.md', 'file'],
+        ['docs/percent%2520literal.md', 'file=docs%2Fpercent%2520literal.md', 'file'],
+        ['file:///.scratch/guide.md', 'file=%2F.scratch%2Fguide.md', 'file'],
+        ['/.scratch/demo/spec.md#setup', 'source=%5C.scratch%5Cdemo%5Cspec.md&heading=setup', 'document'],
+        ['../README.md', 'file=..%2FREADME.md', 'blocked'],
+        ['../README.md#%FF', 'file=..%2FREADME.md', 'blocked'],
+        ['docs/guide.md#%FF', 'file=docs%2Fguide.md&heading=%FF', 'unsupported']
+    ]) {
+        const target = resolveLink(markdown, { sourceLinks: true });
+        assert.equal(target.kind, kind, markdown);
+        assert.deepEqual(read(route), target, markdown);
+        if (kind === 'file' || kind === 'document') assert.deepEqual(read(targetHref(target).split('#')[1]), target);
+    }
     for (const hash of [
         'file=guide.md&line=', 'file=guide.md&line=0', 'file=guide.md&endLine=4', 'file=guide.md&line=4&endLine=2',
         'file=guide.md&line=2&heading=intro', 'source=spec.md&line=2', 'file=guide.md&line=2&line=3'
@@ -351,6 +372,35 @@ test('direct viewer routes and source citations share one validation contract', 
     for (const link of ['guide.md:0', 'guide.md#L0', 'guide.md#L4-L2']) {
         assert.deepEqual(resolveLink(link, { sourceLinks: true }), { kind: 'unsupported', reason: 'fragment' }, link);
     }
+});
+
+test('direct viewer routes reject malformed escapes without changing valid encoded values', () => {
+    const read = hash => readTarget(new URL(`/ticket.html#${hash}`, 'https://workbench.invalid'));
+    for (const hash of ['source=.scratch%2Fdemo%2F%FF.md', 'file=README%.md', 'file=README.md&heading=%FF']) {
+        assert.deepEqual(read(hash), { kind: 'unsupported', reason: 'path' }, hash);
+    }
+    assert.equal(read('file=docs%2F%EF%BF%BD.md').path, 'docs/\uFFFD.md');
+    assert.equal(read('file=docs%2F%25FF+file.md&heading=%25FF').path, 'docs/%FF file.md');
+    assert.equal(read('file=docs%2F%25FF+file.md&heading=%25FF').heading, '%FF');
+});
+
+test('work notes distinguish unsupported schemes from ordinary links', () => {
+    const notes = renderNotes('[Email](mailto:hello@example.test) [Other](example-app://open) [Numeric](example-app:123) [Relative](README.md)', {});
+    assert.equal([...notes.matchAll(/data-unsupported-link="scheme"/g)].length, 3);
+    assert.match(notes, /href="README.md"/);
+});
+
+test('direct tracker sources normalize root-relative paths without converting absolute file routes', () => {
+    const read = hash => readTarget(new URL(`/ticket.html#${hash}`, 'https://workbench.invalid'));
+    const tracker = resolveLink('/.scratch/demo/spec.md');
+    assert.deepEqual(read('source=%2F.scratch%2Fdemo%2Fspec.md'), tracker);
+    assert.deepEqual(read('source=%5C.scratch%5Cdemo%5Cspec.md'), tracker);
+    assert.deepEqual(resolveLink('.%5C.scratch%5Cdemo%5Cspec.md', { source: 'docs/README.md' }), tracker);
+    assert.deepEqual(resolveLink('.scratch%5Cdemo%5Cspec.md#%FF'), { kind: 'unsupported', reason: 'path' });
+    assert.deepEqual(read('source=.scratch%5Cdemo%5C..%5Cspec.md'), read('source=.scratch/demo/../spec.md'));
+    assert.deepEqual(read('source=%5C%5C.scratch%5Cdemo%5Cspec.md'), { kind: 'blocked', reason: 'remote-file' });
+    assert.equal(read('file=%2F.scratch%2Fdemo%2Fspec.md').path, '/.scratch/demo/spec.md');
+    assert.equal(read('file=%5C.scratch%5Cdemo%5Cspec.md').path, '/.scratch/demo/spec.md');
 });
 
 test('agent source citations route relative file and line references to the viewer', () => {
@@ -571,6 +621,48 @@ test('closing a link origin prevents its pending load from committing history', 
     await opening;
     assert.equal(browser.location.pathname, '/');
     assert.equal(entries.length, 1);
+});
+
+test('a late link failure cannot replace a newer document or add history', async () => {
+    const { browser, entries } = navigationBrowser();
+    const gate = Promise.withResolvers();
+    const outcomes = [];
+    const navigation = fixtureNavigation(browser, (route, outcome) => outcomes.push([route.target, outcome?.status]), {
+        load: ({ path }) => path === 'missing.md' ? gate.promise : Promise.resolve({ status: 'ready' })
+    });
+    const stale = navigation.open(documentTarget('missing.md'));
+    const newest = documentTarget('newest.md');
+    await navigation.open(newest);
+    gate.resolve({ status: 'missing', message: 'File not found.' });
+    await stale;
+    assert.deepEqual(outcomes, [[{ kind: 'home' }, undefined], [newest, 'ready']]);
+    assert.equal(entries.length, 2);
+    assert.equal(browser.location.hash, '#source=newest.md');
+});
+
+test('a preview activation cannot finish after a reopen or reanchor', async t => {
+    globalThis.document = new EventTarget();
+    t.after(() => { delete globalThis.document; });
+    const panel = { hidden: true };
+    const preview = createAnchoredPreview(panel);
+    const show = anchor => {
+        const origin = preview.setAnchor(anchor);
+        panel.hidden = false;
+        return origin;
+    };
+    const first = {};
+    for (const replace of [() => { preview.hide(); return show(first); }, () => show({})]) {
+        const { browser, entries } = navigationBrowser();
+        const gate = Promise.withResolvers();
+        const navigation = fixtureNavigation(browser, undefined, { load: () => gate.promise });
+        const opening = navigation.open(documentTarget('slow.md'), show(first));
+        const latest = replace();
+        gate.resolve({ status: 'ready' });
+        await opening;
+        assert.equal(entries.length, 1, 'The old preview cannot open a viewer');
+        await navigation.open(documentTarget('current.md'), latest);
+        assert.equal(browser.location.hash, '#source=current.md');
+    }
 });
 
 test('project workflows are rescanned without changing saved progress; completion requires spec and tickets', async t => {

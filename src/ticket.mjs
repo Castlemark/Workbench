@@ -1,8 +1,9 @@
 import { createNavigation } from './navigation.mjs';
-import { documentKind } from './document-content.mjs';
+import { documentKind, scrollToCitation } from './document-content.mjs';
+import { graphLinkReplacement } from './graph.mjs';
 import { describeLinkOutcome } from './link-outcome.mjs';
 import { linkTarget } from './link-target.mjs';
-import { originatingPreviewAnchor, suppressPreviewFocus } from './preview.mjs';
+import { originatingPreview, suppressPreviewFocus } from './preview.mjs';
 
 const $ = selector => document.querySelector(selector);
 
@@ -12,6 +13,9 @@ function installLinkError(openWebLink) {
     const issue = $('#link-open-issue');
     let draft;
     close.onclick = () => dialog.close();
+    document.addEventListener('workbench:navigate', () => {
+        if (dialog.open) dialog.close();
+    });
     dialog.addEventListener('keydown', event => {
         if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return;
         event.preventDefault();
@@ -20,8 +24,7 @@ function installLinkError(openWebLink) {
     issue.onclick = () => {
         if (draft) void openWebLink(`https://github.com/Castlemark/Workbench/issues/new?${new URLSearchParams(draft)}`);
     };
-    return outcome => {
-        const detail = describeLinkOutcome(outcome);
+    return detail => {
         draft = detail.draft;
         $('#link-error-title').textContent = detail.title;
         $('#link-error-message').textContent = detail.message;
@@ -30,11 +33,12 @@ function installLinkError(openWebLink) {
         $('#link-issue-body').textContent = draft?.body ?? '';
         issue.hidden = !draft;
         if (!dialog.open) dialog.showModal();
+        $('#link-error-scroll').scrollTop = 0;
         close.focus();
     };
 }
 
-function documentViewer() {
+function documentViewer(showLinkError) {
     const dashboard = $('#dashboard');
     const view = $('#document-view');
     const overlay = $('#document-overlay');
@@ -59,7 +63,8 @@ function documentViewer() {
                 overlay.append(view);
                 overlay.showModal();
             } else if (!modal && overlay.open) {
-                if (home && origin?.trigger.checkVisibility()) suppressPreviewFocus(origin.trigger);
+                const trigger = home && origin?.returnTrigger();
+                if (trigger) suppressPreviewFocus(trigger);
                 overlay.after(view);
                 overlay.close();
             }
@@ -72,12 +77,12 @@ function documentViewer() {
             contents.hidden = true;
             error.hidden = true;
         }
-        const outcome = result ?? (target.kind === 'unsupported' ? { status: target.kind, reason: target.reason } : null);
+        const outcome = result ?? (['unsupported', 'blocked'].includes(target.kind) ? { status: target.kind, reason: target.reason } : null);
         if (!outcome) return;
         const detail = describeLinkOutcome(outcome);
         if (outcome.status === 'ready') {
-            document.title = `${outcome.title} / Workbench`;
-            title.textContent = outcome.title;
+            document.title = `${detail.title} / Workbench`;
+            title.textContent = detail.title;
             meta.textContent = detail.message;
             kind.textContent = `WORKBENCH / ${documentKind(target)}`;
             contents.replaceChildren(outcome.body);
@@ -88,31 +93,33 @@ function documentViewer() {
             error.hidden = false;
         }
         title.focus({ preventScroll: true });
-        if (outcome.scrollTarget) {
-            const { top, height } = outcome.scrollTarget.getBoundingClientRect();
-            scroll.scrollTop += top - scroll.getBoundingClientRect().top - Math.max(0, (scroll.clientHeight - height) / 2);
-        }
+        if (outcome.status === 'unsupported') showLinkError(detail);
+        scrollToCitation(scroll, outcome.scrollTarget, { center: true });
     };
 }
 
 function activationOrigin(link) {
-    const trigger = originatingPreviewAnchor(link) ?? link;
+    const preview = originatingPreview(link);
+    const trigger = preview?.anchor ?? link;
     const owner = trigger.closest('dialog');
     const popover = trigger.closest(':popover-open');
     const href = link.href;
+    const replacement = graphLinkReplacement(trigger);
     return {
-        trigger, owner, popover,
-        active: () => trigger.checkVisibility() && (!owner || owner.open)
+        owner, popover,
+        returnTrigger: () => trigger.checkVisibility() ? trigger : replacement?.(),
+        active: () => (!preview || preview.active()) && trigger.checkVisibility() && (!owner || owner.open)
             && (!popover || popover.matches(':popover-open')) && (!link.isConnected || link.href === href)
     };
 }
 
 export function installDocumentNavigation(requestDocument, load) {
-    const fail = installLinkError(url => navigation.open({ kind: 'web', url }, activationOrigin($('#link-open-issue'))));
+    const showLinkError = installLinkError(url => navigation.open({ kind: 'web', url }, activationOrigin($('#link-open-issue'))));
     const navigation = createNavigation(window, {
-        load, fail, render: documentViewer(), openWeb: url => requestDocument('open-external', { url }),
+        load, fail: outcome => showLinkError(describeLinkOutcome(outcome)),
+        render: documentViewer(showLinkError), openWeb: url => requestDocument('open-external', { url }),
         restore(origin) {
-            const trigger = origin?.trigger;
+            const trigger = origin?.returnTrigger();
             if (trigger?.checkVisibility() && document.activeElement !== trigger) {
                 suppressPreviewFocus(trigger);
                 trigger.focus({ preventScroll: true });

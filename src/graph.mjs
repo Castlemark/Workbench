@@ -24,6 +24,16 @@ export function documentLink(ticket) {
     return link;
 }
 
+export function graphLinkReplacement(link) {
+    const graph = link.closest('.workflow-graph');
+    const workId = graph?.dataset.workId;
+    const step = link.closest('[data-artifact-step]')?.dataset.artifactStep;
+    const href = link.getAttribute('href');
+    if (!workId || !step || !href) return null;
+    const selector = `.workflow-graph[data-work-id="${CSS.escape(workId)}"] [data-artifact-step="${CSS.escape(step)}"] a[href="${CSS.escape(href)}"]`;
+    return () => graph.ownerDocument.querySelector(selector);
+}
+
 export function implementationStepFor(work) {
     const implementationSteps = ['implement', 'implement-spec'];
     if (!work) {
@@ -499,6 +509,7 @@ export function renderGraph(workflow, work, { onStart, onResume, onChoose, activ
     const model = projectGraph(workflow, work);
     const { steps, tickets, specSource, choosing, current: currentPoint, end: endNode } = model;
     const { viewport, graph } = graphCanvas(model, `${workflow.title} workflow chart; scroll horizontally to inspect branches and loops`, onChoose);
+    graph.dataset.workId = work.id;
     const place = ({ headed, next, point }, element) => {
         if (!headed) {
             graph.append(element);

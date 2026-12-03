@@ -175,14 +175,17 @@ to read the full project file with the citation highlighted. Plain file links
 and Markdown heading links also work, including links between viewed Markdown
 documents. Absolute paths and file URLs can open
 only files inside the active project. Web links open in your default browser.
-For an unsupported format, Workbench explains the link type and previews the
-issue title and body. **Open issue on GitHub** opens that draft in your browser
+For an unsupported format, including links in work notes and direct viewer
+URLs, Workbench explains the link type and previews the issue title and body.
+In a short window, the details scroll while the actions stay visible.
+**Open issue on GitHub** opens that draft in your browser
 without submitting it. The draft includes a synthetic example rather than the
 original link or chat text.
 Blocked links and missing files have separate messages and do not offer to
 open an issue.
 Back or Escape returns you to the chat without discarding your draft. Escape
-closes the focused panel, starting with any open preview. Reopen a dismissed
+closes the focused panel, starting with any open preview. Dismissing a preview
+also cancels its pending full-document open. Reopen a dismissed
 Freestyle chat from its queue item or **Open chat**.
 Slash and project file suggestions open above the message field without moving
 the draft. The chat supports:

@@ -265,7 +265,7 @@ aside > .list-group:not(:has(> details[open])) { flex-grow: 0; }
     @supports (animation-timeline: scroll(self block)) {
         :where(.scroll-edge-fade, .chat-log, .chat-pending-requests, .chat-subagents ul, .completion-dialog form,
             .chat-prompt-preview > pre, .chat-request-details > pre, .chat-card pre:not(.chat-summary-detail.permission pre),
-            .picker-section-list, .scroll-popover-body, dialog:modal:not(.chat-frame),
+            .picker-section-list, .scroll-popover-body, dialog:modal:not(.chat-frame, :has(> .surface-scroll-body)),
             .item-preview-body, .node-tickets, .context, .document-preview > .markdown-body,
             .graph-viewport, .file-change pre, .markdown-body pre:not(.chat-card pre), .markdown-body table) {
             --scroll-edge-fade-size: 16px;
