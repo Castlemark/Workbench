@@ -4016,7 +4016,14 @@ async function checkCompletion(contents) {
         observer.observe(dialog, { attributes: true, attributeFilter: ['open'] });
     })()`);
     completionGate.resolve();
-    await until(`document.querySelector('.work-summary + .workflow-completion-summary[hidden] + .graph-viewport')`);
+    const completionResult = await until(`(() => {
+        const error = document.querySelector('${completionDialog} .completion-error:not([hidden])');
+        if (error?.textContent) return { error: error.textContent };
+        if (document.querySelector('.work-summary + .workflow-completion-summary[hidden] + .graph-viewport')) {
+            return { movedToCompleted: Boolean(document.querySelector('#completed-work [data-work-id="false-2"]')) };
+        }
+    })()`);
+    assert.deepEqual(completionResult, { movedToCompleted: true }, 'Completion moves the queue row and loads its summary without an error');
     completionDocumentGate.resolve('# Open fixture 3\n\n## Delivered\n\nThe change is ready.\n\n- **Verified** the change.');
     await until(`document.querySelector('.work-summary + .workflow-completion-summary:not([hidden]) + .graph-viewport')`);
     assert.deepEqual(await contents.executeJavaScript(`(() => {

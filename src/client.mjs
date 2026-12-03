@@ -565,7 +565,7 @@ function render() {
             next = row.nextElementSibling;
         }
         for (const row of existing.values()) {
-            if (row === itemPreviewRow) hideItemPreview();
+            if (row === queuePreview.anchor) hideItemPreview();
             row.remove();
         }
     }

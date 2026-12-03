@@ -1,7 +1,7 @@
 {
   "format": "workbench-dashboard",
   "version": 2,
-  "revision": 185,
+  "revision": 221,
   "items": [
     {
       "id": "6507286d-4dbe-4813-af45-c872ca1dee2e",
@@ -401,8 +401,85 @@
       "id": "a2364a9c-7cd1-4953-8024-455b8d62a9cd",
       "workflow": "freestyle",
       "title": "Freestyle",
-      "updatedAt": "2026-12-03T09:43:26.199Z",
-      "sessionId": "eb859784-06d3-4762-9071-2f3f4cb76f43"
+      "updatedAt": "2026-12-03T10:44:07.608Z"
+    },
+    {
+      "id": "6231665e-9ddc-48e4-8820-d57ddb5affb9",
+      "workflow": "architecture",
+      "title": "General Improvements",
+      "updatedAt": "2026-12-03T14:49:07.111Z",
+      "context": "",
+      "currentStepId": null,
+      "history": [
+        {
+          "stepId": "survey",
+          "nextStepId": "design",
+          "confirmedAt": "2026-12-03T10:52:14.448Z",
+          "notes": "Work item: General Improvements (`6231665e-9ddc-48e4-8820-d57ddb5affb9`), branch `architecture/general-01`. Survey only.\n\nAgreed: survey the whole codebase, using recent churn to prioritize. User selected “Deepen the chat transcript module” for the next step. No interface or implementation has been agreed.\n\nProposal: deepen the existing `src\\chat-transcript.mjs` seam rather than adding a forwarding module. It already owns grouping, message rendering, and scroll-follow; `src\\chat.mjs` still owns event-to-row interpretation for tool rows, subagents, and request cards. Explore moving presentation decisions together while leaving session ownership, workflow controls, and request-response dispatch in chat. Do not reopen the Freestyle lifecycle consolidation already shipped in `67561e4`.\n\nNext design questions: which request-card and subagent responsibilities belong behind the seam, and what remains in the caller? Preserve event order, request/tool-call association, subagent previews, scroll-follow, batched live replies, and synchronous replay. Use observable DOM behavior in `scripts\\renderer-check.mjs` as the test surface; see the UI motion guidance in `architecture.md`. No tests were run during this survey.\n\nReport: `C:\\Users\\Marc\\AppData\\Local\\Temp\\architecture-review-20261203-114604024.html`. No tracker was created or identified for this work item. No commit: only the OS-temp report was created; the pre-existing dashboard modification was left untouched."
+        },
+        {
+          "stepId": "design",
+          "nextStepId": "spec",
+          "confirmedAt": "2026-12-03T11:01:16.005Z",
+          "notes": "Work item: General Improvements (`6231665e-9ddc-48e4-8820-d57ddb5affb9`), branch `architecture/general-01`. Design only.\n\nAgreed: deepen the existing `src\\chat-transcript.mjs` seam. Use normalized events with only the presentation context needed; keep row IDs, grouping, and preview state private. Share event-to-row rules for messages, tools, subagents, and resolved requests across main chat, read-only subagent previews, and workflow completion previews. Exact method names and payload shape are not agreed.\n\n`src\\chat.mjs` retains session lifecycle and recovery, send acknowledgments, workflow controls, and interactive request handling. Pending request paging stays in `src\\chat-requests.mjs`. A delegated permission is still answered in the main chat; the transcript module decides where its resolved summary belongs. No appearance changes or Freestyle lifecycle changes.\n\nPreserve runtime-ID association, including late permission decisions; original placement of resolved request summaries; read-only previews; event order and scroll-follow. Main live reply/reasoning rendering stays batched; history replay and auxiliary rendering stay synchronous. See `architecture.md` (UI motion and Grouping and replay).\n\nVerification plan: use visible behavior in `scripts\\renderer-check.mjs`, not private row maps. Cover live and replay ordering, late or delegated request association, subagent and completion previews, and pinned versus unpinned scrolling. No tests were run in this design step.\n\nSurvey report: `C:\\Users\\Marc\\AppData\\Local\\Temp\\architecture-review-20261203-114604024.html`. No tracker, glossary change, or ADR; the design uses existing terms and is recorded here. No commit because no repository files changed. The dashboard modification was left untouched."
+        },
+        {
+          "stepId": "spec",
+          "nextStepId": "tickets",
+          "confirmedAt": "2026-12-03T11:03:04.354Z",
+          "notes": "Approved spec: [.scratch/chat-transcript/spec.md](.scratch/chat-transcript/spec.md), marked `ready-for-agent`.\nLocal commit: `3ef3fa3eebde6ca496e36137ede7d103f818062a` on `architecture/general-01`. Only the spec was committed; the dashboard modification was excluded.\n\nUse the spec to slice implementation tickets. The agreed scope is behavior-preserving deepening of the existing transcript module; chat retains session lifecycle and live request handling. Exact method names and payload shape remain open. Use the existing renderer journeys to verify visible behavior, not private row bookkeeping. No tickets or implementation changes were made, and no product tests were run."
+        },
+        {
+          "stepId": "tickets",
+          "nextStepId": "implement-spec",
+          "confirmedAt": "2026-12-03T11:07:04.533Z",
+          "notes": "Approved spec: [.scratch/chat-transcript/spec.md](.scratch/chat-transcript/spec.md).\nLocal commit: `f8f8551dcfddf76089debb528bdd0aa5980110de` on `architecture/general-01`. Only the three approved tickets were committed; the dashboard was excluded.\n\nApproved implementation order: [01: Share message rendering](.scratch/chat-transcript/issues/01-share-message-rendering.md) is unblocked. [02: Tool activity and subagent previews](.scratch/chat-transcript/issues/02-tool-activity-and-subagent-previews.md) depends on 01's shared event path. [03: Resolved request association](.scratch/chat-transcript/issues/03-associate-resolved-requests.md) depends on 02's transcript-owned tool rows. All three are `ready-for-agent`; none is claimed or implemented.\n\nPreserve observable behavior and verify each slice through the existing renderer journeys. The exact transcript interface remains open. No product tests were run in this ticket-slicing step."
+        },
+        {
+          "stepId": "implement-spec",
+          "nextStepId": "review",
+          "confirmedAt": "2026-12-03T11:49:15.376Z",
+          "notes": "Implemented the [approved spec](.scratch/chat-transcript/spec.md). [01](.scratch/chat-transcript/issues/01-share-message-rendering.md), [02](.scratch/chat-transcript/issues/02-tool-activity-and-subagent-previews.md), and [03](.scratch/chat-transcript/issues/03-associate-resolved-requests.md) are resolved on `architecture/general-01` at `5339eced9a6764a783c6d70f90dc42f0546004ed`.\n\nPreserved the agreed split: transcript owns presentation; chat retains session lifecycle, send acknowledgments, workflow controls, and pending request paging and dispatch. No intended appearance or behavior changes.\n\nReview: zero standards findings; one spec coverage finding fixed in `a7123d1`. Chat, Completion, and Freestyle renderer journeys passed on integration after the fix; targeted Node tests: 118 passed, 2 skipped.\n\nAll temporary worktrees removed. Dashboard modification left untouched. Nothing pushed or published."
+        },
+        {
+          "stepId": "review",
+          "nextStepId": "fix",
+          "confirmedAt": "2026-12-03T11:52:55.103Z",
+          "notes": "Reviewed `architecture/general-01` at `5339eced9a6764a783c6d70f90dc42f0546004ed` against `main` pinned to `533233db0a3f510c37680b4ff3d127ab297fe357`, using the [approved spec](.scratch/chat-transcript/spec.md).\n\nStandards: no findings. Spec: [ticket 02](.scratch/chat-transcript/issues/02-tool-activity-and-subagent-previews.md) lacks observable coverage of child tool start and completion routing. If the user chooses fix-and-re-review, extend the existing subagent renderer scenario in `scripts\\renderer-check.mjs` and assert that the activity and result appear in the owning read-only preview, live and after replay. Do not change production behavior unless the scenario reveals a regression. The delegated-permission coverage added in `a7123d1` already covers a separate requirement.\n\nRead-only review: no tests rerun, files edited, or commit made. Dashboard state was left untouched. Acceptance versus fix-and-re-review remains the user's choice."
+        },
+        {
+          "stepId": "fix",
+          "nextStepId": "review",
+          "confirmedAt": "2026-12-03T11:58:58.618Z",
+          "notes": "Addressed the coverage finding from [ticket 02](.scratch/chat-transcript/issues/02-tool-activity-and-subagent-previews.md) in `scripts\\renderer-check.mjs`. The existing chat renderer scenario now checks live child-tool activity, opens the result in the owning read-only subagent preview, and checks that the result still appears there after reopening chat. It also checks that the child tool does not appear in main chat.\n\nVerification: `npm run test:renderer -- chat` passed. Only the renderer test changed. Local commit: `2b507aa8feb4d973d9ccf4bac09867f0f65a02c5` on `architecture/general-01`. Nothing pushed; dashboard state was left untouched. Ready for re-review against the previously pinned base `533233db0a3f510c37680b4ff3d127ab297fe357`."
+        },
+        {
+          "stepId": "review",
+          "nextStepId": "fix",
+          "confirmedAt": "2026-12-03T12:45:31.154Z",
+          "notes": "Read-only re-review of `architecture/general-01` at `2b507aa8feb4d973d9ccf4bac09867f0f65a02c5` against pinned base `533233db0a3f510c37680b4ff3d127ab297fe357`, using the [approved spec](.scratch/chat-transcript/spec.md).\n\nStandards: 0 findings. Spec: 0 findings. The prior [ticket 02](.scratch/chat-transcript/issues/02-tool-activity-and-subagent-previews.md) coverage gap is closed: the renderer checks live child-tool activity and result in the owning preview, and verifies result placement again after replay. Chat, Completion, and Freestyle renderer journeys and the transcript media test passed during re-review.\n\nNo files edited or committed; the dashboard was left untouched. Acceptance remains the user's choice in Workbench."
+        },
+        {
+          "stepId": "fix",
+          "nextStepId": "review",
+          "confirmedAt": "2026-12-03T12:49:17.234Z",
+          "notes": "Committed the reviewed transcript simplifications and all three follow-up fixes as `bdb590f789ad0203f73ef2b5b69ab705c7a83fcd` on `architecture/general-01`. Re-review against `d11f48708e81159f69d13b907fa302f25c42b10f`, the agreed base for the simplifications.\n\nCompletion previews reuse local transcript color tokens; the architecture paragraph is repaired; delegated tool insertion no longer scrolls before the outer preview update makes its follow decision. The [approved transcript spec](.scratch/chat-transcript/spec.md) still governs behavior and exclusions.\n\nVerification: 119 targeted Node tests passed, 2 skipped; Completion and Freestyle renderer journeys passed. Full Chat remains blocked by the fractional-zoom bubble-tail screenshot assertion reproduced on unchanged `d11f487`. The remainder of Chat passed with that assertion temporarily bypassed; the bypass was removed before committing. No dashboard changes were included, and nothing was pushed."
+        },
+        {
+          "stepId": "review",
+          "nextStepId": null,
+          "confirmedAt": "2026-12-03T14:48:38.373Z",
+          "notes": "Read-only re-review of `bdb590f789ad0203f73ef2b5b69ab705c7a83fcd` on `architecture/general-01` against `d11f48708e81159f69d13b907fa302f25c42b10f`, using the [approved spec](.scratch/chat-transcript/spec.md) and agreed simplification scope.\n\nAll three prior findings are closed: completion accents reuse transcript palette tokens, the architecture paragraph is repaired, and delegated tool starts defer scroll-follow until after preview layout. Standards: 0 findings. Spec: 0 findings.\n\nPrior verification: 119 targeted Node tests passed, 2 skipped; Completion and Freestyle passed. Full Chat remains blocked by a fractional-zoom screenshot assertion reproduced on the base. The rest of Chat passed with only that assertion temporarily bypassed; the bypass was not committed. Tests were not rerun in this review.\n\nNo files changed or committed. Dashboard state was left untouched. Acceptance remains the user's choice in Workbench."
+        }
+      ],
+      "status": "ready",
+      "messageId": null,
+      "error": null,
+      "targetBranch": "main",
+      "workflowBranch": "architecture/general-01",
+      "sessionId": "eb77cc5c-788a-4606-939f-e0b988447d3c",
+      "trackerFolder": ".scratch/chat-transcript",
+      "completionSummary": ".scratch/chat-transcript/issues/workflow-completion-summary.md"
     }
   ]
 }
