@@ -2343,6 +2343,23 @@ async function checkChat(contents) {
             previewControls: Array.from(preview.querySelectorAll('button, input, select, textarea'), control => control.textContent)
         };
     })()`), { mainCanAnswer: true, previewControls: [] }, 'Only main chat can answer the pending delegated permission');
+
+    const delegatedTool = `Array.from(document.querySelectorAll('#subagent-preview:popover-open .chat-tool')).find(row =>
+        row.querySelector('.chat-tool-summary')?.textContent === 'Read delegated fixture')`;
+    const assertDelegatedResult = async () => {
+        await until(`(${delegatedTool})?.querySelector('.chat-tool-result')?.textContent === 'Delegated fixture contents'`);
+        await contents.executeJavaScript(`(${delegatedTool}).querySelector('summary').click()`);
+        await until(`(${delegatedTool})?.querySelector('.chat-tool-result')?.checkVisibility()`);
+        assert.equal(await contents.executeJavaScript(`document.querySelector('#chat-log').textContent.includes('Read delegated fixture')`),
+            false, 'The child tool belongs in the owning preview, not main chat');
+    };
+    const delegatedToolIds = { toolCallId: 'delegated-read', parentToolCallId: 'Interrupted assignment' };
+    emit('tool.execution_start', { ...delegatedToolIds, toolName: 'read', title: 'Read file', summary: 'Read delegated fixture' });
+    await until(`(${delegatedTool})?.querySelector('.chat-tool-result')?.textContent === 'Running\\u2026'
+        && document.querySelector('#chat-subagents .chat-subagent-activity')?.textContent.includes('Read delegated fixture')`);
+    emit('tool.execution_complete', { ...delegatedToolIds, success: true, result: 'Delegated fixture contents' });
+    await assertDelegatedResult();
+
     await escape();
     await until(`!document.querySelector('#subagent-preview:popover-open') && document.querySelector('#chat-dialog').open`);
     await contents.executeJavaScript(`${restoredPermission}.querySelector('button.primary').click()`);
@@ -2356,6 +2373,9 @@ async function checkChat(contents) {
     await open();
     await activeDelegates(0, []);
     await openDelegatePreview('Interrupted assignment', 'cancelled');
+    await assertDelegatedResult();
+    await escape();
+    await until(`!document.querySelector('#subagent-preview:popover-open') && document.querySelector('#chat-dialog').open`);
 
     const sdkOffer = { requestId: 'sdk-download', title: '.NET 10 SDK', reason: 'Roslyn needs an SDK.', source: 'Microsoft' };
     const sdkCard = '#chat-pending-requests .chat-card.download';
