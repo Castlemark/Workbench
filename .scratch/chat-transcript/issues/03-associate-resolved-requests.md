@@ -4,7 +4,9 @@
 
 **Blocked by:** 02
 
-**Status:** ready-for-agent
+**Status:** claimed
+
+**Worktree:** `C:\Users\Marc\Git\workbench-transcript-03`
 
 - [ ] Resolved request summaries stay at their original transcript positions under the existing grouping rules. Late permission decisions associate with the correct tool by runtime ID; similar-looking but unrelated requests do not pair.
 - [ ] Delegated requests are answered only in main chat. Pending request paging, draft preservation, and response dispatch are unchanged; read-only previews gain no interactive controls.

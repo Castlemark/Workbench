@@ -4,11 +4,13 @@
 
 **Blocked by:** 01
 
-**Status:** claimed
+**Status:** resolved
 
-**Worktree:** `C:\Users\Marc\Git\workbench-transcript-02`
+- [x] Tool start and completion update the corresponding rows using runtime IDs. Existing summary ordering, counts, and independently expandable results are preserved.
+- [x] Delegated events appear under the correct subagent. Its launch row, activity, outcome, and read-only preview behave as before in live chat and replay.
+- [x] The transcript module owns tool-row and subagent preview presentation state. Chat retains session and workflow controls. Preview surfaces gain no new capabilities.
+- [x] Verify observable tool and subagent behavior with the existing chat and completion renderer journeys. Existing request behavior stays intact while request summaries still use the old path.
 
-- [ ] Tool start and completion update the corresponding rows using runtime IDs. Existing summary ordering, counts, and independently expandable results are preserved.
-- [ ] Delegated events appear under the correct subagent. Its launch row, activity, outcome, and read-only preview behave as before in live chat and replay.
-- [ ] The transcript module owns tool-row and subagent preview presentation state. Chat retains session and workflow controls. Preview surfaces gain no new capabilities.
-- [ ] Verify observable tool and subagent behavior with the existing chat and completion renderer journeys. Existing request behavior stays intact while request summaries still use the old path.
+## Answer
+
+Landed in `bddc151`. The chat and completion renderer journeys passed on the workflow branch.
