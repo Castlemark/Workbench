@@ -1,4 +1,5 @@
 import { app, BrowserWindow, dialog, Menu, session, shell } from 'electron';
+import { webUrl } from './link-target.mjs';
 import { mkdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -193,6 +194,7 @@ async function startServer() {
             createProfileClient: createDesktopComputerUseClient
         },
         updates,
+        openExternal: url => shell.openExternal(url),
         languageAdapters,
         motionPreference: {
             load: async () => (await readPrefs()).motion,
@@ -389,18 +391,23 @@ function createWindow() {
             app.quit();
         }
     });
+    const sameOrigin = url => {
+        const target = webUrl(url);
+        return target && target.origin === webUrl(window.webContents.getURL())?.origin;
+    };
+    const openOutside = url => {
+        const external = webUrl(url);
+        if (external) void shell.openExternal(external.href).catch(reportError);
+    };
     window.webContents.setWindowOpenHandler(({ url }) => {
-        if (/^https?:\/\//.test(url) && !url.startsWith(new URL(window.webContents.getURL()).origin)) {
-            void shell.openExternal(url);
-            return { action: 'deny' };
-        }
-        return { action: 'allow' };
+        if (sameOrigin(url)) return { action: 'allow' };
+        openOutside(url);
+        return { action: 'deny' };
     });
     window.webContents.on('will-navigate', (event, url) => {
-        const current = window.webContents.getURL();
-        if (current && new URL(url).origin !== new URL(current).origin) {
+        if (window.webContents.getURL() && !sameOrigin(url)) {
             event.preventDefault();
-            void shell.openExternal(url);
+            openOutside(url);
         }
     });
 }

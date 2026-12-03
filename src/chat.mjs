@@ -184,7 +184,7 @@ function observeChatMotion(...dialogs) {
     }
 }
 
-export function createChat({ token, request, restoreChat }) {
+export function createChat({ token, request, restoreChat, onDismissFreestyle }) {
     const dialog = $('#chat-dialog');
     observeChatMotion(dialog, $('#complete-workflow-dialog'));
     const log = $('#chat-log');
@@ -2736,6 +2736,12 @@ export function createChat({ token, request, restoreChat }) {
             close();
         }
     };
+    dialog.addEventListener('keydown', event => {
+        if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || !context?.freestyle
+            || event.target.matches('select:open, select:open option')) return;
+        event.preventDefault();
+        dialog.requestClose();
+    });
     dialog.addEventListener('cancel', event => {
         event.preventDefault();
         if (skillMenu.matches(':popover-open')) {
@@ -2752,7 +2758,11 @@ export function createChat({ token, request, restoreChat }) {
             return;
         }
         if (hideSubagentPreview()) return;
-        if (context?.presentation !== 'inline') close();
+        if (context?.freestyle) {
+            const { workId } = context;
+            close();
+            onDismissFreestyle(workId);
+        } else if (context?.presentation !== 'inline') close();
     });
 
     function watchCompletion(sessionId, target, reportProgress) {

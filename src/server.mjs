@@ -2,6 +2,7 @@ import http from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { WorkbenchError, requireValue } from './errors.mjs';
+import { webUrl } from './link-target.mjs';
 import { createNemotronDictation, maxDictationBytes } from './nemotron-dictation.mjs';
 import { createComputerUseRelease } from './computer-use-release.mjs';
 import { createComputerUseProfile } from './computer-use-profile.mjs';
@@ -13,6 +14,8 @@ const assets = {
     '/ticket.html': ['index.html', 'text/html; charset=utf-8'],
     '/ticket.mjs': ['ticket.mjs', 'text/javascript; charset=utf-8'],
     '/navigation.mjs': ['navigation.mjs', 'text/javascript; charset=utf-8'],
+    '/link-target.mjs': ['link-target.mjs', 'text/javascript; charset=utf-8'],
+    '/document-content.mjs': ['document-content.mjs', 'text/javascript; charset=utf-8'],
     '/markdown.mjs': ['markdown.mjs', 'text/javascript; charset=utf-8'],
     '/preview.mjs': ['preview.mjs', 'text/javascript; charset=utf-8'],
     '/overlay-position.mjs': ['overlay-position.mjs', 'text/javascript; charset=utf-8'],
@@ -72,7 +75,7 @@ function authorized(supplied, token) {
 
 export async function serveWorkbench(initialBoard, reportError, initialHub, projects, {
     checkSetup, signIn, signInStatus, cancelSignIn, installSkills, onLastTabClosed, port = 0, desktopWindow = false,
-    dictation = createNemotronDictation(), desktopZoom, languageAdapters, motionPreference, updates, computerUse
+    dictation = createNemotronDictation(), desktopZoom, languageAdapters, motionPreference, updates, computerUse, openExternal
 } = {}) {
     let active = { board: initialBoard, hub: initialHub, token: randomBytes(32).toString('hex') };
     const streams = new Set();
@@ -144,6 +147,12 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
         return Object.fromEntries(adapterKeys.map(key => [key, settings?.[key] === true]));
     };
     const settingsRoutes = {
+        ...(openExternal ? { '/api/open-external': jsonRoute(async input => {
+            const url = webUrl(input?.url);
+            requireValue(url, 'Only HTTP and HTTPS links can open in the browser.');
+            await openExternal(url.href);
+            return {};
+        }) } : {}),
         '/api/settings/computer-use/opt-in': jsonRoute(async input => {
             const context = active;
             if (profile) {
@@ -379,7 +388,9 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
                 return;
             }
             if (board && request.method === 'GET' && url.pathname === '/api/project-files/attachment') {
-                const { bytes, mimeType } = await board.getProjectAttachment(url.searchParams.get('path'));
+                const { bytes, mimeType } = await board.getProjectAttachment(url.searchParams.get('path'), {
+                    source: url.searchParams.get('source') === '1'
+                });
                 assertActive();
                 response.writeHead(200, { 'Content-Type': mimeType, 'Content-Disposition': 'attachment' });
                 response.end(bytes);
@@ -557,7 +568,7 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
             assertActive();
             json(200, await handle(input));
         } catch (error) {
-            const status = ['FORBIDDEN', 'PERMISSION_MODE_REJECTED'].includes(error.code) ? 403 : error.code === 'NOT_FOUND' ? 404
+            const status = ['FORBIDDEN', 'PERMISSION_MODE_REJECTED', 'BLOCKED_LINK'].includes(error.code) ? 403 : error.code === 'NOT_FOUND' ? 404
                 : ['STALE_STATE', 'STORAGE_BUSY', 'STEP_BUSY', 'INVALID_STEP', 'SESSION_BUSY', 'SETUP_REQUIRED', 'PROJECT_BUSY'].includes(error.code) ? 409
                     : ['AGENT_UNAVAILABLE', 'SESSION_UNAVAILABLE'].includes(error.code) ? 503
                     : ['INVALID_INPUT', 'CLI_NOT_FOUND', 'SETUP_ACTION_FAILED'].includes(error.code) ? 400 : 500;

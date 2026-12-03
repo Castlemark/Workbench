@@ -254,16 +254,28 @@ inline styles. Markdown typography is independent of card padding and color.
 The ticket page and dashboard cards opt into a surface; chat and previews
 control their own spacing and scrolling.
 
-The [Markdown renderer](src/markdown.mjs) routes explicit `.scratch/` Markdown
-links through the document viewer, including in chat where there is no source
-document. Other relative Markdown links need a source document to resolve
-against. The viewer still uses the authenticated document API, which determines
-which files can be opened.
+The [link destination module](src/link-target.mjs) resolves Markdown links and
+reads the same canonical viewer URLs for chat, previews, and document
+navigation. Explicit tracker paths resolve from the project root. Other
+relative citations resolve from the containing document, or from the project
+root in agent replies. Heading and line references travel with the destination.
 
-Document links share hover previews and viewer navigation. Previews render
-in the link's active dialog or popover. When opened from modal chat, the
-viewer renders above it so Back preserves the open session, draft, and
-transcript instead of recreating the chat.
+The [document loader](src/document-content.mjs) shares content rendering and
+failure outcomes between previews and the viewer. The authenticated server
+still decides which tracker documents and project files can be read. A normal
+activation loads content before adding a viewer history entry. Modified or
+middle activations of internal links retain normal browser behavior; external
+HTTP(S) activations use the authenticated default-browser action instead.
+Electron also uses the same protocol policy and compares exact origins for
+navigation that did not originate from a renderer link.
+
+Anchored previews share hover timing, ownership, and outside dismissal. A
+preview renders in the link's active dialog or popover. The viewer keeps Back
+outside the document scroller; when opened from modal chat, it renders above
+the chat so Back preserves the session, draft, transcript, and invoking link.
+Blocked and missing destinations do not offer an issue draft. Unsupported
+formats offer a previewable draft built from a synthetic example, not link or
+transcript data.
 
 ## Language analysis
 

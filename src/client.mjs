@@ -2,7 +2,8 @@ import { graphRenderKey, observeWorkflowMotion, paintSessionActivity, renderGrap
 import { catalogWorkflowFor, hasWorkflowSteps, isFreestyle, skillPrompt, transitionsFor } from './workflows.mjs';
 import { hasStepDelivery, isStepDeliveryRejected, isStepDeliveryUncertain, restorableChat } from './step-state.mjs';
 import { createChat } from './chat.mjs';
-import { installDocumentPreviews } from './preview.mjs';
+import { createAnchoredPreview, installDocumentPreviews } from './preview.mjs';
+import { createDocumentLoader } from './document-content.mjs';
 import { installDocumentNavigation } from './ticket.mjs';
 import { copyHandoff, persistentDetails, referenceContext, renderContext, renderSummary } from './context.mjs';
 import { workflowProgress } from './insights.mjs';
@@ -17,10 +18,12 @@ import { attachTip, hideTip } from './tooltip.mjs';
 const $ = selector => document.querySelector(selector);
 const token = $('meta[name="workbench-token"]').content;
 const request = createRequest(token);
-installDocumentPreviews(request);
-installDocumentNavigation(request);
+const loadLinkedDocument = createDocumentLoader(request);
+installDocumentPreviews(loadLinkedDocument);
+installDocumentNavigation(request, loadLinkedDocument);
 let state;
 let selected;
+let dismissedFreestyle;
 let remembersSelection = false;
 let busy = false;
 let activity;
@@ -29,7 +32,16 @@ const closeErrors = new Map();
 const activeSection = $('#active');
 const activeContent = $('#active-content');
 activeSection.append($('#chat-template').content.cloneNode(true));
-const chat = createChat({ token, request, restoreChat });
+const chat = createChat({ token, request, restoreChat, onDismissFreestyle(workId) {
+    dismissedFreestyle = workId;
+    renderActive();
+    reopenFreestyle.focus({ preventScroll: true });
+} });
+const reopenFreestyle = element('button', 'Open chat', 'quiet');
+reopenFreestyle.onclick = () => {
+    dismissedFreestyle = undefined;
+    renderActive();
+};
 const completionDialog = $('#complete-workflow-dialog');
 const finishOnly = $('#finish-workflow-only');
 const finishAndDeliver = $('#finish-and-deliver');
@@ -422,17 +434,11 @@ itemPreview.setAttribute('role', 'dialog');
 itemPreview.setAttribute('aria-label', 'Work item summary preview');
 itemPreview.hidden = true;
 document.body.append(itemPreview);
-let itemPreviewRow = null;
-let itemPreviewOpenTimer;
-let itemPreviewCloseTimer;
-
-function hideItemPreview() {
-    clearTimeout(itemPreviewOpenTimer);
-    clearTimeout(itemPreviewCloseTimer);
-    itemPreviewRow = null;
-    itemPreview.hidden = true;
-    itemPreview.replaceChildren();
-}
+const queuePreview = createAnchoredPreview(itemPreview, {
+    closeDelay: 200,
+    onHide: () => itemPreview.replaceChildren()
+});
+const { hide: hideItemPreview, timers: itemPreviewTimers } = queuePreview;
 
 function showItemPreview(row) {
     const work = state.items.find(item => item.id === row.dataset.workId);
@@ -441,8 +447,7 @@ function showItemPreview(row) {
         hideItemPreview();
         return;
     }
-    itemPreviewRow = row;
-    itemPreview.className = `item-preview preview-panel speech-bubble ${workflow.accent}`;
+    itemPreview.className = `item-preview preview-panel speech-bubble surface-reveal ${workflow.accent}`;
     const body = element('div', undefined, 'item-preview-body');
     body.append(
         element('p', `${workflow.title.toUpperCase()} / ${work.closed ? 'CLOSED' : work.currentStepId === null ? 'COMPLETED' : 'IN PROGRESS'}`, 'eyebrow'),
@@ -453,42 +458,25 @@ function showItemPreview(row) {
     positionOverlay(itemPreview, row, { sides: ['right', 'below', 'above'], offset: 15 });
 }
 
-function scheduleItemPreviewHide(related) {
-    if (related instanceof Element && (itemPreview.contains(related) || itemPreviewRow?.contains(related) || related.closest('.document-preview'))) {
-        return;
-    }
-    clearTimeout(itemPreviewOpenTimer);
-    clearTimeout(itemPreviewCloseTimer);
-    itemPreviewCloseTimer = setTimeout(hideItemPreview, 200);
-}
-
 for (const list of document.querySelectorAll('.item-list')) {
     list.addEventListener('pointerover', event => {
         const row = event.target instanceof Element ? event.target.closest('.item[data-work-id]') : null;
-        if (!row || row === itemPreviewRow) {
-            clearTimeout(itemPreviewCloseTimer);
+        if (event.pointerType === 'touch') return;
+        if (!row || row === queuePreview.anchor) {
+            itemPreviewTimers.cancelClose();
             return;
         }
-        clearTimeout(itemPreviewOpenTimer);
-        clearTimeout(itemPreviewCloseTimer);
         if (row.dataset.selected === 'true') {
             hideItemPreview();
             return;
         }
         hideItemPreview();
-        itemPreviewRow = row;
-        itemPreviewOpenTimer = setTimeout(() => showItemPreview(row), 350);
+        queuePreview.setAnchor(row);
+        itemPreviewTimers.open(() => showItemPreview(row));
     });
-    list.addEventListener('pointerout', event => scheduleItemPreviewHide(event.relatedTarget));
 }
-itemPreview.addEventListener('pointerenter', () => clearTimeout(itemPreviewCloseTimer));
-itemPreview.addEventListener('pointerleave', event => scheduleItemPreviewHide(event.relatedTarget));
-document.addEventListener('pointerdown', event => {
-    if (!itemPreview.contains(event.target) && !itemPreviewRow?.contains(event.target)
-        && !$('#document-preview')?.contains(event.target)) hideItemPreview();
-});
 document.addEventListener('keydown', event => {
-    if (event.key === 'Escape' && !event.defaultPrevented && !itemPreview.hidden && !document.querySelector(':modal, :popover-open')) {
+    if (event.key === 'Escape' && !event.defaultPrevented && !event.isComposing && !itemPreview.hidden && !document.querySelector(':modal, :popover-open')) {
         event.preventDefault();
         hideItemPreview();
     }
@@ -559,6 +547,7 @@ function render() {
             }
             const button = row.querySelector('.item-select');
             button.onclick = () => {
+                dismissedFreestyle = undefined;
                 selected = work.id;
                 render();
                 rememberSelection(work);
@@ -636,6 +625,10 @@ function renderActive(force = false) {
     const work = state.items.find(item => item.id === selected);
     const workflow = state.workflows.find(flow => flow.id === work?.workflow);
     if (state.skillSetup || isFreestyle(work)) {
+        if (!state.skillSetup && dismissedFreestyle === work.id) {
+            if (!active.contains(reopenFreestyle)) active.replaceChildren(reopenFreestyle);
+            return;
+        }
         if (state.skillSetup ? chat.keepsSetupOpen(state.skillSetup.sessionId) : chat.keepsInlineOpen(work.id)) return;
         activeView?.stopGraphMotion?.();
         activeView = undefined;

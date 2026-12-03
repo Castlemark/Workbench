@@ -1,3 +1,5 @@
+import { readTarget } from './link-target.mjs';
+
 const stateKey = 'workbenchNavigation';
 
 export function createNavigation(browser, render) {
@@ -9,8 +11,8 @@ export function createNavigation(browser, render) {
     };
     const state = value => ({ ...browser.history.state, [stateKey]: { depth: value } });
 
-    function show() {
-        render(new URL(browser.location.href));
+    function show(content) {
+        render(new URL(browser.location.href), content);
     }
 
     function replaceHome() {
@@ -45,9 +47,9 @@ export function createNavigation(browser, render) {
     show();
 
     return {
-        open(href) {
+        open(href, content) {
             const url = new URL(href, browser.location.href);
-            if (url.origin !== browser.location.origin || !['/', '/ticket.html'].includes(url.pathname)) {
+            if (url.origin !== browser.location.origin || !readTarget(url)) {
                 return false;
             }
             if (traversing) {
@@ -57,7 +59,7 @@ export function createNavigation(browser, render) {
                 home();
             } else if (url.href !== browser.location.href) {
                 browser.history.pushState(state(depth() + 1), '', url.href);
-                show();
+                show(content);
             }
             return true;
         },

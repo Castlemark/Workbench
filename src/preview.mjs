@@ -1,40 +1,10 @@
-import { renderMarkdown } from './markdown.mjs';
+import { documentKind } from './document-content.mjs';
 import { positionOverlay } from './overlay-position.mjs';
-import { loadDocument } from './renderer-request.mjs';
-import { loadSource } from './ticket.mjs';
+import { linkTarget } from './link-target.mjs';
 
 const openDelayMs = 350;
 const closeDelayMs = 250;
-const cacheMs = 15000;
 const gap = 8;
-const cache = new Map();
-
-function previewTarget(link) {
-    const url = new URL(link.href, location.href);
-    if (url.origin !== location.origin || url.pathname !== '/ticket.html') {
-        return null;
-    }
-    const params = new URLSearchParams(url.hash.slice(1));
-    const file = params.get('file');
-    if (file) return { file, line: params.get('line') };
-    const source = params.get('source');
-    return source ? { source } : null;
-}
-
-function kind(source) {
-    return source.endsWith('/spec.md') ? 'SPEC' : source.endsWith('/map.md') ? 'MAP' : 'TICKET';
-}
-
-function load(source, request) {
-    const cached = cache.get(source);
-    if (cached && Date.now() - cached.loadedAt < cacheMs) {
-        return cached.promise;
-    }
-    const promise = loadDocument(request, source);
-    cache.set(source, { promise, loadedAt: Date.now() });
-    promise.catch(() => cache.delete(source));
-    return promise;
-}
 
 function previewPanel(id) {
     const panel = document.createElement('div');
@@ -64,7 +34,7 @@ function placePreview(panel, anchor, options) {
     return positionOverlay(panel, anchor, { sides: ['below', 'above'], gap, offset: gap + 6, fitHeight: true, align: 'near-start', ...options });
 }
 
-function previewTimers(hide) {
+function previewTimers(hide, closeDelay = closeDelayMs) {
     let opening;
     let closing;
     const cancelClose = () => clearTimeout(closing);
@@ -80,13 +50,56 @@ function previewTimers(hide) {
         },
         close() {
             cancel();
-            closing = setTimeout(hide, closeDelayMs);
+            closing = setTimeout(hide, closeDelay);
         }
     };
 }
 
-export function installDocumentPreviews(requestDocument) {
+const previewAnchors = new WeakMap();
+
+export function originatingPreviewAnchor(node) {
+    for (let parent = node; parent; parent = parent.parentElement) {
+        const anchor = previewAnchors.get(parent);
+        if (anchor) return anchor;
+    }
+    return null;
+}
+
+export function createAnchoredPreview(panel, { onHide, closeDelay } = {}) {
+    let anchor = null;
+    const timers = previewTimers(hide, closeDelay);
+    function owns(node) {
+        if (panel.contains(node) || anchor?.contains(node)) return true;
+        return panel.contains(originatingPreviewAnchor(node));
+    }
+    function hide() {
+        timers.cancel();
+        const previous = anchor;
+        anchor = null;
+        previewAnchors.delete(panel);
+        panel.hidden = true;
+        onHide?.(previous);
+    }
+    const leave = event => { if (owns(event.target) && !owns(event.relatedTarget)) timers.close(); };
+    document.addEventListener('pointerover', event => { if (owns(event.target)) timers.cancelClose(); });
+    document.addEventListener('pointerout', leave);
+    document.addEventListener('focusin', event => { if (owns(event.target)) timers.cancelClose(); });
+    document.addEventListener('focusout', leave);
+    document.addEventListener('pointerdown', event => { if (!owns(event.target)) hide(); });
+    document.addEventListener('workbench:navigate', hide);
+    return {
+        get anchor() { return anchor; },
+        setAnchor(next) {
+            anchor = next;
+            previewAnchors.set(panel, next);
+        },
+        timers, hide
+    };
+}
+
+export function installDocumentPreviews(loadDocument) {
     const { panel, eyebrow, title, titleRow, meta, body } = previewPanel('document-preview');
+    panel.classList.add('surface-reveal');
     panel.hidden = true;
     const open = document.createElement('a');
     open.className = 'preview-fullscreen quiet';
@@ -98,126 +111,100 @@ export function installDocumentPreviews(requestDocument) {
     body.setAttribute('aria-live', 'polite');
     document.body.append(panel);
 
-    let anchor = null;
-    const timers = previewTimers(hide);
     let request = 0;
     let suppressedFocus = null;
+    const preview = createAnchoredPreview(panel, {
+        onHide(anchor) {
+            request += 1;
+            anchor?.removeAttribute('aria-describedby');
+        }
+    });
+    const { timers, hide } = preview;
 
     function place() {
-        if (!anchor?.isConnected) {
+        if (!preview.anchor?.checkVisibility()) {
             hide();
             return;
         }
-        placePreview(panel, anchor);
+        placePreview(panel, preview.anchor);
     }
 
-    function hide() {
-        timers.cancel();
-        request += 1;
-        if (anchor) {
-            anchor.removeAttribute('aria-describedby');
-        }
-        anchor = null;
-        panel.hidden = true;
-    }
-
-    async function show(link, { source, file, line }) {
+    async function show(link, target) {
         timers.cancelClose();
-        if (anchor === link && !panel.hidden) {
+        if (!link.checkVisibility()) return;
+        if (preview.anchor === link && !panel.hidden) {
             return;
         }
-        anchor?.removeAttribute('aria-describedby');
-        anchor = link;
+        preview.anchor?.removeAttribute('aria-describedby');
+        preview.setAnchor(link);
         link.setAttribute('aria-describedby', panel.id);
         const host = link.closest(':modal, :popover-open') ?? document.body;
         if (panel.parentElement !== host) {
             host.append(panel);
         }
         const current = ++request;
-        eyebrow.textContent = `PREVIEW / ${file ? 'SOURCE' : kind(source)}`;
-        title.textContent = file || link.textContent.trim() || source;
-        meta.textContent = file ? (line ? `Line ${line}` : '') : source;
+        eyebrow.textContent = `PREVIEW / ${documentKind(target)}`;
+        title.textContent = target.kind === 'file' ? target.path : link.textContent.trim() || target.path;
+        meta.textContent = '';
         open.href = link.href;
         body.textContent = 'Loading preview...';
         panel.hidden = false;
         body.scrollTop = 0;
         place();
-        try {
-            if (file) {
-                const { code } = await loadSource(requestDocument, file, line, { contextLines: 2 });
-                if (current !== request) return;
-                body.replaceChildren(code);
-            } else {
-                const document = await load(source, requestDocument);
-                if (current !== request) return;
-                title.textContent = document.title;
-                meta.textContent = `${document.source} / ${document.status}`;
-                body.innerHTML = renderMarkdown(document.contents, document.source);
-            }
-        } catch (error) {
-            if (current !== request) {
-                return;
-            }
-            body.textContent = error.message;
+        const result = await loadDocument(target, { preview: true });
+        if (current !== request) return;
+        if (!link.checkVisibility()) {
+            hide();
+            return;
+        }
+        if (result.status === 'ready') {
+            title.textContent = result.title;
+            meta.textContent = result.label;
+            body.replaceChildren(result.body);
+        } else {
+            body.textContent = result.message;
         }
         place();
+        if (target.heading && result.scrollTarget) {
+            body.scrollTop += result.scrollTarget.getBoundingClientRect().top - body.getBoundingClientRect().top;
+        }
     }
 
     function linkFrom(element) {
         const link = element instanceof Element ? element.closest('a[href]') : null;
-        if (!link || link.hasAttribute('data-no-document-preview') || panel.contains(link)) {
+        if (!link || link.hasAttribute('download') || link.hasAttribute('data-no-document-preview') || panel.contains(link)) {
             return null;
         }
-        const target = previewTarget(link);
-        return target ? { link, target } : null;
+        const target = linkTarget(link, location);
+        return target?.kind === 'document' || target?.kind === 'file' ? { link, target } : null;
     }
 
     document.addEventListener('pointerover', event => {
         const found = linkFrom(event.target);
-        if (found) {
+        if (found && event.pointerType !== 'touch' && !found.link.contains(event.relatedTarget)) {
             timers.open(() => show(found.link, found.target));
-        }
-    });
-    document.addEventListener('pointerout', event => {
-        if (linkFrom(event.target) && !panel.contains(event.relatedTarget)) {
-            timers.close();
         }
     });
     document.addEventListener('focusin', event => {
         const found = linkFrom(event.target);
-        if (found && found.link === suppressedFocus) {
-            suppressedFocus = null;
-        } else if (found) {
+        const suppressed = found && found.link === suppressedFocus;
+        suppressedFocus = null;
+        if (found && !suppressed) {
             void show(found.link, found.target);
         } else if (!panel.contains(event.target)) {
             hide();
         }
     });
-    document.addEventListener('focusout', event => {
-        if (linkFrom(event.target) && !panel.contains(event.relatedTarget)) {
-            timers.close();
-        }
-    });
-    panel.addEventListener('pointerenter', timers.cancelClose);
-    panel.addEventListener('pointerleave', event => {
-        if (!anchor?.contains(event.relatedTarget)) {
-            timers.close();
-        }
-    });
-    panel.addEventListener('focusout', event => {
-        if (!panel.contains(event.relatedTarget) && event.relatedTarget !== anchor) {
-            timers.close();
-        }
-    });
-    document.addEventListener('pointerdown', event => {
-        if (!panel.contains(event.target) && !anchor?.contains(event.target)) hide();
+    document.addEventListener('pointerout', event => {
+        const found = linkFrom(event.target);
+        if (panel.hidden && found && !found.link.contains(event.relatedTarget)) timers.cancel();
     });
     document.addEventListener('keydown', event => {
         const surface = event.target instanceof Element && event.target.closest(':modal, :popover-open');
-        if (event.key === 'Escape' && !event.defaultPrevented && !panel.hidden
+        if (event.key === 'Escape' && !event.defaultPrevented && !event.isComposing && !panel.hidden
             && (surface ? surface === panel.parentElement : !document.querySelector(':modal, :popover-open'))) {
             event.preventDefault();
-            const link = anchor;
+            const link = preview.anchor;
             const returnFocus = panel.contains(document.activeElement);
             hide();
             if (returnFocus && link) {
@@ -229,7 +216,7 @@ export function installDocumentPreviews(requestDocument) {
     document.addEventListener('close', event => {
         if (event.target === panel.parentElement) hide();
     }, true);
-    document.addEventListener('workbench:navigate', hide);
+    document.addEventListener('workbench:restore-link-focus', event => { suppressedFocus = event.target; });
     addEventListener('scroll', event => !panel.hidden && !panel.contains(event.target) && place(), true);
     addEventListener('resize', () => !panel.hidden && place());
 }

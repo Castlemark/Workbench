@@ -170,9 +170,20 @@ starting. For `/grill-me` and `/grill-with-docs`, you can also type or dictate a
 note before starting; it is sent with the skill request, not as a separate
 message. For other skills, the message field and microphone are available
 after the step starts. Hover over or focus a file-and-line link in an agent
-reply to preview the cited line and its surroundings. Open the link to read the
-full project file at that line. Back returns you to the chat without discarding
-your draft.
+reply to preview the cited line or range and its surroundings. Open the link
+to read the full project file with the citation highlighted. Plain file links
+and Markdown heading links also work, including links between viewed Markdown
+documents. Absolute paths and file URLs can open
+only files inside the active project. Web links open in your default browser.
+For an unsupported format, Workbench explains the link type and previews the
+issue title and body. **Open issue on GitHub** opens that draft in your browser
+without submitting it. The draft includes a synthetic example rather than the
+original link or chat text.
+Blocked links and missing files have separate messages and do not offer to
+open an issue.
+Back or Escape returns you to the chat without discarding your draft. Escape
+closes the focused panel, starting with any open preview. Reopen a dismissed
+Freestyle chat from its queue item or **Open chat**.
 Slash and project file suggestions open above the message field without moving
 the draft. The chat supports:
 

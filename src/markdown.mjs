@@ -1,6 +1,9 @@
 import MarkdownIt from './vendor/markdown-it.mjs';
+import { documentHref, resolveLink, targetHref } from './link-target.mjs';
 
-const markdown = configure(new MarkdownIt({ html: false, linkify: true }));
+export { documentHref } from './link-target.mjs';
+
+const markdown = configure(new MarkdownIt({ html: false, linkify: true }), { localLinks: true });
 const notesMarkdown = configure(new MarkdownIt({ html: false, linkify: true, breaks: true }));
 notesMarkdown.core.ruler.after('linkify', 'workbench-references', linkReferences);
 
@@ -11,8 +14,18 @@ markdown.renderer.rules.fence = (tokens, index, options, environment, renderer) 
         ? '' : renderFence(tokens, index, options, environment, renderer);
 };
 
-function configure(markdown) {
+function configure(markdown, { localLinks = false } = {}) {
     markdown.linkify.set({ fuzzyLink: true });
+    if (localLinks) {
+        const validateLink = markdown.validateLink.bind(markdown);
+        markdown.validateLink = href => /^file:/i.test(href) || validateLink(href);
+        const renderImage = markdown.renderer.rules.image;
+        markdown.renderer.rules.image = (tokens, index, options, environment, renderer) => {
+            const token = tokens[index];
+            if (/^file:/i.test(token.attrGet('src'))) token.attrs = token.attrs.filter(([name]) => name !== 'src');
+            return renderImage(tokens, index, options, environment, renderer);
+        };
+    }
 
     // Strip task markers before inline parsing so reference links cannot consume [x].
     markdown.core.ruler.before('inline', 'task-list-markers', state => {
@@ -56,58 +69,19 @@ function configure(markdown) {
 
     markdown.renderer.rules.link_open = (tokens, index, options, environment, renderer) => {
         const token = tokens[index];
-        const target = token.attrGet('href');
-        const href = (environment.sourceLinks && resolveSourceHref(target)) || resolveDocumentHref(target, environment.source);
-        if (href) {
-            token.attrSet('href', href);
+        const target = resolveLink(token.attrGet('href'), environment);
+        if (target) {
+            token.attrSet('href', targetHref(target));
+            if (target.kind === 'web') token.attrSet('data-workbench-web-link', '');
+            if (target.kind === 'blocked' || target.kind === 'unsupported') {
+                token.attrSet(`data-${target.kind}-link`, target.reason);
+            }
         }
         token.attrSet('rel', 'noopener noreferrer');
         return renderer.renderToken(tokens, index, options);
     };
 
     return markdown;
-}
-
-export function documentHref(source) {
-    return `/ticket.html#${new URLSearchParams({ source })}`;
-}
-
-function resolveSourceHref(href) {
-    const citation = /^(?:\.\/)?([^:/?#][^:?#]*?)(?::([1-9]\d*)(?::[1-9]\d*)?|#L([1-9]\d*))$/.exec(href);
-    if (!citation) return null;
-    if (citation[2] && !/[./]/.test(href.split(':', 1)[0])) return null;
-    try {
-        const file = decodeURIComponent(citation[1]);
-        const line = citation[2] ?? citation[3];
-        if (!Number.isSafeInteger(Number(line)) || /[\\:\x00-\x1f]/.test(file)
-            || file.split('/').some(part => !part || ['.', '..', '.git'].includes(part.toLowerCase()))) return null;
-        return `/ticket.html#${new URLSearchParams({ file, line })}`;
-    } catch (error) {
-        if (!(error instanceof URIError)) throw error;
-        return null;
-    }
-}
-
-function resolveDocumentHref(href, source) {
-    if (!href || /^(?:[a-z][a-z\d+.-]*:|\/\/|#)/i.test(href) || !/\.md(?:[?#]|$)/i.test(href)) {
-        return null;
-    }
-    const trackerPath = /^(?:\.?\/)?\.scratch\//.test(href);
-    if (!trackerPath && !source) {
-        return null;
-    }
-    const origin = 'https://tracker.invalid';
-    const base = trackerPath ? `${origin}/` : `${origin}/${source}`;
-    const url = new URL(href, base);
-    if (url.origin !== origin || (trackerPath && !url.pathname.startsWith('/.scratch/'))) {
-        return null;
-    }
-    try {
-        return documentHref(decodeURIComponent(url.pathname.slice(1)));
-    } catch (error) {
-        if (!(error instanceof URIError)) throw error;
-        return null;
-    }
 }
 
 const notJiraProjects = new Set(['UTF', 'SHA', 'ISO', 'RFC', 'TLS', 'SSL', 'HTTP', 'HTTPS', 'TCP', 'UDP', 'IPV', 'MD', 'AES', 'RSA', 'ECMA', 'ES', 'GPT', 'CVE', 'COVID', 'WCAG', 'ARM', 'X']);
@@ -189,6 +163,6 @@ export function renderNotes(contents, references) {
     return notesMarkdown.render(contents, { references });
 }
 
-export function renderMarkdown(contents, source, { hideHandoff = false, sourceLinks = false } = {}) {
-    return markdown.render(contents, { source, hideHandoff, sourceLinks });
+export function renderMarkdown(contents, source, { hideHandoff = false, sourceLinks = false, sourceKind } = {}) {
+    return markdown.render(contents, { source, hideHandoff, sourceLinks, sourceKind });
 }

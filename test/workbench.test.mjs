@@ -311,26 +311,58 @@ test('Markdown routes explicit tracker links to the viewer without a source docu
     const sources = [ticket, '.scratch/auto-updates/spec.md', '.scratch/another feature/map.md'];
     assert.deepEqual(hrefs, [
         ...sources.map(source => `/ticket.html#${new URLSearchParams({ source })}`),
-        'https://example.com/.scratch/feature/spec.md', 'README.md', '.scratch/../README.md', '.scratch/feature/%FF.md'
+        'https://example.com/.scratch/feature/spec.md', 'README.md', '#blocked-link', '#unsupported-link'
     ]);
+    assert.match(html, /data-blocked-link="outside-project"/);
+    assert.match(html, /data-unsupported-link="path"/);
 
     const nested = renderMarkdown(`[Ticket](${ticket})`, '.scratch/other/issues/01-other.md');
     assert.match(nested, /href="\/ticket.html#source=\.scratch%2Fauto-updates%2Fissues%2F05-macos-release-notification.md"/);
 });
 
+test('Markdown viewer links preserve canonical routes and document-relative headings', () => {
+    const hrefs = (text, source, options) => [...renderMarkdown(text, source, options).matchAll(/href="([^"]+)"/g)]
+        .map(([, href]) => new URL(href.replaceAll('&amp;', '&'), 'https://workbench.invalid'))
+        .map(url => [url.pathname, Object.fromEntries(new URLSearchParams(url.hash.slice(1)))]);
+    assert.deepEqual(hrefs('[Local](#setup) [Sibling](./sibling.md#setup)', 'docs/README.md', { sourceKind: 'file' }), [
+        ['/ticket.html', { file: 'docs/README.md', heading: 'setup' }],
+        ['/ticket.html', { file: 'docs/sibling.md', heading: 'setup' }]
+    ]);
+    assert.deepEqual(hrefs('[Parent](../spec.md#setup) [Here](#setup)', '.scratch/demo/issues/first.md', { sourceKind: 'document' }), [
+        ['/ticket.html', { source: '.scratch/demo/spec.md', heading: 'setup' }],
+        ['/ticket.html', { source: '.scratch/demo/issues/first.md', heading: 'setup' }]
+    ]);
+    assert.deepEqual(hrefs('[Canonical](/ticket.html#file=README.md&heading=setup)', undefined, { sourceLinks: true }), [
+        ['/ticket.html', { file: 'README.md', heading: 'setup' }]
+    ]);
+});
+
 test('agent source citations route relative file and line references to the viewer', () => {
     const html = renderMarkdown([
         '[Code](src/chat.mjs:42)', '[Guide](user-guide.md#L7)', '[Styles](./src/chat%20theme.css:9:3)',
+        '[Range](src/chat.mjs#L42-L46)', '[Reversed](src/chat.mjs#L46-L42)',
         '[Manifest](package.json:7)', '[Phone](tel:123)', '[External](https://example.com/src/chat.mjs:42)',
-        '[Outside](../secret.txt:4)', '[Git](.git/config:1)'
+        '[Outside](../secret.txt:4)', '[Git](.git/config:1)', '[Plain](README.md)', '[Heading](README.md#setup)',
+        '[Root](Makefile:42)', '[Numeric](src/chat.mjs#42)', '[Mixed](src/chat.mjs#L42-46)',
+        '[Colon](src/chat.mjs:42-46)', '[Absolute](C:/project/src/chat.mjs:42)',
+        '[File URL](file:///C:/project/src/chat.mjs#L42)', '[Remote file](file://host/src/chat.mjs)',
+        '![Local image](file:///C:/project/example.png)'
     ].join('\n'), undefined, { sourceLinks: true });
     const hrefs = [...html.matchAll(/href="([^"]+)"/g)].map(([, href]) => href.replaceAll('&amp;', '&'));
     assert.deepEqual(hrefs, [
         '/ticket.html#file=src%2Fchat.mjs&line=42', '/ticket.html#file=user-guide.md&line=7',
-        '/ticket.html#file=src%2Fchat+theme.css&line=9', '/ticket.html#file=package.json&line=7',
-        'tel:123', 'https://example.com/src/chat.mjs:42',
-        '../secret.txt:4', '.git/config:1'
+        '/ticket.html#file=src%2Fchat+theme.css&line=9',
+        '/ticket.html#file=src%2Fchat.mjs&line=42&endLine=46', '#unsupported-link',
+        '/ticket.html#file=package.json&line=7',
+        '#unsupported-link', 'https://example.com/src/chat.mjs:42',
+        '#blocked-link', '#blocked-link', '/ticket.html#file=README.md', '/ticket.html#file=README.md&heading=setup',
+        '/ticket.html#file=Makefile&line=42', '/ticket.html#file=src%2Fchat.mjs&line=42',
+        '/ticket.html#file=src%2Fchat.mjs&line=42&endLine=46', '/ticket.html#file=src%2Fchat.mjs&line=42&endLine=46',
+        '/ticket.html#file=C%3A%2Fproject%2Fsrc%2Fchat.mjs&line=42',
+        '/ticket.html#file=C%3A%2Fproject%2Fsrc%2Fchat.mjs&line=42', '#blocked-link'
     ]);
+    assert.match(html, /data-workbench-web-link=""/);
+    assert.doesNotMatch(html, /\b(?:href|src)="file:/);
 });
 
 test('Markdown documents render structure and local document links without enabling untrusted HTML or scripts', () => {
@@ -1539,10 +1571,16 @@ test('project file autocomplete lists tracked and unignored files and serves onl
     t.after(() => server.close());
     const token = (await (await fetch(server.url)).text()).match(/name="workbench-token" content="([^"]+)"/)[1];
     const get = route => fetch(new URL(`api/${route}`, server.url), { headers: { 'X-Workbench-Token': token } });
-    const attach = file => get(`project-files/attachment?${new URLSearchParams({ path: file })}`);
+    const attach = (file, source = false) => get(`project-files/attachment?${new URLSearchParams({ path: file, ...(source ? { source: '1' } : {}) })}`);
     assert.equal((await fetch(new URL('api/project-files', server.url))).status, 403);
     assert.deepEqual(await (await get('project-files')).json(), ['.gitignore', 'docs/notes.txt', 'large.txt', 'new image.png']);
     assert.equal(await (await attach('docs/notes.txt')).text(), 'working copy');
+    const absolute = (folder, file) => path.join(folder, file).split(path.sep).join('/');
+    assert.equal(await (await attach(absolute(docs, 'notes.txt'), true)).text(), 'working copy');
+    assert.equal((await attach(absolute(docs, 'notes.txt'))).status, 400, 'Attachments still accept only relative paths');
+    const blocked = await attach(absolute(outside, 'notes.txt'), true);
+    assert.equal(blocked.status, 403);
+    assert.equal((await blocked.json()).code, 'BLOCKED_LINK');
     const image = await attach('new image.png');
     assert.equal(image.headers.get('content-type'), 'image/png');
     assert.deepEqual(Buffer.from(await image.arrayBuffer()), photo);
@@ -1555,6 +1593,23 @@ test('project file autocomplete lists tracked and unignored files and serves onl
     await rmdir(docs);
     await symlink(outside, docs, process.platform === 'win32' ? 'junction' : 'dir');
     assert.equal((await attach('docs/notes.txt')).status, 404);
+    assert.equal((await attach(absolute(docs, 'notes.txt'), true)).status, 403);
+});
+
+test('opening a web link requires authorization and only dispatches HTTP or HTTPS', async t => {
+    const opened = [];
+    const server = await serveWorkbench(null, assert.fail, null, null, { openExternal: async url => opened.push(url) });
+    t.after(() => server.close());
+    const token = (await (await fetch(server.url)).text()).match(/name="workbench-token" content="([^"]+)"/)[1];
+    const open = (url, authorized = true) => fetch(new URL('api/open-external', server.url), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...(authorized ? { 'X-Workbench-Token': token } : {}) },
+        body: JSON.stringify({ url })
+    });
+    assert.equal((await open('https://example.com/', false)).status, 403);
+    assert.equal((await open('file:///example.txt')).status, 400);
+    assert.equal((await open('https://example.com/reference')).status, 200);
+    assert.deepEqual(opened, ['https://example.com/reference']);
 });
 
 test('git file references normalize Windows separators before validating and deduplicating paths', () => {

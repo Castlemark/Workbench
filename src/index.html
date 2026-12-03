@@ -42,13 +42,35 @@
         <p id="error" role="alert" hidden></p>
     </main>
     <dialog id="document-overlay" aria-labelledby="ticket-title"></dialog>
+    <dialog id="link-error-dialog" class="neutral-dialog surface-reveal" aria-labelledby="link-error-title" aria-describedby="link-error-message">
+        <div class="dialog-header">
+            <div><p class="eyebrow">WORKBENCH / LINKS</p><h2 id="link-error-title"></h2></div>
+        </div>
+        <p id="link-error-message" role="status"></p>
+        <section id="link-issue-preview" aria-labelledby="link-issue-heading" hidden>
+            <h3 id="link-issue-heading">GitHub issue preview</h3>
+            <p class="hint">Opens a prefilled issue in Castlemark/Workbench in your default browser. You can edit or discard it before submitting. Workbench does not send the original link or chat text.</p>
+            <div class="link-issue-fields">
+                <p class="eyebrow">TITLE</p>
+                <p id="link-issue-title"></p>
+                <p class="eyebrow">BODY</p>
+                <pre id="link-issue-body"></pre>
+            </div>
+        </section>
+        <div class="dialog-actions">
+            <button id="link-error-close" type="button" class="quiet" autofocus>Close</button>
+            <button id="link-open-issue" type="button" class="primary">Open issue on GitHub</button>
+        </div>
+    </dialog>
     <main id="document-view" hidden>
         <button id="document-back" type="button" class="quiet">&larr; Back</button>
-        <p id="document-kind" class="eyebrow">WORKBENCH / DOCUMENT</p>
-        <h1 id="ticket-title" tabindex="-1">Loading document...</h1>
-        <p id="ticket-source" class="hint" role="status"></p>
-        <article id="ticket-contents" class="markdown-body markdown-card" hidden></article>
-        <p id="document-error" role="alert" hidden></p>
+        <div id="document-scroll">
+            <p id="document-kind" class="eyebrow">WORKBENCH / DOCUMENT</p>
+            <h1 id="ticket-title" tabindex="-1">Loading document...</h1>
+            <p id="ticket-source" class="hint" role="status"></p>
+            <article id="ticket-contents" class="markdown-body markdown-card" hidden></article>
+            <p id="document-error" role="alert" hidden></p>
+        </div>
     </main>
     <dialog id="new-work-dialog" class="neutral-dialog new-work-dialog" closedby="any" aria-labelledby="new-work-heading">
         <div class="dialog-header">

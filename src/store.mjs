@@ -754,15 +754,24 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
         return (await workingTreeFiles(projectRoot)).filter(isProjectFilePath);
     }
 
-    async function getProjectAttachment(file) {
+    async function getProjectAttachment(file, { source = false } = {}) {
         requireValue(projectRoot, 'File attachments need a project root.', 'NOT_FOUND');
+        if (source && typeof file === 'string' && /^(?:[a-z]:)?\//i.test(file)) {
+            requireValue(path.isAbsolute(file) && !file.startsWith('//')
+                && (process.platform !== 'win32' || /^[a-z]:\//i.test(file)),
+            'This path is not inside the active project.', 'BLOCKED_LINK');
+            file = path.relative(projectRoot, file).split(path.sep).join('/');
+            requireValue(isProjectFilePath(file), 'This path is not inside the active project or points to a protected location.', 'BLOCKED_LINK');
+        }
         requireValue(isProjectFilePath(file) && file.length <= 4096, 'Provide a project-relative file path.');
         requireValue((await workingTreeFiles(projectRoot, file)).includes(file), 'Project file not found.', 'NOT_FOUND');
         try {
             const root = await realpath(projectRoot);
             const requested = path.resolve(root, file);
             requireValue(path.relative(requested, await realpath(requested)) === '',
-                'Project file links cannot be attached from autocomplete.', 'NOT_FOUND');
+                source ? 'Workbench does not follow symbolic links when opening source files.'
+                    : 'Project file links cannot be attached from autocomplete.',
+                source ? 'BLOCKED_LINK' : 'NOT_FOUND');
             requireValue((await lstat(requested)).isFile(), 'Project file not found.', 'NOT_FOUND');
             const handle = await open(requested, 'r');
             try {

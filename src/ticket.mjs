@@ -1,154 +1,198 @@
-import { renderMarkdown } from './markdown.mjs';
 import { createNavigation } from './navigation.mjs';
-import { loadDocument, loadProjectFile } from './renderer-request.mjs';
+import { documentKind } from './document-content.mjs';
+import { linkTarget, readTarget, targetHref } from './link-target.mjs';
+import { originatingPreviewAnchor } from './preview.mjs';
 
 const $ = selector => document.querySelector(selector);
+const formats = {
+    'file-url': ['File URL', 'file://host/example.txt', 'Workbench can open file URLs only for files on this computer inside the active project.'],
+    absolute: ['Absolute file path', '/outside-project/example.txt', 'Workbench can open absolute paths only when they point to files inside the active project.'],
+    scheme: ['Custom URL scheme', 'example-scheme:resource', 'Workbench does not launch other apps from custom URL schemes.'],
+    fragment: ['File link with a fragment', 'src/example.js#section', 'Workbench recognizes line citations and Markdown headings, but could not read this fragment.'],
+    path: ['Local path', '../outside-project/example.txt', 'Workbench needs a valid path to a file inside the active project.']
+};
+const blockedMessages = {
+    'remote-file': 'This link points to a file on another computer. Workbench only opens local files inside the active project.',
+    'outside-project': 'This link uses a parent-directory path. Workbench only opens files inside the active project.',
+    'git-metadata': 'This link points to Git metadata. Workbench does not open files inside .git.'
+};
+const outcomeTitles = {
+    blocked: 'Link blocked', missing: 'File not found', unsupported: 'Link format not supported', failed: 'Cannot open document'
+};
 
-export async function loadSource(request, file, line, { contextLines } = {}) {
-    if (!/^[1-9]\d*$/.test(line ?? '') || !Number.isSafeInteger(Number(line))) {
-        throw new Error('Provide a valid source line.');
-    }
-    const bytes = await (await loadProjectFile(request, file)).arrayBuffer();
-    let text;
-    try {
-        text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
-    } catch (error) {
-        if (!(error instanceof TypeError)) throw error;
-        throw new Error('This file cannot be shown as UTF-8 text.', { cause: error });
-    }
-    if (text.includes('\0')) throw new Error('This file cannot be shown as text.');
-    const lines = text.split(/\r\n|\n|\r/);
-    const index = Number(line) - 1;
-    const code = document.createElement('pre');
-    let highlight;
-    if (index >= lines.length) {
-        if (contextLines !== undefined) throw new Error(`Line ${line} no longer exists.`);
-        code.textContent = text;
-    } else {
-        const start = contextLines === undefined ? 0 : Math.max(0, index - contextLines);
-        const end = contextLines === undefined ? lines.length : Math.min(lines.length, index + contextLines + 1);
-        highlight = document.createElement('mark');
-        highlight.textContent = lines[index] || ' ';
-        if (index > start) code.append(`${lines.slice(start, index).join('\n')}\n`);
-        code.append(highlight);
-        if (index + 1 < end) code.append(`\n${lines.slice(index + 1, end).join('\n')}`);
-    }
-    return { code, highlight };
-}
-
-export function installDocumentNavigation(requestDocument) {
+export function installDocumentNavigation(requestDocument, loadDocument) {
     const dashboard = $('#dashboard');
     const view = $('#document-view');
     const overlay = $('#document-overlay');
-    let originDialog = null;
-    let request = 0;
-    const navigation = createNavigation(window, async url => {
-        const current = ++request;
+    const scroll = $('#document-scroll');
+    const title = $('#ticket-title');
+    const meta = $('#ticket-source');
+    const kind = $('#document-kind');
+    const contents = $('#ticket-contents');
+    const error = $('#document-error');
+    const linkError = $('#link-error-dialog');
+    const issue = $('#link-open-issue');
+    const closeLinkError = $('#link-error-close');
+    closeLinkError.onclick = () => linkError.close();
+    linkError.addEventListener('keydown', event => {
+        if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return;
+        event.preventDefault();
+        linkError.close();
+    });
+    let issueDraft;
+
+    function showLinkError(title, message, format) {
+        const [type, example, explanation] = Object.hasOwn(formats, format) ? formats[format] : [];
+        $('#link-error-title').textContent = title;
+        $('#link-error-message').textContent = type ? `${type}. ${explanation}` : message;
+        issueDraft = type ? {
+            title: 'Unsupported link format in Workbench',
+            body: `### What happened?\n\nWorkbench showed "Link format not supported".\n\n### Link format\n\n${type} (synthetic example): \`${example}\`\n\n### Expected behavior\n\n<!-- Describe what the link should open. Do not include private paths or URLs. -->`
+        } : null;
+        $('#link-issue-preview').hidden = !issueDraft;
+        $('#link-issue-title').textContent = issueDraft?.title ?? '';
+        $('#link-issue-body').textContent = issueDraft?.body ?? '';
+        issue.hidden = !issueDraft;
+        if (!linkError.open) linkError.showModal();
+        closeLinkError.focus();
+    }
+
+    function showOutcome({ status, reason, message }) {
+        const detail = Object.hasOwn(blockedMessages, reason) ? blockedMessages[reason] : null;
+        showLinkError(outcomeTitles[status], message ?? detail ?? 'Workbench could not open this kind of link.',
+            status === 'unsupported' ? reason : undefined);
+    }
+
+    let revision = 0;
+    let routeRevision = 0;
+    let originDialog;
+    let originLink;
+    let pendingLink;
+    async function openWebLink(url) {
+        const current = revision;
+        try {
+            await requestDocument('open-external', { url });
+        } catch (error) {
+            if (current === revision) showLinkError('Cannot open browser', error.message);
+        }
+    }
+    issue.onclick = () => {
+        if (issueDraft) void openWebLink(`https://github.com/Castlemark/Workbench/issues/new?${new URLSearchParams(issueDraft)}`);
+    };
+
+    const navigation = createNavigation(window, async (url, loaded) => {
+        const current = ++routeRevision;
+        revision += 1;
         document.dispatchEvent(new Event('workbench:navigate'));
         const isHome = url.pathname === '/';
         const fromDialog = !isHome && originDialog?.matches(':modal');
-        const wasOverlay = overlay.open;
         dashboard.hidden = !isHome && !fromDialog;
         view.hidden = isHome;
-        if (fromDialog) {
-            if (!wasOverlay) {
-                overlay.append(view);
-                overlay.showModal();
-            }
-            overlay.scrollTo(0, 0);
-        } else {
-            if (wasOverlay) {
-                overlay.after(view);
-                overlay.close();
-            }
-            if (!wasOverlay || !isHome) {
-                (isHome ? dashboard : view).scrollTo(0, 0);
-                window.scrollTo(0, 0);
-            }
+        if (isHome && originLink?.checkVisibility() && document.activeElement !== originLink) {
+            originLink.dispatchEvent(new Event('workbench:restore-link-focus', { bubbles: true }));
+        }
+        if (fromDialog && !overlay.open) {
+            overlay.append(view);
+            overlay.showModal();
+        } else if (!fromDialog && overlay.open) {
+            overlay.after(view);
+            overlay.close();
         }
         if (isHome) {
             document.title = 'Workbench';
+            if (originLink?.checkVisibility()) originLink.focus({ preventScroll: true });
             return;
         }
+        scroll.scrollTop = 0;
         document.title = 'Document / Workbench';
-        $('#ticket-title').textContent = 'Loading document...';
-        $('#ticket-source').textContent = '';
-        $('#ticket-contents').hidden = true;
-        $('#document-error').hidden = true;
-        $('#document-kind').textContent = 'WORKBENCH / DOCUMENT';
-        try {
-            const params = new URLSearchParams(url.hash.slice(1));
-            const file = params.get('file');
-            if (file) {
-                const line = params.get('line');
-                const { code, highlight } = await loadSource(requestDocument, file, line);
-                if (current !== request) return;
-                document.title = `${file} / Workbench`;
-                $('#document-kind').textContent = 'WORKBENCH / SOURCE';
-                $('#ticket-title').textContent = file;
-                $('#ticket-source').textContent = highlight ? `Line ${line}` : `Line ${line} no longer exists`;
-                const contents = $('#ticket-contents');
-                contents.replaceChildren(code);
-                contents.hidden = false;
-                $('#ticket-title').focus({ preventScroll: true });
-                highlight?.scrollIntoView({ block: 'center', inline: 'nearest' });
-                return;
+        title.textContent = 'Loading document...';
+        meta.textContent = '';
+        kind.textContent = 'WORKBENCH / DOCUMENT';
+        contents.hidden = true;
+        error.hidden = true;
+        const target = readTarget(url);
+        const result = loaded ?? (target ? await loadDocument(target) : { status: 'failed', message: 'No document source provided.' });
+        if (current !== routeRevision) return;
+        if (result.status === 'ready') {
+            document.title = `${result.title} / Workbench`;
+            title.textContent = result.title;
+            meta.textContent = result.label;
+            kind.textContent = `WORKBENCH / ${documentKind(target)}`;
+            contents.replaceChildren(result.body);
+            contents.hidden = false;
+            if (result.scrollTarget) {
+                const { top, height } = result.scrollTarget.getBoundingClientRect();
+                scroll.scrollTop += top - scroll.getBoundingClientRect().top - Math.max(0, (scroll.clientHeight - height) / 2);
             }
-            const source = params.get('source');
-            if (!source) {
-                throw new Error('No document source provided.');
-            }
-            const ticket = await loadDocument(requestDocument, source);
-            if (current !== request) {
-                return;
-            }
-            document.title = `${ticket.title} / Workbench`;
-            $('#ticket-title').textContent = ticket.title;
-            $('#ticket-source').textContent = `${ticket.source} / ${ticket.status}`;
-            $('#document-kind').textContent = `WORKBENCH / ${source.endsWith('/spec.md') ? 'SPEC' : source.endsWith('/map.md') ? 'MAP' : 'TICKET'}`;
-            $('#ticket-contents').innerHTML = renderMarkdown(ticket.contents, ticket.source);
-            $('#ticket-contents').hidden = false;
-            $('#ticket-title').focus({ preventScroll: true });
-        } catch (error) {
-            if (current !== request) {
-                return;
-            }
-            $('#ticket-title').textContent = 'Cannot open document';
-            $('#document-error').textContent = error.message;
-            $('#document-error').hidden = false;
+        } else {
+            title.textContent = outcomeTitles[result.status];
+            error.textContent = result.message;
+            error.hidden = false;
         }
+        title.focus({ preventScroll: true });
     });
 
-    $('#document-back').onclick = () => navigation.back();
+    function back() {
+        revision += 1;
+        navigation.back();
+    }
+    $('#document-back').onclick = back;
+    view.addEventListener('keydown', event => {
+        if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return;
+        event.preventDefault();
+        back();
+    });
     overlay.addEventListener('cancel', event => {
         event.preventDefault();
-        navigation.back();
+        back();
     });
     document.addEventListener('close', event => {
         if (event.target === originDialog && !originDialog.open) originDialog = null;
+        if (pendingLink?.revision === revision && event.target === pendingLink.dialog) {
+            revision += 1;
+        }
     }, true);
-    document.addEventListener('click', event => {
-        if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+
+    async function openDocument(link, target) {
+        const pending = { revision: ++revision, dialog: link.closest('dialog') };
+        pendingLink = pending;
+        const surface = link.closest(':modal, :popover-open');
+        const from = location.href;
+        const href = link.href;
+        const trigger = originatingPreviewAnchor(link) ?? link;
+        const result = await loadDocument(target);
+        if (pendingLink === pending) pendingLink = null;
+        if (pending.revision !== revision || from !== location.href || !trigger.checkVisibility()
+            || (link.isConnected && href !== link.href)
+            || (surface && !surface.matches(':modal, :popover-open'))) return;
+        if (result.status !== 'ready') {
+            showOutcome(result);
             return;
         }
-        const link = event.target instanceof Element ? event.target.closest('a[href]') : null;
-        if (!link || link.hasAttribute('download') || (link.target && link.target !== '_self')) {
-            return;
-        }
-        const href = link.getAttribute('href');
-        if (href.startsWith('#') && !view.hidden && $('#ticket-contents').contains(link)) {
-            event.preventDefault();
-            const target = document.getElementById(href.slice(1));
-            if (target && $('#ticket-contents').contains(target)) {
-                target.scrollIntoView();
-            }
-            return;
-        }
-        if (location.pathname === '/' && link.origin === location.origin && link.pathname === '/ticket.html') {
+        if (location.pathname === '/') {
             originDialog = link.closest(':modal');
+            originLink = trigger;
         }
-        if (navigation.open(link.href)) {
+        navigation.open(targetHref(target), result);
+    }
+
+    function activate(event) {
+        if (event.defaultPrevented || event.button !== (event.type === 'auxclick' ? 1 : 0)) return;
+        const link = event.target instanceof Element ? event.target.closest('a[href]') : null;
+        if (!link || link.hasAttribute('download')) return;
+        const target = linkTarget(link, location);
+        if (!target) return;
+        if (target.kind === 'web' || target.kind === 'blocked' || target.kind === 'unsupported') {
             event.preventDefault();
+            revision += 1;
+            if (target.kind === 'web') void openWebLink(target.url);
+            else showOutcome({ status: target.kind, reason: target.reason });
+        } else if (event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey && (!link.target || link.target === '_self')) {
+            event.preventDefault();
+            if (target.kind === 'home') navigation.open('/');
+            else void openDocument(link, target);
         }
-    });
+    }
+    document.addEventListener('click', activate);
+    document.addEventListener('auxclick', activate);
 }
