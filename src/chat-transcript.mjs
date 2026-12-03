@@ -350,8 +350,14 @@ export function createTranscriptRenderer({ log, showDiffPreview, summaryIcon, to
         }
     }
 
-    function createTranscript(target) {
-        return { log: target, messages: new Map(), reasoning: new Map(), tools: new Map(), stepTitle: null };
+    function createTranscript(target, { resumePrompt } = {}) {
+        const messages = { log: target, replies: new Map(), reasoning: new Map(), stepTitle: null };
+        return {
+            log: target,
+            tools: new Map(),
+            renderMessageEvent: event => renderMessageEvent(event, messages, resumePrompt),
+            appendHistoryDivider: fallback => appendPreviousStepDivider(messages.stepTitle ?? fallback, target)
+        };
     }
 
     const noteMarker = '\n\nMessage from the user for this step:\n\n';
@@ -548,11 +554,11 @@ export function createTranscriptRenderer({ log, showDiffPreview, summaryIcon, to
     }
 
     function assistantMessage({ messageId }, transcript) {
-        let node = transcript.messages.get(messageId);
+        let node = transcript.replies.get(messageId);
         if (!node) {
             node = append(element('div', undefined, 'chat-message assistant markdown-body'), transcript.log);
             node.dataset.text = '';
-            transcript.messages.set(messageId, node);
+            transcript.replies.set(messageId, node);
         }
         return node;
     }
@@ -627,7 +633,7 @@ export function createTranscriptRenderer({ log, showDiffPreview, summaryIcon, to
 
     function updateReasoning(block, text, target, streaming = false) {
         block.dataset.text = text;
-        const live = target === log && !replaying;
+        const live = batchesMessages(target);
         if (live && streaming) {
             queueTranscriptRender(block);
         } else {
@@ -911,6 +917,8 @@ export function createTranscriptRenderer({ log, showDiffPreview, summaryIcon, to
     const pendingRenders = new Set();
     let renderFrame;
 
+    const batchesMessages = target => target === log && !replaying;
+
     function renderReply(node, target) {
         markdown(node, node.dataset.text, target);
         node.hidden = ![...node.childNodes].some(child => !child.matches?.('.chat-timestamp'));
@@ -929,7 +937,7 @@ export function createTranscriptRenderer({ log, showDiffPreview, summaryIcon, to
     }
 
     function flushQueuedTranscriptRenders() {
-        if (!pendingRenders.size) return;
+        if (replaying || !pendingRenders.size) return;
         const nodes = [...pendingRenders];
         dropQueuedTranscriptRenders();
         withMotion(() => {
@@ -951,17 +959,22 @@ export function createTranscriptRenderer({ log, showDiffPreview, summaryIcon, to
         });
     }
 
-    function renderMessage(type, data, transcript, timestamp) {
+    function renderMessageEvent({ type, data, timestamp }, transcript, resumePrompt) {
         const target = transcript.log;
         switch (type) {
             case 'user.message':
-                userMessage(data, transcript, timestamp);
+                if (resumePrompt !== undefined && (data.request?.kind === 'resume'
+                    || (!data.request && data.content === resumePrompt && !data.attachments?.length))) {
+                    appendResumed(data.content, timestamp, target);
+                } else {
+                    userMessage(data, transcript, timestamp);
+                }
                 break;
             case 'assistant.message_delta': {
                 const node = assistantMessage(data, transcript);
                 node.dataset.text += data.delta;
                 stampMessage(node, timestamp, { once: true });
-                if (target === log && !replaying) {
+                if (batchesMessages(target)) {
                     queueTranscriptRender(node);
                 } else {
                     renderReply(node, target);
@@ -976,12 +989,12 @@ export function createTranscriptRenderer({ log, showDiffPreview, summaryIcon, to
                 }
                 if (data.content) {
                     const node = assistantMessage(data, transcript);
-                    if (!replaying) cancelQueuedRender(node);
+                    if (batchesMessages(target)) cancelQueuedRender(node);
                     node.dataset.text = data.content;
                     stampMessage(node, timestamp);
                     renderReply(node, target);
-                } else if (target === log && !replaying) {
-                    const node = transcript.messages.get(data.messageId);
+                } else if (batchesMessages(target)) {
+                    const node = transcript.replies.get(data.messageId);
                     if (cancelQueuedRender(node)) renderReply(node, target);
                 }
                 break;
@@ -993,12 +1006,15 @@ export function createTranscriptRenderer({ log, showDiffPreview, summaryIcon, to
                 if (type === 'assistant.reasoning') stampSummary(block, timestamp);
                 break;
             }
+            default:
+                return false;
         }
+        return true;
     }
 
     return { append, markdown, nearBottom, duringReplay, isReplaying: () => replaying, stackSummary, createTranscript,
-        appendPreviousStepDivider, withMotion, trackResize: track,
-        appendMessageAttachments, appendResumed, groupFinishedSummaries, updateToolGroup, renderMessage, makeToolRow, finishToolRow,
+        withMotion, trackResize: track,
+        appendMessageAttachments, appendResumed, groupFinishedSummaries, updateToolGroup, makeToolRow, finishToolRow,
         linkDependentAction, describeRow, showProgress, clearProgress, stampMessage, stampSummary, syncStackTime, renderTurnDiff,
         dropQueuedTranscriptRenders, flushQueuedTranscriptRenders };
 }

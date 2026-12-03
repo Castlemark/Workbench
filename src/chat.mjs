@@ -275,8 +275,8 @@ export function createChat({ token, request, restoreChat }) {
     });
     const showDiffPreview = installDiffPreview(dialog, log);
     const turnDiff = $('#chat-turn-diff');
-    const { append: appendToTranscript, markdown, nearBottom: transcriptNearBottom, duringReplay, isReplaying, stackSummary, createTranscript, appendPreviousStepDivider, withMotion, trackResize,
-        appendMessageAttachments, appendResumed, groupFinishedSummaries, updateToolGroup, renderMessage, makeToolRow, finishToolRow,
+    const { append: appendToTranscript, markdown, nearBottom: transcriptNearBottom, duringReplay, isReplaying, stackSummary, createTranscript, withMotion, trackResize,
+        appendMessageAttachments, appendResumed, groupFinishedSummaries, updateToolGroup, makeToolRow, finishToolRow,
         linkDependentAction, describeRow, showProgress, clearProgress, stampMessage, stampSummary, syncStackTime, renderTurnDiff,
         dropQueuedTranscriptRenders, flushQueuedTranscriptRenders } =
         createTranscriptRenderer({ log, showDiffPreview, summaryIcon, toolPreview, subagentStateLabels,
@@ -538,7 +538,7 @@ export function createChat({ token, request, restoreChat }) {
         $('#diff-preview:popover-open')?.hidePopover();
         renderTurnDiff(turnDiff);
         clearInterval(view?.timer);
-        view = { ...createTranscript(log), cards: new Map(), inputTools: new Map(), subagents: new Map(), subagentIds: new Map(), pending: new Set(), status: 'idle', timer: null, stepTitle: null };
+        view = { ...createTranscript(log, { resumePrompt }), cards: new Map(), inputTools: new Map(), subagents: new Map(), subagentIds: new Map(), pending: new Set(), status: 'idle', timer: null };
         view.delegatedInputs = new Set();
         clearProgress();
         log.replaceChildren();
@@ -1562,19 +1562,23 @@ export function createChat({ token, request, restoreChat }) {
             ?? view.subagents.get(event.agentId);
     }
 
-    function renderTranscriptEvent({ type, data, timestamp }, transcript) {
-        if (type === 'tool.execution_start') return toolRow(data, transcript);
-        if (type === 'tool.execution_complete') return completeTool(data, transcript, timestamp);
-        if (type === 'user.message' && transcript === view) {
-            if (!renderingOlderHistory) {
-                session.acknowledge(data.clientTurnId);
-            }
-            if (data.request?.kind === 'resume' || (!data.request && data.content === resumePrompt && !data.attachments?.length)) {
-                appendResumed(data.content, timestamp, transcript.log);
-                return;
-            }
+    function renderTranscriptEvent(event, transcript) {
+        const { type, data, timestamp } = event;
+        if (type === 'tool.execution_start') {
+            toolRow(data, transcript);
+        } else if (type === 'tool.execution_complete') {
+            completeTool(data, transcript, timestamp);
+        } else {
+            return transcript.renderMessageEvent(event);
         }
-        renderMessage(type, data, transcript, timestamp);
+        return true;
+    }
+
+    function renderMainTranscriptEvent(event) {
+        if (!renderingOlderHistory && event.type === 'user.message') {
+            session.acknowledge(event.data.clientTurnId);
+        }
+        renderTranscriptEvent(event, view);
     }
 
     function updateSubagentTime(agent) {
@@ -1957,42 +1961,9 @@ export function createChat({ token, request, restoreChat }) {
                 setStatus(sessionTurnStatus(view.status, event.type));
                 break;
             case 'assistant.turn_end':
-                if (!renderingOlderHistory && !replaying) flushQueuedTranscriptRenders();
+                flushQueuedTranscriptRenders();
                 if (!renderingOlderHistory) clearProgress();
                 break;
-            case 'user.message':
-            case 'assistant.message_delta':
-            case 'assistant.message':
-            case 'assistant.reasoning_delta':
-            case 'assistant.reasoning':
-            case 'tool.execution_start':
-            case 'tool.execution_complete': {
-                const delegated = event.agentId || data.parentToolCallId;
-                const agent = delegated ? subagentFor(event) : null;
-                if (!delegated) {
-                    if (!renderingOlderHistory && event.type === 'user.message') renderTurnDiff(turnDiff);
-                    if (!renderingOlderHistory && event.type === 'user.message' && Date.parse(event.timestamp) >= context?.skillSubmittedAt
-                        && (context.setup ? data.request?.kind === 'setup'
-                            : data.request?.kind === 'step' && data.request.workId === context.workId && data.request.stepId === context.stepId)) {
-                        session.acknowledge(pendingSkillTurn);
-                    }
-                    if (!renderingOlderHistory) projectHandoff(event);
-                    renderTranscriptEvent(event, view);
-                    if (!renderingOlderHistory && event.type === 'tool.execution_complete' && data.turnDiff) {
-                        renderTurnDiff(turnDiff, data.turnDiff);
-                    }
-                } else if (agent) {
-                    const follow = nearBottom(agent.transcript.log);
-                    renderTranscriptEvent(event, agent.transcript);
-                    if (event.type === 'tool.execution_start') {
-                        agent.activity = `${data.title}${data.summary ? `: ${data.summary}` : ''}`;
-                        renderSubagent(agent, follow);
-                    } else {
-                        subagentPreview.refresh(agent, follow);
-                    }
-                }
-                break;
-            }
             case 'assistant.intent':
                 if (event.agentId || data.parentToolCallId) {
                     const agent = subagentFor(event);
@@ -2121,7 +2092,7 @@ export function createChat({ token, request, restoreChat }) {
                 break;
             case 'abort':
             case 'session.idle': {
-                if (!renderingOlderHistory && !replaying) flushQueuedTranscriptRenders();
+                flushQueuedTranscriptRenders();
                 if (!renderingOlderHistory) clearProgress();
                 if (event.type === 'abort') appendSessionAction('Session stopped', event.timestamp);
                 cancelRunningSubagents(event.timestamp);
@@ -2136,7 +2107,7 @@ export function createChat({ token, request, restoreChat }) {
                 break;
             case 'workbench.released':
                 if (renderingOlderHistory) break;
-                if (!replaying) flushQueuedTranscriptRenders();
+                flushQueuedTranscriptRenders();
                 if (context.completing) {
                     context.completing.released = true;
                 } else {
@@ -2146,8 +2117,33 @@ export function createChat({ token, request, restoreChat }) {
             case 'workbench.error':
                 if (!renderingOlderHistory) showError(data.message);
                 break;
-            default:
+            default: {
+                if (!event.agentId && !data?.parentToolCallId) {
+                    if (!renderingOlderHistory && event.type === 'user.message') renderTurnDiff(turnDiff);
+                    if (!renderingOlderHistory && event.type === 'user.message' && Date.parse(event.timestamp) >= context?.skillSubmittedAt
+                        && (context.setup ? data.request?.kind === 'setup'
+                            : data.request?.kind === 'step' && data.request.workId === context.workId && data.request.stepId === context.stepId)) {
+                        session.acknowledge(pendingSkillTurn);
+                    }
+                    if (!renderingOlderHistory) projectHandoff(event);
+                    renderMainTranscriptEvent(event);
+                    if (!renderingOlderHistory && event.type === 'tool.execution_complete' && data.turnDiff) {
+                        renderTurnDiff(turnDiff, data.turnDiff);
+                    }
+                } else {
+                    const agent = subagentFor(event);
+                    if (!agent) break;
+                    const follow = nearBottom(agent.transcript.log);
+                    if (!renderTranscriptEvent(event, agent.transcript)) break;
+                    if (event.type === 'tool.execution_start') {
+                        agent.activity = `${data.title}${data.summary ? `: ${data.summary}` : ''}`;
+                        renderSubagent(agent, follow);
+                    } else {
+                        subagentPreview.refresh(agent, follow);
+                    }
+                }
                 break;
+            }
         }
         if (!replaying && ['workbench.snapshot', 'session.usage_info', 'session.compaction_complete', 'session.truncation',
             'session.model_change', 'session.idle'].includes(event.type)) {
@@ -2158,7 +2154,7 @@ export function createChat({ token, request, restoreChat }) {
     function prependHistory(events, control) {
         const currentView = view;
         const older = element('div', undefined, 'chat-log');
-        view = { ...createTranscript(older), cards: new Map(), inputTools: new Map(), subagents: new Map(),
+        view = { ...createTranscript(older, { resumePrompt }), cards: new Map(), inputTools: new Map(), subagents: new Map(),
             subagentIds: new Map(), pending: new Set(), delegatedInputs: new Set(), status: 'idle' };
         renderingOlderHistory = true;
         try {
@@ -2271,7 +2267,7 @@ export function createChat({ token, request, restoreChat }) {
             onHistory(event) {
                 resetView();
                 duringReplay(() => {
-                    for (const past of event.data.events) renderTranscriptEvent(past, view);
+                    for (const past of event.data.events) renderMainTranscriptEvent(past);
                     session.replayPending(({ bubble }) => append(bubble), { unconfirmedOnly: true });
                 });
                 log.scrollTop = log.scrollHeight;
@@ -2301,7 +2297,7 @@ export function createChat({ token, request, restoreChat }) {
                 context.readOnly = readOnly;
                 syncPickers();
                 for (const control of log.querySelectorAll('.chat-card button, .chat-card textarea, .chat-card select')) control.disabled = true;
-                if (log.children.length) appendPreviousStepDivider(view.stepTitle ?? context.previousStepTitle ?? 'Earlier conversation');
+                if (log.children.length) view.appendHistoryDivider(context.previousStepTitle ?? 'Earlier conversation');
                 setStatus('idle');
                 showHistoryPager(sessionId, event.data.before);
                 log.scrollTop = log.scrollHeight;
@@ -3201,10 +3197,7 @@ export function createChat({ token, request, restoreChat }) {
             onEvent(event) {
                 if (event.agentId || event.data?.parentToolCallId) return;
                 if (event.type === 'assistant.intent' && event.data.intent) reportProgress(event.data.intent);
-                if (['user.message', 'assistant.message', 'assistant.message_delta', 'assistant.reasoning',
-                    'assistant.reasoning_delta', 'tool.execution_start', 'tool.execution_complete'].includes(event.type)) {
-                    renderTranscriptEvent(event, transcript);
-                }
+                renderTranscriptEvent(event, transcript);
             },
             onError(message, { initialized, terminal }) {
                 if (!initialized) reject(new Error(message));
