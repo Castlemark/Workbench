@@ -25,12 +25,25 @@ export function toolGroupTitle(title, count) {
         .replace(/\b(memory|directory|query)$/i, noun => `${noun.slice(0, -1)}ies`);
 }
 
-export const firstSummaryLine = text => (text ?? '').replace(/[*_`#>]/g, '').trim().split('\n')[0];
+const firstSummaryLine = text => (text ?? '').replace(/[*_`#>]/g, '').trim().split('\n')[0];
 
-export function toolPreview(text) {
+function toolPreview(text) {
     const node = element('code', text, 'chat-tool-summary');
     node.title = text;
     return node;
+}
+
+const permissionIconKinds = {
+    read: 'fileTree',
+    write: 'fileEdit',
+    shell: 'shell',
+    url: 'globe',
+    mcp: 'plug',
+    memory: 'bookmark'
+};
+
+export function permissionIconKind(kind) {
+    return permissionIconKinds[kind] ?? 'permission';
 }
 
 const toolKinds = [
@@ -432,22 +445,169 @@ export function createTranscriptRenderer({ log, summaryIcon, delegation, loadMed
         }
     }
 
-    function createTranscript(target, { resumePrompt, delegated = false, matchesPermission } = {}) {
-        const transcript = transcriptState(target, resumePrompt);
-        const agents = delegated ? { byCallId: new Map(), byId: new Map() } : undefined;
-        if (agents && target === log) activeDelegation = agents;
+    // The pending panel supplies the card; the transcript owns its slot and resolved row.
+    function createRequestPresentation(transcript) {
+        const target = transcript.log;
+        const requests = new Map();
+        const inputTools = new Map();
+        const delegatedInputs = new Set();
+        const permissionCalls = new WeakMap();
+
+        function mergeInputTool(requestId) {
+            if (requests.get(requestId)?.kind !== 'input') return;
+            const toolCallId = inputTools.get(requestId);
+            if (!toolCallId) return;
+            const row = transcript.tools.get(toolCallId);
+            if (!row?.hasAttribute('data-input-tool')) return;
+            const stack = row.parentElement;
+            row.remove();
+            syncStackTime(stack);
+            transcript.tools.delete(toolCallId);
+        }
 
         function linkToolPermission(toolCallId) {
             const row = toolCallId && transcript.tools.get(toolCallId);
-            return Boolean(row && !row.classList.contains('running') && matchesPermission &&
-                linkDependentAction(row, card => matchesPermission(card, toolCallId)));
+            return Boolean(row && !row.classList.contains('running') &&
+                linkDependentAction(row, card => permissionCalls.get(card) === toolCallId));
         }
 
         return {
+            addRequest(kind, data, createCard) {
+                if (requests.has(data.requestId)) return;
+                const card = createCard();
+                const anchor = element('span', undefined, 'chat-request-anchor');
+                anchor.hidden = true;
+                requests.set(data.requestId, { kind, data, card, anchor });
+                if (kind === 'input') mergeInputTool(data.requestId);
+                append(anchor, target);
+                return card;
+            },
+            resolveRequest(requestId, { outcome, toolCallId, timestamp, releaseCard } = {}) {
+                const request = requests.get(requestId);
+                if (!request) return;
+                const { kind, data, card, anchor } = request;
+                const delegated = data.delegated || delegatedInputs.has(requestId);
+                if (anchor) {
+                    track(anchor);
+                    releaseCard?.(card);
+                    if (delegated) anchor.remove();
+                    else anchor.replaceWith(card);
+                    delete request.anchor;
+                }
+                if (delegated) {
+                    card.remove();
+                    requests.delete(requestId);
+                    return;
+                }
+                if (!request.row) request.row = compactRequest(card, kind, data, outcome, target);
+                stampSummary(request.row, timestamp);
+                if (kind !== 'permission') return;
+
+                if (toolCallId) request.completedToolCallId = toolCallId;
+                const completed = request.completedToolCallId;
+                const call = data.toolCallId && completed && data.toolCallId !== completed
+                    ? undefined : completed || data.toolCallId;
+                if (call && !request.row.classList.contains('neutral')) permissionCalls.set(card, call);
+                else permissionCalls.delete(card);
+                if (outcome) linkToolPermission(call);
+            },
+            inputRequested({ requestId, toolCallId, delegated }) {
+                if (delegated) {
+                    delegatedInputs.add(requestId);
+                    const request = requests.get(requestId);
+                    if (request?.kind === 'input' && request.row) {
+                        const stack = request.row.parentElement;
+                        request.row.remove();
+                        syncStackTime(stack);
+                        requests.delete(requestId);
+                    }
+                } else {
+                    inputTools.set(requestId, toolCallId);
+                    mergeInputTool(requestId);
+                }
+            },
+            inputToolStarted(toolCallId) {
+                for (const [requestId, callId] of inputTools) {
+                    if (callId === toolCallId) {
+                        mergeInputTool(requestId);
+                        break;
+                    }
+                }
+            },
+            linkToolPermission
+        };
+    }
+
+    function compactRequest(card, kind, data, outcome, target) {
+        const [title, summary] = kind === 'permission' ? [data.title, firstSummaryLine(data.detail) || data.intention]
+            : kind === 'download' ? [data.title, data.reason]
+                : kind === 'input' ? [data.dotnetScope ? '.NET analysis scope' : 'Question', firstSummaryLine(data.question)]
+                : kind === 'desktopApproval' ? ['Desktop computer use', data.message]
+                    : ['Plan', firstSummaryLine(data.summary)];
+        const row = element('details', undefined, `chat-tool chat-request ${outcome?.tone ?? 'neutral'}`);
+        describeRow(row, { title, preview: summary, outcome: outcome?.label });
+        row.dataset.kind = kind === 'permission' ? 'permission' : 'ask';
+        row.dataset.icon = kind === 'plan' ? 'plan'
+            : kind === 'permission' ? permissionIconKind(data.kind) : row.dataset.kind;
+        const line = element('summary', undefined, 'transcript-summary');
+        line.append(summaryIcon(row.dataset.icon), element('span', title, 'chat-tool-title'));
+        if (summary) {
+            line.append(toolPreview(summary));
+        }
+        if (outcome) {
+            const label = element('span', outcome.label, 'chat-request-outcome');
+            label.title = outcome.label;
+            line.append(label);
+        }
+        card.querySelectorAll('.dialog-actions, .chat-choices, .chat-freeform, textarea').forEach(node => node.remove());
+        if (kind === 'desktopApproval') card.querySelector('select')?.remove();
+        card.querySelector('.permission-row:empty')?.remove();
+        if (kind === 'download') card.querySelector('[role=status]')?.remove();
+        if (kind === 'input') {
+            if (!data.dotnetScope) card.querySelector('.eyebrow').textContent = 'QUESTION';
+            const body = card.querySelector('.markdown-body');
+            if (data.choices.length) {
+                const disclosure = element('details', undefined, 'chat-question-choices');
+                const summary = element('summary', 'Choices');
+                summary.append(element('span', `: ${data.choices.join(' \u00b7 ')}`, 'chat-question-choices-preview'));
+                const choices = element('ul');
+                choices.append(...data.choices.map(choice => element('li', choice)));
+                disclosure.append(summary, choices);
+                body.append(disclosure);
+            }
+            if (outcome?.answer !== undefined) {
+                const answer = element('p');
+                answer.append(element('strong', 'Answer:'), ' ', element('span', outcome.answer, 'chat-question-answer'));
+                body.append(answer);
+            }
+        }
+        card.classList.add('resolved', 'chat-summary-detail');
+        card.replaceWith(row);
+        row.append(line, card);
+        stackSummary(row);
+        const editGroup = kind === 'permission' && data.kind === 'write'
+            ? { title: 'Edit file', outcome: outcome?.label } : undefined;
+        groupFinishedSummaries(row, target, editGroup);
+        return row;
+    }
+
+    function createTranscript(target, { resumePrompt, mainChat = false } = {}) {
+        const transcript = transcriptState(target, resumePrompt);
+        const agents = mainChat ? { byCallId: new Map(), byId: new Map() } : undefined;
+        const requests = mainChat ? createRequestPresentation(transcript) : undefined;
+        if (agents && target === log) activeDelegation = agents;
+
+        return {
             log: target,
+            addRequest: requests?.addRequest,
+            resolveRequest: requests?.resolveRequest,
             renderEvent(event, { provisional = false } = {}) {
                 if (!provisional && agents) {
                     switch (event.type) {
+                        case 'user_input.requested':
+                        case 'workbench.input_history':
+                            requests.inputRequested(event.data);
+                            return true;
                         case 'subagent.started':
                         case 'subagent.completed':
                         case 'subagent.failed':
@@ -458,19 +618,15 @@ export function createTranscriptRenderer({ log, summaryIcon, delegation, loadMed
                 if (!provisional && (event.agentId || event.data?.parentToolCallId)) {
                     return agents ? renderDelegatedEvent(event, agents, target) : false;
                 }
-                return renderRowEvent(event, transcript, {
-                    dispatches: agents?.byCallId, agentsById: (agents ?? activeDelegation)?.byId, linkToolPermission
+                const rendered = renderRowEvent(event, transcript, {
+                    dispatches: agents?.byCallId, agentsById: (agents ?? activeDelegation)?.byId,
+                    linkToolPermission: requests?.linkToolPermission
                 });
+                if (event.type === 'tool.execution_start' && event.data.toolName === 'ask_user') {
+                    requests?.inputToolStarted(event.data.toolCallId);
+                }
+                return rendered;
             },
-            removeInputTool(toolCallId) {
-                const row = transcript.tools.get(toolCallId);
-                if (!row?.hasAttribute('data-input-tool')) return;
-                const stack = row.parentElement;
-                row.remove();
-                syncStackTime(stack);
-                transcript.tools.delete(toolCallId);
-            },
-            linkToolPermission,
             cancelRunningSubagents(timestamp) {
                 const endedAt = Date.parse(timestamp) || Date.now();
                 for (const agent of agents?.byCallId.values() ?? []) {
@@ -1316,10 +1472,8 @@ export function createTranscriptRenderer({ log, summaryIcon, delegation, loadMed
         return true;
     }
 
-    return { append, markdown, nearBottom, duringReplay, isReplaying: () => replaying, stackSummary, createTranscript,
-        withMotion, trackResize: track,
-        appendMessageAttachments, appendResumed, groupFinishedSummaries,
-        describeRow, showProgress, clearProgress, stampMessage, stampSummary, syncStackTime, renderTurnDiff,
+    return { append, markdown, nearBottom, duringReplay, isReplaying: () => replaying, createTranscript,
+        withMotion, appendMessageAttachments, appendResumed, showProgress, clearProgress, stampMessage, renderTurnDiff,
         attachTicketPreview, syncDelegation, suspendDelegation, resetDelegation,
         hideSubagentPreview: subagentPreview?.hide, placeSubagentPreview: subagentPreview?.place,
         dropQueuedTranscriptRenders, flushQueuedTranscriptRenders };

@@ -1,4 +1,4 @@
-import { createTranscriptRenderer, firstSummaryLine, toolPreview } from './chat-transcript.mjs';
+import { createTranscriptRenderer } from './chat-transcript.mjs';
 export { toolGroupTitle } from './chat-transcript.mjs';
 import { evidenceInputs } from './context.mjs';
 import { attachTip, hideTip } from './tooltip.mjs';
@@ -118,15 +118,6 @@ const summaryIconPaths = {
     other: 'M10 2a4 4 0 0 0-5 5l-3 3a2 2 0 0 0 3 3l3-3a4 4 0 0 0 5-5l-3 3-2-2z'
 };
 
-const permissionIconKinds = {
-    read: 'fileTree',
-    write: 'fileEdit',
-    shell: 'shell',
-    url: 'globe',
-    mcp: 'plug',
-    memory: 'bookmark'
-};
-
 export function chatActions({ readOnly, starting, stepSkill, completing, loading, submitting, attaching, deliveryUncertain,
     compacting, status, sessionId, hasSnapshot, waiting, finishStatus, resuming, freestyle }) {
     const editable = !readOnly && !completing;
@@ -146,10 +137,6 @@ export function chatActions({ readOnly, starting, stepSkill, completing, loading
         retry: editable && panel === 'complete' && isStepDeliveryUncertain(finishStatus),
         continueSession: canSubmit && !starting && panel === 'continue'
     };
-}
-
-export function permissionIconKind(kind) {
-    return permissionIconKinds[kind] ?? 'permission';
 }
 
 function summaryIcon(kind) {
@@ -221,9 +208,8 @@ export function createChat({ token, request, restoreChat }) {
     const defaultIntent = intentLabel.textContent;
     intent.prepend(pickaxe('busy'));
     const turnDiff = $('#chat-turn-diff');
-    const { append: appendToTranscript, markdown, nearBottom: transcriptNearBottom, duringReplay, isReplaying, stackSummary, createTranscript, withMotion, trackResize,
-        appendMessageAttachments, appendResumed, groupFinishedSummaries,
-        describeRow, showProgress, clearProgress, stampMessage, stampSummary, syncStackTime, renderTurnDiff,
+    const { append: appendToTranscript, markdown, nearBottom: transcriptNearBottom, duringReplay, isReplaying, createTranscript, withMotion,
+        appendMessageAttachments, appendResumed, showProgress, clearProgress, stampMessage, renderTurnDiff,
         attachTicketPreview, syncDelegation, suspendDelegation, resetDelegation, hideSubagentPreview, placeSubagentPreview,
         dropQueuedTranscriptRenders, flushQueuedTranscriptRenders } =
         createTranscriptRenderer({ log, summaryIcon,
@@ -487,9 +473,8 @@ export function createChat({ token, request, restoreChat }) {
         resetDelegation(preserveDisclosure);
         $('#diff-preview:popover-open')?.hidePopover();
         renderTurnDiff(turnDiff);
-        view = { ...createTranscript(log, { resumePrompt, delegated: true, matchesPermission }),
-            cards: new Map(), inputTools: new Map(), pending: new Set(), status: 'idle' };
-        view.delegatedInputs = new Set();
+        view = { ...createTranscript(log, { resumePrompt, mainChat: true }),
+            cards: new Map(), pending: new Set(), status: 'idle' };
         clearProgress();
         log.replaceChildren();
         renderPendingRequests();
@@ -1329,35 +1314,11 @@ export function createChat({ token, request, restoreChat }) {
         append(bubble);
     }
 
-    function mergeInputTool(requestId) {
-        if (view.cards.get(requestId)?.request.kind === 'input') {
-            view.removeInputTool(view.inputTools.get(requestId));
-        }
-    }
-
-    function permissionToolCallId(card) {
-        const { data, completedToolCallId } = card.request;
-        if (data.toolCallId && completedToolCallId && data.toolCallId !== completedToolCallId) return undefined;
-        return completedToolCallId || data.toolCallId;
-    }
-
-    function matchesPermission(card, toolCallId) {
-        return !card.parentElement.classList.contains('neutral') && permissionToolCallId(card) === toolCallId;
-    }
-
     function renderMainTranscriptEvent(event, options) {
         if (!renderingOlderHistory && event.type === 'user.message') {
             session.acknowledge(event.data.clientTurnId);
         }
         view.renderEvent(event, options);
-        if (event.type === 'tool.execution_start' && event.data.toolName === 'ask_user') {
-            for (const [requestId, toolCallId] of view.inputTools) {
-                if (toolCallId === event.data.toolCallId) {
-                    mergeInputTool(requestId);
-                    break;
-                }
-            }
-        }
     }
 
     function permissionCard(data) {
@@ -1535,92 +1496,13 @@ export function createChat({ token, request, restoreChat }) {
                     : { label: 'Sent back for more planning', tone: 'neutral' };
     }
 
-    // Once decided, a request card folds into a tool-style row; expanding it shows the original request.
-    function compactCard(card, outcome) {
-        const { kind, data } = card.request;
-        const [title, summary] = kind === 'permission' ? [data.title, firstSummaryLine(data.detail) || data.intention]
-            : kind === 'download' ? [data.title, data.reason]
-                : kind === 'input' ? [data.dotnetScope ? '.NET analysis scope' : 'Question', firstSummaryLine(data.question)]
-                : kind === 'desktopApproval' ? ['Desktop computer use', data.message]
-                    : ['Plan', firstSummaryLine(data.summary)];
-        const row = element('details', undefined, `chat-tool chat-request ${outcome?.tone ?? 'neutral'}`);
-        describeRow(row, { title, preview: summary, outcome: outcome?.label });
-        row.dataset.kind = kind === 'permission' ? 'permission' : 'ask';
-        row.dataset.icon = kind === 'plan' ? 'plan'
-            : kind === 'permission' ? permissionIconKind(data.kind) : row.dataset.kind;
-        const line = element('summary', undefined, 'transcript-summary');
-        line.append(summaryIcon(row.dataset.icon), element('span', title, 'chat-tool-title'));
-        if (summary) {
-            line.append(toolPreview(summary));
-        }
-        if (outcome) {
-            const label = element('span', outcome.label, 'chat-request-outcome');
-            label.title = outcome.label;
-            line.append(label);
-        }
-        card.querySelectorAll('.dialog-actions, .chat-choices, .chat-freeform, textarea').forEach(node => node.remove());
-        if (kind === 'desktopApproval') card.querySelector('select')?.remove();
-        card.querySelector('.permission-row:empty')?.remove();
-        if (kind === 'download') card.querySelector('[role=status]')?.remove();
-        if (kind === 'input') {
-            if (!data.dotnetScope) card.querySelector('.eyebrow').textContent = 'QUESTION';
-            const body = card.querySelector('.markdown-body');
-            if (data.choices.length) {
-                const disclosure = element('details', undefined, 'chat-question-choices');
-                const summary = element('summary', 'Choices');
-                summary.append(element('span', `: ${data.choices.join(' \u00b7 ')}`, 'chat-question-choices-preview'));
-                const choices = element('ul');
-                choices.append(...data.choices.map(choice => element('li', choice)));
-                disclosure.append(summary, choices);
-                body.append(disclosure);
-            }
-            if (outcome?.answer !== undefined) {
-                const answer = element('p');
-                answer.append(element('strong', 'Answer:'), ' ', element('span', outcome.answer, 'chat-question-answer'));
-                body.append(answer);
-            }
-        }
-        card.classList.add('chat-summary-detail');
-        card.replaceWith(row);
-        row.append(line, card);
-        stackSummary(row);
-        const editGroup = kind === 'permission' && data.kind === 'write'
-            ? { title: 'Edit file', outcome: outcome?.label } : undefined;
-        groupFinishedSummaries(row, view.log, editGroup);
-    }
-
     function resolveCard(requestId, outcome, toolCallId, timestamp) {
-        const card = view.cards.get(requestId);
-        if (view.pending.has(requestId)) {
+        view.resolveRequest(requestId, { outcome, toolCallId, timestamp, releaseCard(card) {
             const index = requestId === view.selectedRequestId ? [...view.pending].indexOf(requestId) : 0;
-            trackResize(card.request.anchor);
             view.pending.delete(requestId);
-            renderPendingRequests(index, card);
-            if (card.request.data.delegated || view.delegatedInputs.has(requestId)) {
-                card.request.anchor.remove();
-            } else {
-                card.request.anchor.replaceWith(card);
-            }
-            delete card.request.anchor;
-        }
-        if (card?.request.data.delegated || (card && view.delegatedInputs.has(requestId))) {
-            card.remove();
             view.cards.delete(requestId);
-            setStatus(view.status);
-            return;
-        }
-        if (toolCallId && card?.request.kind === 'permission') {
-            card.request.completedToolCallId = toolCallId;
-        }
-        if (card && !card.classList.contains('resolved')) {
-            card.classList.add('resolved');
-            compactCard(card, outcome);
-        }
-        const summary = card?.closest('.chat-request');
-        if (summary) stampSummary(summary, timestamp);
-        if (outcome && card?.request.kind === 'permission') {
-            view.linkToolPermission(permissionToolCallId(card));
-        }
+            renderPendingRequests(index, card);
+        } });
         setStatus(view.status);
     }
 
@@ -1647,22 +1529,15 @@ export function createChat({ token, request, restoreChat }) {
     function addCard(kind, data) {
         const existing = view.cards.get(data.requestId);
         if (existing) {
-            if (kind === 'download' && view.pending.has(data.requestId) && data.phase) existing.setDownloadPhase(data.phase);
+            if (kind === 'download' && data.phase) existing.setDownloadPhase(data.phase);
             return;
         }
-        const card = kind === 'download' ? downloadCard(data)
+        const card = view.addRequest(kind, data, () => kind === 'download' ? downloadCard(data)
             : kind === 'desktopApproval' ? desktopApprovalCard(data)
-                : kind === 'permission' ? permissionCard(data) : kind === 'input' ? inputCard(data) : planCard(data);
-        // Keep the request's original transcript position for its resolved summary.
-        const anchor = element('span', undefined, 'chat-request-anchor');
-        anchor.hidden = true;
-        card.request = { kind, data, anchor };
+                : kind === 'permission' ? permissionCard(data) : kind === 'input' ? inputCard(data) : planCard(data));
+        if (!card) return;
         view.cards.set(data.requestId, card);
-        if (kind === 'input') {
-            mergeInputTool(data.requestId);
-        }
         view.pending.add(data.requestId);
-        append(anchor);
         renderPendingRequests();
         setStatus(view.status);
     }
@@ -1691,8 +1566,8 @@ export function createChat({ token, request, restoreChat }) {
                         append(bubble);
                     });
                     const pendingIds = new Set(data.pending.map(pending => pending.requestId));
-                    for (const card of view.cards.keys()) {
-                        if (!pendingIds.has(card)) resolveCard(card, null);
+                    for (const requestId of view.pending) {
+                        if (!pendingIds.has(requestId)) resolveCard(requestId, null);
                     }
                     for (const pending of data.pending) addCard(pending.kind, pending);
                 });
@@ -1744,26 +1619,13 @@ export function createChat({ token, request, restoreChat }) {
                 resolveCard(data.requestId, permissionOutcome(data.result), data.toolCallId, event.timestamp);
                 break;
             case 'user_input.requested':
-                if (data.delegated) {
-                    view.delegatedInputs.add(data.requestId);
-                    const card = view.cards.get(data.requestId);
-                    if (card?.request.kind === 'input' && card.classList.contains('resolved')) {
-                        const row = card.closest('.chat-request');
-                        const stack = row?.parentElement;
-                        row?.remove();
-                        syncStackTime(stack);
-                        view.cards.delete(data.requestId);
-                    }
-                } else {
-                    view.inputTools.set(data.requestId, data.toolCallId);
-                    mergeInputTool(data.requestId);
-                }
+                view.renderEvent(event);
                 break;
             case 'workbench.input':
                 addCard('input', data);
                 break;
             case 'workbench.input_history':
-                view.inputTools.set(data.requestId, data.toolCallId);
+                view.renderEvent(event);
                 addCard('input', data);
                 resolveCard(data.requestId, answerOutcome({ kind: 'input', answer: data.answer }), undefined, event.timestamp);
                 break;
@@ -1864,8 +1726,8 @@ export function createChat({ token, request, restoreChat }) {
     function prependHistory(events, control) {
         const currentView = view;
         const older = element('div', undefined, 'chat-log');
-        view = { ...createTranscript(older, { resumePrompt, delegated: true, matchesPermission }),
-            cards: new Map(), inputTools: new Map(), pending: new Set(), delegatedInputs: new Set(), status: 'idle' };
+        view = { ...createTranscript(older, { resumePrompt, mainChat: true }),
+            cards: new Map(), pending: new Set(), status: 'idle' };
         renderingOlderHistory = true;
         try {
             duringReplay(() => {

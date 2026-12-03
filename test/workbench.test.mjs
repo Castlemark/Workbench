@@ -12,7 +12,8 @@ import { readHandoffDraft, renderMarkdown, renderNotes } from '../src/markdown.m
 import { handoffPrompt, parseBlockers, ticketGroups, workTimeline, workflowProgress } from '../src/insights.mjs';
 import { deliverWorkflowBranch, gitActivity, referencedPaths, repositoryJiraUrl, webUrl } from '../src/git.mjs';
 import { createNavigation } from '../src/navigation.mjs';
-import { canEditLiveChat, canStartChat, chatActions, permissionIconKind, toolGroupTitle } from '../src/chat.mjs';
+import { canEditLiveChat, canStartChat, chatActions, toolGroupTitle } from '../src/chat.mjs';
+import { permissionIconKind } from '../src/chat-transcript.mjs';
 import { sessionFinishPanel } from '../src/session-status.mjs';
 import { createDashboardRefresh } from '../src/dashboard-refresh.mjs';
 import { execFile } from 'node:child_process';

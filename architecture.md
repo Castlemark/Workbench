@@ -530,7 +530,7 @@ not create, switch, or enforce a Git branch.
 [composer attachments](src/chat-attachments.mjs) have separate interfaces.
 The [transcript
 renderer](src/chat-transcript.mjs) owns message rendering, summary grouping,
-and following the scroll position for both the main chat and subagent previews.
+resolved request placement and runtime-ID associations, and scroll following.
 Grouping uses row metadata; the text and labels in the DOM are presentation.
 Generated setup, step, resume, and completion requests use metadata carried
 by the persisted Copilot turn ID. Only legacy history falls back to prompt
@@ -552,7 +552,7 @@ choose another profile or start without one.
 
 ### Summaries
 
-[`src/chat.mjs`](src/chat.mjs) renders summaries as native `details`/`summary`
+[`src/chat-transcript.mjs`](src/chat-transcript.mjs) renders summaries as native `details`/`summary`
 disclosures. Tool activity, Thinking, file edits, and resolved question,
 permission, and plan cards share the same transcript layout.
 [`src/style.css`](src/style.css) defines the shared styles. Sent **Skill
