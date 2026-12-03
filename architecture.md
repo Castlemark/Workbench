@@ -570,6 +570,10 @@ transcript width without a background, border, or tail.
 
 **Grouping and replay**
 
+The [chat transcript](src/chat-transcript.mjs) renders message, tool, and
+delegated events and owns their row identities and read-only previews. Chat
+still manages the session and handles requests that need a live answer.
+
 - Consecutive summary rows share a `.chat-summary-stack` with dividers. Within
   a stack, completed rows with the same tool kind, title, and outcome tone can
   group. The parent shows a count and a combined preview; each child still

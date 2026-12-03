@@ -1,5 +1,5 @@
 import { renderMarkdown } from './markdown.mjs';
-import { renderFileChanges } from './preview.mjs';
+import { installDiffPreview, installSubagentPreview, renderFileChanges } from './preview.mjs';
 import { measureBlockSize, motionAllowed, prepareBlockSizeAnimation } from './motion.mjs';
 
 function element(tag, text, className) {
@@ -27,6 +27,39 @@ export function toolGroupTitle(title, count) {
 
 export const firstSummaryLine = text => (text ?? '').replace(/[*_`#>]/g, '').trim().split('\n')[0];
 
+export function toolPreview(text) {
+    const node = element('code', text, 'chat-tool-summary');
+    node.title = text;
+    return node;
+}
+
+const toolKinds = [
+    ['ask', /^(ask_user|exit_plan_mode)$/],
+    ['agent', /^(skill|task|read_agent|write_agent|list_agents)$/],
+    ['edit', /^(edit|create|write|apply_patch|str_replace_editor)$/],
+    ['shell', /(bash|powershell|shell)$/],
+    ['read', /^(view|read|glob|grep|rg|ls|lsp|web_fetch|web_search|fetch)/]
+];
+
+function toolIconKind(toolName, kind) {
+    if (toolName === 'skill') return 'skill';
+    if (/^(grep|rg|web_search|search)/.test(toolName)) return 'search';
+    if (/^(glob|ls)$/.test(toolName)) return 'files';
+    return kind;
+}
+
+const subagentStateLabels = { running: 'Running', done: 'Done', failed: 'Failed', cancelled: 'Cancelled' };
+
+function transcriptState(log, resumePrompt) {
+    return { log, replies: new Map(), reasoning: new Map(), stepTitle: null, tools: new Map(), resumePrompt };
+}
+
+function updateSubagentTime(agent) {
+    const seconds = Math.max(0, Math.round((agent.durationMs ?? Date.now() - agent.startedAt) / 1000));
+    agent.row.querySelector('.chat-subagent-time').textContent =
+        seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
+}
+
 const ageUnits = [
     ['year', 365 * 86400], ['month', 30 * 86400], ['week', 7 * 86400],
     ['day', 86400], ['hour', 3600], ['minute', 60]
@@ -50,7 +83,7 @@ function exactChatTime(date) {
 
 const timestampValue = value => typeof value === 'number' ? value : Date.parse(value);
 
-export function createTranscriptRenderer({ log, showDiffPreview, summaryIcon, toolPreview, subagentStateLabels, loadMedia }) {
+export function createTranscriptRenderer({ log, summaryIcon, delegation, loadMedia }) {
     const records = new WeakMap();
     const pairs = new WeakMap();
     const pairGroups = new WeakMap();
@@ -59,6 +92,52 @@ export function createTranscriptRenderer({ log, showDiffPreview, summaryIcon, to
     const loadingMedia = new Map();
     let changes;
     let progress;
+    const { dialog, intent, disclosure, count } = delegation ?? {};
+    const subagentList = disclosure?.querySelector('ul');
+    const subagentPreview = delegation && installSubagentPreview(dialog, intent);
+    const showDiffPreview = dialog && installDiffPreview(dialog, log);
+    let activeDelegation;
+    let subagentClock;
+
+    function attachTicketPreview(source, node) {
+        subagentPreview.attach(() => {
+            let latest;
+            for (const agent of activeDelegation?.byCallId.values() ?? []) {
+                if (agent.ticketSource === source && (!latest || agent.startedAt >= latest.startedAt)) latest = agent;
+            }
+            return latest;
+        }, node, { focusPreview: true });
+    }
+
+    function syncDelegation({ readOnly, loading }) {
+        const running = readOnly ? 0 : subagentList.childElementCount;
+        disclosure.hidden = loading || !running;
+        if (running) {
+            subagentClock ??= setInterval(() => {
+                for (const agent of activeDelegation.byCallId.values()) {
+                    if (agent.state === 'running') updateSubagentTime(agent);
+                }
+            }, 1000);
+            if (intent.nextElementSibling !== count) count.before(intent);
+            count.textContent = `${running} delegated ${running === 1 ? 'task' : 'tasks'} running`;
+        } else {
+            clearInterval(subagentClock);
+            subagentClock = undefined;
+            if (intent.nextElementSibling !== disclosure) disclosure.before(intent);
+        }
+    }
+
+    function suspendDelegation() {
+        subagentPreview.hide();
+        clearInterval(subagentClock);
+        subagentClock = undefined;
+    }
+
+    function resetDelegation(preserveDisclosure) {
+        suspendDelegation();
+        subagentList.replaceChildren();
+        if (!preserveDisclosure) disclosure.open = false;
+    }
 
     function updateRelativeTime(time, value, now) {
         const label = relativeChatTime(value, now);
@@ -192,7 +271,11 @@ export function createTranscriptRenderer({ log, showDiffPreview, summaryIcon, to
         records.set(row, { ...records.get(row), ...data });
     }
 
-    function makeToolRow(data, transcript, { kind, icon, preview }) {
+    function makeToolRow(data, agentsById) {
+        const kind = toolKinds.find(([, pattern]) => pattern.test(data.toolName ?? ''))?.[0] ?? 'other';
+        const icon = toolIconKind(data.toolName, kind);
+        const target = data.targetAgentId && agentsById?.get(data.targetAgentId);
+        const preview = [data.targetAgentId && (target?.assignment || 'Subagent'), data.summary].filter(Boolean).join(': ');
         const row = element('details', undefined, 'chat-tool running');
         row.dataset.kind = kind;
         row.dataset.icon = icon;
@@ -204,7 +287,6 @@ export function createTranscriptRenderer({ log, showDiffPreview, summaryIcon, to
         if (preview) summary.append(toolPreview(preview));
         row.append(summary, element('pre', 'Running\u2026', 'chat-tool-result chat-summary-detail'));
         describeRow(row, { title: data.title, preview, toolName: data.toolName });
-        transcript.tools.set(data.toolCallId, row);
         return row;
     }
 
@@ -350,14 +432,236 @@ export function createTranscriptRenderer({ log, showDiffPreview, summaryIcon, to
         }
     }
 
-    function createTranscript(target, { resumePrompt } = {}) {
-        const messages = { log: target, replies: new Map(), reasoning: new Map(), stepTitle: null };
+    function createTranscript(target, { resumePrompt, delegated = false, matchesPermission } = {}) {
+        const transcript = transcriptState(target, resumePrompt);
+        const agents = delegated ? { byCallId: new Map(), byId: new Map() } : undefined;
+        if (agents && target === log) activeDelegation = agents;
+
+        function linkToolPermission(toolCallId) {
+            const row = toolCallId && transcript.tools.get(toolCallId);
+            return Boolean(row && !row.classList.contains('running') && matchesPermission &&
+                linkDependentAction(row, card => matchesPermission(card, toolCallId)));
+        }
+
         return {
             log: target,
-            tools: new Map(),
-            renderMessageEvent: event => renderMessageEvent(event, messages, resumePrompt),
-            appendHistoryDivider: fallback => appendPreviousStepDivider(messages.stepTitle ?? fallback, target)
+            renderEvent(event, { provisional = false } = {}) {
+                if (!provisional && agents) {
+                    switch (event.type) {
+                        case 'subagent.started':
+                        case 'subagent.completed':
+                        case 'subagent.failed':
+                            return renderSubagentEvent(event, transcript, agents);
+                    }
+                }
+                // Provisional history is a flat transcript until the full snapshot supplies delegation state.
+                if (!provisional && (event.agentId || event.data?.parentToolCallId)) {
+                    return agents ? renderDelegatedEvent(event, agents, target) : false;
+                }
+                return renderRowEvent(event, transcript, {
+                    dispatches: agents?.byCallId, agentsById: (agents ?? activeDelegation)?.byId, linkToolPermission
+                });
+            },
+            removeInputTool(toolCallId) {
+                const row = transcript.tools.get(toolCallId);
+                if (!row?.hasAttribute('data-input-tool')) return;
+                const stack = row.parentElement;
+                row.remove();
+                syncStackTime(stack);
+                transcript.tools.delete(toolCallId);
+            },
+            linkToolPermission,
+            cancelRunningSubagents(timestamp) {
+                const endedAt = Date.parse(timestamp) || Date.now();
+                for (const agent of agents?.byCallId.values() ?? []) {
+                    if (agent.state !== 'running') continue;
+                    agent.state = 'cancelled';
+                    agent.durationMs = Math.max(0, endedAt - agent.startedAt);
+                    renderSubagent(agent, target);
+                    renderSubagentLaunch(agent, target, timestamp);
+                }
+            },
+            appendHistoryDivider: fallback => appendPreviousStepDivider(transcript.stepTitle ?? fallback, target)
         };
+    }
+
+    function renderRowEvent(event, transcript, { dispatches, agentsById, linkToolPermission }) {
+        const { type, data, timestamp } = event;
+        const target = transcript.log;
+        if (type === 'tool.execution_start') {
+            const row = makeToolRow(data, agentsById);
+            transcript.tools.set(data.toolCallId, row);
+            const agent = dispatches?.get(data.toolCallId);
+            if (agent) attachDispatch(agent, row, target);
+            else append(row, target);
+        } else if (type === 'tool.execution_complete') {
+            const row = transcript.tools.get(data.toolCallId);
+            if (!row) return true;
+            finishToolRow(row, data, timestamp);
+            const agent = dispatches?.get(data.toolCallId);
+            if (agent) {
+                const follow = nearBottom(agent.transcript.log);
+                row.hidden = false;
+                subagentPreview.refresh(agent, follow);
+            } else if (!row.hasAttribute('data-input-tool') && !linkToolPermission?.(data.toolCallId)) {
+                groupFinishedSummaries(row, target);
+            }
+        } else {
+            return renderMessageEvent(event, transcript, transcript.resumePrompt);
+        }
+        return true;
+    }
+
+    function renderSubagentEvent({ type, data, timestamp, agentId }, transcript, { byCallId, byId }) {
+        const target = transcript.log;
+        const existing = byCallId.get(data.toolCallId);
+        if (type === 'subagent.started') {
+            const agent = existing ?? {
+                assignment: 'Subagent',
+                transcript: transcriptState(element('div', undefined, 'chat-log'))
+            };
+            Object.assign(agent, {
+                description: data.description ?? agent.description, state: 'running',
+                startedAt: Date.parse(timestamp) || Date.now(), durationMs: null, activity: '', intent: '', error: null
+            });
+            byCallId.set(data.toolCallId, agent);
+            if (agentId) byId.set(agentId, agent);
+            renderSubagent(agent, target);
+            const dispatch = transcript.tools.get(data.toolCallId);
+            if (dispatch && !existing) attachDispatch(agent, dispatch, target);
+            delete agent.launchRow?.dataset.finishedAt;
+            renderSubagentLaunch(agent, target);
+            syncStackTime(agent.launchRow.closest('.chat-summary-stack'));
+        } else {
+            if (!existing) return false;
+            existing.state = type === 'subagent.failed' ? 'failed' : data.cancelled ? 'cancelled' : 'done';
+            existing.durationMs = data.durationMs ?? Date.now() - existing.startedAt;
+            existing.error = data.error;
+            renderSubagent(existing, target);
+            renderSubagentLaunch(existing, target, timestamp);
+        }
+        return true;
+    }
+
+    function renderDelegatedEvent(event, { byCallId, byId }, target) {
+        const { type, data, agentId } = event;
+        const agent = byCallId.get(data?.parentToolCallId) ?? byId.get(agentId) ?? byCallId.get(agentId);
+        if (!agent) return false;
+        if (type === 'assistant.intent') {
+            agent.intent = agent.activity = data.intent;
+            renderSubagent(agent, target);
+            return true;
+        }
+        const follow = nearBottom(agent.transcript.log);
+        if (!renderRowEvent(event, agent.transcript, { agentsById: byId })) return false;
+        if (type === 'tool.execution_start') {
+            agent.activity = `${data.title}${data.summary ? `: ${data.summary}` : ''}`;
+            renderSubagent(agent, target, follow);
+        } else {
+            subagentPreview.refresh(agent, follow);
+        }
+        return true;
+    }
+
+    function renderSubagent(agent, target, follow = false) {
+        if (target !== log) return;
+        if (agent.state !== 'running') {
+            agent.row?.remove();
+            subagentPreview.refresh(agent, follow);
+            return;
+        }
+        let row = agent.row;
+        if (!row) {
+            row = element('li', undefined, 'chat-subagent');
+            agent.previewButton = element('button', undefined, 'chat-subagent-name');
+            agent.previewButton.type = 'button';
+            subagentPreview.attach(agent, agent.previewButton, { activate: true });
+            row.append(element('span', undefined, 'chat-subagent-indicator'), agent.previewButton,
+                element('span', undefined, 'chat-subagent-activity'), element('span', undefined, 'chat-subagent-state'),
+                element('span', undefined, 'chat-subagent-time'));
+            row.firstElementChild.setAttribute('aria-hidden', 'true');
+            agent.row = row;
+        }
+        if (!row.parentElement) subagentList.append(row);
+        const name = agent.previewButton;
+        name.textContent = agent.assignment;
+        name.setAttribute('aria-label', `Preview subagent chat: ${name.textContent}`);
+        row.querySelector('.chat-subagent-state').textContent = subagentStateLabels.running;
+        const activity = row.querySelector('.chat-subagent-activity');
+        activity.textContent = agent.activity;
+        activity.title = activity.textContent;
+        activity.hidden = !activity.textContent;
+        updateSubagentTime(agent);
+        subagentPreview.refresh(agent, follow);
+    }
+
+    function renderSubagentLaunch(agent, target, timestamp) {
+        const assignment = agent.assignment;
+        const detail = agent.description && agent.description !== assignment ? `${assignment}\n\n${agent.description}` : assignment;
+        let row = agent.launchRow;
+        if (!row) {
+            row = element('details', undefined, 'chat-tool');
+            row.dataset.kind = row.dataset.icon = 'agent';
+            const summary = element('summary', undefined, 'transcript-summary');
+            summary.append(summaryIcon('agent'), element('span', 'Launched subagent', 'chat-tool-title'), element('code', undefined, 'chat-tool-summary'),
+                element('span', undefined, 'visually-hidden'));
+            subagentPreview.attach(agent, summary);
+            row.append(summary, element('pre', undefined, 'chat-tool-result chat-summary-detail'));
+            agent.launchRow = append(row, target);
+        }
+        const preview = row.querySelector('.chat-tool-summary');
+        describeRow(row, { title: 'Launched subagent', preview: assignment });
+        preview.textContent = assignment;
+        row.lastElementChild.textContent = detail;
+        const group = row.parentElement.closest('.chat-group');
+        if (row.dataset.launchState === agent.state) {
+            if (group) updateToolGroup(group);
+            return;
+        }
+        const stick = nearBottom(target);
+        const previous = group && row.previousElementSibling;
+        const next = group && row.nextElementSibling;
+        track(row);
+        stampSummary(row, timestamp);
+        if (group) group.replaceWith(...row.parentElement.children);
+
+        row.dataset.launchState = agent.state;
+        row.querySelector('.visually-hidden').textContent = subagentStateLabels[agent.state];
+        row.classList.remove('neutral', 'succeeded', 'failed');
+        row.classList.add(agent.state === 'running' ? 'neutral' : agent.state === 'done' ? 'succeeded' : 'failed');
+        // Regroup the changed row and the runs on either side without changing launch order.
+        for (const candidate of [row, previous, next]) {
+            if (!candidate) continue;
+            const regrouped = groupFinishedSummaries(candidate, target);
+            if (regrouped && group?.open) regrouped.open = true;
+        }
+        if (target === log) subagentPreview.place();
+        if (stick) target.scrollTop = target.scrollHeight;
+    }
+
+    function attachDispatch(agent, tool, target) {
+        const stick = nearBottom(target);
+        const parent = tool.parentElement;
+        const stack = tool.closest('.chat-summary-stack');
+        track(tool);
+        agent.assignment = tool.dataset.summary || 'Subagent';
+        agent.ticketSource = tool.dataset.ticketSource;
+        tool.querySelector(':scope > summary > .chat-tool-summary:not(.chat-modified-files)')?.remove();
+        tool.querySelector('.chat-tool-title').textContent = 'Dispatch details';
+        tool.hidden = tool.classList.contains('running');
+        agent.transcript.log.append(tool);
+        if (parent?.classList.contains('chat-group-items')) {
+            const group = parent.parentElement;
+            if (parent.childElementCount === 1) {
+                group.replaceWith(parent.firstElementChild);
+            } else {
+                updateToolGroup(group);
+            }
+        }
+        syncStackTime(stack);
+        renderSubagent(agent, target);
+        if (agent.launchRow) renderSubagentLaunch(agent, target);
+        if (stick) target.scrollTop = target.scrollHeight;
     }
 
     const noteMarker = '\n\nMessage from the user for this step:\n\n';
@@ -1014,7 +1318,9 @@ export function createTranscriptRenderer({ log, showDiffPreview, summaryIcon, to
 
     return { append, markdown, nearBottom, duringReplay, isReplaying: () => replaying, stackSummary, createTranscript,
         withMotion, trackResize: track,
-        appendMessageAttachments, appendResumed, groupFinishedSummaries, updateToolGroup, makeToolRow, finishToolRow,
-        linkDependentAction, describeRow, showProgress, clearProgress, stampMessage, stampSummary, syncStackTime, renderTurnDiff,
+        appendMessageAttachments, appendResumed, groupFinishedSummaries,
+        describeRow, showProgress, clearProgress, stampMessage, stampSummary, syncStackTime, renderTurnDiff,
+        attachTicketPreview, syncDelegation, suspendDelegation, resetDelegation,
+        hideSubagentPreview: subagentPreview?.hide, placeSubagentPreview: subagentPreview?.place,
         dropQueuedTranscriptRenders, flushQueuedTranscriptRenders };
 }
