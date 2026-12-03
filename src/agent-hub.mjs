@@ -1695,7 +1695,7 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
     const idleForClosing = entry => ['idle', 'stopped'].includes(entry.status) && !entry.pending.size && !entry.deliveries
         && !entry.configuring && !entry.compacting && !entry.summarizing && !entry.assisting.size && !entry.desktopConnecting;
 
-    async function restartConversation(sessionId, unlink) {
+    async function restartConversation(sessionId, unlink, assertActive) {
         const message = 'Wait for the conversation to become idle before starting fresh.';
         requireValue(!restartingConversations.has(sessionId) && !sendingTurns.has(sessionId), message, 'SESSION_BUSY');
         restartingConversations.add(sessionId);
@@ -1712,8 +1712,13 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
                 const { processing } = await entry.session.rpc.metadata.isProcessing();
                 requireValue(!processing && idleForClosing(entry), message, 'SESSION_BUSY');
             }
+            assertActive();
+            try {
+                await remove(sessionId, { strict: true, allowMissing: true });
+            } catch (error) {
+                throw new AgentError('SESSION_UNAVAILABLE', `Could not delete the previous conversation: ${error.message}`);
+            }
             await unlink();
-            await release(sessionId).catch(error => log(`Closing detached conversation failed: ${error.message}`));
         } finally {
             restartingConversations.delete(sessionId);
         }
@@ -1739,7 +1744,7 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
                     const { processing } = await entry.session.rpc.metadata.isProcessing();
                     requireValue(!processing && idle(), message, 'SESSION_BUSY');
                 }
-                const copilot = await client();
+                const copilot = live.get(sessionId)?.connection?.client ?? await client();
                 await copilot.deleteSession(sessionId);
                 await release(sessionId);
                 await removeMedia();

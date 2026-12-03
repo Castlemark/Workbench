@@ -495,7 +495,7 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
                     return board.restartFreestyle(input, (id, unlink) => hub.restartConversation(id, () => {
                         assertActive();
                         return unlink();
-                    }));
+                    }, assertActive));
                 }),
                 '/api/freestyle/send': attachmentRoute(({ workId, settings, ...input }) =>
                     board.sendFreestyle(workId, (sessionId, reserveSession) => {

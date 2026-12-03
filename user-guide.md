@@ -409,7 +409,7 @@ without changing it. The Freestyle chat header always shows **Start fresh**.
 You can use it once a conversation exists and no turn or request is active.
 Confirm to keep the queue item but begin a new conversation.
 Workbench keeps your unsent draft and attachments
-and does not delete the previous conversation. Your next send starts the new
+and permanently deletes the previous conversation. Your next send starts the new
 conversation; nothing is sent automatically. Stopping a turn leaves the item open. Freestyle does not create,
 switch, or require a Git branch.
 On reload or reopen, Workbench restores the last open workflow you selected in

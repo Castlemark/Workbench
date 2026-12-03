@@ -2608,7 +2608,7 @@ export function createChat({ token, request, restoreChat }) {
 
     freestyleRestart.onclick = () => {
         if (freestyleRestart.hidden || freestyleRestart.disabled
-            || !window.confirm('Start a fresh conversation in this Freestyle item? The previous conversation will not carry over, but it will not be deleted. Your draft will be kept.')) return;
+            || !window.confirm('Permanently delete the previous conversation and start fresh in this Freestyle item? Your unsent draft and attachments will be kept.')) return;
         void session.restartConversation();
     };
 

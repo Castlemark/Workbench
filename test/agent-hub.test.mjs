@@ -589,11 +589,20 @@ test('Freestyle restart and follow-up sends cannot overlap on the saved session'
         const blocked = await restart();
         assert.equal((await blocked.json()).code, 'SESSION_BUSY');
         assert.deepEqual(await link(), { sessionId });
+        assert.deepEqual(client.deleted, []);
     } finally {
         finishSend.resolve();
     }
     assert.equal((await pending).status, 200);
     session.emit('session.idle', {});
+
+    const deleteSession = client.deleteSession;
+    client.deleteSession = async () => { throw new Error('SDK deletion failed.'); };
+    const failed = await restart();
+    assert.equal(failed.status, 503);
+    assert.match((await failed.json()).error, /Could not delete the previous conversation/);
+    assert.deepEqual(await link(), { sessionId });
+    client.deleteSession = deleteSession;
 
     const checking = Promise.withResolvers();
     const finishCheck = Promise.withResolvers();
@@ -610,6 +619,7 @@ test('Freestyle restart and follow-up sends cannot overlap on the saved session'
         finishCheck.resolve();
     }
     assert.equal((await resetting).status, 200);
+    assert.deepEqual(client.deleted, [sessionId]);
     assert.deepEqual(await link(), { sessionId: null });
     assert.equal((await followUp()).status, 404);
 });
@@ -779,6 +789,7 @@ test('Freestyle missing session requires an explicit restart and keeps the work 
     };
     const deleted = [];
     sdk.deleteSession = async id => { deleted.push(id); };
+    sdk.getSessionMetadata = async () => undefined;
     const cold = await restart(sdk);
     const event = await cold.reopen(sessionId);
     assert.equal(event.type, 'workbench.error');

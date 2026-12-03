@@ -516,10 +516,10 @@ reconnects the transcript with the pending turn ID intact. The chat session
 controller keeps saved-link lookup, uncertain-turn recovery, and a failed
 transcript connection distinct so each retry repeats only its own operation.
 A confirmed Start fresh checks for in-flight sends and a busy live session
-in the shared Agent Hub, including requests from another window. Once the
-item's link is cleared, failure to detach the old runtime connection is logged
-without treating the unlink as unsuccessful. Starting fresh does not delete
-the old Copilot conversation.
+in the shared Agent Hub, including requests from another window. It deletes
+the old Copilot conversation before clearing the item's link. An already
+missing conversation can be unlinked; other deletion errors leave the link
+in place so the user can retry.
 A matching message
 clears the provisional turn; otherwise the user can dismiss it and keep the
 draft even if attach fails after showing provisional history. Recovery never
