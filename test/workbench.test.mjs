@@ -12,6 +12,7 @@ import { readHandoffDraft, renderMarkdown, renderNotes } from '../src/markdown.m
 import { handoffPrompt, parseBlockers, ticketGroups, workTimeline, workflowProgress } from '../src/insights.mjs';
 import { deliverWorkflowBranch, gitActivity, referencedPaths, repositoryJiraUrl, webUrl } from '../src/git.mjs';
 import { createNavigation } from '../src/navigation.mjs';
+import { readTarget, resolveLink, targetHref } from '../src/link-target.mjs';
 import { canEditLiveChat, canStartChat, chatActions, toolGroupTitle } from '../src/chat.mjs';
 import { permissionIconKind } from '../src/chat-transcript.mjs';
 import { sessionFinishPanel } from '../src/session-status.mjs';
@@ -337,6 +338,21 @@ test('Markdown viewer links preserve canonical routes and document-relative head
     ]);
 });
 
+test('direct viewer routes and source citations share one validation contract', () => {
+    const read = hash => readTarget(new URL(`/ticket.html#${hash}`, 'https://workbench.invalid'));
+    const target = resolveLink('docs/guide.md#L2-L4', { sourceLinks: true });
+    assert.deepEqual(read(targetHref(target).split('#')[1]), target);
+    for (const hash of [
+        'file=guide.md&line=', 'file=guide.md&line=0', 'file=guide.md&endLine=4', 'file=guide.md&line=4&endLine=2',
+        'file=guide.md&line=2&heading=intro', 'source=spec.md&line=2', 'file=guide.md&line=2&line=3'
+    ]) {
+        assert.deepEqual(read(hash), { kind: 'unsupported', reason: 'fragment' }, hash);
+    }
+    for (const link of ['guide.md:0', 'guide.md#L0', 'guide.md#L4-L2']) {
+        assert.deepEqual(resolveLink(link, { sourceLinks: true }), { kind: 'unsupported', reason: 'fragment' }, link);
+    }
+});
+
 test('agent source citations route relative file and line references to the viewer', () => {
     const html = renderMarkdown([
         '[Code](src/chat.mjs:42)', '[Guide](user-guide.md#L7)', '[Styles](./src/chat%20theme.css:9:3)',
@@ -464,11 +480,11 @@ function navigationBrowser(url = 'https://workbench.example/') {
 test('document navigation goes back through documents and home without stacking duplicate home entries', async () => {
     const { browser, entries } = navigationBrowser();
     const shown = [];
-    const navigation = createNavigation(browser, url => shown.push(url.href));
-    const first = '/ticket.html#source=first.md';
-    const second = '/ticket.html#source=second.md';
-    navigation.open(first);
-    navigation.open(second);
+    const navigation = fixtureNavigation(browser, () => shown.push(browser.location.href));
+    const first = documentTarget('first.md');
+    const second = documentTarget('second.md');
+    await navigation.open(first);
+    await navigation.open(second);
     navigation.back();
     navigation.back();
     await Promise.resolve();
@@ -477,39 +493,49 @@ test('document navigation goes back through documents and home without stacking 
     await Promise.resolve();
     assert.equal(browser.location.pathname, '/');
 
-    navigation.open(first);
-    navigation.open(second);
-    navigation.open('/');
-    navigation.open('/');
+    await navigation.open(first);
+    await navigation.open(second);
+    navigation.open({ kind: 'home' });
+    navigation.open({ kind: 'home' });
     await Promise.resolve();
     assert.equal(browser.location.pathname, '/');
-    navigation.open(first);
+    await navigation.open(first);
     assert.equal(entries.length, 2, 'Opening after Home discards the old document branch');
-    navigation.open(first);
+    await navigation.open(first);
     assert.equal(entries.length, 2, 'Reopening the current document must not add another entry');
     navigation.back();
     await Promise.resolve();
     assert.equal(browser.location.pathname, '/');
     assert.equal(shown.at(-1), browser.location.href);
-    assert.equal(navigation.open('https://outside.example/'), false);
     assert.equal(browser.location.pathname, '/');
 });
 
+const documentTarget = path => ({ kind: 'document', path });
+
+function fixtureNavigation(browser, render = () => {}, options = {}) {
+    return createNavigation(browser, {
+        load: async () => ({ status: 'ready' }),
+        restore: () => {},
+        fail: outcome => assert.fail(outcome.message),
+        render, ...options
+    });
+}
+
 test('document navigation retains its back chain after reload and handles browser back and forward', async () => {
     const fixture = navigationBrowser();
-    let navigation = createNavigation(fixture.browser, () => {});
-    navigation.open('/ticket.html#source=first.md');
-    navigation.open('/ticket.html#source=second.md');
+    let navigation = fixtureNavigation(fixture.browser);
+    await navigation.open(documentTarget('first.md'));
+    await navigation.open(documentTarget('second.md'));
     const browser = fixture.reload();
     const shown = [];
-    navigation = createNavigation(browser, url => shown.push(url.href));
+    navigation = fixtureNavigation(browser, () => shown.push(browser.location.href));
     browser.history.back();
     await Promise.resolve();
     assert.equal(browser.location.hash, '#source=first.md');
     browser.history.go(1);
     await Promise.resolve();
     assert.equal(browser.location.hash, '#source=second.md');
-    navigation.open('/');
+    navigation.open({ kind: 'home' });
     await Promise.resolve();
     assert.equal(browser.location.pathname, '/');
     assert.equal(shown.at(-1), browser.location.href);
@@ -517,21 +543,34 @@ test('document navigation retains its back chain after reload and handles browse
 
 test('direct document entry has a safe home fallback and Home never loops back through documents', async () => {
     const { browser, entries } = navigationBrowser('https://workbench.example/ticket.html#source=first.md');
-    const navigation = createNavigation(browser, () => {});
-    navigation.open('/ticket.html#source=second.md');
-    navigation.open('/');
+    const navigation = fixtureNavigation(browser);
+    await navigation.open(documentTarget('second.md'));
+    navigation.open({ kind: 'home' });
     await Promise.resolve();
     assert.equal(browser.location.pathname, '/');
-    navigation.open('/ticket.html#source=third.md');
+    await navigation.open(documentTarget('third.md'));
     navigation.back();
     await Promise.resolve();
     assert.equal(browser.location.pathname, '/');
     assert.equal(entries.length, 2);
 
     const direct = navigationBrowser('https://workbench.example/ticket.html#source=first.md');
-    createNavigation(direct.browser, () => {}).back();
+    fixtureNavigation(direct.browser).back();
     assert.equal(direct.browser.location.pathname, '/');
     assert.equal(direct.entries.length, 1, 'Back on a direct link replaces it with Home instead of leaving the app');
+});
+
+test('closing a link origin prevents its pending load from committing history', async () => {
+    const { browser, entries } = navigationBrowser();
+    const gate = Promise.withResolvers();
+    const owner = {};
+    const navigation = fixtureNavigation(browser, undefined, { load: () => gate.promise });
+    const opening = navigation.open(documentTarget('slow.md'), { owner, active: () => true });
+    navigation.cancel(owner);
+    gate.resolve({ status: 'ready' });
+    await opening;
+    assert.equal(browser.location.pathname, '/');
+    assert.equal(entries.length, 1);
 });
 
 test('project workflows are rescanned without changing saved progress; completion requires spec and tickets', async t => {

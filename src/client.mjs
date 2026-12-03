@@ -447,7 +447,7 @@ function showItemPreview(row) {
         hideItemPreview();
         return;
     }
-    itemPreview.className = `item-preview preview-panel speech-bubble surface-reveal ${workflow.accent}`;
+    itemPreview.className = `item-preview preview-panel speech-bubble surface-reveal surface-fade ${workflow.accent}`;
     const body = element('div', undefined, 'item-preview-body');
     body.append(
         element('p', `${workflow.title.toUpperCase()} / ${work.closed ? 'CLOSED' : work.currentStepId === null ? 'COMPLETED' : 'IN PROGRESS'}`, 'eyebrow'),
@@ -475,12 +475,6 @@ for (const list of document.querySelectorAll('.item-list')) {
         itemPreviewTimers.open(() => showItemPreview(row));
     });
 }
-document.addEventListener('keydown', event => {
-    if (event.key === 'Escape' && !event.defaultPrevented && !event.isComposing && !itemPreview.hidden && !document.querySelector(':modal, :popover-open')) {
-        event.preventDefault();
-        hideItemPreview();
-    }
-});
 addEventListener('scroll', event => !itemPreview.hidden && !itemPreview.contains(event.target) && hideItemPreview(), true);
 
 function renderCatalog() {

@@ -15,7 +15,7 @@ function markdownBody(text, target) {
         ids.add(slug);
         if (slug === target.heading) return { body, scrollTarget: element, label: element.textContent };
     }
-    return { body, label: 'The linked heading was not found in this file.' };
+    return { body, notice: 'The linked heading was not found in this file.' };
 }
 
 function sourceBody(text, { line, endLine }, preview) {
@@ -29,7 +29,7 @@ function sourceBody(text, { line, endLine }, preview) {
     const last = Number(endLine ?? line);
     if (last > lines.length) {
         body.textContent = preview ? '' : text;
-        return { body, label: `Line ${last} no longer exists.` };
+        return { body, notice: `Line ${last} no longer exists.` };
     }
     const start = preview ? Math.max(0, first - 3) : 0;
     const end = preview ? Math.min(lines.length, last + 2) : lines.length;
@@ -53,45 +53,34 @@ function decodeText(bytes) {
     return text;
 }
 
-const validLine = line => /^[1-9]\d*$/.test(line) && Number.isSafeInteger(Number(line));
-
 export function documentKind(target) {
     if (target.kind === 'file') return 'SOURCE';
     return target.path.endsWith('/spec.md') ? 'SPEC' : target.path.endsWith('/map.md') ? 'MAP' : 'TICKET';
 }
 
 export function createDocumentLoader(request) {
-    const cache = new Map();
-    const cacheMs = 15000;
-
-    function tracker(path, preview) {
-        const cached = cache.get(path);
-        if (preview && cached && Date.now() - cached.at < cacheMs) return cached.promise;
-        const promise = loadDocument(request, path);
-        if (preview) {
-            if (cache.size >= 24) cache.delete(cache.keys().next().value);
-            cache.set(path, { promise, at: Date.now() });
-            promise.catch(() => { if (cache.get(path)?.promise === promise) cache.delete(path); });
-        }
+    const reads = new Map();
+    function read({ kind, path }) {
+        const key = `${kind}:${path}`;
+        if (reads.has(key)) return reads.get(key);
+        const promise = (kind === 'document' ? loadDocument(request, path) :
+            loadProjectFile(request, path, { source: true }).then(blob => blob.arrayBuffer()).then(decodeText))
+            .finally(() => reads.delete(key));
+        reads.set(key, promise);
         return promise;
     }
 
     return async function load(target, { preview = false } = {}) {
         try {
-            const { path, line, endLine, heading } = target;
+            const { path, heading } = target;
+            const data = await read(target);
             if (target.kind === 'document') {
-                const doc = await tracker(path, preview);
+                const doc = data;
                 const rendered = markdownBody(doc.contents, { ...target, path: doc.source });
                 return { ...rendered, status: 'ready', title: doc.title,
                     label: rendered.label ?? `${doc.source} / ${doc.status}` };
             }
-            if ((line != null && !validLine(line)) || (endLine != null && (!validLine(endLine) || !line || Number(endLine) < Number(line)))
-                || (heading != null && (line != null || !/\.md$/i.test(path)))) {
-                return { status: 'unsupported', reason: 'fragment', message: 'Provide a valid source citation.' };
-            }
-            const bytes = await (await loadProjectFile(request, path, { source: true })).arrayBuffer();
-            const text = decodeText(bytes);
-            const rendered = heading ? markdownBody(text, target) : sourceBody(text, target, preview);
+            const rendered = heading ? markdownBody(data, target) : sourceBody(data, target, preview);
             return { ...rendered, title: path, status: 'ready' };
         } catch (error) {
             const status = error.code === 'BLOCKED_LINK' ? 'blocked' : error.code === 'NOT_FOUND' ? 'missing' : 'failed';

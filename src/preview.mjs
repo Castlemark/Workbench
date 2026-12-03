@@ -1,6 +1,7 @@
 import { documentKind } from './document-content.mjs';
 import { positionOverlay } from './overlay-position.mjs';
 import { linkTarget } from './link-target.mjs';
+import { describeLinkOutcome } from './link-outcome.mjs';
 
 const openDelayMs = 350;
 const closeDelayMs = 250;
@@ -8,7 +9,7 @@ const gap = 8;
 
 function previewPanel(id) {
     const panel = document.createElement('div');
-    panel.className = 'document-preview speech-bubble';
+    panel.className = 'document-preview preview-panel speech-bubble';
     panel.id = id;
     panel.setAttribute('role', 'dialog');
     panel.setAttribute('aria-labelledby', `${id}-title`);
@@ -37,13 +38,14 @@ function placePreview(panel, anchor, options) {
 function previewTimers(hide, closeDelay = closeDelayMs) {
     let opening;
     let closing;
+    const cancelOpen = () => clearTimeout(opening);
     const cancelClose = () => clearTimeout(closing);
     const cancel = () => {
-        clearTimeout(opening);
+        cancelOpen();
         cancelClose();
     };
     return {
-        cancel, cancelClose,
+        cancel, cancelClose, cancelOpen,
         open(show) {
             cancel();
             opening = setTimeout(show, openDelayMs);
@@ -56,6 +58,27 @@ function previewTimers(hide, closeDelay = closeDelayMs) {
 }
 
 const previewAnchors = new WeakMap();
+const anchoredPreviews = new Map();
+let suppressedFocus;
+
+export function suppressPreviewFocus(anchor) {
+    suppressedFocus = anchor;
+    queueMicrotask(() => { if (suppressedFocus === anchor) suppressedFocus = null; });
+}
+
+function installPreviewDismissal() {
+    document.addEventListener('keydown', event => {
+        if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return;
+        const surface = event.target instanceof Element && event.target.closest(':modal, :popover-open');
+        if (!surface && document.querySelector(':modal, :popover-open')) return;
+        for (const [panel, dismiss] of [...anchoredPreviews].reverse()) {
+            if (panel.hidden || panel.closest(':modal, :popover-open') !== (surface || null)) continue;
+            event.preventDefault();
+            dismiss();
+            break;
+        }
+    }, true);
+}
 
 export function originatingPreviewAnchor(node) {
     for (let parent = node; parent; parent = parent.parentElement) {
@@ -66,6 +89,7 @@ export function originatingPreviewAnchor(node) {
 }
 
 export function createAnchoredPreview(panel, { onHide, closeDelay } = {}) {
+    if (!anchoredPreviews.size) installPreviewDismissal();
     let anchor = null;
     const timers = previewTimers(hide, closeDelay);
     function owns(node) {
@@ -80,6 +104,16 @@ export function createAnchoredPreview(panel, { onHide, closeDelay } = {}) {
         panel.hidden = true;
         onHide?.(previous);
     }
+    const dismiss = () => {
+        const trigger = panel.contains(document.activeElement) && anchor;
+        hide();
+        const focus = trigger && (trigger.matches('a,button') ? trigger : trigger.querySelector('button'));
+        if (focus?.checkVisibility()) {
+            suppressPreviewFocus(focus);
+            focus.focus({ preventScroll: true });
+        }
+    };
+    anchoredPreviews.set(panel, dismiss);
     const leave = event => { if (owns(event.target) && !owns(event.relatedTarget)) timers.close(); };
     document.addEventListener('pointerover', event => { if (owns(event.target)) timers.cancelClose(); });
     document.addEventListener('pointerout', leave);
@@ -87,11 +121,16 @@ export function createAnchoredPreview(panel, { onHide, closeDelay } = {}) {
     document.addEventListener('focusout', leave);
     document.addEventListener('pointerdown', event => { if (!owns(event.target)) hide(); });
     document.addEventListener('workbench:navigate', hide);
+    document.addEventListener('close', event => {
+        if (event.target.contains(panel)) hide();
+    }, true);
     return {
         get anchor() { return anchor; },
         setAnchor(next) {
             anchor = next;
             previewAnchors.set(panel, next);
+            anchoredPreviews.delete(panel);
+            anchoredPreviews.set(panel, dismiss);
         },
         timers, hide
     };
@@ -99,7 +138,7 @@ export function createAnchoredPreview(panel, { onHide, closeDelay } = {}) {
 
 export function installDocumentPreviews(loadDocument) {
     const { panel, eyebrow, title, titleRow, meta, body } = previewPanel('document-preview');
-    panel.classList.add('surface-reveal');
+    panel.classList.add('surface-reveal', 'surface-fade');
     panel.hidden = true;
     const open = document.createElement('a');
     open.className = 'preview-fullscreen quiet';
@@ -112,7 +151,7 @@ export function installDocumentPreviews(loadDocument) {
     document.body.append(panel);
 
     let request = 0;
-    let suppressedFocus = null;
+    let hoverLink;
     const preview = createAnchoredPreview(panel, {
         onHide(anchor) {
             request += 1;
@@ -159,10 +198,12 @@ export function installDocumentPreviews(loadDocument) {
         }
         if (result.status === 'ready') {
             title.textContent = result.title;
-            meta.textContent = result.label;
+            meta.textContent = describeLinkOutcome(result).message;
             body.replaceChildren(result.body);
         } else {
-            body.textContent = result.message;
+            const detail = describeLinkOutcome(result);
+            meta.textContent = detail.title;
+            body.textContent = detail.message;
         }
         place();
         if (target.heading && result.scrollTarget) {
@@ -182,41 +223,27 @@ export function installDocumentPreviews(loadDocument) {
     document.addEventListener('pointerover', event => {
         const found = linkFrom(event.target);
         if (found && event.pointerType !== 'touch' && !found.link.contains(event.relatedTarget)) {
+            hoverLink = found.link;
             timers.open(() => show(found.link, found.target));
         }
     });
     document.addEventListener('focusin', event => {
         const found = linkFrom(event.target);
         const suppressed = found && found.link === suppressedFocus;
-        suppressedFocus = null;
         if (found && !suppressed) {
+            timers.cancelOpen();
             void show(found.link, found.target);
         } else if (!panel.contains(event.target)) {
             hide();
         }
     });
     document.addEventListener('pointerout', event => {
-        const found = linkFrom(event.target);
-        if (panel.hidden && found && !found.link.contains(event.relatedTarget)) timers.cancel();
-    });
-    document.addEventListener('keydown', event => {
-        const surface = event.target instanceof Element && event.target.closest(':modal, :popover-open');
-        if (event.key === 'Escape' && !event.defaultPrevented && !event.isComposing && !panel.hidden
-            && (surface ? surface === panel.parentElement : !document.querySelector(':modal, :popover-open'))) {
-            event.preventDefault();
-            const link = preview.anchor;
-            const returnFocus = panel.contains(document.activeElement);
-            hide();
-            if (returnFocus && link) {
-                suppressedFocus = link;
-                link.focus();
-            }
+        if (hoverLink?.contains(event.target) && !hoverLink.contains(event.relatedTarget)) {
+            if (panel.contains(event.relatedTarget) || preview.anchor?.contains(event.relatedTarget)) timers.cancelOpen();
+            else timers.close();
+            hoverLink = null;
         }
-    }, true);
-    document.addEventListener('close', event => {
-        if (event.target === panel.parentElement) hide();
-    }, true);
-    document.addEventListener('workbench:restore-link-focus', event => { suppressedFocus = event.target; });
+    });
     addEventListener('scroll', event => !panel.hidden && !panel.contains(event.target) && place(), true);
     addEventListener('resize', () => !panel.hidden && place());
 }

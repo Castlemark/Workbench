@@ -1,5 +1,6 @@
 import { app, BrowserWindow, dialog, Menu, session, shell } from 'electron';
 import { webUrl } from './link-target.mjs';
+import { openBrowser } from './open-browser.mjs';
 import { mkdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -24,9 +25,10 @@ const languagePrefsFile = () => path.join(app.getPath('userData'), 'language-ada
 const restartSideTab = process.argv.includes('--restart-side-tab');
 const sideTab = restartSideTab || process.argv.includes('--side-tab');
 const switchToDesktop = !sideTab && process.argv.includes('--switch-to-desktop');
+const dispatchBrowser = url => shell.openExternal(url);
 const updates = createDesktopUpdateNotifications({
     version: app.getVersion(), platform: process.platform, arch: process.arch,
-    openExternal: url => shell.openExternal(url), reportError
+    openExternal: url => openBrowser(url, dispatchBrowser), reportError
 });
 let window;
 let running;
@@ -194,7 +196,7 @@ async function startServer() {
             createProfileClient: createDesktopComputerUseClient
         },
         updates,
-        openExternal: url => shell.openExternal(url),
+        openExternal: dispatchBrowser,
         languageAdapters,
         motionPreference: {
             load: async () => (await readPrefs()).motion,
@@ -396,8 +398,7 @@ function createWindow() {
         return target && target.origin === webUrl(window.webContents.getURL())?.origin;
     };
     const openOutside = url => {
-        const external = webUrl(url);
-        if (external) void shell.openExternal(external.href).catch(reportError);
+        if (webUrl(url)) void openBrowser(url, dispatchBrowser).catch(reportError);
     };
     window.webContents.setWindowOpenHandler(({ url }) => {
         if (sameOrigin(url)) return { action: 'allow' };

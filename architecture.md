@@ -258,24 +258,30 @@ The [link destination module](src/link-target.mjs) resolves Markdown links and
 reads the same canonical viewer URLs for chat, previews, and document
 navigation. Explicit tracker paths resolve from the project root. Other
 relative citations resolve from the containing document, or from the project
-root in agent replies. Heading and line references travel with the destination.
+root in agent replies. Both entry points validate heading and line selectors
+before requesting document content.
 
-The [document loader](src/document-content.mjs) shares content rendering and
-failure outcomes between previews and the viewer. The authenticated server
-still decides which tracker documents and project files can be read. A normal
-activation loads content before adding a viewer history entry. Modified or
-middle activations of internal links retain normal browser behavior; external
-HTTP(S) activations use the authenticated default-browser action instead.
+The [document loader](src/document-content.mjs) shares in-flight reads between
+previews and the viewer; each surface renders its own DOM and a later
+activation reads fresh content. The authenticated server still decides which
+tracker documents and project files can be read. The
+[navigation module](src/navigation.mjs) commits a viewer history entry only
+after a current activation succeeds. Modified or middle activations of
+internal links retain normal browser behavior; external HTTP(S) activations
+use the authenticated default-browser action instead.
 Electron also uses the same protocol policy and compares exact origins for
 navigation that did not originate from a renderer link.
 
-Anchored previews share hover timing, ownership, and outside dismissal. A
-preview renders in the link's active dialog or popover. The viewer keeps Back
+Anchored previews share hover timing, ownership, and dismissal. Escape closes
+the topmost anchored preview in the active surface, and previews fade without
+moving their anchors (or appear instantly with reduced motion). A preview
+renders in the link's active dialog or popover. The viewer keeps Back
 outside the document scroller; when opened from modal chat, it renders above
 the chat so Back preserves the session, draft, transcript, and invoking link.
-Blocked and missing destinations do not offer an issue draft. Unsupported
-formats offer a previewable draft built from a synthetic example, not link or
-transcript data.
+Blocked and missing destinations do not offer an issue draft. A valid citation
+to a heading or line that no longer exists still opens the document and shows
+a notice. Unsupported formats offer a previewable draft built from a
+synthetic example, not link or transcript data.
 
 ## Language analysis
 

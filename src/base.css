@@ -37,7 +37,7 @@
 body { margin: 0; }
 header, main { max-width: 1540px; margin: auto; padding: 32px 38px; }
 header { --header-control-height: 48px; --header-control-gap: 8px; anchor-name: --workbench-header; display: flex; align-items: center; gap: var(--header-control-gap); padding-block: 4px; border-bottom: 1px solid var(--line); }
-body:has(> .desktop-titlebar) {
+body:has(> .desktop-titlebar, > .document-view:not([hidden])) {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto minmax(0, 1fr);
@@ -72,7 +72,6 @@ body:has(> .desktop-titlebar) > main {
     }
 }
 body:has(> .desktop-titlebar) > .welcome { padding-inline: max(38px, calc((100% - 1050px) / 2 + 38px)); }
-body:has(> .desktop-titlebar) > #document-view { padding-inline: max(38px, calc((100% - 1540px) / 2 + 38px)); }
 header.desktop-titlebar {
     margin: 0;
     max-width: none;
@@ -366,6 +365,7 @@ dialog.neutral-dialog.new-work-dialog { max-width: 520px; }
     --surface-reveal-duration: 250ms;
     transform-origin: top center;
 }
+.surface-reveal.surface-fade { --surface-hidden-transform: none; }
 @container workbench-motion style(--motion: full) {
     .surface-reveal { animation: surface-reveal var(--surface-reveal-duration) ease-out both; }
     :is(.surface-reveal, dialog.chat-dialog[data-presentation="inline"][open])[data-leaving] { animation: surface-dismiss var(--fold-duration) ease-in both; }

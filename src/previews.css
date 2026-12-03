@@ -1,5 +1,5 @@
 :root { --wedge-width: 28px; --wedge-height: 12px; }
-:where(.preview-panel) { --bubble-bg: var(--work-surface); --bubble-border: var(--overlay-border); border: 1px solid var(--overlay-border); border-radius: 10px; background: var(--work-surface); box-shadow: 0 12px 32px #000b; }
+:where(.preview-panel) { --bubble-bg: var(--preview-background, var(--work-surface)); --bubble-border: var(--overlay-border); border: 1px solid var(--bubble-border); border-radius: 10px; background: var(--bubble-bg); box-shadow: 0 12px 32px #000b; }
 .speech-bubble::before, .speech-bubble::after { content: ''; position: absolute; z-index: 1; width: var(--wedge-width); height: var(--wedge-height); clip-path: path('M0 12C7 12 10.5 1 14 1S21 12 28 12Z'); pointer-events: none; }
 .speech-bubble::before { --wedge-layer: 0px; background: var(--bubble-border); }
 .speech-bubble::after { --wedge-layer: 1px; background: var(--bubble-bg); }
@@ -15,9 +15,8 @@
 .speech-bubble[data-wedge="left"]::before, .speech-bubble[data-wedge="left"]::after { top: calc(var(--wedge-at, 50%) - var(--wedge-height) / 2); transform: rotate(-90deg); }
 .speech-bubble[data-wedge="left"]::before { left: calc(var(--wedge-height) / -2 - var(--wedge-width) / 2); }
 .speech-bubble[data-wedge="left"]::after { left: calc(1px + var(--wedge-height) / -2 - var(--wedge-width) / 2); }
-.document-preview { --bubble-bg: var(--popover-surface); --bubble-border: var(--overlay-border); position: fixed; z-index: 20; display: flex; flex-direction: column; width: min(560px, calc(100vw - 16px)); max-height: min(60vh, 520px); border: 1px solid var(--overlay-border); border-radius: 10px; background: var(--popover-surface); box-shadow: 0 12px 32px #000b; }
+.document-preview { --preview-background: var(--popover-surface); position: fixed; z-index: 20; display: flex; flex-direction: column; width: min(560px, calc(100vw - 16px)); max-height: min(60vh, 520px); }
 .document-preview[hidden] { display: none; }
-:is(#document-preview, #item-preview).surface-reveal { --surface-hidden-transform: none; }
 :is(#diff-preview, #subagent-preview) { inset: auto; margin: 0; color: inherit; }
 :is(#diff-preview, #subagent-preview):not(:popover-open) { display: none; }
 #subagent-preview { width: min(640px, calc(100vw - 16px)); max-height: none; padding: 0; overflow: visible; }
@@ -43,8 +42,6 @@
 .document-preview-header h3 { flex: 1; min-width: 0; margin: 0; font-size: 15px; overflow-wrap: anywhere; }
 .document-preview-header .hint { margin: 0 0 4px; font-size: 11px; overflow-wrap: anywhere; }
 .document-preview-header a.preview-fullscreen { flex-shrink: 0; display: grid; place-items: center; width: 34px; height: 34px; padding: 0; color: var(--info); font-size: 20px; line-height: 1; text-decoration: none; }
-.preview-fullscreen:hover, .preview-fullscreen:focus-visible { border-color: var(--info); background: #26324a; }
+.preview-fullscreen:hover, .preview-fullscreen:focus-visible { border-color: var(--info); background: var(--surface-hover); }
 .document-preview > .markdown-body { overflow-y: auto; min-height: 0; margin: 0; padding: 14px 16px; background: var(--surface); border-radius: 0 0 10px 10px; font-size: 13px; line-height: 1.6; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-dialog.neutral-dialog { max-width: 720px; border-color: var(--overlay-border); }
-dialog.neutral-dialog .eyebrow { color: var(--muted); }

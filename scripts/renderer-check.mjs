@@ -236,6 +236,7 @@ rows.push(
 rows.push(event('assistant.message', {
     messageId: 'answer', content: '### Results\n\nFinished checking the files.\n\n> See [details](.scratch/fixture/issues/01-first.md) in `example.md` or [read the source](src/example.mjs#L103-L104).'
         + ' [Markdown heading](README.md#setup) [Website](https://example.com/fixture) [Tracker heading](.scratch/fixture/issues/heading.md#setup)'
+        + ' [Moved heading](README.md#old-heading)'
         + ' [Unknown](src/private-example.js#setup) [Remote](file://host/example.txt) [Missing](missing.txt).'
 }));
 const readPair = (id, late = false) => {
@@ -1337,38 +1338,6 @@ async function checkDashboard(contents) {
     await until(`!document.querySelector('#document-preview').hidden`);
     await clickAt(4, 4);
     await until(`document.querySelector('#document-preview').hidden`);
-    const viewerSize = window.getContentSize();
-    window.setContentSize(560, 480);
-    await contents.executeJavaScript(`(() => {
-        document.documentElement.dataset.motionPreference = 'reduce';
-        const link = document.querySelector('.workflow-graph .spec-link');
-        link.blur();
-        link.focus();
-    })()`);
-    await until(`!document.querySelector('#document-preview').hidden
-        && getComputedStyle(document.querySelector('#document-preview')).animationName === 'none'`);
-    await contents.executeJavaScript(`document.querySelector('.workflow-graph .spec-link').click()`);
-    await until(`location.pathname === '/ticket.html' && !document.querySelector('#ticket-contents').hidden`);
-    assert.ok(await contents.executeJavaScript(`(() => {
-        const back = document.querySelector('#document-back');
-        const { left, top, width, height } = back.getBoundingClientRect();
-        return back.contains(document.elementFromPoint(left + width / 2, top + height / 2))
-            && document.querySelector('#document-scroll').getBoundingClientRect().bottom <= innerHeight;
-    })()`), 'The desktop viewer keeps its Back control visible in a short window');
-    await escape();
-    await until(`location.pathname === '/' && document.activeElement.matches('.workflow-graph .spec-link')`);
-    await contents.executeJavaScript(`(() => {
-        const link = document.createElement('a');
-        link.href = 'https://example.com/desktop-fixture';
-        document.querySelector('#dashboard').append(link);
-        link.dispatchEvent(new MouseEvent('auxclick', { bubbles: true, cancelable: true, button: 1 }));
-        link.remove();
-        delete document.documentElement.dataset.motionPreference;
-    })()`);
-    await until(`location.pathname === '/'`);
-    await delay(50);
-    assert.equal(openedWebLinks.at(-1), 'https://example.com/desktop-fixture', 'DOM-built external links use the same dispatcher');
-    window.setContentSize(...viewerSize);
     for (const dismiss of [() => clickAt(4, 4), escape]) {
         await contents.executeJavaScript(`document.querySelector('#new-work-button').click()`);
         await until(`document.querySelector('#new-work-dialog').matches(':modal')`);
@@ -1553,6 +1522,67 @@ async function checkChat(contents) {
         return [top, document.documentElement.clientHeight - bottom].map(Math.round);
     })()`);
     assert.deepEqual(await chatPopupGaps(), [16, 16], 'The chat popup leaves 16px above and below');
+    await until(`document.querySelector('#chat-pending-requests .permission h3')?.textContent === 'Update file'`);
+    return checkChatTranscript(contents, { open, transcript, chatPopupGaps, pointer, clickAt, escape });
+}
+
+async function checkLinkOpening(contents) {
+    const { pointer, clickAt, escape } = inputControls(contents);
+    const viewerSize = window.getContentSize();
+    window.setContentSize(560, 480);
+    await until(`document.querySelector('.workflow-graph .spec-link')`);
+    const modifiedAndDownload = await contents.executeJavaScript(`(() => {
+        const spec = document.querySelector('.workflow-graph .spec-link');
+        const download = document.createElement('a');
+        download.href = 'https://example.com/download-fixture';
+        download.download = 'fixture.txt';
+        document.querySelector('#dashboard').append(download);
+        const canceledByWorkbench = (link, options) => {
+            let canceled;
+            window.addEventListener('click', event => {
+                canceled = event.defaultPrevented;
+                event.preventDefault();
+            }, { once: true });
+            link.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ...options }));
+            return canceled;
+        };
+        const result = [canceledByWorkbench(spec, { ctrlKey: true }), canceledByWorkbench(download)];
+        download.remove();
+        return result;
+    })()`);
+    assert.deepEqual(modifiedAndDownload, [false, false], 'Workbench leaves modified internal clicks and downloads alone');
+    await contents.executeJavaScript(`(() => {
+        document.documentElement.dataset.motionPreference = 'reduce';
+        document.querySelector('.workflow-graph .spec-link').focus();
+    })()`);
+    await until(`!document.querySelector('#document-preview').hidden
+        && getComputedStyle(document.querySelector('#document-preview')).animationName === 'none'`);
+    await contents.executeJavaScript(`document.querySelector('.workflow-graph .spec-link').click()`);
+    await until(`location.pathname === '/ticket.html' && !document.querySelector('#ticket-contents').hidden`);
+    assert.ok(await contents.executeJavaScript(`(() => {
+        const back = document.querySelector('#document-back');
+        const { left, top, width, height } = back.getBoundingClientRect();
+        return back.contains(document.elementFromPoint(left + width / 2, top + height / 2))
+            && document.querySelector('#document-scroll').getBoundingClientRect().bottom <= innerHeight;
+    })()`), 'Back stays visible in a short window');
+    await escape();
+    await until(`location.pathname === '/' && document.activeElement.matches('.workflow-graph .spec-link')`);
+    await contents.executeJavaScript(`(() => {
+        const link = document.createElement('a');
+        link.href = 'https://example.com/dom-fixture';
+        document.querySelector('#dashboard').append(link);
+        link.dispatchEvent(new MouseEvent('auxclick', { bubbles: true, cancelable: true, button: 1 }));
+        link.remove();
+        delete document.documentElement.dataset.motionPreference;
+    })()`);
+    await delay(50);
+    assert.deepEqual(openedWebLinks, ['https://example.com/dom-fixture'], 'DOM-built web links use the dispatcher, but downloads do not');
+    window.setContentSize(...viewerSize);
+    await until(`Array.from(document.querySelectorAll('button')).find(button => button.textContent === 'Open chat')`);
+    await contents.executeJavaScript(`Array.from(document.querySelectorAll('button')).find(button => button.textContent === 'Open chat').click()`);
+    await until(`document.querySelector('#chat-log .chat-message.assistant')?.textContent.includes('Finished checking the files.')
+        && getComputedStyle(document.querySelector('#chat-dialog')).transform === 'none'`);
+    const replyLink = title => `[...document.querySelectorAll('#chat-log a')].find(link => link.textContent === ${JSON.stringify(title)})`;
     const ticketLink = `document.querySelector('#chat-log a[href^="/ticket.html"]')`;
     const ticketPoint = await contents.executeJavaScript(`(() => {
         const link = ${ticketLink};
@@ -1580,6 +1610,28 @@ async function checkChat(contents) {
     await until(`location.pathname === '/' && document.querySelector('#chat-dialog').matches(':modal')
         && document.querySelector('#chat-input').value === 'Unsent ticket draft' && ${ticketLink}.checkVisibility()`);
     const sourceLink = `document.querySelector('#chat-log a[href^="/ticket.html#file="]')`;
+    await contents.executeJavaScript(`(() => {
+        const fetchNormally = window.fetch;
+        const gate = Promise.withResolvers();
+        window.sourceReads = 0;
+        window.releaseSource = () => {
+            window.fetch = fetchNormally;
+            gate.resolve();
+        };
+        window.fetch = (url, options) => {
+            if (!url.startsWith('/api/project-files/attachment?path=src%2Fexample.mjs')) return fetchNormally(url, options);
+            window.sourceReads += 1;
+            return gate.promise.then(() => fetchNormally(url, options));
+        };
+        ${sourceLink}.focus();
+    })()`);
+    await until(`window.sourceReads === 1 && !document.querySelector('#document-preview').hidden`);
+    await contents.executeJavaScript(`${sourceLink}.click(); window.releaseSource()`);
+    await until(`document.querySelector('#document-overlay').open && document.querySelector('#ticket-contents mark')`);
+    assert.equal(await contents.executeJavaScript('window.sourceReads'), 1, 'An open shares its in-flight preview read');
+    await escape();
+    await until(`location.pathname === '/' && document.activeElement === ${sourceLink}`);
+    await contents.executeJavaScript('document.querySelector("#chat-close").focus({ preventScroll: true })');
     const sourcePreview = `(() => {
         const panel = document.querySelector('#document-preview');
         const code = panel.querySelector('pre');
@@ -1618,7 +1670,13 @@ async function checkChat(contents) {
     await until(`document.activeElement.id === 'ticket-title' && document.querySelector('#document-overlay').open`);
     await escape();
     await until(`!document.querySelector('#document-overlay').open && document.querySelector('#chat-dialog').open`);
-    const replyLink = title => `[...document.querySelectorAll('#chat-log a')].find(link => link.textContent === ${JSON.stringify(title)})`;
+    await contents.executeJavaScript(`${replyLink('Moved heading')}.click()`);
+    await until(`document.querySelector('#document-overlay').open
+        && document.querySelector('#ticket-source').textContent.includes('heading was not found')
+        && document.querySelector('#ticket-contents').textContent.includes('Install the fixture.')
+        && !document.querySelector('#link-error-dialog').open`);
+    await escape();
+    await until(`location.pathname === '/'`);
     await contents.executeJavaScript(`(() => {
         const fetchNormally = window.fetch;
         window.fetch = (url, options) => {
@@ -1644,7 +1702,18 @@ async function checkChat(contents) {
     await contents.executeJavaScript('window.releaseMissingLink()');
     assert.ok(await contents.executeJavaScript(`document.querySelector('#document-overlay').open
         && !document.querySelector('#link-error-dialog').open && location.hash.includes('heading=setup')`), 'An older failure cannot interrupt the current viewer');
+    await contents.executeJavaScript(`document.querySelector('#ticket-contents a').focus()`);
+    await until(`!document.querySelector('#document-preview').hidden
+        && document.querySelector('#document-preview .hint').textContent === 'Details'`);
+    await contents.executeJavaScript(`document.querySelector('#document-preview .preview-fullscreen').focus()`);
+    await escape();
+    await until(`document.querySelector('#document-preview').hidden && document.querySelector('#document-overlay').open
+        && document.activeElement === document.querySelector('#ticket-contents a')`);
     await contents.executeJavaScript(`document.querySelector('#ticket-contents a').click()`);
+    await until(`location.hash.includes('heading=details') && document.querySelector('#ticket-source').textContent === 'Details'`);
+    await escape();
+    await until(`location.hash.includes('heading=setup') && document.querySelector('#ticket-source').textContent === 'Setup'`);
+    await contents.executeJavaScript('history.forward()');
     await until(`location.hash.includes('heading=details') && document.querySelector('#ticket-source').textContent === 'Details'`);
     await escape();
     await until(`location.hash.includes('heading=setup') && document.querySelector('#ticket-source').textContent === 'Setup'`);
@@ -1678,7 +1747,7 @@ async function checkChat(contents) {
     assert.ok(issuePreview.visible);
     assert.ok(issuePreview.heights[0] > 0 && issuePreview.heights[0] === issuePreview.heights[1], 'The dialog buttons have matching heights');
     assert.match(issuePreview.explanation, /File link with a fragment/);
-    assert.equal(openedWebLinks.length, 1, 'Only the user can choose to open the issue draft');
+    assert.equal(openedWebLinks.length, 2, 'Only the user can choose to open the issue draft');
     await contents.executeJavaScript(`document.querySelector('#link-open-issue').focus(); document.querySelector('#link-open-issue').click()`);
     await delay(50);
     const draftIssue = new URL(openedWebLinks.at(-1));
@@ -1706,12 +1775,25 @@ async function checkChat(contents) {
     }
     assert.equal(await contents.executeJavaScript('history.length'), historyBeforeFailure, 'Failed links do not add a viewer history entry');
     await contents.executeJavaScript(`(() => {
-        const input = document.querySelector('#chat-input');
-        input.value = '';
-        document.querySelector('#chat-close').focus({ preventScroll: true });
+        const fetchNormally = window.fetch;
+        window.fetch = (url, options) => {
+            if (!url.startsWith('/api/project-files/attachment?path=README.md')) return fetchNormally(url, options);
+            window.fetch = fetchNormally;
+            const read = fetchNormally(url, options);
+            const gate = Promise.withResolvers();
+            window.releaseAfterClose = gate.resolve;
+            return gate.promise.then(() => read);
+        };
+        ${replyLink('Markdown heading')}.click();
+        document.querySelector('#chat-close').click();
     })()`);
-    await until(`document.querySelector('#document-preview').hidden`);
-    await until(`document.querySelector('#chat-pending-requests .permission h3')?.textContent === 'Update file'`);
+    await until(`typeof window.releaseAfterClose === 'function' && !document.querySelector('#chat-dialog').open`);
+    await contents.executeJavaScript('window.releaseAfterClose()');
+    await delay(50);
+    assert.equal(await contents.executeJavaScript('location.pathname'), '/', 'A closed origin cannot reopen a viewer');
+}
+
+async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, pointer, clickAt, escape }) {
     const transcriptEdges = `(${edgeFades})(document.querySelector('#chat-log'))`;
     await contents.executeJavaScript(`document.querySelector('#chat-log').scrollTop = 0`);
     await until(`${transcriptEdges}.join() === '0,16'`);
@@ -4638,7 +4720,7 @@ async function checkFreestyle(contents) {
 }
 
 app.whenReady().then(async () => {
-    const check = { setup: checkSetup, dashboard: checkDashboard, freestyle: checkFreestyle, chat: checkChat, completion: checkCompletion,
+    const check = { setup: checkSetup, dashboard: checkDashboard, freestyle: checkFreestyle, chat: checkChat, links: checkLinkOpening, completion: checkCompletion,
         'skill-recommendations': checkSkillRecommendations, 'update-notifications': checkUpdateNotifications,
         'computer-use-download': checkComputerUseDownload, 'computer-use-release': checkComputerUseRelease }[journey];
     if (!check) throw new Error(`Unknown renderer journey: ${journey}`);
@@ -4701,7 +4783,7 @@ app.whenReady().then(async () => {
                 await rm(directory, { recursive: true, force: true });
             }
         }
-    } else if (journey === 'update-notifications' || journey === 'freestyle') {
+    } else if (['update-notifications', 'freestyle', 'links'].includes(journey)) {
         app.on('window-all-closed', () => {});
         for (const desktopWindow of [false, true]) {
             const contents = await openDashboard(desktopWindow);
@@ -4711,6 +4793,8 @@ app.whenReady().then(async () => {
             await live.close();
             window = live = undefined;
             openedReleases.length = 0;
+            openedWebLinks.length = 0;
+            if (journey === 'links') attached = false;
         }
     } else {
         const contents = await openDashboard();

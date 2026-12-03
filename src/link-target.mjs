@@ -22,11 +22,14 @@ export function readTarget(url) {
     if (url.pathname === '/') return url.hash || url.search ? null : { kind: 'home' };
     if (url.pathname !== '/ticket.html') return null;
     const params = new URLSearchParams(url.hash.slice(1));
-    const path = params.get('file');
-    const heading = params.get('heading');
-    if (path) return { kind: 'file', path, line: params.get('line'), endLine: params.get('endLine'), heading };
-    const source = params.get('source');
-    return source ? { kind: 'document', path: source, heading } : null;
+    const keys = [...params.keys()];
+    const file = params.has('file');
+    const path = params.get(file ? 'file' : 'source');
+    if (!path || (file && params.has('source'))) return unsupported('path');
+    if (keys.some(key => !['file', 'source', 'line', 'endLine', 'heading'].includes(key) || params.getAll(key).length !== 1)) {
+        return unsupported('fragment');
+    }
+    return citation(file ? 'file' : 'document', path, params.get('line'), params.get('endLine'), params.get('heading'));
 }
 
 export function linkTarget(link, location) {
@@ -44,7 +47,14 @@ const blocked = reason => ({ kind: 'blocked', reason });
 const unsupported = reason => ({ kind: 'unsupported', reason });
 const isTracker = path => /^\.scratch\/.*\.md$/i.test(path);
 const workbenchOrigin = 'https://workbench.invalid';
-const validLine = line => !line || Number.isSafeInteger(Number(line));
+const validLine = line => /^[1-9]\d*$/.test(line) && Number.isSafeInteger(Number(line));
+
+function citation(kind, path, line = null, endLine = null, heading = null) {
+    if ((line !== null && (kind === 'document' || !validLine(line)))
+        || (endLine !== null && (line === null || !validLine(endLine) || Number(endLine) < Number(line)))
+        || (heading !== null && (!heading || line !== null || !/\.md$/i.test(path)))) return unsupported('fragment');
+    return { kind, path, line, endLine, heading };
+}
 
 export function resolveLink(href, { source, sourceLinks, sourceKind } = {}) {
     if (!href) return null;
@@ -59,10 +69,9 @@ export function resolveLink(href, { source, sourceLinks, sourceKind } = {}) {
         if (extraFragment !== undefined) return unsupported('fragment');
         if (!target && !source) return unsupported('fragment');
         const numbers = fragment === undefined
-            ? /:([1-9]\d*)(?:-([1-9]\d*)|:[1-9]\d*)?$/.exec(target)
-            : /^L?([1-9]\d*)(?:-L?([1-9]\d*))?$/.exec(fragment);
+            ? /:(\d+)(?:-(\d+)|:\d+)?$/.exec(target)
+            : /^L?(\d+)(?:-L?(\d+))?$/.exec(fragment);
         const [, line, endLine] = numbers ?? [];
-        if (!validLine(line) || !validLine(endLine) || (endLine && Number(endLine) < Number(line))) return unsupported('fragment');
         let path = fragment === undefined && numbers ? target.slice(0, numbers.index) : target;
         if (path.includes('?')) return unsupported('path');
         if (fileUrl) {
@@ -96,11 +105,8 @@ export function resolveLink(href, { source, sourceLinks, sourceKind } = {}) {
             if (!base.length) return unsupported('path');
         }
         const heading = fragment === undefined || line ? null : decodeURIComponent(fragment);
-        if (heading !== null && (!heading || !/\.md$/i.test(path))) return unsupported('fragment');
-        return {
-            kind: !line && (isTracker(path) || (!target && sourceKind === 'document')) ? 'document' : 'file',
-            path, line, endLine, heading
-        };
+        const kind = !line && (isTracker(path) || (!target && sourceKind === 'document')) ? 'document' : 'file';
+        return citation(kind, path, line, endLine, heading);
     } catch (error) {
         if (!(error instanceof URIError)) throw error;
         return unsupported('path');

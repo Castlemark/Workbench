@@ -2,7 +2,7 @@ import http from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { WorkbenchError, requireValue } from './errors.mjs';
-import { webUrl } from './link-target.mjs';
+import { openBrowser } from './open-browser.mjs';
 import { createNemotronDictation, maxDictationBytes } from './nemotron-dictation.mjs';
 import { createComputerUseRelease } from './computer-use-release.mjs';
 import { createComputerUseProfile } from './computer-use-profile.mjs';
@@ -15,6 +15,7 @@ const assets = {
     '/ticket.mjs': ['ticket.mjs', 'text/javascript; charset=utf-8'],
     '/navigation.mjs': ['navigation.mjs', 'text/javascript; charset=utf-8'],
     '/link-target.mjs': ['link-target.mjs', 'text/javascript; charset=utf-8'],
+    '/link-outcome.mjs': ['link-outcome.mjs', 'text/javascript; charset=utf-8'],
     '/document-content.mjs': ['document-content.mjs', 'text/javascript; charset=utf-8'],
     '/markdown.mjs': ['markdown.mjs', 'text/javascript; charset=utf-8'],
     '/preview.mjs': ['preview.mjs', 'text/javascript; charset=utf-8'],
@@ -148,9 +149,7 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
     };
     const settingsRoutes = {
         ...(openExternal ? { '/api/open-external': jsonRoute(async input => {
-            const url = webUrl(input?.url);
-            requireValue(url, 'Only HTTP and HTTPS links can open in the browser.');
-            await openExternal(url.href);
+            await openBrowser(input?.url, openExternal);
             return {};
         }) } : {}),
         '/api/settings/computer-use/opt-in': jsonRoute(async input => {

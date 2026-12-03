@@ -17,6 +17,9 @@ The Node suite covers the store, HTTP interface, agent hub, and project list.
 The Electron suite runs independent `setup`, `dashboard`, `chat`, and
 `completion` journeys with fresh processes and stubbed Copilot sessions.
 Run one journey with `npm run test:renderer -- chat`, for example.
+Use `npm run test:renderer -- links` for link behavior in both desktop and
+side-tab modes. On an interactive desktop, `npm run test:browser-smoke` opens
+a temporary local page in the system default browser and verifies it arrives.
 Both suites use fixtures instead of real agent requests. On Windows, the two
 file symlink cases report a skip if the OS denies symlink creation. Use
 Developer Mode or an elevated test shell if permitted. The

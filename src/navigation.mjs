@@ -1,78 +1,99 @@
-import { readTarget } from './link-target.mjs';
+import { readTarget, targetHref } from './link-target.mjs';
 
 const stateKey = 'workbenchNavigation';
 
-export function createNavigation(browser, render) {
-    let traversing = false;
-    let returningHome = false;
+export function createNavigation(browser, { load, openWeb, render, fail, restore }) {
+    let pending;
+    let traversal;
+    let route;
     const depth = () => {
         const value = browser.history.state?.[stateKey]?.depth;
         return Number.isSafeInteger(value) && value >= 0 ? value : 0;
     };
     const state = value => ({ ...browser.history.state, [stateKey]: { depth: value } });
+    const home = { kind: 'home' };
+    let origin;
 
-    function show(content) {
-        render(new URL(browser.location.href), content);
+    function show(target, result) {
+        pending = null;
+        const previous = route;
+        route = { target, origin };
+        render(route, result);
+        if (target.kind === 'home' && previous && previous.target.kind !== 'home') restore(previous.origin);
+        if (!result && (target.kind === 'document' || target.kind === 'file')) {
+            const current = route;
+            void load(target).then(outcome => {
+                if (route === current) render(current, outcome);
+            });
+        }
     }
 
-    function replaceHome() {
+    function readLocation() {
+        const url = new URL(browser.location.href);
+        return url.pathname === '/' ? home : readTarget(url) ?? { kind: 'unsupported', reason: 'path' };
+    }
+
+    function goHome() {
         browser.history.replaceState(state(0), '', '/');
-        returningHome = false;
-        traversing = false;
-        show();
-    }
-
-    function home() {
-        if (traversing) {
-            return;
-        }
-        if (depth() > 0) {
-            returningHome = true;
-            traversing = true;
-            browser.history.go(-depth());
-        } else {
-            replaceHome();
-        }
+        show(home);
     }
 
     browser.history.replaceState(state(browser.location.pathname === '/' ? 0 : depth()), '', browser.location.href);
     browser.addEventListener('popstate', () => {
-        traversing = false;
-        if (returningHome) {
-            replaceHome();
-        } else {
-            show();
-        }
+        const toHome = traversal === 'home';
+        traversal = null;
+        if (toHome) goHome();
+        else show(readLocation());
     });
-    show();
+    show(readLocation());
+
+    async function run(action, complete, context) {
+        if (traversal) return;
+        const current = { context };
+        pending = current;
+        const result = await action();
+        if (pending !== current) return;
+        pending = null;
+        if (!context || context.active()) complete(result);
+    }
+
+    function travel(steps, destination) {
+        pending = null;
+        if (traversal) return;
+        if (!steps) goHome();
+        else {
+            traversal = destination;
+            browser.history.go(-steps);
+        }
+    }
 
     return {
-        open(href, content) {
-            const url = new URL(href, browser.location.href);
-            if (url.origin !== browser.location.origin || !readTarget(url)) {
-                return false;
+        open(target, context) {
+            if (target.kind === 'home') return travel(depth(), 'home');
+            if (target.kind === 'blocked' || target.kind === 'unsupported') {
+                pending = null;
+                return fail({ status: target.kind, reason: target.reason });
             }
-            if (traversing) {
-                return true;
+            if (target.kind === 'web') {
+                return run(async () => {
+                    try {
+                        await openWeb(target.url);
+                    } catch (error) {
+                        return { status: 'browser', message: error.message };
+                    }
+                }, outcome => { if (outcome) fail(outcome); }, context);
             }
-            if (url.pathname === '/') {
-                home();
-            } else if (url.href !== browser.location.href) {
-                browser.history.pushState(state(depth() + 1), '', url.href);
-                show(content);
-            }
-            return true;
+            return run(() => load(target), result => {
+                if (result.status !== 'ready') return fail(result);
+                const url = new URL(targetHref(target), browser.location.href);
+                if (route.target.kind === 'home') origin = context;
+                if (url.href !== browser.location.href) browser.history.pushState(state(depth() + 1), '', url.href);
+                show(target, result);
+            }, context);
         },
-        back() {
-            if (traversing) {
-                return;
-            }
-            if (depth() > 0) {
-                traversing = true;
-                browser.history.back();
-            } else {
-                replaceHome();
-            }
-        }
+        cancel(owner) {
+            if (!owner || pending?.context?.owner === owner || pending?.context?.popover === owner) pending = null;
+        },
+        back() { travel(Math.min(1, depth()), 'back'); }
     };
 }
