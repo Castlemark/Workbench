@@ -4,7 +4,9 @@
 
 **Blocked by:** None (can start immediately).
 
-**Status:** ready-for-agent
+**Status:** claimed
+
+**Worktree:** `C:\Users\Marc\Git\workbench-transcript-01`
 
 - [ ] Main chat, subagent previews, and the workflow completion preview share message presentation rules for the events they already support. Messages, reasoning, and existing disclosures retain their order and appearance.
 - [ ] Main live reply and reasoning updates remain batched, flush on final events or turn end, and discard queued work on teardown or rebuild. History replay and auxiliary rendering remain synchronous.
