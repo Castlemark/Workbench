@@ -574,6 +574,11 @@ The [chat transcript](src/chat-transcript.mjs) renders message, tool, and
 delegated events and owns their row identities and read-only previews. Chat
 still manages the session and handles requests that need a live answer.
 
+Older history renders into its own view before its rows are prepended, without
+replacing the active view. The transcript owns bottom-following; preview
+placement only positions the panel, and history prepending preserves the
+reader's anchor separately.
+
 - Consecutive summary rows share a `.chat-summary-stack` with dividers. Within
   a stack, completed rows with the same tool kind, title, and outcome tone can
   group. The parent shows a count and a combined preview; each child still
@@ -645,6 +650,7 @@ still manages the session and handles requests that need a live answer.
   spacing between content blocks. Assistant replies also trim outer Markdown
   margins so their spacing follows the shared transcript row gap. The group
   wrapper holds rows, not output; it does not add its own padding or scroll area.
+  Subagent **Dispatch details** use the same summary insertion and output panel.
 - Expanded prose uses 12 px text with a 1.6 line height. **Choices** and
   **Full plan** use the same bold header style in resolved cards, with a
   compact 6 px gap to nearby content. Folded **Choices** shows a single

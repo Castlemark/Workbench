@@ -57,7 +57,7 @@ function previewPanel(id) {
     const body = document.createElement('article');
     body.className = 'markdown-body';
     panel.append(header, body);
-    return { panel, eyebrow, title, titleRow, meta, body };
+    return { panel, header, eyebrow, title, titleRow, meta, body };
 }
 
 function placePreview(panel, anchor, options) {
@@ -234,8 +234,8 @@ export function installDocumentPreviews(requestDocument) {
     addEventListener('resize', () => !panel.hidden && place());
 }
 
-export function installSubagentPreview(dialog, chatIntent) {
-    const { panel, eyebrow, title, meta, body } = previewPanel('subagent-preview');
+export function installSubagentPreview(dialog, chatIntent, scrollToBottom) {
+    const { panel, header, eyebrow, title, meta, body } = previewPanel('subagent-preview');
     panel.popover = 'manual';
     eyebrow.textContent = 'SUBAGENT CHAT';
     body.className = 'subagent-preview-body';
@@ -243,7 +243,10 @@ export function installSubagentPreview(dialog, chatIntent) {
     intent.removeAttribute('id');
     const intentLabel = intent.querySelector('span');
     const defaultIntent = intentLabel.textContent;
-    panel.append(intent);
+    const content = document.createElement('div');
+    content.className = 'subagent-preview-content';
+    content.append(header, body, intent);
+    panel.append(content);
     dialog.append(panel);
     let active;
     const timers = previewTimers(hide);
@@ -273,7 +276,7 @@ export function installSubagentPreview(dialog, chatIntent) {
         });
     }
 
-    function refresh(agent, follow = false) {
+    function refresh(agent) {
         if (active?.agent !== agent) return;
         title.textContent = agent.assignment;
         meta.textContent = [agent.state[0].toUpperCase() + agent.state.slice(1),
@@ -281,7 +284,6 @@ export function installSubagentPreview(dialog, chatIntent) {
         intent.hidden = agent.state !== 'running';
         intentLabel.textContent = agent.intent || defaultIntent;
         place();
-        if (follow) agent.transcript.log.scrollTop = agent.transcript.log.scrollHeight;
     }
 
     function show(agent, trigger) {
@@ -293,7 +295,8 @@ export function installSubagentPreview(dialog, chatIntent) {
         if (follow) body.replaceChildren(agent.transcript.log);
         if (trigger.hasAttribute('aria-expanded')) trigger.setAttribute('aria-expanded', 'true');
         if (!panel.matches(':popover-open')) panel.showPopover({ source: trigger });
-        refresh(agent, follow);
+        refresh(agent);
+        if (follow) scrollToBottom(agent.transcript.log);
     }
 
     function insidePreview(target) {

@@ -107,7 +107,7 @@ export function createTranscriptRenderer({ log, summaryIcon, delegation, loadMed
     let progress;
     const { dialog, intent, disclosure, count } = delegation ?? {};
     const subagentList = disclosure?.querySelector('ul');
-    const subagentPreview = delegation && installSubagentPreview(dialog, intent);
+    const subagentPreview = delegation && installSubagentPreview(dialog, intent, scrollToBottom);
     const showDiffPreview = dialog && installDiffPreview(dialog, log);
     let activeDelegation;
     let subagentClock;
@@ -348,12 +348,24 @@ export function createTranscriptRenderer({ log, summaryIcon, delegation, loadMed
         return !replaying && target.scrollHeight - target.scrollTop - target.clientHeight < 80;
     }
 
+    function shouldFollow(target) {
+        return target.isConnected && nearBottom(target);
+    }
+
+    function scrollToBottom(target) {
+        target.scrollTop = target.scrollHeight;
+    }
+
+    function isDelegated(event) {
+        return Boolean(event.agentId || event.data?.parentToolCallId);
+    }
+
     let transcriptHeight = log.clientHeight;
     new ResizeObserver(() => {
         const height = log.clientHeight;
         // Keep a pinned transcript at the bottom as the finish panel takes up space.
         if (height > 0 && height < transcriptHeight && distanceFromBottom(transcriptHeight) <= 1) {
-            log.scrollTop = log.scrollHeight;
+            scrollToBottom(log);
         }
         transcriptHeight = height;
     }).observe(log);
@@ -395,15 +407,19 @@ export function createTranscriptRenderer({ log, summaryIcon, delegation, loadMed
         }
     }
 
-    function append(node, target = log) {
-        const stick = nearBottom(target);
+    function insertRow(node, target) {
         track(node, target, true);
         target.insertBefore(node, target === log ? progress ?? null : null);
         if (node.matches('.chat-tool, .chat-reasoning')) {
             stackSummary(node);
         }
+    }
+
+    function append(node, target = log) {
+        const stick = nearBottom(target);
+        insertRow(node, target);
         if (stick) {
-            target.scrollTop = target.scrollHeight;
+            scrollToBottom(target);
         }
         return node;
     }
@@ -424,7 +440,7 @@ export function createTranscriptRenderer({ log, summaryIcon, delegation, loadMed
             track(progress);
         }
         progress.textContent = text;
-        if (stick) log.scrollTop = log.scrollHeight;
+        if (stick) scrollToBottom(log);
     }
 
     function clearProgress() {
@@ -441,7 +457,7 @@ export function createTranscriptRenderer({ log, summaryIcon, delegation, loadMed
         if (time) node.prepend(time);
         if (timeFocused) time.focus({ preventScroll: true });
         if (stick) {
-            target.scrollTop = target.scrollHeight;
+            scrollToBottom(target);
         }
     }
 
@@ -591,14 +607,15 @@ export function createTranscriptRenderer({ log, summaryIcon, delegation, loadMed
         return row;
     }
 
-    function createTranscript(target, { resumePrompt, mainChat = false } = {}) {
+    function createTranscript(target, { resumePrompt, surface = 'preview' } = {}) {
         const transcript = transcriptState(target, resumePrompt);
-        const agents = mainChat ? { byCallId: new Map(), byId: new Map() } : undefined;
-        const requests = mainChat ? createRequestPresentation(transcript) : undefined;
-        if (agents && target === log) activeDelegation = agents;
+        const agents = surface === 'preview' ? undefined : { byCallId: new Map(), byId: new Map() };
+        const requests = agents && createRequestPresentation(transcript);
+        if (surface === 'live') activeDelegation = agents;
 
         return {
             log: target,
+            isDelegated,
             addRequest: requests?.addRequest,
             resolveRequest: requests?.resolveRequest,
             renderEvent(event, { provisional = false } = {}) {
@@ -615,11 +632,12 @@ export function createTranscriptRenderer({ log, summaryIcon, delegation, loadMed
                     }
                 }
                 // Provisional history is a flat transcript until the full snapshot supplies delegation state.
-                if (!provisional && (event.agentId || event.data?.parentToolCallId)) {
+                if (!provisional && isDelegated(event)) {
                     return agents ? renderDelegatedEvent(event, agents, target) : false;
                 }
                 const rendered = renderRowEvent(event, transcript, {
-                    dispatches: agents?.byCallId, agentsById: (agents ?? activeDelegation)?.byId,
+                    dispatches: agents?.byCallId,
+                    agentsById: surface === 'preview' ? activeDelegation?.byId : agents?.byId,
                     linkToolPermission: requests?.linkToolPermission
                 });
                 if (event.type === 'tool.execution_start' && event.data.toolName === 'ask_user') {
@@ -641,7 +659,7 @@ export function createTranscriptRenderer({ log, summaryIcon, delegation, loadMed
         };
     }
 
-    function renderRowEvent(event, transcript, { dispatches, agentsById, linkToolPermission }) {
+    function renderRowEvent(event, transcript, { dispatches, agentsById, linkToolPermission, deferScroll = false }) {
         const { type, data, timestamp } = event;
         const target = transcript.log;
         if (type === 'tool.execution_start') {
@@ -649,6 +667,7 @@ export function createTranscriptRenderer({ log, summaryIcon, delegation, loadMed
             transcript.tools.set(data.toolCallId, row);
             const agent = dispatches?.get(data.toolCallId);
             if (agent) attachDispatch(agent, row, target);
+            else if (deferScroll) insertRow(row, target);
             else append(row, target);
         } else if (type === 'tool.execution_complete') {
             const row = transcript.tools.get(data.toolCallId);
@@ -656,9 +675,11 @@ export function createTranscriptRenderer({ log, summaryIcon, delegation, loadMed
             finishToolRow(row, data, timestamp);
             const agent = dispatches?.get(data.toolCallId);
             if (agent) {
-                const follow = nearBottom(agent.transcript.log);
+                const childLog = agent.transcript.log;
+                const follow = shouldFollow(childLog);
                 row.hidden = false;
-                subagentPreview.refresh(agent, follow);
+                subagentPreview.refresh(agent);
+                if (follow) scrollToBottom(childLog);
             } else if (!row.hasAttribute('data-input-tool') && !linkToolPermission?.(data.toolCallId)) {
                 groupFinishedSummaries(row, target);
             }
@@ -708,22 +729,24 @@ export function createTranscriptRenderer({ log, summaryIcon, delegation, loadMed
             renderSubagent(agent, target);
             return true;
         }
-        const follow = nearBottom(agent.transcript.log);
-        if (!renderRowEvent(event, agent.transcript, { agentsById: byId })) return false;
+        const childLog = agent.transcript.log;
+        const follow = shouldFollow(childLog);
+        if (!renderRowEvent(event, agent.transcript, { agentsById: byId, deferScroll: true })) return false;
         if (type === 'tool.execution_start') {
             agent.activity = `${data.title}${data.summary ? `: ${data.summary}` : ''}`;
-            renderSubagent(agent, target, follow);
+            renderSubagent(agent, target);
         } else {
-            subagentPreview.refresh(agent, follow);
+            subagentPreview.refresh(agent);
         }
+        if (follow) scrollToBottom(childLog);
         return true;
     }
 
-    function renderSubagent(agent, target, follow = false) {
+    function renderSubagent(agent, target) {
         if (target !== log) return;
         if (agent.state !== 'running') {
             agent.row?.remove();
-            subagentPreview.refresh(agent, follow);
+            subagentPreview.refresh(agent);
             return;
         }
         let row = agent.row;
@@ -748,7 +771,7 @@ export function createTranscriptRenderer({ log, summaryIcon, delegation, loadMed
         activity.title = activity.textContent;
         activity.hidden = !activity.textContent;
         updateSubagentTime(agent);
-        subagentPreview.refresh(agent, follow);
+        subagentPreview.refresh(agent);
     }
 
     function renderSubagentLaunch(agent, target, timestamp) {
@@ -792,7 +815,7 @@ export function createTranscriptRenderer({ log, summaryIcon, delegation, loadMed
             if (regrouped && group?.open) regrouped.open = true;
         }
         if (target === log) subagentPreview.place();
-        if (stick) target.scrollTop = target.scrollHeight;
+        if (stick) scrollToBottom(target);
     }
 
     function attachDispatch(agent, tool, target) {
@@ -805,7 +828,7 @@ export function createTranscriptRenderer({ log, summaryIcon, delegation, loadMed
         tool.querySelector(':scope > summary > .chat-tool-summary:not(.chat-modified-files)')?.remove();
         tool.querySelector('.chat-tool-title').textContent = 'Dispatch details';
         tool.hidden = tool.classList.contains('running');
-        agent.transcript.log.append(tool);
+        insertRow(tool, agent.transcript.log);
         if (parent?.classList.contains('chat-group-items')) {
             const group = parent.parentElement;
             if (parent.childElementCount === 1) {
@@ -817,7 +840,7 @@ export function createTranscriptRenderer({ log, summaryIcon, delegation, loadMed
         syncStackTime(stack);
         renderSubagent(agent, target);
         if (agent.launchRow) renderSubagentLaunch(agent, target);
-        if (stick) target.scrollTop = target.scrollHeight;
+        if (stick) scrollToBottom(target);
     }
 
     const noteMarker = '\n\nMessage from the user for this step:\n\n';
@@ -1088,7 +1111,7 @@ export function createTranscriptRenderer({ log, summaryIcon, delegation, loadMed
             deferredReasoningBodies.delete(block);
             markdown(block.lastElementChild, text, target);
         }
-        if (stick) target.scrollTop = target.scrollHeight;
+        if (stick) scrollToBottom(target);
     }
 
     function updateReasoning(block, text, target, streaming = false) {
@@ -1216,7 +1239,7 @@ export function createTranscriptRenderer({ log, summaryIcon, delegation, loadMed
         groups.filter(item => item !== group).forEach(item => item.remove());
         updateToolGroup(group);
         if (stick) {
-            target.scrollTop = target.scrollHeight;
+            scrollToBottom(target);
         }
         return group;
     }
@@ -1370,7 +1393,7 @@ export function createTranscriptRenderer({ log, summaryIcon, delegation, loadMed
             pairs.delete(row);
         }
         groupAdjacentPairs(stack, reopened);
-        if (stick) target.scrollTop = target.scrollHeight;
+        if (stick) scrollToBottom(target);
         return true;
     }
 
@@ -1472,7 +1495,7 @@ export function createTranscriptRenderer({ log, summaryIcon, delegation, loadMed
         return true;
     }
 
-    return { append, markdown, nearBottom, duringReplay, isReplaying: () => replaying, createTranscript,
+    return { append, markdown, nearBottom, scrollToBottom, duringReplay, isReplaying: () => replaying, createTranscript,
         withMotion, appendMessageAttachments, appendResumed, showProgress, clearProgress, stampMessage, renderTurnDiff,
         attachTicketPreview, syncDelegation, suspendDelegation, resetDelegation,
         hideSubagentPreview: subagentPreview?.hide, placeSubagentPreview: subagentPreview?.place,

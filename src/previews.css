@@ -20,11 +20,11 @@
 :is(#diff-preview, #subagent-preview) { inset: auto; margin: 0; color: inherit; }
 :is(#diff-preview, #subagent-preview):not(:popover-open) { display: none; }
 #subagent-preview { width: min(640px, calc(100vw - 16px)); max-height: none; padding: 0; overflow: visible; }
+.subagent-preview-content { display: flex; flex-direction: column; min-height: 0; clip-path: inset(0 round 0 0 9px 9px); }
 .subagent-preview-body { display: flex; min-height: 0; }
-#subagent-preview > :nth-last-child(1 of :not([hidden])) { clip-path: inset(0 round 0 0 9px 9px); }
-#subagent-preview .chat-log { padding: 10px 14px; overscroll-behavior: contain; }
+#subagent-preview .chat-log { --chat-log-block-padding: 10px; --chat-log-inline-padding: 14px; }
 #subagent-preview .chat-log:empty::before { content: 'No messages or tool activity yet.'; color: var(--muted); font-size: 12px; }
-#subagent-preview > .chat-intent { flex: none; padding: 5px 14px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; }
+.subagent-preview-content > .chat-intent { flex: none; padding: 5px 14px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; }
 .diff-added { color: var(--mint); }
 .diff-removed { color: #ff9aa5; }
 .file-change { min-width: 0; border: 1px solid var(--line); border-radius: 6px; background: var(--canvas); }

@@ -2124,10 +2124,10 @@ async function checkChat(contents) {
         .filter(time => [${JSON.stringify(userTimestamp)}, ${JSON.stringify(assistantTimestamp)}].includes(time.dateTime))
         .map(time => time.querySelector('.chat-timestamp-relative').textContent)`), ['a day ago', 'a month ago']);
 
-    const delegate = (id, assignment = id) => {
+    const delegate = (id, assignment = id, result) => {
         if (assignment) emit('tool.execution_start', { toolCallId: id, toolName: 'task', title: 'task', summary: assignment });
         emit('subagent.started', { toolCallId: id, name: 'runtime-profile', displayName: 'Runtime profile' });
-        if (assignment) emit('tool.execution_complete', { toolCallId: id, success: true });
+        if (assignment) emit('tool.execution_complete', { toolCallId: id, success: true, result });
     };
     const activeDelegates = (count, names) => until(`(() => {
         const list = document.querySelector('#chat-subagents');
@@ -2353,23 +2353,41 @@ async function checkChat(contents) {
     emit('assistant.turn_start', {});
     await until(`document.querySelector('#chat-status').textContent === 'Working'`);
     await activeDelegates(0, []);
-    delegate('Interrupted assignment');
+    const longDispatch = 'Dispatch output\n'.repeat(60).trimEnd();
+    delegate('Interrupted assignment', undefined, longDispatch);
     await activeDelegates(1, ['Interrupted assignment']);
     await until(`document.querySelectorAll('#chat-log [data-launch-state="running"]').length === 1`);
 
     // The pending permission is not in replay history; it must come from the snapshot.
-    snapshotPending = [{ kind: 'permission', requestId: 'restored-delegated', delegated: true,
-        parentToolCallId: 'Interrupted assignment', title: 'Update delegated file', detail: 'docs/example.md' }];
+    const delegatedToolIds = { toolCallId: 'delegated-read', parentToolCallId: 'Interrupted assignment' };
+    snapshotPending = [
+        { kind: 'permission', requestId: 'completed-delegated', delegated: true, ...delegatedToolIds,
+            title: 'Read delegated file', detail: 'docs/fixture.md' },
+        { kind: 'permission', requestId: 'restored-delegated', delegated: true, toolCallId: 'delegated-edit',
+            parentToolCallId: 'Interrupted assignment', title: 'Update delegated file', detail: 'docs/example.md' }
+    ];
     const restoredPermission = `document.querySelector('#chat-pending-requests .permission')`;
     try {
         await contents.executeJavaScript(`document.querySelector('#chat-close').click()`);
         await open();
-        await until(`${restoredPermission}?.querySelector('h3')?.textContent === 'Update delegated file'`);
+        await until(`${restoredPermission}?.querySelector('h3')?.textContent === 'Read delegated file'`);
     } finally {
         snapshotPending = [];
     }
     await activeDelegates(1, ['Interrupted assignment']);
     await openDelegatePreview('Interrupted assignment', 'running');
+    const dispatchSummary = `Array.from(document.querySelectorAll('#subagent-preview .chat-tool > summary'))
+        .find(summary => summary.querySelector('.chat-tool-title')?.textContent === 'Dispatch details'
+            && summary.nextElementSibling?.textContent === ${JSON.stringify(longDispatch)})`;
+    const assertDispatchLayout = async () => {
+        await until(`Boolean(${dispatchSummary})`);
+        await contents.executeJavaScript(`if (!(${dispatchSummary}).parentElement.open) (${dispatchSummary}).click()`);
+        await until(`(() => {
+            const output = (${dispatchSummary})?.parentElement.querySelector('.chat-summary-detail');
+            return output?.checkVisibility() && output.clientHeight > 0 && output.clientHeight <= 260
+                && output.scrollHeight > output.clientHeight && parseFloat(getComputedStyle(output).marginInlineStart) === 8;
+        })()`);
+    };
     assert.deepEqual(await contents.executeJavaScript(`(() => {
         const preview = document.querySelector('#subagent-preview:popover-open');
         return {
@@ -2387,12 +2405,17 @@ async function checkChat(contents) {
         assert.equal(await contents.executeJavaScript(`document.querySelector('#chat-log').textContent.includes('Read delegated fixture')`),
             false, 'The child tool belongs in the owning preview, not main chat');
     };
-    const delegatedToolIds = { toolCallId: 'delegated-read', parentToolCallId: 'Interrupted assignment' };
     emit('tool.execution_start', { ...delegatedToolIds, toolName: 'read', title: 'Read file', summary: 'Read delegated fixture' });
     await until(`(${delegatedTool})?.querySelector('.chat-tool-result')?.textContent === 'Running\\u2026'
         && document.querySelector('#chat-subagents .chat-subagent-activity')?.textContent.includes('Read delegated fixture')`);
+    emit('permission.completed', { requestId: 'completed-delegated', toolCallId: delegatedToolIds.toolCallId, result: 'approve-once' });
+    await until(`${restoredPermission}?.querySelector('h3')?.textContent === 'Update delegated file'`);
+    assert.equal(await contents.executeJavaScript(`Array.from(document.querySelectorAll(
+        '#chat-log .chat-request, #subagent-preview .chat-request')).some(row => row.textContent.includes('Read delegated file'))`),
+    false, 'A delegated permission clears only its matching card without adding a transcript summary');
     emit('tool.execution_complete', { ...delegatedToolIds, success: true, result: 'Delegated fixture contents' });
     await assertDelegatedResult();
+    await assertDispatchLayout();
 
     await escape();
     await until(`!document.querySelector('#subagent-preview:popover-open') && document.querySelector('#chat-dialog').open`);
@@ -2408,6 +2431,7 @@ async function checkChat(contents) {
     await activeDelegates(0, []);
     await openDelegatePreview('Interrupted assignment', 'cancelled');
     await assertDelegatedResult();
+    await assertDispatchLayout();
     await escape();
     await until(`!document.querySelector('#subagent-preview:popover-open') && document.querySelector('#chat-dialog').open`);
 
