@@ -1605,7 +1605,7 @@ async function checkChat(contents) {
     })()`), 'Permission buttons stack at equal heights and highlight session approval when offered');
     await contents.executeJavaScript(`document.querySelector('#chat-pending-requests .permission button.primary').click()`);
     await until(`document.querySelector('#chat-pending-reveal').inert && !document.querySelector('#chat-pending-requests').firstElementChild`);
-    assert.equal(responses.at(-1)?.decision, 'session');
+    assert.deepEqual(responses.at(-1), { requestId: 'delegated', kind: 'permission', decision: 'session' });
     const streamed = await transcript();
     assert.match(streamed.join(' '), /Read paths/);
     assert.match(streamed.join(' '), /Finished checking the files/);
@@ -2322,6 +2322,33 @@ async function checkChat(contents) {
     delegate('Interrupted assignment');
     await activeDelegates(1, ['Interrupted assignment']);
     await until(`document.querySelectorAll('#chat-log [data-launch-state="running"]').length === 1`);
+
+    // The pending permission is not in replay history; it must come from the snapshot.
+    snapshotPending = [{ kind: 'permission', requestId: 'restored-delegated', delegated: true,
+        parentToolCallId: 'Interrupted assignment', title: 'Update delegated file', detail: 'docs/example.md' }];
+    const restoredPermission = `document.querySelector('#chat-pending-requests .permission')`;
+    try {
+        await contents.executeJavaScript(`document.querySelector('#chat-close').click()`);
+        await open();
+        await until(`${restoredPermission}?.querySelector('h3')?.textContent === 'Update delegated file'`);
+    } finally {
+        snapshotPending = [];
+    }
+    await activeDelegates(1, ['Interrupted assignment']);
+    await openDelegatePreview('Interrupted assignment', 'running');
+    assert.deepEqual(await contents.executeJavaScript(`(() => {
+        const preview = document.querySelector('#subagent-preview:popover-open');
+        return {
+            mainCanAnswer: ${restoredPermission}.querySelector('button.primary').matches(':enabled'),
+            previewControls: Array.from(preview.querySelectorAll('button, input, select, textarea'), control => control.textContent)
+        };
+    })()`), { mainCanAnswer: true, previewControls: [] }, 'Only main chat can answer the pending delegated permission');
+    await escape();
+    await until(`!document.querySelector('#subagent-preview:popover-open') && document.querySelector('#chat-dialog').open`);
+    await contents.executeJavaScript(`${restoredPermission}.querySelector('button.primary').click()`);
+    await until(`!${restoredPermission}`);
+    assert.deepEqual(responses.at(-1), { requestId: 'restored-delegated', kind: 'permission', decision: 'once' });
+
     sessionStatus = 'idle';
     emit('session.idle', {});
     await activeDelegates(0, []);
