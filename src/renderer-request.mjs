@@ -21,3 +21,7 @@ export function createRequest(token) {
 export function loadDocument(request, source) {
     return request(`document?${new URLSearchParams({ source })}`);
 }
+
+export function loadProjectFile(request, file) {
+    return request(`project-files/attachment?${new URLSearchParams({ path: file })}`, undefined, { blob: true });
+}

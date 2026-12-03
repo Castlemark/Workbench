@@ -437,7 +437,7 @@ export function createTranscriptRenderer({ log, summaryIcon, delegation, loadMed
         track(node, target);
         const time = node.querySelector(':scope > .chat-timestamp');
         const timeFocused = time && document.activeElement === time;
-        node.innerHTML = renderMarkdown(text, undefined, { hideHandoff: true });
+        node.innerHTML = renderMarkdown(text, undefined, { hideHandoff: true, sourceLinks: true });
         if (time) node.prepend(time);
         if (timeFocused) time.focus({ preventScroll: true });
         if (stick) {

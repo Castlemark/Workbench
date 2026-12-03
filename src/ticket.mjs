@@ -1,8 +1,40 @@
 import { renderMarkdown } from './markdown.mjs';
 import { createNavigation } from './navigation.mjs';
-import { loadDocument } from './renderer-request.mjs';
+import { loadDocument, loadProjectFile } from './renderer-request.mjs';
 
 const $ = selector => document.querySelector(selector);
+
+export async function loadSource(request, file, line, { contextLines } = {}) {
+    if (!/^[1-9]\d*$/.test(line ?? '') || !Number.isSafeInteger(Number(line))) {
+        throw new Error('Provide a valid source line.');
+    }
+    const bytes = await (await loadProjectFile(request, file)).arrayBuffer();
+    let text;
+    try {
+        text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    } catch (error) {
+        if (!(error instanceof TypeError)) throw error;
+        throw new Error('This file cannot be shown as UTF-8 text.', { cause: error });
+    }
+    if (text.includes('\0')) throw new Error('This file cannot be shown as text.');
+    const lines = text.split(/\r\n|\n|\r/);
+    const index = Number(line) - 1;
+    const code = document.createElement('pre');
+    let highlight;
+    if (index >= lines.length) {
+        if (contextLines !== undefined) throw new Error(`Line ${line} no longer exists.`);
+        code.textContent = text;
+    } else {
+        const start = contextLines === undefined ? 0 : Math.max(0, index - contextLines);
+        const end = contextLines === undefined ? lines.length : Math.min(lines.length, index + contextLines + 1);
+        highlight = document.createElement('mark');
+        highlight.textContent = lines[index] || ' ';
+        if (index > start) code.append(`${lines.slice(start, index).join('\n')}\n`);
+        code.append(highlight);
+        if (index + 1 < end) code.append(`\n${lines.slice(index + 1, end).join('\n')}`);
+    }
+    return { code, highlight };
+}
 
 export function installDocumentNavigation(requestDocument) {
     const dashboard = $('#dashboard');
@@ -45,7 +77,24 @@ export function installDocumentNavigation(requestDocument) {
         $('#document-error').hidden = true;
         $('#document-kind').textContent = 'WORKBENCH / DOCUMENT';
         try {
-            const source = new URLSearchParams(url.hash.slice(1)).get('source');
+            const params = new URLSearchParams(url.hash.slice(1));
+            const file = params.get('file');
+            if (file) {
+                const line = params.get('line');
+                const { code, highlight } = await loadSource(requestDocument, file, line);
+                if (current !== request) return;
+                document.title = `${file} / Workbench`;
+                $('#document-kind').textContent = 'WORKBENCH / SOURCE';
+                $('#ticket-title').textContent = file;
+                $('#ticket-source').textContent = highlight ? `Line ${line}` : `Line ${line} no longer exists`;
+                const contents = $('#ticket-contents');
+                contents.replaceChildren(code);
+                contents.hidden = false;
+                $('#ticket-title').focus({ preventScroll: true });
+                highlight?.scrollIntoView({ block: 'center', inline: 'nearest' });
+                return;
+            }
+            const source = params.get('source');
             if (!source) {
                 throw new Error('No document source provided.');
             }

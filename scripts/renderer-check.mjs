@@ -198,6 +198,13 @@ const board = {
         return { merged: true };
     },
     ownsSession: async id => queue.some(item => item.sessionId === id),
+    async getProjectAttachment(file) {
+        assert.equal(file, 'src/example.mjs');
+        return {
+            bytes: Buffer.from('first line\r\n<script>literal source</script>\r\nthird line\r\nfourth line\r\noutside preview'),
+            mimeType: 'application/octet-stream'
+        };
+    },
     async getDocument({ source }) {
         const contents = source === completionSource ? await completionDocumentGate.promise : 'Preview contents';
         return { source, title: 'Preview fixture', status: 'ready', contents };
@@ -221,7 +228,7 @@ rows.push(
     event('tool.execution_complete', { toolCallId: 'search', success: true, result: 'One match' })
 );
 rows.push(event('assistant.message', {
-    messageId: 'answer', content: '### Results\n\nFinished checking the files.\n\n> See [details](.scratch/fixture/issues/01-first.md) in `example.md`.'
+    messageId: 'answer', content: '### Results\n\nFinished checking the files.\n\n> See [details](.scratch/fixture/issues/01-first.md) in `example.md` or [read the source](src/example.mjs:2).'
 }));
 const readPair = (id, late = false) => {
     const requestId = `${id}-access`;
@@ -1530,6 +1537,33 @@ async function checkChat(contents) {
     await contents.executeJavaScript(`document.querySelector('#document-back').click()`);
     await until(`location.pathname === '/' && document.querySelector('#chat-dialog').matches(':modal')
         && document.querySelector('#chat-input').value === 'Unsent ticket draft' && ${ticketLink}.checkVisibility()`);
+    const sourceLink = `document.querySelector('#chat-log a[href^="/ticket.html#file="]')`;
+    const sourcePreview = `(() => {
+        const panel = document.querySelector('#document-preview');
+        const code = panel.querySelector('pre');
+        return !panel.hidden && panel.querySelector('h3').textContent === 'src/example.mjs'
+            && panel.querySelector('.hint').textContent === 'Line 2'
+            && code?.textContent === 'first line\\n<script>literal source</script>\\nthird line\\nfourth line'
+            && code.querySelector('mark')?.textContent === '<script>literal source</script>'
+            && !code.querySelector('script');
+    })()`;
+    await contents.executeJavaScript(`${sourceLink}.focus({ preventScroll: true })`);
+    await until(sourcePreview);
+    await escape();
+    await until(`document.querySelector('#document-preview').hidden && document.activeElement === ${sourceLink}`);
+    await contents.executeJavaScript(`document.querySelector('#chat-input').focus({ preventScroll: true })`);
+    await contents.executeJavaScript(`${sourceLink}.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }))`);
+    await until(sourcePreview);
+    await contents.executeJavaScript(`${sourceLink}.click()`);
+    await until(`document.querySelector('#document-overlay').open
+        && document.querySelector('#ticket-title').textContent === 'src/example.mjs'
+        && document.querySelector('#ticket-source').textContent === 'Line 2'
+        && document.querySelector('#ticket-contents pre > mark')?.textContent === '<script>literal source</script>'
+        && document.querySelector('#ticket-contents pre').textContent.endsWith('outside preview')
+        && !document.querySelector('#ticket-contents script')`);
+    await contents.executeJavaScript(`document.querySelector('#document-back').click()`);
+    await until(`location.pathname === '/' && document.querySelector('#chat-dialog').matches(':modal')
+        && document.querySelector('#chat-input').value === 'Unsent ticket draft'`);
     await contents.executeJavaScript(`(() => {
         const input = document.querySelector('#chat-input');
         input.value = '';

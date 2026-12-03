@@ -1,6 +1,7 @@
 import { renderMarkdown } from './markdown.mjs';
 import { positionOverlay } from './overlay-position.mjs';
 import { loadDocument } from './renderer-request.mjs';
+import { loadSource } from './ticket.mjs';
 
 const openDelayMs = 350;
 const closeDelayMs = 250;
@@ -8,12 +9,16 @@ const cacheMs = 15000;
 const gap = 8;
 const cache = new Map();
 
-export function previewSource(link) {
+function previewTarget(link) {
     const url = new URL(link.href, location.href);
     if (url.origin !== location.origin || url.pathname !== '/ticket.html') {
         return null;
     }
-    return new URLSearchParams(url.hash.slice(1)).get('source');
+    const params = new URLSearchParams(url.hash.slice(1));
+    const file = params.get('file');
+    if (file) return { file, line: params.get('line') };
+    const source = params.get('source');
+    return source ? { source } : null;
 }
 
 function kind(source) {
@@ -116,7 +121,7 @@ export function installDocumentPreviews(requestDocument) {
         panel.hidden = true;
     }
 
-    async function show(link, source) {
+    async function show(link, { source, file, line }) {
         timers.cancelClose();
         if (anchor === link && !panel.hidden) {
             return;
@@ -129,22 +134,26 @@ export function installDocumentPreviews(requestDocument) {
             host.append(panel);
         }
         const current = ++request;
-        eyebrow.textContent = `PREVIEW / ${kind(source)}`;
-        title.textContent = link.textContent.trim() || source;
-        meta.textContent = source;
+        eyebrow.textContent = `PREVIEW / ${file ? 'SOURCE' : kind(source)}`;
+        title.textContent = file || link.textContent.trim() || source;
+        meta.textContent = file ? (line ? `Line ${line}` : '') : source;
         open.href = link.href;
         body.textContent = 'Loading preview...';
         panel.hidden = false;
         body.scrollTop = 0;
         place();
         try {
-            const document = await load(source, requestDocument);
-            if (current !== request) {
-                return;
+            if (file) {
+                const { code } = await loadSource(requestDocument, file, line, { contextLines: 2 });
+                if (current !== request) return;
+                body.replaceChildren(code);
+            } else {
+                const document = await load(source, requestDocument);
+                if (current !== request) return;
+                title.textContent = document.title;
+                meta.textContent = `${document.source} / ${document.status}`;
+                body.innerHTML = renderMarkdown(document.contents, document.source);
             }
-            title.textContent = document.title;
-            meta.textContent = `${document.source} / ${document.status}`;
-            body.innerHTML = renderMarkdown(document.contents, document.source);
         } catch (error) {
             if (current !== request) {
                 return;
@@ -154,19 +163,19 @@ export function installDocumentPreviews(requestDocument) {
         place();
     }
 
-    function linkFrom(target) {
-        const link = target instanceof Element ? target.closest('a[href]') : null;
+    function linkFrom(element) {
+        const link = element instanceof Element ? element.closest('a[href]') : null;
         if (!link || link.hasAttribute('data-no-document-preview') || panel.contains(link)) {
             return null;
         }
-        const source = previewSource(link);
-        return source ? { link, source } : null;
+        const target = previewTarget(link);
+        return target ? { link, target } : null;
     }
 
     document.addEventListener('pointerover', event => {
         const found = linkFrom(event.target);
         if (found) {
-            timers.open(() => show(found.link, found.source));
+            timers.open(() => show(found.link, found.target));
         }
     });
     document.addEventListener('pointerout', event => {
@@ -179,7 +188,7 @@ export function installDocumentPreviews(requestDocument) {
         if (found && found.link === suppressedFocus) {
             suppressedFocus = null;
         } else if (found) {
-            void show(found.link, found.source);
+            void show(found.link, found.target);
         } else if (!panel.contains(event.target)) {
             hide();
         }

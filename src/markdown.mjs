@@ -56,7 +56,8 @@ function configure(markdown) {
 
     markdown.renderer.rules.link_open = (tokens, index, options, environment, renderer) => {
         const token = tokens[index];
-        const href = resolveDocumentHref(token.attrGet('href'), environment.source);
+        const target = token.attrGet('href');
+        const href = (environment.sourceLinks && resolveSourceHref(target)) || resolveDocumentHref(target, environment.source);
         if (href) {
             token.attrSet('href', href);
         }
@@ -69,6 +70,22 @@ function configure(markdown) {
 
 export function documentHref(source) {
     return `/ticket.html#${new URLSearchParams({ source })}`;
+}
+
+function resolveSourceHref(href) {
+    const citation = /^(?:\.\/)?([^:/?#][^:?#]*?)(?::([1-9]\d*)(?::[1-9]\d*)?|#L([1-9]\d*))$/.exec(href);
+    if (!citation) return null;
+    if (citation[2] && !/[./]/.test(href.split(':', 1)[0])) return null;
+    try {
+        const file = decodeURIComponent(citation[1]);
+        const line = citation[2] ?? citation[3];
+        if (!Number.isSafeInteger(Number(line)) || /[\\:\x00-\x1f]/.test(file)
+            || file.split('/').some(part => !part || ['.', '..', '.git'].includes(part.toLowerCase()))) return null;
+        return `/ticket.html#${new URLSearchParams({ file, line })}`;
+    } catch (error) {
+        if (!(error instanceof URIError)) throw error;
+        return null;
+    }
 }
 
 function resolveDocumentHref(href, source) {
@@ -172,6 +189,6 @@ export function renderNotes(contents, references) {
     return notesMarkdown.render(contents, { references });
 }
 
-export function renderMarkdown(contents, source, { hideHandoff = false } = {}) {
-    return markdown.render(contents, { source, hideHandoff });
+export function renderMarkdown(contents, source, { hideHandoff = false, sourceLinks = false } = {}) {
+    return markdown.render(contents, { source, hideHandoff, sourceLinks });
 }

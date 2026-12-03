@@ -12,6 +12,7 @@ import { createDownloadCard } from './download-card.mjs';
 import { createComposerAttachments } from './chat-attachments.mjs';
 import { acceptsStepSkillInput } from './workflows.mjs';
 import { readHandoffDraft } from './markdown.mjs';
+import { loadProjectFile } from './renderer-request.mjs';
 import { createMotionVisibilityObserver, motionAllowed } from './motion.mjs';
 
 const $ = selector => document.querySelector(selector);
@@ -2416,7 +2417,7 @@ export function createChat({ token, request, restoreChat }) {
         projectFileAttachment = opening;
         syncInteractionControls();
         try {
-            const blob = await request(`project-files/attachment?${new URLSearchParams({ path: file })}`, undefined, { blob: true });
+            const blob = await loadProjectFile(request, file);
             if (context !== opening || !dialog.open) return;
             const selected = new File([blob], file.split('/').at(-1), { type: blob.type });
             if (await addFiles([selected]) && context === opening && input.value === draft) {

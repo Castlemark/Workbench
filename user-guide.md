@@ -169,7 +169,10 @@ first message is the step's skill request. Attachments are available before
 starting. For `/grill-me` and `/grill-with-docs`, you can also type or dictate a
 note before starting; it is sent with the skill request, not as a separate
 message. For other skills, the message field and microphone are available
-after the step starts.
+after the step starts. Hover over or focus a file-and-line link in an agent
+reply to preview the cited line and its surroundings. Open the link to read the
+full project file at that line. Back returns you to the chat without discarding
+your draft.
 Slash and project file suggestions open above the message field without moving
 the draft. The chat supports:
 

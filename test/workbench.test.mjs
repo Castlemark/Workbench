@@ -318,6 +318,21 @@ test('Markdown routes explicit tracker links to the viewer without a source docu
     assert.match(nested, /href="\/ticket.html#source=\.scratch%2Fauto-updates%2Fissues%2F05-macos-release-notification.md"/);
 });
 
+test('agent source citations route relative file and line references to the viewer', () => {
+    const html = renderMarkdown([
+        '[Code](src/chat.mjs:42)', '[Guide](user-guide.md#L7)', '[Styles](./src/chat%20theme.css:9:3)',
+        '[Manifest](package.json:7)', '[Phone](tel:123)', '[External](https://example.com/src/chat.mjs:42)',
+        '[Outside](../secret.txt:4)', '[Git](.git/config:1)'
+    ].join('\n'), undefined, { sourceLinks: true });
+    const hrefs = [...html.matchAll(/href="([^"]+)"/g)].map(([, href]) => href.replaceAll('&amp;', '&'));
+    assert.deepEqual(hrefs, [
+        '/ticket.html#file=src%2Fchat.mjs&line=42', '/ticket.html#file=user-guide.md&line=7',
+        '/ticket.html#file=src%2Fchat+theme.css&line=9', '/ticket.html#file=package.json&line=7',
+        'tel:123', 'https://example.com/src/chat.mjs:42',
+        '../secret.txt:4', '.git/config:1'
+    ]);
+});
+
 test('Markdown documents render structure and local document links without enabling untrusted HTML or scripts', () => {
     const html = renderMarkdown([
         '# Spec heading', '', '**Important**', '', '- First ticket', '',
