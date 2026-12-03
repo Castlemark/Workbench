@@ -4,7 +4,9 @@
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** claimed
+
+**Worktree:** `C:\Users\Marc\Git\workbench-transcript-02`
 
 - [ ] Tool start and completion update the corresponding rows using runtime IDs. Existing summary ordering, counts, and independently expandable results are preserved.
 - [ ] Delegated events appear under the correct subagent. Its launch row, activity, outcome, and read-only preview behave as before in live chat and replay.

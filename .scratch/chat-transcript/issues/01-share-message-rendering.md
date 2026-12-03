@@ -4,12 +4,14 @@
 
 **Blocked by:** None (can start immediately).
 
-**Status:** claimed
+**Status:** resolved
 
-**Worktree:** `C:\Users\Marc\Git\workbench-transcript-01`
+- [x] Main chat, subagent previews, and the workflow completion preview share message presentation rules for the events they already support. Messages, reasoning, and existing disclosures retain their order and appearance.
+- [x] Main live reply and reasoning updates remain batched, flush on final events or turn end, and discard queued work on teardown or rebuild. History replay and auxiliary rendering remain synchronous.
+- [x] Streaming follows the bottom for a pinned reader and leaves an unpinned reader in place. Reduced motion preserves the same content and controls.
+- [x] Chat still owns send acknowledgments, session lifecycle, and workflow controls. No event transport or saved history changes.
+- [x] Verify visible behavior in the existing chat and completion renderer journeys; run existing media checks if attachment rendering is touched.
 
-- [ ] Main chat, subagent previews, and the workflow completion preview share message presentation rules for the events they already support. Messages, reasoning, and existing disclosures retain their order and appearance.
-- [ ] Main live reply and reasoning updates remain batched, flush on final events or turn end, and discard queued work on teardown or rebuild. History replay and auxiliary rendering remain synchronous.
-- [ ] Streaming follows the bottom for a pinned reader and leaves an unpinned reader in place. Reduced motion preserves the same content and controls.
-- [ ] Chat still owns send acknowledgments, session lifecycle, and workflow controls. No event transport or saved history changes.
-- [ ] Verify visible behavior in the existing chat and completion renderer journeys; run existing media checks if attachment rendering is touched.
+## Answer
+
+Landed in `b14c14f2`. The chat and completion renderer journeys and transcript media test passed on the workflow branch.
