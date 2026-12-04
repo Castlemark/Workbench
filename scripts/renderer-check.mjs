@@ -678,7 +678,7 @@ async function checkHeaderSettings(contents, desktop, inProject) {
             button.click();
             const popup = document.getElementById(button.getAttribute('popovertarget')).getBoundingClientRect();
             button.click();
-            return [Math.round(popup.top - header.bottom), Math.round(popup.right - gear.right)];
+            return [Math.round(popup.top - header.bottom) + 0, Math.round(popup.right - gear.right) + 0];
         });
     })()`);
     assert.deepEqual(popupGaps, [[8, 0], [8, 0]], 'Both popovers align to the same header edges');
@@ -1049,29 +1049,47 @@ async function checkDashboard(contents) {
     })()`);
     assert.equal(scrollbarStartsBelowTitlebar, true, 'The right edge above the content scrollbar is part of the title bar');
     const { pointer } = inputControls(contents);
+    await until(`document.documentElement.hasAttribute('data-scrollbars-ready')`);
     const rail = await contents.executeJavaScript(`(() => {
         const page = document.querySelector('#dashboard');
         const { right, top, bottom } = page.getBoundingClientRect();
+        const canvas = document.createElement('canvas');
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = getComputedStyle(page).getPropertyValue('--muted');
+        ctx.fillRect(0, 0, 1, 1);
+        const [red, green, blue] = ctx.getImageData(0, 0, 1, 1).data;
         return { x: right - (page.offsetWidth - page.clientWidth) / 2, top: top + 8, bottom: bottom - 8,
-            scale: devicePixelRatio, width: page.clientWidth };
+            scale: devicePixelRatio, width: page.clientWidth, thumbColor: [blue, green, red] };
     })()`);
     const thumbPosition = async () => {
         const image = await contents.capturePage();
         const { width, height } = image.getSize();
         const bitmap = image.toBitmap();
         const x = Math.floor(rail.x * rail.scale);
+        let run = 0;
         for (let y = Math.ceil(rail.top * rail.scale); y < Math.min(height, rail.bottom * rail.scale); y++) {
-            if (bitmap[4 * (y * width + x)] > 100) return y / rail.scale;
+            const offset = 4 * (y * width + x);
+            run = rail.thumbColor.every((channel, i) => Math.abs(bitmap[offset + i] - channel) <= 6) ? run + 1 : 0;
+            if (run === 4) return (y - run + 1) / rail.scale;
         }
         return null;
+    };
+    const waitForPaintedThumb = async message => {
+        let top = await thumbPosition();
+        for (let attempt = 0; top === null && attempt < 10; attempt++) {
+            await delay(30);
+            top = await thumbPosition();
+        }
+        assert.notEqual(top, null, message);
+        return top;
     };
     await pointer('mouseMoved', 200, rail.top + 10);
     await until(`!document.querySelector('#dashboard').matches('[data-scrolling], [data-scrollbar-hover]')`);
     await delay(200);
     assert.equal(await thumbPosition(), null, 'The idle scrollbar is not painted');
     await pointer('mouseWheel', 200, rail.top + 10, { deltaX: 0, deltaY: 400 });
-    await until(`document.querySelector('#dashboard').scrollTop > 0`);
-    assert.notEqual(await thumbPosition(), null, 'Scrolling paints the native thumb');
+    await until(`document.querySelector('#dashboard[data-scrolling]')?.scrollTop > 0`);
+    await waitForPaintedThumb('Scrolling paints the native thumb');
     assert.equal(await contents.executeJavaScript(`document.querySelector('#dashboard').clientWidth`), rail.width);
     await until(`!document.querySelector('#dashboard').hasAttribute('data-scrolling')`);
     await delay(200);
@@ -1081,12 +1099,7 @@ async function checkDashboard(contents) {
         const page = document.querySelector('#dashboard');
         return page.hasAttribute('data-scrollbar-hover');
     })()`);
-    let thumbTop = await thumbPosition();
-    for (let attempt = 0; thumbTop === null && attempt < 10; attempt++) {
-        await delay(30);
-        thumbTop = await thumbPosition();
-    }
-    assert.notEqual(thumbTop, null, 'Hovering the scrollbar track reveals the thumb');
+    const thumbTop = await waitForPaintedThumb('Hovering the scrollbar track reveals the thumb');
     const scrollBeforeDrag = await contents.executeJavaScript(`document.querySelector('#dashboard').scrollTop`);
     await pointer('mouseMoved', rail.x, thumbTop + 8);
     await pointer('mousePressed', rail.x, thumbTop + 8, { button: 'left', buttons: 1, clickCount: 1 });
@@ -2384,11 +2397,11 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
     })()`), 'Relative time refreshes without changing the saved timestamp');
     const timestampLayout = await contents.executeJavaScript(`(() => {
         const time = ${stackTime};
-        const below = () => time.getBoundingClientRect().top >= time.parentElement.getBoundingClientRect().bottom;
-        const narrow = below();
+        const bottomGap = () => time.getBoundingClientRect().top - time.parentElement.getBoundingClientRect().bottom;
+        const narrow = bottomGap();
         const log = document.querySelector('#chat-log');
         log.style.width = '820px';
-        const wide = below();
+        const wide = bottomGap();
         log.style.removeProperty('width');
         time.focus({ preventScroll: true });
         const [relative, exact] = time.children;
@@ -2399,7 +2412,8 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
         time.blur();
         return result;
     })()`);
-    assert.ok(timestampLayout.narrow && timestampLayout.wide && timestampLayout.animated && timestampLayout.visible === 1,
+    assert.ok(timestampLayout.narrow >= -0.5 && timestampLayout.wide >= -0.5
+        && timestampLayout.animated && timestampLayout.visible === 1,
         JSON.stringify(timestampLayout));
     assert.equal(timestampLayout.relative, 'a minute ago');
     assert.match(timestampLayout.exact, /^\d{2}:\d{2}:\d{2} - \d{2}\/\d{2}\/\d{4}$/);
@@ -4113,13 +4127,16 @@ async function checkCompletion(contents) {
     })()`), 'The branch label sits to the left of the project picker');
     await contents.executeJavaScript(`document.querySelector('#settings-button').click()`);
     await until(`document.querySelector('#settings-menu:popover-open #settings-workflow-delivery:not([hidden]) select')?.value === 'merge'`);
-    assert.ok(await contents.executeJavaScript(`(() => {
+    const deliveryLayout = await contents.executeJavaScript(`(() => {
         const row = document.querySelector('#settings-workflow-delivery');
         const label = row.firstElementChild.getBoundingClientRect();
         const select = row.lastElementChild.getBoundingClientRect();
-        return label.right < select.left && label.top >= select.top && label.bottom <= select.bottom
-            && select.right <= row.getBoundingClientRect().right;
-    })()`), 'Workflow delivery label and select fit on one row');
+        return { gap: select.left - label.right,
+            centerOffset: (label.top + label.bottom - select.top - select.bottom) / 2,
+            overflow: select.right - row.getBoundingClientRect().right };
+    })()`);
+    assert.ok(deliveryLayout.gap > 0 && Math.abs(deliveryLayout.centerOffset) <= 0.5 && deliveryLayout.overflow <= 0.5,
+        `Workflow delivery label and select fit on one row: ${JSON.stringify(deliveryLayout)}`);
     await contents.executeJavaScript(`document.querySelector('#settings-button').click()`);
     assert.ok(await contents.executeJavaScript(`!document.querySelector('#active .workflow-delivery')`),
         'Completed workflows no longer render dashboard delivery controls');

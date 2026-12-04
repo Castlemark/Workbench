@@ -2520,6 +2520,18 @@ test('language diagnostics apply the importing configuration to a saved non-root
     }
 });
 
+test('language diagnostics load project configuration on a case-sensitive filesystem', async t => {
+    const { default: ts } = await import('typescript');
+    const { navigate } = await navigationFixture(t, {
+        'tsconfig.json': '{"files":["example.ts"]}',
+        'example.ts': 'export const value: number = "wrong";'
+    }, { loadTypeScript: () => ({ ...ts, sys: { ...ts.sys, useCaseSensitiveFileNames: true } }) });
+    const reply = await navigate({ operation: 'diagnostics' });
+    assert.equal(reply.outcome, 'complete', reply.reason);
+    assert.deepEqual(reply.scope.projects, ['tsconfig.json']);
+    assert.ok(reply.diagnostics.some(item => item.code === 2322));
+});
+
 test('language diagnostics do not reopen the enclosing program for an excluded file', async t => {
     const { default: ts } = await import('typescript');
     let services = 0;

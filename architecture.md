@@ -409,8 +409,9 @@ reports partial results rather than treating missing generated source as
 definitive.
 
 The adapter first checks for matching local compile assets, including for
-centrally managed or locked packages. That check does not restore packages
-or load analyzer assemblies. For single-target .NET 5+ C# projects without
+centrally managed or locked packages, in NuGet assets file formats 3 and 4.
+That check does not restore packages or load analyzer assemblies.
+For single-target .NET 5+ C# projects without
 usable assets, evaluation can return a package plan for literal minimum or exact
 `PackageReference` versions and default asset metadata.
 [Analysis restore](src/dotnet-restore.mjs) owns local and consented restore,

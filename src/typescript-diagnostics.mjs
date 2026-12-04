@@ -167,6 +167,7 @@ export function analyzeJavaScriptTypeScript(ts, repo, { operation = 'diagnostics
     function openProgram(files, options, projectReferences) {
         return files.length ? ts.createLanguageService({
             ...host,
+            useCaseSensitiveFileNames: () => ts.sys.useCaseSensitiveFileNames,
             getCompilationSettings: () => ({ ...options, noEmit: true }),
             getScriptFileNames: () => files,
             getProjectReferences: () => projectReferences,
