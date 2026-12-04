@@ -1,4 +1,6 @@
+import { existsSync } from 'node:fs';
 import path from 'node:path';
+import { workingTreeFiles } from './git.mjs';
 
 export const javascriptTypescript = 'javascript-typescript';
 const extensions = ['.js', '.jsx', '.mjs', '.cjs', '.ts', '.tsx', '.mts', '.cts'];
@@ -101,7 +103,15 @@ function navigate(ts, service, source, { operation, line, column }, locate) {
     return { references: [...unique.values()].sort(compareLocations) };
 }
 
-export function analyzeJavaScriptTypeScript(ts, repo, { operation = 'diagnostics', file, line, column }, result) {
+export async function analyzeJavaScriptTypeScript(ts, repo, request, result) {
+    try {
+        return await analyzeSavedSource(ts, repo, request, result);
+    } catch (error) {
+        return result('unavailable', { reason: `Analysis could not run: ${error.message}` });
+    }
+}
+
+async function analyzeSavedSource(ts, repo, { operation = 'diagnostics', file, line, column }, result) {
     const navigating = operation !== 'diagnostics';
     const root = ts.sys.realpath(path.resolve(repo));
     const target = file === undefined ? null : path.resolve(root, file);
@@ -146,6 +156,12 @@ export function analyzeJavaScriptTypeScript(ts, repo, { operation = 'diagnostics
     const projects = readProjects(ts, host, configs);
     const selected = [];
     const scanSource = () => host.readDirectory(root, extensions, ignored).map(path.normalize).sort();
+    async function inferredSource(files) {
+        // A worktree has a .git file rather than a directory; both use Git's ignore rules.
+        if (!existsSync(path.join(root, '.git'))) return files;
+        const workingTree = new Set((await workingTreeFiles(root)).map(name => normalize(path.resolve(root, name))));
+        return files.filter(name => workingTree.has(normalize(name)));
+    }
     const outsideConfigs = name => !projects.some(project => within(path.dirname(project.config), name));
     const covered = new Set();
     const diagnostics = new Map();
@@ -293,20 +309,20 @@ export function analyzeJavaScriptTypeScript(ts, repo, { operation = 'diagnostics
         }
     }
 
-    const source = target ? [target] : scanSource();
+    const scannedSource = target ? [] : scanSource();
+    const source = target ? [target] : await inferredSource(scannedSource);
     let inferred;
     if (target) {
         inferred = analyzeConfiguredTarget() ? [] : source;
     } else {
-        const scanned = new Map(source.map(name => [normalize(name), name]));
+        const scanned = new Map(scannedSource.map(name => [normalize(name), name]));
         for (const project of projects) analyzeConfiguredProject(project, scanned);
         inferred = source.filter(name => !covered.has(normalize(name)) && outsideConfigs(name));
     }
     let inferredIncomplete = false;
     if (inferred.length) {
-        const files = navigating
-            ? [...inferred, ...scanSource().filter(name => normalize(name) !== normalize(target) && outsideConfigs(name))]
-            : inferred;
+        const files = navigating ? [target, ...(await inferredSource(scanSource()))
+            .filter(name => normalize(name) !== normalize(target) && outsideConfigs(name))] : inferred;
         const service = openProgram(files, inferredOptions);
         try {
             const program = service.getProgram();

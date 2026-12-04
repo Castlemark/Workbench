@@ -45,7 +45,7 @@ sealed partial class Analysis
         if (operation == "file-symbols")
         {
             var symbols = documents.SelectMany(FileSymbols).Distinct().OrderBy(item => item.line)
-                .ThenBy(item => item.column).Take(Limit + 1).ToArray();
+                .ThenBy(item => item.column).Skip(PageOffset).Take(Limit + 1).ToArray();
             return (new { symbols = symbols.Take(Limit) }, symbols.Length > Limit);
         }
 
@@ -84,7 +84,7 @@ sealed partial class Analysis
         }
         if (operation == "inspect") return (new { symbol = (object)null }, false);
         var sorted = locations.Distinct().OrderBy(item => item.file, StringComparer.Ordinal)
-            .ThenBy(item => item.line).ThenBy(item => item.column).Take(Limit + 1).ToArray();
+            .ThenBy(item => item.line).ThenBy(item => item.column).Skip(PageOffset).Take(Limit + 1).ToArray();
         object payload = operation == "references" ? new { references = sorted.Take(Limit) }
             : new { definitions = sorted.Take(Limit) };
         return (payload, sorted.Length > Limit);

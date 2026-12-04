@@ -102,54 +102,47 @@ async function runMSBuild(tooling, project, target, env, signal) {
     }
 }
 
-export async function buildDotnet(tooling, root, candidate, { env, download, signal }) {
+async function runApprovedTarget(tooling, root, candidate, { env, download, signal }, request, verify) {
+    const build = request.action === 'build';
+    const target = build ? 'Build' : 'Restore';
+    if (!download) throw new Error(`.NET ${request.action} approval requires an interactive chat.`);
+    return download(request, async ({ signal: approvalSignal, progress }) => {
+        const activeSignal = signal ? AbortSignal.any([signal, approvalSignal]) : approvalSignal;
+        activeSignal.throwIfAborted();
+        if (!await savedSource(root, candidate)) throw new Error('The selected .NET scope changed while chat was waiting.');
+        progress(build ? 'building' : 'restoring');
+        await runMSBuild(tooling, path.join(root, candidate), target, env, activeSignal);
+        if (verify) {
+            progress('verifying');
+            return verify(activeSignal);
+        }
+    });
+}
+
+export async function buildDotnet(tooling, root, candidate, options) {
     const build = { target: candidate };
     const unavailable = reason => ({ outcome: 'unavailable', build, reason });
-    if (!download) return unavailable('.NET build approval requires an interactive chat.');
+    if (!options.download) return unavailable('.NET build approval requires an interactive chat.');
     try {
-        await download({
+        await runApprovedTarget(tooling, root, candidate, options, {
             action: 'build',
             title: 'Run .NET build',
             reason: `Build ${candidate} without automatic restore? MSBuild can run project and dependency code with your account’s access, including writing files. Approve only if you trust this scope and allow its tasks to access the network, including downloading packages.`,
             source: 'Project and imported MSBuild tasks (network destinations are not restricted)'
-        }, async ({ signal: buildSignal, progress }) => {
-            const activeSignal = signal ? AbortSignal.any([signal, buildSignal]) : buildSignal;
-            activeSignal.throwIfAborted();
-            if (!await savedSource(root, candidate)) throw new Error('The selected .NET scope changed while chat was waiting.');
-            const project = path.join(root, candidate);
-            progress('building');
-            try {
-                // Invoke only Build, not the dotnet CLI's implicit Restore or an MSBuild response file.
-                await runMSBuild(tooling, project, 'Build', env, activeSignal);
-            } catch (error) {
-                if (error.code === 'BUILD_CLEANUP_UNCONFIRMED') throw error;
-                activeSignal.throwIfAborted();
-                const output = error.message;
-                const assets = /\bNETSDK(?:1004|1005|1047|1064)\b/.test(output)
-                    ? 'Build assets are missing or incomplete. Restore the selected scope separately before building. ' : '';
-                throw new Error(`${assets}${output.slice(0, 4000)}`);
-            }
         });
         return { outcome: 'complete', build };
     } catch (error) {
-        return unavailable(`.NET build could not finish: ${error.message}`);
+        const assets = /\bNETSDK(?:1004|1005|1047|1064)\b/.test(error.message)
+            ? 'Build assets are missing or incomplete. Restore the selected scope separately before building. ' : '';
+        return unavailable(`.NET build could not finish: ${assets}${error.message}`);
     }
 }
 
-export async function restoreDotnet(tooling, root, candidate, { env, download, signal }, verify) {
-    if (!download) throw new Error('.NET restore approval requires an interactive chat.');
-    return download({
+export async function restoreDotnet(tooling, root, candidate, options, verify) {
+    return runApprovedTarget(tooling, root, candidate, options, {
         action: 'restore',
         title: 'Restore project dependencies',
         reason: `Restore ${candidate} without building? MSBuild can run project and imported restore tasks with your account’s access. Restore can contact configured feeds and write project restore files. Approve only if you trust this scope.`,
         source: 'Project configuration and NuGet feeds (network destinations are not restricted)'
-    }, async ({ signal: restoreSignal, progress }) => {
-        const activeSignal = signal ? AbortSignal.any([signal, restoreSignal]) : restoreSignal;
-        activeSignal.throwIfAborted();
-        if (!await savedSource(root, candidate)) throw new Error('The selected .NET scope changed while chat was waiting.');
-        progress('restoring');
-        await runMSBuild(tooling, path.join(root, candidate), 'Restore', env, activeSignal);
-        progress('verifying');
-        return verify(activeSignal);
-    });
+    }, verify);
 }

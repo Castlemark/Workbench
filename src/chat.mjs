@@ -1383,9 +1383,11 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
     function inputCard(data, answer = (card, value) => respond(card, { kind: 'input', requestId: data.requestId, answer: value })) {
         const card = element('div', undefined, 'chat-card question');
         const heading = element('div', undefined, 'chat-request-heading');
-        heading.append(element('p', data.dotnetScope ? '.NET ANALYSIS SCOPE' : 'QUESTION / WAITING FOR ANSWER', 'eyebrow'));
+        heading.append(element('p', data.dotnetScope ? '.NET ANALYSIS SCOPE'
+            : data.languagePage ? 'LANGUAGE RESULTS' : 'QUESTION / WAITING FOR ANSWER', 'eyebrow'));
         card.append(heading, element('div', undefined, 'markdown-body'));
-        markdown(card.lastChild, data.question);
+        if (data.languagePage) card.lastChild.textContent = data.question;
+        else markdown(card.lastChild, data.question);
         const actions = element('div', undefined, 'chat-choices');
         const recommendedIndex = data.dotnetScope ? -1 : data.choices.findIndex(choice => /recommended/i.test(choice));
         for (const [index, choice] of data.choices.entries()) {

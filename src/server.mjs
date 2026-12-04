@@ -58,6 +58,7 @@ const assets = {
 
 const jsonRoute = (handle, limit = 65536) => ({ handle, limit });
 const attachmentRoute = handle => jsonRoute(handle, 25 * 1024 * 1024);
+const streamWritable = response => !response.destroyed && !response.writableEnded;
 
 async function readBody(chunks, limit, message) {
     const body = [];
@@ -84,6 +85,41 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
     let connectedTabs = 0;
     let tabCloseTimer;
     let closing = false;
+
+    async function streamEvents(response, subscribe, { heartbeat = false, onError } = {}) {
+        let unsubscribe;
+        const headers = { 'Content-Type': 'text/event-stream' };
+        if (heartbeat) headers.Connection = 'keep-alive';
+        response.writeHead(200, headers);
+        const publish = event => {
+            if (streamWritable(response)) response.write(`data: ${JSON.stringify(event)}\n\n`);
+        };
+        const timer = heartbeat ? setInterval(() => {
+            if (streamWritable(response)) response.write(': keep-alive\n\n');
+        }, 15000) : undefined;
+        const cleanup = () => {
+            streams.delete(response);
+            clearInterval(timer);
+            const remove = unsubscribe;
+            unsubscribe = undefined;
+            remove?.();
+        };
+        streams.add(response);
+        response.once('close', cleanup);
+        try {
+            unsubscribe = await subscribe(publish);
+        } catch (error) {
+            try {
+                if (!onError) throw error;
+                publish(onError(error));
+            } finally {
+                if (streamWritable(response)) response.end();
+            }
+        } finally {
+            if (!streamWritable(response)) cleanup();
+        }
+    }
+
     const acquisition = computerUse?.release ? createComputerUseRelease(computerUse.release) : computerUse?.fixture;
     const readInstallation = () => acquisition?.state() ?? { state: 'unavailable',
         message: 'No authorized desktop computer use download source is configured.' };
@@ -244,7 +280,7 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
         }
         async function runDictation(action) {
             assertActive();
-            if (response.destroyed) return;
+            if (!streamWritable(response)) return;
             const controller = new AbortController();
             streams.add(response);
             response.once('close', () => {
@@ -253,12 +289,12 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
             });
             try {
                 const result = await action(controller.signal);
-                if (!response.destroyed && !response.writableEnded) json(200, result);
+                if (streamWritable(response)) json(200, result);
             } catch (error) {
                 if (!controller.signal.aborted) {
                     if (error instanceof WorkbenchError) throw error;
                     await reportError(error);
-                    if (!response.destroyed && !response.writableEnded) json(503, { error: error.message });
+                    if (streamWritable(response)) json(503, { error: error.message });
                 }
             }
         }
@@ -308,17 +344,10 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
                     response.writeHead(204).end();
                     return;
                 }
-                response.writeHead(200, { 'Content-Type': 'text/event-stream' });
-                const write = state => {
-                    if (!response.destroyed && !response.writableEnded) response.write(`data: ${JSON.stringify(state)}\n\n`);
-                };
-                streams.add(response);
-                const unsubscribe = updates.subscribe(write);
-                response.once('close', () => {
-                    streams.delete(response);
-                    unsubscribe();
+                await streamEvents(response, publish => {
+                    publish(updates.state());
+                    return updates.subscribe(publish);
                 });
-                write(updates.state());
                 return;
             }
             if (trackingTab) {
@@ -365,30 +394,10 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
                 handle(await ownedSession(sessionId), input));
             if (board && streaming) {
                 const sessionId = await ownedSession(url.searchParams.get('sessionId'));
-                let unsubscribe = () => {};
-                response.writeHead(200, { 'Content-Type': 'text/event-stream', Connection: 'keep-alive' });
-                const write = event => {
-                    if (!response.destroyed) response.write(`data: ${JSON.stringify(event)}\n\n`);
-                };
-                const heartbeat = setInterval(() => response.write(': keep-alive\n\n'), 15000);
-                streams.add(response);
-                response.on('close', () => {
-                    streams.delete(response);
-                    clearInterval(heartbeat);
-                    unsubscribe();
-                });
-                try {
-                    unsubscribe = await hub.subscribe(sessionId, write, {
-                        earlyHistory: url.searchParams.get('history') === 'early', paged: url.searchParams.get('page') === 'latest',
-                        workflowChat: !board.skillSetup?.ownsSession(sessionId)
-                    });
-                    if (response.destroyed) {
-                        unsubscribe();
-                    }
-                } catch (error) {
-                    write({ type: 'workbench.error', data: { message: error.message } });
-                    response.end();
-                }
+                await streamEvents(response, publish => hub.subscribe(sessionId, publish, {
+                    earlyHistory: url.searchParams.get('history') === 'early', paged: url.searchParams.get('page') === 'latest',
+                    workflowChat: !board.skillSetup?.ownsSession(sessionId)
+                }), { heartbeat: true, onError: error => ({ type: 'workbench.error', data: { message: error.message } }) });
                 return;
             }
             if (board && request.method === 'GET' && url.pathname === '/api/project-files/attachment') {

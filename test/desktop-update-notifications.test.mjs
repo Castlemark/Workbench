@@ -89,7 +89,7 @@ test('unsupported platforms or build versions never check GitHub', async () => {
     }
 });
 
-test('update streams and actions use the current project request token', async t => {
+test('switching projects closes the update stream and invalidates its request token', async t => {
     let checks = 0;
     const updates = createDesktopUpdateNotifications({
         version: '1.0.0', platform: 'win32', arch: 'x64',
@@ -104,7 +104,7 @@ test('update streams and actions use the current project request token', async t
     });
     assert.equal((await fetch(events)).status, 403);
     events.searchParams.set('token', token);
-    const response = await fetch(events);
+    const response = await fetch(events, { signal: AbortSignal.timeout(5000) });
     assert.equal(response.status, 200);
     const reader = response.body.getReader();
     assert.match(new TextDecoder().decode((await reader.read()).value), /"status":"idle"/);
@@ -113,5 +113,5 @@ test('update streams and actions use the current project request token', async t
     assert.equal((await check()).status, 403);
     assert.equal((await fetch(events)).status, 403);
     assert.equal(checks, 1);
-    await reader.cancel();
+    while (!(await reader.read()).done) continue;
 });

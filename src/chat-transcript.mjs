@@ -557,7 +557,8 @@ export function createTranscriptRenderer({ log, summaryIcon, delegation, loadMed
     function compactRequest(card, kind, data, outcome, target) {
         const [title, summary] = kind === 'permission' ? [data.title, firstSummaryLine(data.detail) || data.intention]
             : kind === 'download' ? [data.title, data.reason]
-                : kind === 'input' ? [data.dotnetScope ? '.NET analysis scope' : 'Question', firstSummaryLine(data.question)]
+                : kind === 'input' ? [data.dotnetScope ? '.NET analysis scope' : data.languagePage ? 'Language results' : 'Question',
+                    firstSummaryLine(data.question)]
                 : kind === 'desktopApproval' ? ['Desktop computer use', data.message]
                     : ['Plan', firstSummaryLine(data.summary)];
         const row = element('details', undefined, `chat-tool chat-request ${outcome?.tone ?? 'neutral'}`);
@@ -580,7 +581,7 @@ export function createTranscriptRenderer({ log, summaryIcon, delegation, loadMed
         card.querySelector('.permission-row:empty')?.remove();
         if (kind === 'download') card.querySelector('[role=status]')?.remove();
         if (kind === 'input') {
-            if (!data.dotnetScope) card.querySelector('.eyebrow').textContent = 'QUESTION';
+            if (!data.dotnetScope && !data.languagePage) card.querySelector('.eyebrow').textContent = 'QUESTION';
             const body = card.querySelector('.markdown-body');
             if (data.choices.length) {
                 const disclosure = element('details', undefined, 'chat-question-choices');

@@ -159,7 +159,7 @@ async function prepareHelper(tooling, directory, output, dll, signal, log) {
     }
 }
 
-async function analyzeWithRoslyn(tooling, directory, root, candidate, target, { operation, line, column, signal, download, log }) {
+async function analyzeWithRoslyn(tooling, directory, root, candidate, target, { operation, line, column, resultLimit, resultOffset, signal, download, log }) {
     const { sdk, format, config, packs, executable } = tooling;
     await mkdir(directory, { recursive: true });
     const output = await mkdtemp(path.join(directory, 'request-'));
@@ -171,7 +171,7 @@ async function analyzeWithRoslyn(tooling, directory, root, candidate, target, { 
             copyFile(path.join(sdk, `${name}.dll`), path.join(output, `${name}.dll`))));
         const analyze = async (activeSignal = signal) => {
             const { stdout } = await run(['exec', '--runtimeconfig', config, dll, format, sdk, packs, root, candidate,
-                target ?? '', operation, String(line ?? 0), String(column ?? 0)], output, {
+                target ?? '', operation, String(line ?? 0), String(column ?? 0), String(resultLimit), String(resultOffset)], output, {
                 MSBUILD_EXE_PATH: dll,
                 MSBuildExtensionsPath: sdk,
                 MSBuildSDKsPath: path.join(sdk, 'Sdks'),
@@ -203,7 +203,7 @@ async function analyzeWithRoslyn(tooling, directory, root, candidate, target, { 
 }
 
 export async function analyzeDotnet(discovery, { operation, file, line, column }, directory, result,
-    { loadScope, saveScope, chooseScope, signal, host, download, log = console.warn }) {
+    { resultLimit, resultOffset, loadScope, saveScope, chooseScope, signal, host, download, log = console.warn }) {
     const { root, candidates } = discovery;
     const noSource = () => result('unavailable', { reason: 'No saved C# source file at that path in the active project.' });
     const unavailable = reason => result('unavailable', { omittedProjects: candidates, reason });
@@ -247,7 +247,7 @@ export async function analyzeDotnet(discovery, { operation, file, line, column }
         return result(outcome, details);
     }
     const analysis = await analyzeWithRoslyn(tooling, directory, root, candidate, target,
-        { operation, line, column, signal, download, log });
+        { operation, line, column, resultLimit, resultOffset, signal, download, log });
     const referenceDetails = analysis.localReferenceIssues?.length ? { localReferenceIssues: analysis.localReferenceIssues } : {};
     const covered = new Set(analysis.files);
     const omittedFiles = missingFiles(covered, analysis.omittedFiles);

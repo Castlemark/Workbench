@@ -3,7 +3,6 @@ import { readGeneratedTurn } from './generated-request.mjs';
 import { clip, permissionSummary, toolSummary } from './agent-presentation.mjs';
 
 const maxResultChars = 4000;
-const contextChanges = new Set(['session.usage_info', 'session.compaction_complete', 'session.truncation']);
 
 function diffPath(header, editPaths) {
     const name = header.split('\t', 1)[0].replace(/^"(.*)"$/, '$1').replace(/^[ab]\//, '');
@@ -84,142 +83,138 @@ function fileDiffStats(diff, editPaths) {
     } : null;
 }
 
-const subagentEvents = new Set([
-    'user.message', 'assistant.message', 'assistant.message_delta',
-    'tool.execution_start', 'tool.execution_complete', 'assistant.intent', 'assistant.reasoning', 'assistant.reasoning_delta',
-    'permission.requested', 'permission.completed', 'user_input.requested'
-]);
-
 export function pickerModelId(id, autoTier, fusionRoutingIds) {
     // The runtime reports Fusion sessions as Auto with a Fusion routing tier.
     return id === 'auto' && fusionRoutingIds?.has(autoTier) ? 'fusion' : id;
 }
 
+function userMessage(data, { parent, delegated }) {
+    const generated = !delegated && readGeneratedTurn(data.clientTurnId);
+    return {
+        ...parent, content: delegated ? clip(data.content, maxResultChars) : data.content ?? '', source: data.source,
+        ...(data.clientTurnId ? { clientTurnId: generated ? generated.turnId : data.clientTurnId } : {}),
+        ...(generated ? { request: generated.request } : {}),
+        attachments: (data.attachments ?? []).map(item => item.displayName ?? (item.path ? path.basename(item.path) : item.type))
+    };
+}
+
+function assistantMessage(data, { parent, delegated }) {
+    return (!data.content && !data.reasoningText) ? null : {
+        ...parent, messageId: data.messageId, content: delegated ? clip(data.content, maxResultChars) : data.content ?? '',
+        ...(data.reasoningText ? { reasoningText: delegated ? clip(data.reasoningText, maxResultChars) : data.reasoningText, apiCallId: data.apiCallId } : {})
+    };
+}
+
+function toolStarted(data) {
+    const agentAction = data.toolName === 'write_agent' ? 'Writing to subagent'
+        : data.toolName === 'read_agent' ? 'Reading from subagent' : null;
+    const targetAgentId = agentAction && data.arguments?.agent_id;
+    const prompt = data.arguments?.prompt;
+    const ticketSource = data.toolName === 'task' && typeof prompt === 'string'
+        ? /^Ticket:[ \t]*(\.scratch\/[^/\r\n]+\/issues\/\d+-[^/\r\n]+\.md)[ \t]*$/m.exec(prompt)?.[1]
+        : undefined;
+    return {
+        toolCallId: data.toolCallId, toolName: data.toolName, parentToolCallId: data.parentToolCallId ?? null,
+        title: agentAction ?? data.toolTitle ?? data.mcpToolName ?? data.toolName,
+        summary: toolSummary(data.toolName, data.arguments),
+        ...(ticketSource ? { ticketSource } : {}),
+        ...(typeof targetAgentId === 'string' && targetAgentId ? { targetAgentId } : {})
+    };
+}
+
+function toolCompleted(data, { parent }) {
+    const editPaths = data.success ? (data.fileEdits ?? [])
+        .map(edit => edit.path).filter(value => typeof value === 'string' && value) : [];
+    const modifiedFiles = [...new Set(editPaths.map(value => path.basename(value)).filter(Boolean))];
+    const diffStats = fileDiffStats(data.result?.detailedContent ?? data.result?.content, editPaths);
+    return {
+        ...parent, toolCallId: data.toolCallId, success: data.success,
+        result: modifiedFiles.length ? '' : clip(data.result?.detailedContent ?? data.result?.content ?? '', maxResultChars),
+        error: data.error?.message ?? null,
+        ...(modifiedFiles.length ? { modifiedFiles } : {}),
+        ...(diffStats ? { diffStats } : {})
+    };
+}
+
+function permissionRequested(data, { delegated }) {
+    return {
+        requestId: data.requestId, kind: data.permissionRequest?.kind,
+        ...(delegated ? { delegated: true } : {}),
+        ...(data.permissionRequest?.toolCallId ? { toolCallId: data.permissionRequest.toolCallId } : {}),
+        canOfferSessionApproval: Boolean(data.permissionRequest?.canOfferSessionApproval),
+        intention: data.permissionRequest?.intention ?? '', ...permissionSummary(data.permissionRequest, maxResultChars),
+        assisted: data.permissionRequest?.assistedApproval
+            ? { recommendation: data.permissionRequest.assistedApproval.recommendation, reason: clip(data.permissionRequest.assistedApproval.reason ?? '', 500) }
+            : null
+    };
+}
+
+const rule = (payload, { agent = false, replay = true, mainOnly = false } = {}) => ({ payload, agent, replay, mainOnly });
+const empty = () => ({});
+const statusMessage = data => ({ message: data.message ?? '' });
+const subagentEnded = data => ({
+    toolCallId: data.toolCallId, displayName: data.agentDisplayName, durationMs: data.durationMs ?? null,
+    cancelled: Boolean(data.cancelled), error: data.error ?? null
+});
+
+const eventPolicy = new Map([
+    ['user.message', rule(userMessage, { agent: true })],
+    ['assistant.message', rule(assistantMessage, { agent: true })],
+    ['assistant.message_delta', rule((data, { parent, delegated }) => ({
+        ...parent, messageId: data.messageId, delta: delegated ? clip(data.deltaContent, maxResultChars) : data.deltaContent
+    }), { agent: true, replay: false })],
+    ['assistant.reasoning', rule((data, { parent }) => data.content ? {
+        ...parent, reasoningId: data.reasoningId, content: data.content,
+        ...(data.apiCallId ? { apiCallId: data.apiCallId } : {})
+    } : null, { agent: true })],
+    ['assistant.reasoning_delta', rule((data, { parent }) => data.deltaContent
+        ? { ...parent, reasoningId: data.reasoningId, delta: data.deltaContent } : null, { agent: true, replay: false })],
+    ['assistant.intent', rule((data, { parent }) => ({ ...parent, intent: clip(data.intent, 300) }), { agent: true, replay: false })],
+    ['tool.execution_start', rule(toolStarted, { agent: true })],
+    ['tool.execution_complete', rule(toolCompleted, { agent: true })],
+    ['subagent.started', rule(data => ({
+        toolCallId: data.toolCallId, name: data.agentName, displayName: data.agentDisplayName,
+        description: clip(data.agentDescription, 300), model: data.model ?? null
+    }), { agent: true })],
+    ['subagent.completed', rule(subagentEnded, { agent: true })],
+    ['subagent.failed', rule(subagentEnded, { agent: true })],
+    ['subagent.selected', rule(data => ({ agent: data.agentName ?? null }), { agent: true })],
+    ['subagent.deselected', rule(() => ({ agent: null }), { agent: true })],
+    ['permission.requested', rule(permissionRequested, { agent: true, replay: data => !data.delegated })],
+    ['permission.completed', rule(data => ({
+        requestId: data.requestId, result: data.result?.kind ?? null, ...(data.toolCallId ? { toolCallId: data.toolCallId } : {})
+    }), { agent: true })],
+    ['user_input.requested', rule((data, { delegated }) => data.requestId && data.toolCallId
+        ? { requestId: data.requestId, toolCallId: data.toolCallId, ...(delegated ? { delegated: true } : {}) }
+        : null, { agent: true })],
+    ['session.error', rule(data => ({ message: data.message }))],
+    ['session.warning', rule(statusMessage)],
+    ['session.info', rule(statusMessage)],
+    ['session.model_change', rule((data, { fusionRoutingIds }) => ({
+        model: pickerModelId(data.newModel, data.autoTier, fusionRoutingIds), effort: data.reasoningEffort ?? null,
+        ...(data.contextTier !== undefined ? { contextTier: data.contextTier } : {})
+    }))],
+    ['session.mode_changed', rule(data => ({ mode: data.newMode }))],
+    ['session.permissions_changed', rule(data => data.mode ? { permissionMode: data.mode } : null)],
+    ['session.title_changed', rule(data => ({ title: data.title }))],
+    ['assistant.turn_end', rule(empty, { mainOnly: true })],
+    ['assistant.turn_start', rule(empty)],
+    ['session.usage_info', rule(empty, { replay: false })],
+    ['session.compaction_complete', rule(empty, { replay: false })],
+    ['session.truncation', rule(empty, { replay: false })],
+    ['session.idle', rule(empty)],
+    ['abort', rule(empty)]
+]);
+
 // Reduces runtime events to the stable, size-bounded subset the chat renders.
 export function normalizeEvent(event, fusionRoutingIds) {
     const { type, data = {}, agentId } = event;
-    const base = { type, id: event.id, timestamp: event.timestamp, ...(agentId ? { agentId } : {}) };
-    const parent = data.parentToolCallId ? { parentToolCallId: data.parentToolCallId } : {};
+    const policy = eventPolicy.get(type);
     const delegated = Boolean(agentId || data.parentToolCallId);
-    if (agentId && !subagentEvents.has(type) && !type.startsWith('subagent.')) {
-        return null;
-    }
-    switch (type) {
-        case 'user.message': {
-            const generated = !delegated && readGeneratedTurn(data.clientTurnId);
-            return { ...base, data: {
-                ...parent, content: delegated ? clip(data.content, maxResultChars) : data.content ?? '', source: data.source,
-                ...(data.clientTurnId ? { clientTurnId: generated ? generated.turnId : data.clientTurnId } : {}),
-                ...(generated ? { request: generated.request } : {}),
-                attachments: (data.attachments ?? []).map(item => item.displayName ?? (item.path ? path.basename(item.path) : item.type))
-            } };
-        }
-        case 'assistant.message_delta':
-            return { ...base, data: { ...parent, messageId: data.messageId, delta: delegated ? clip(data.deltaContent, maxResultChars) : data.deltaContent } };
-        case 'assistant.message':
-            return (!data.content && !data.reasoningText) ? null : { ...base, data: {
-                ...parent, messageId: data.messageId, content: delegated ? clip(data.content, maxResultChars) : data.content ?? '',
-                ...(data.reasoningText ? { reasoningText: delegated ? clip(data.reasoningText, maxResultChars) : data.reasoningText, apiCallId: data.apiCallId } : {})
-            } };
-        case 'assistant.reasoning_delta':
-            return data.deltaContent ? { ...base, data: { ...parent, reasoningId: data.reasoningId, delta: data.deltaContent } } : null;
-        case 'assistant.reasoning':
-            return data.content ? { ...base, data: {
-                ...parent, reasoningId: data.reasoningId, content: data.content,
-                ...(data.apiCallId ? { apiCallId: data.apiCallId } : {})
-            } } : null;
-        case 'assistant.intent':
-            return { ...base, data: { ...parent, intent: clip(data.intent, 300) } };
-        case 'tool.execution_start': {
-            const agentAction = data.toolName === 'write_agent' ? 'Writing to subagent'
-                : data.toolName === 'read_agent' ? 'Reading from subagent' : null;
-            const targetAgentId = agentAction && data.arguments?.agent_id;
-            const prompt = data.arguments?.prompt;
-            const ticketSource = data.toolName === 'task' && typeof prompt === 'string'
-                ? /^Ticket:[ \t]*(\.scratch\/[^/\r\n]+\/issues\/\d+-[^/\r\n]+\.md)[ \t]*$/m.exec(prompt)?.[1]
-                : undefined;
-            return { ...base, data: {
-                toolCallId: data.toolCallId, toolName: data.toolName, parentToolCallId: data.parentToolCallId ?? null,
-                title: agentAction ?? data.toolTitle ?? data.mcpToolName ?? data.toolName,
-                summary: toolSummary(data.toolName, data.arguments),
-                ...(ticketSource ? { ticketSource } : {}),
-                ...(typeof targetAgentId === 'string' && targetAgentId ? { targetAgentId } : {})
-            } };
-        }
-        case 'tool.execution_complete': {
-            const editPaths = data.success ? (data.fileEdits ?? [])
-                .map(edit => edit.path).filter(value => typeof value === 'string' && value) : [];
-            const modifiedFiles = [...new Set(editPaths.map(value => path.basename(value)).filter(Boolean))];
-            const diffStats = fileDiffStats(data.result?.detailedContent ?? data.result?.content, editPaths);
-            return { ...base, data: {
-                ...parent, toolCallId: data.toolCallId, success: data.success,
-                result: modifiedFiles.length ? '' : clip(data.result?.detailedContent ?? data.result?.content ?? '', maxResultChars),
-                error: data.error?.message ?? null,
-                ...(modifiedFiles.length ? { modifiedFiles } : {}),
-                ...(diffStats ? { diffStats } : {})
-            } };
-        }
-        case 'subagent.started':
-            return { ...base, data: {
-                toolCallId: data.toolCallId, name: data.agentName, displayName: data.agentDisplayName,
-                description: clip(data.agentDescription, 300), model: data.model ?? null
-            } };
-        case 'subagent.completed':
-        case 'subagent.failed':
-            return { ...base, data: {
-                toolCallId: data.toolCallId, displayName: data.agentDisplayName, durationMs: data.durationMs ?? null,
-                cancelled: Boolean(data.cancelled), error: data.error ?? null
-            } };
-        case 'permission.requested':
-            return { ...base, data: {
-                requestId: data.requestId, kind: data.permissionRequest?.kind,
-                ...(delegated ? { delegated: true } : {}),
-                ...(data.permissionRequest?.toolCallId ? { toolCallId: data.permissionRequest.toolCallId } : {}),
-                canOfferSessionApproval: Boolean(data.permissionRequest?.canOfferSessionApproval),
-                intention: data.permissionRequest?.intention ?? '', ...permissionSummary(data.permissionRequest, maxResultChars),
-                assisted: data.permissionRequest?.assistedApproval
-                    ? { recommendation: data.permissionRequest.assistedApproval.recommendation, reason: clip(data.permissionRequest.assistedApproval.reason ?? '', 500) }
-                    : null
-            } };
-        case 'permission.completed':
-            return { ...base, data: {
-                requestId: data.requestId, result: data.result?.kind ?? null,
-                ...(data.toolCallId ? { toolCallId: data.toolCallId } : {})
-            } };
-        case 'user_input.requested':
-            return data.requestId && data.toolCallId
-                ? { ...base, data: { requestId: data.requestId, toolCallId: data.toolCallId, ...(delegated ? { delegated: true } : {}) } }
-                : null;
-        case 'session.error':
-            return { ...base, data: { message: data.message } };
-        case 'session.warning':
-        case 'session.info':
-            return { ...base, data: { message: data.message ?? '' } };
-        case 'session.model_change':
-            return { ...base, data: { model: pickerModelId(data.newModel, data.autoTier, fusionRoutingIds), effort: data.reasoningEffort ?? null,
-                ...(data.contextTier !== undefined ? { contextTier: data.contextTier } : {}) } };
-        case 'session.mode_changed':
-            return { ...base, data: { mode: data.newMode } };
-        case 'session.permissions_changed':
-            return data.mode ? { ...base, data: { permissionMode: data.mode } } : null;
-        case 'subagent.selected':
-            return { ...base, data: { agent: data.agentName ?? null } };
-        case 'subagent.deselected':
-            return { ...base, data: { agent: null } };
-        case 'session.title_changed':
-            return { ...base, data: { title: data.title } };
-        case 'assistant.turn_end':
-            return delegated ? null : { ...base, data: {} };
-        case 'assistant.turn_start':
-        case 'session.usage_info':
-        case 'session.compaction_complete':
-        case 'session.truncation':
-        case 'session.idle':
-        case 'abort':
-            return { ...base, data: {} };
-        default:
-            return null;
-    }
+    if (!policy || (agentId && !policy.agent) || (delegated && policy.mainOnly)) return null;
+    const parent = data.parentToolCallId ? { parentToolCallId: data.parentToolCallId } : {};
+    const payload = policy.payload(data, { parent, delegated, fusionRoutingIds });
+    return payload && { type, id: event.id, timestamp: event.timestamp, ...(agentId ? { agentId } : {}), data: payload };
 }
 
 function historicalInput(event, questions) {
@@ -247,8 +242,9 @@ function historicalInput(event, questions) {
 }
 
 export function replayable({ type, data }) {
-    return type !== 'assistant.intent' && !type.endsWith('_delta') && !contextChanges.has(type)
-        && !(type === 'permission.requested' && data.delegated);
+    const replay = eventPolicy.get(type)?.replay;
+    // Workbench's own events also pass through this filter without SDK normalization.
+    return typeof replay === 'function' ? replay(data) : replay ?? !type.endsWith('_delta');
 }
 
 export function eventNormalizer(fusionRoutingIds, media) {

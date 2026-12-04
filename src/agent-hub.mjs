@@ -152,7 +152,7 @@ function modelListNotices(model) {
 export function createAgentHub({ repo, attachmentDirectory, createClient, agentBrowser, languageAdapters, loadTypeScript, roslynDirectory, dotnetScopeFile, dotnetHost, readSavedHistory = savedSessionHistory, preferences = { load: async () => ({}), save: async () => {} }, computerUse, desktopProfile, isWorkflowChat, log = () => {} }) {
     const chatMedia = createChatMediaStore();
     const languageTool = createLanguageTool({ repo, languageAdapters, loadTypeScript, roslynDirectory, dotnetScopeFile,
-        chooseDotnetScope, dotnetHost, runDownload, log });
+        chooseDotnetScope, approveLargerPage, dotnetHost, runDownload, log });
     let clientPromise;
     let catalogPromise;
     let pricingPromise;
@@ -450,13 +450,27 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
     const onUserInputRequest = interaction('input',
         request => ({ question: request.question, choices: request.choices ?? [], allowFreeform: request.allowFreeform !== false }),
         { answer: 'The user closed this session.', wasFreeform: true });
-    async function chooseDotnetScope(choices, invocation) {
+    function chooseDotnetScope(choices, invocation) {
+        return chooseLanguageOption({
+            question: 'Choose a .NET solution or project to analyze.', choices, dotnetScope: true
+        }, invocation);
+    }
+
+    async function approveLargerPage({ request, scope, limit }, invocation) {
+        const target = request.file ?? scope.projects[0] ?? 'the active project';
+        const answer = await chooseLanguageOption({
+            question: `Allow up to ${limit} results per list once for ${request.operation} in ${target}?`,
+            choices: ['Allow once', 'Keep standard page'], languagePage: true
+        }, invocation);
+        return answer === 'Allow once';
+    }
+
+    async function chooseLanguageOption(data, invocation) {
         const entry = live.get(invocation?.sessionId);
         const signal = invocation?.signal;
         if (!entry || entry.summarizing || signal?.aborted) return null;
         const { promise, resolve } = Promise.withResolvers();
-        const pending = registerInteraction(entry, 'input',
-            { question: 'Choose a .NET solution or project to analyze.', choices, allowFreeform: false, dotnetScope: true }, {
+        const pending = registerInteraction(entry, 'input', { ...data, allowFreeform: false }, {
                 resolve: answer => resolve(answer.dismissed ? null : answer.answer),
                 cancel: request => {
                     const outcome = { dismissed: true };
@@ -1390,9 +1404,10 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
             return { ok: true };
         }
         if (kind === 'input') {
-            if (pending.data.dotnetScope) {
+            if (pending.data.dotnetScope || pending.data.languagePage) {
                 requireValue(answer.dismissed === true ? answer.answer === undefined : pending.data.choices.includes(answer.answer),
-                    'Choose one of the listed .NET scopes or dismiss the request.');
+                    pending.data.dotnetScope ? 'Choose one of the listed .NET scopes or dismiss the request.'
+                        : 'Choose one of the listed page options or dismiss the request.');
                 const outcome = answer.dismissed === true ? { dismissed: true } : { answer: answer.answer };
                 settleInteraction(entry, pending, outcome, outcome);
                 return { ok: true };

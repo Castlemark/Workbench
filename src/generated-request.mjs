@@ -1,3 +1,4 @@
+// @ts-check
 import { randomUUID } from 'node:crypto';
 
 const prefix = 'workbench.request.';
@@ -16,7 +17,8 @@ export function generatedTurnId(request, turnId = randomUUID()) {
 export function readGeneratedTurn(id) {
     if (typeof id !== 'string' || !id.startsWith(prefix)) return null;
     try {
-        const { kind, title, skill, promptLength, noteLength, turnId, workId, stepId } = JSON.parse(Buffer.from(id.slice(prefix.length), 'base64url'));
+        const { kind, title, skill, promptLength, noteLength, turnId, workId, stepId } =
+            JSON.parse(Buffer.from(id.slice(prefix.length), 'base64url').toString('utf8'));
         if (!Object.hasOwn(labels, kind) || typeof turnId !== 'string') return null;
         const step = kind === 'step' && typeof workId === 'string' && typeof stepId === 'string' ? { workId, stepId } : {};
         return { turnId, request: { kind, label: labels[kind], title, skill, promptLength, noteLength, ...step } };

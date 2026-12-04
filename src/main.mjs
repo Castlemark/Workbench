@@ -1,7 +1,7 @@
 import { app, BrowserWindow, dialog, Menu, session, shell } from 'electron';
 import { webUrl } from './link-target.mjs';
 import { openBrowser } from './open-browser.mjs';
-import { mkdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, realpath, rm } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
@@ -19,6 +19,7 @@ import { createProjectSkillSetup } from './project-skill-setup.mjs';
 import { repositoryJiraUrl } from './git.mjs';
 import { createDesktopUpdateNotifications } from './desktop-update-notifications.mjs';
 import { createSetupActions, inspectSetup, installMattPocockSkills, requireSetup, signInToCopilot } from './setup.mjs';
+import { replaceFileAtomically } from './atomic-file.mjs';
 
 const prefsFile = () => path.join(app.getPath('userData'), 'prefs.json');
 const languagePrefsFile = () => path.join(app.getPath('userData'), 'language-adapters.json');
@@ -50,10 +51,8 @@ async function readPrefs(file = prefsFile()) {
 }
 
 async function writePrefs(prefs, file = prefsFile()) {
-    const temporary = `${file}.${process.pid}.tmp`;
     await mkdir(path.dirname(file), { recursive: true });
-    await writeFile(temporary, `${JSON.stringify(prefs, null, 2)}\n`);
-    await rename(temporary, file);
+    await replaceFileAtomically(file, `${JSON.stringify(prefs, null, 2)}\n`);
 }
 
 let languagePrefsWrite = Promise.resolve();

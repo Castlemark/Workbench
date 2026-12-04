@@ -3,6 +3,7 @@ import { hostname } from 'node:os';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { WorkbenchError, requireValue } from './errors.mjs';
+import { replaceFileAtomically } from './atomic-file.mjs';
 
 const host = createHash('sha256').update(hostname()).digest('hex');
 const ownerPattern = /^([a-f0-9]{64})-([1-9]\d*)-[a-f0-9-]{36}$/;
@@ -122,14 +123,8 @@ export function createDashboardStorage(file, { format, validate, migrate, lockWa
 
     async function write(state, onSaved) {
         validate(state);
-        const temporary = `${file}.${randomUUID()}.tmp`;
-        try {
-            await writeFile(temporary, `${JSON.stringify(state, null, 2)}\n`, { flag: 'wx' });
-            await rename(temporary, file);
-            onSaved?.();
-        } finally {
-            await unlink(temporary).catch(missing);
-        }
+        await replaceFileAtomically(file, `${JSON.stringify(state, null, 2)}\n`);
+        onSaved?.();
     }
 
     async function initialize() {

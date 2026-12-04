@@ -18,10 +18,31 @@ import { canEditLiveChat, canStartChat, chatActions, toolGroupTitle } from '../s
 import { permissionIconKind } from '../src/chat-transcript.mjs';
 import { sessionFinishPanel } from '../src/session-status.mjs';
 import { createDashboardRefresh } from '../src/dashboard-refresh.mjs';
+import { replaceFileAtomically } from '../src/atomic-file.mjs';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { promisify } from 'node:util';
 import { pathToFileURL } from 'node:url';
+
+test('atomic file replacement preserves the previous contents and removes staging on failure', async t => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'workbench-atomic-write-'));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const file = path.join(root, 'state.json');
+    await replaceFileAtomically(file, 'previous');
+    const failure = new Error('Writing the new contents failed.');
+    async function* interruptedContents() {
+        yield 'incomplete';
+        throw failure;
+    }
+
+    await assert.rejects(replaceFileAtomically(file, interruptedContents()), error => error === failure);
+    assert.equal(await readFile(file, 'utf8'), 'previous');
+    assert.deepEqual(await readdir(root), ['state.json']);
+
+    await replaceFileAtomically(file, 'replacement');
+    assert.equal(await readFile(file, 'utf8'), 'replacement');
+    assert.deepEqual(await readdir(root), ['state.json']);
+});
 
 test('combined chat titles pluralize counted objects without changing singular or already plural titles', () => {
     for (const [singular, plural] of [

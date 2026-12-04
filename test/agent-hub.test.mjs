@@ -1415,6 +1415,30 @@ test('.NET project restore requires separate consent in Allow all and resumes na
     assert.match(await readFile(path.join(repo, 'restored.txt'), 'utf8'), /restored/);
 });
 
+test('approved .NET Build and Restore cannot run after the selected project disappears', async t => {
+    const fixture = await restoreFixture(t);
+    if (!fixture) return;
+    const { analyze, hub, sessionId, events, repo } = fixture;
+    const project = path.join(repo, 'Example.csproj');
+    const original = await readFile(project);
+    let previous;
+    for (const [action, invoke] of [['build', () => analyze({ operation: 'build' })], ['restore', () => analyze()]]) {
+        const call = invoke();
+        const { data: { requestId } } = await waitForEvent(events, 'workbench.download', data => data.requestId !== previous);
+        previous = requestId;
+        await rm(project);
+        await hub.respond(sessionId, { kind: 'download', requestId, decision: 'approve' });
+        const result = await call;
+        assert.equal(result.outcome, 'unavailable', result.reason);
+        assert.match(result.reason, new RegExp(`\\.NET ${action} could not finish: The selected \\.NET scope changed`));
+        assert.ok(!events.some(event => event.type === 'workbench.download-progress' && event.data.requestId === requestId));
+        assert.ok(events.some(event => event.type === 'workbench.resolved' && event.data.requestId === requestId &&
+            event.data.action === action && event.data.outcome === 'failed'));
+        await writeFile(project, original);
+    }
+    assert.deepEqual((await readdir(repo)).sort(), ['Example.cs', 'Example.csproj', 'NuGet.Config']);
+});
+
 test('Desktop Stop records a pending project restore as cancelled', async t => {
     const fixture = await restoreFixture(t, reconnectingClient());
     if (!fixture) return;
@@ -2263,6 +2287,9 @@ test('C# navigation distinguishes capped references and empty searches in an inc
     assert.deepEqual(capped.references[0], { file: 'Example.cs', line: 5, column: 5 });
     assert.deepEqual(capped.references.at(-1), { file: 'Example.cs', line: 104, column: 5 });
     assert.deepEqual(capped.omittedProjects, ['Missing.csproj']);
+    const remaining = await navigate({ operation: 'continue', cursor: capped.nextCursor });
+    assert.deepEqual(remaining.references, [{ file: 'Example.cs', line: 105, column: 5 }]);
+    assert.equal(remaining.truncated, false);
     const empty = await navigate({ ...request, line: 3 });
     assert.equal(empty.outcome, 'partial', JSON.stringify(empty));
     assert.equal(empty.truncated, false);
@@ -2580,8 +2607,73 @@ async function navigationFixture(t, files, { loadTypeScript } = {}) {
     const { hub, client } = await hubFixture(t, { repo, loadTypeScript, languageAdapters: async () => ({ javascriptTypescript: true }) });
     const { sessionId } = await hub.start({ settings, prompt: 'Navigate saved source' });
     const tool = client.sessions.get(sessionId).config.tools.find(tool => tool.name === 'workbench_language');
-    return { save, navigate: async args => JSON.parse(await tool.handler(args, { sessionId })) };
+    return { repo, save, hub, sessionId, navigate: async args => JSON.parse(await tool.handler(args, { sessionId })) };
 }
+
+test('inferred language diagnostics leave Git-ignored build output out of the result budget', async t => {
+    const invalid = 'export const count: number = "wrong";\n';
+    const { repo, navigate } = await navigationFixture(t, {
+        '.gitignore': 'dist/\n',
+        'dist/output.ts': Array.from({ length: 101 }, (_, i) => `export const value${i}: number = "wrong";`).join('\n'),
+        'src/example.ts': invalid
+    });
+    const git = spawnSync('git', ['--no-pager', 'init', '--quiet'], { cwd: repo, encoding: 'utf8' });
+    assert.equal(git.status, 0, git.stderr);
+    const project = await navigate({ operation: 'diagnostics', language: 'javascript-typescript' });
+    assert.equal(project.outcome, 'complete', JSON.stringify(project));
+    assert.equal(project.scope.fileCount, 1);
+    assert.deepEqual(project.diagnostics.map(({ file, code }) => [file, code]), [['src/example.ts', 2322]]);
+    const file = await navigate({ operation: 'diagnostics', file: 'src/example.ts' });
+    assert.deepEqual(file.diagnostics, project.diagnostics);
+});
+
+test('language diagnostics continue a truncated result without repeating findings', async t => {
+    const { navigate } = await navigationFixture(t, {
+        'example.ts': Array.from({ length: 205 }, (_, i) => `export const value${i}: number = "wrong";`).join('\n')
+    });
+    const first = await navigate({ operation: 'diagnostics', file: 'example.ts' });
+    assert.equal(first.diagnostics.length, 100);
+    assert.ok(first.nextCursor);
+    const second = await navigate({ operation: 'continue', cursor: first.nextCursor });
+    assert.equal(second.diagnostics.length, 100);
+    assert.ok(second.nextCursor);
+    const last = await navigate({ operation: 'continue', cursor: second.nextCursor });
+    assert.deepEqual(last.diagnostics.map(({ line }) => line), [201, 202, 203, 204, 205]);
+    assert.equal(last.truncated, false);
+    assert.equal(last.nextCursor, undefined);
+    assert.equal((await navigate({ operation: 'continue', cursor: first.nextCursor })).outcome, 'unavailable');
+});
+
+test('a larger language results page needs approval and does not change the next page size', async t => {
+    const { navigate, hub, sessionId } = await navigationFixture(t, {
+        'example.ts': Array.from({ length: 820 }, (_, i) => `export const value${i}: number = "wrong";`).join('\n')
+    });
+    const events = [];
+    await hub.subscribe(sessionId, event => events.push(event));
+    const first = await navigate({ operation: 'diagnostics', file: 'example.ts' });
+    const larger = navigate({ operation: 'continue', cursor: first.nextCursor, requestLargerPage: true });
+    const { data: approval } = await waitForEvent(events, 'workbench.input', data => data.languagePage);
+    assert.match(approval.question, /example\.ts/);
+    assert.match(approval.question, /500 results/);
+    await hub.respond(sessionId, { kind: 'input', requestId: approval.requestId, answer: 'Allow once' });
+    const approved = await larger;
+    assert.equal(approved.diagnostics.length, 500);
+    assert.equal(approved.diagnostics[0].line, 101);
+    const ordinary = await navigate({ operation: 'continue', cursor: approved.nextCursor });
+    assert.equal(ordinary.diagnostics.length, 100);
+    assert.equal(ordinary.diagnostics[0].line, 601);
+    const declined = navigate({ operation: 'continue', cursor: ordinary.nextCursor, requestLargerPage: true });
+    const { data: second } = await waitForEvent(events, 'workbench.input', data =>
+        data.requestId !== approval.requestId && data.languagePage);
+    await hub.respond(sessionId, { kind: 'input', requestId: second.requestId, answer: 'Keep standard page' });
+    const standard = await declined;
+    assert.equal(standard.diagnostics.length, 100);
+    assert.equal(standard.diagnostics[0].line, 701);
+    const last = await navigate({ operation: 'continue', cursor: standard.nextCursor });
+    assert.equal(last.diagnostics.length, 20);
+    assert.equal(last.diagnostics[0].line, 801);
+    assert.equal(last.nextCursor, undefined);
+});
 
 test('language diagnostics prefer explicit config roots and include configured files outside the default scan', async t => {
     const { navigate } = await navigationFixture(t, {
@@ -2599,16 +2691,19 @@ test('language diagnostics prefer explicit config roots and include configured f
 });
 
 test('language diagnostics apply the importing configuration to a saved non-root file', async t => {
-    const { navigate } = await navigationFixture(t, {
+    const { repo, navigate } = await navigationFixture(t, {
+        '.gitignore': 'generated/\n',
         'tsconfig.json': JSON.stringify({ compilerOptions: { strict: true, types: [] }, files: ['entry.ts'] }),
-        'entry.ts': 'import "./imported";\n',
-        'imported.ts': 'export const count: number = null;\n'
+        'entry.ts': 'import "./generated/imported";\n',
+        'generated/imported.ts': 'export const count: number = null;\n'
     });
-    for (const file of ['imported.ts', undefined]) {
+    const git = spawnSync('git', ['--no-pager', 'init', '--quiet'], { cwd: repo, encoding: 'utf8' });
+    assert.equal(git.status, 0, git.stderr);
+    for (const file of ['generated/imported.ts', undefined]) {
         const result = await navigate({ operation: 'diagnostics', file });
         assert.equal(result.outcome, 'complete', JSON.stringify(result));
         assert.deepEqual(result.scope.projects, ['tsconfig.json']);
-        assert.deepEqual(result.diagnostics.map(({ file, code }) => [file, code]), [['imported.ts', 2322]]);
+        assert.deepEqual(result.diagnostics.map(({ file, code }) => [file, code]), [['generated/imported.ts', 2322]]);
     }
 });
 
@@ -2645,17 +2740,20 @@ test('language diagnostics do not reopen the enclosing program for an excluded f
     assert.equal(services, 2, 'Probe each candidate only once');
 });
 
-test('language navigation follows a saved JavaScript import to its TypeScript definition', async t => {
+test('configured language analysis uses TypeScript definitions to navigate and check JavaScript callers', async t => {
     const { navigate } = await navigationFixture(t, {
-        'tsconfig.json': '{"compilerOptions":{"allowJs":true,"types":[]},"include":["*.ts","*.mjs"]}',
+        'tsconfig.json': '{"compilerOptions":{"allowJs":true,"checkJs":true,"types":[]},"include":["*.ts","*.mjs"]}',
         'format.ts': 'export function format(value: number): string { return String(value); }\n',
-        'use.mjs': 'import { format } from "./format.js";\nformat(1);\n'
+        'use.mjs': 'import { format } from "./format.js";\nformat("wrong");\n'
     });
     const result = await navigate({ operation: 'definition', file: 'use.mjs', line: 2, column: 1 });
     assert.equal(result.outcome, 'complete', JSON.stringify(result));
     assert.deepEqual(result.scope.projects, ['tsconfig.json']);
     assert.equal(result.scope.fileCount, 2);
     assert.deepEqual(result.definitions, [{ file: 'format.ts', line: 1, column: 17 }]);
+    const checked = await navigate({ operation: 'diagnostics', file: 'use.mjs' });
+    assert.equal(checked.outcome, 'complete', JSON.stringify(checked));
+    assert.deepEqual(checked.diagnostics.map(({ file, code }) => [file, code]), [['use.mjs', 2345]]);
 });
 
 test('semantic references exclude same-name locals and reflect saved edits', async t => {
@@ -3585,7 +3683,7 @@ test('delegated thinking and messages stream with attribution and replay as fina
     ]);
 });
 
-test('commentary and turn endings replay, but temporary status only streams live', async t => {
+test('chat replay keeps finalized and lifecycle events, not live-only or unsupported events', async t => {
     const { hub, client } = await hubFixture(t);
     const { sessionId } = await hub.start({ settings, prompt: 'Go' });
     const session = client.sessions.get(sessionId);
@@ -3596,8 +3694,17 @@ test('commentary and turn endings replay, but temporary status only streams live
     session.emit('assistant.message_delta', { messageId: 'narration', deltaContent: 'Found', phase: 'commentary' });
     session.emit('assistant.message', { messageId: 'narration', content: 'Found the file.', phase: 'commentary' });
     session.emit('assistant.message', { messageId: 'reply', content: 'Done.', phase: 'final' });
+    session.emit('session.warning', { message: 'Main warning.' });
+    session.emit('session.warning', { message: 'Delegated warning.' }, { agentId: 'worker' });
+    session.emit('subagent.started', { toolCallId: 'worker-call' }, { agentId: 'worker' });
+    session.emit('subagent.unrecognized', {}, { agentId: 'worker' });
+    session.emit('assistant.turn_end', { parentToolCallId: 'worker-call' });
     session.emit('assistant.turn_end', {});
 
+    assert.deepEqual(live.slice(1).map(event => event.type), [
+        'assistant.turn_start', 'assistant.intent', 'assistant.message_delta', 'assistant.message',
+        'assistant.message', 'session.warning', 'subagent.started', 'assistant.turn_end'
+    ]);
     assert.equal(live.find(event => event.type === 'assistant.intent')?.data.intent, 'Checking');
     assert.equal(live.find(event => event.type === 'assistant.message_delta')?.data.delta, 'Found');
     const replay = [];
@@ -3606,6 +3713,8 @@ test('commentary and turn endings replay, but temporary status only streams live
         ['assistant.turn_start', undefined],
         ['assistant.message', 'Found the file.'],
         ['assistant.message', 'Done.'],
+        ['session.warning', undefined],
+        ['subagent.started', undefined],
         ['assistant.turn_end', undefined]
     ]);
 });

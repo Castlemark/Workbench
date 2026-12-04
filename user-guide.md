@@ -50,9 +50,17 @@ by default and works in both the desktop app and the VS Code side tab. Ask
 in chat to check a saved file or the whole project; name JavaScript/TypeScript
 for a project-wide check in a mixed-language repository. Analysis follows
 the chat's permission mode and uses bundled tooling without downloads. It
-honors project configuration where applicable, labels inferred scope, and
-ignores unsaved edits. A partial result can omit files or projects even when
-it reports no diagnostics. Captured diff previews do not depend on this setting.
+honors project configuration and ignores unsaved edits. Without a project
+configuration, inferred analysis uses best-effort compiler defaults and
+excludes Git-ignored files from automatic source selection. A partial result can
+omit files or projects even when it reports no diagnostics. Captured diff previews
+do not depend on this setting.
+
+If a JavaScript/TypeScript or .NET analysis result is truncated, the agent can
+fetch more results in pages of 100 per list. It can also ask in the pending
+requests panel for up to 500 per list on one page. Choosing **Keep standard
+page** lets the agent continue with the normal limit. Start a new analysis if
+saved files or project configuration change between pages.
 
 In the VS Code **Agents** window for the Workbench source folder, choose
 **Launch Workbench desktop** from the top-bar Run menu. This runs `npm start`

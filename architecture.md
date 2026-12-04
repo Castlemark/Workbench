@@ -39,6 +39,11 @@ Release notifications use the same local update service and authenticated
 Settings routes in every runtime. The server checks GitHub once per launch
 and streams update state to the renderer. The platform and architecture
 determine whether there is a compatible download, not how Workbench launched.
+Chat and update streams share server-side write and subscription cleanup.
+A project switch ends both streams; late events are ignored, and any
+subscription that finishes opening after closure is still removed. The
+side-tab presence connection stays separate so it can track tab lifetime
+across project switches.
 
 Desktop computer use Settings reuses the [.NET prerequisite decision
 lifecycle](src/prerequisite-download.mjs) and [progress card](src/download-card.mjs)
@@ -195,8 +200,10 @@ completed work. Optimization and simplification items retain their direct path,
 and ticketed items retain the one-ticket path. Migration does not invoke skills
 or invent confirmed transitions.
 
-Writes use revision checks, an adjacent `state.json.lock` directory, and atomic
-renames of unique temporary files in the same directory. The delivery lock is
+Writes use revision checks, an adjacent `state.json.lock` directory, and the
+same [atomic replacement helper](src/atomic-file.mjs) as application and .NET
+scope preferences. The helper owns and cleans up its unique staging file in the
+destination directory; callers own validation and locking. The delivery lock is
 `state.json.delivery-<work-id hash>.lock`. Inspect the saved state directly when
 debugging. If repairing an artifact manually with Workbench closed, preserve its
 format marker, version, item identities, and revision.
@@ -330,8 +337,14 @@ The handler returns JSON text with `outcome`, `scope`, `diagnostics`,
 The [language tool](src/language-tool.mjs) owns language routing and normalizes
 results from both adapters. Its `languageResult` helper caps diagnostic,
 omission, and navigation lists and marks a completed analysis partial when
-coverage is incomplete. Roslyn also caps diagnostic and navigation results
-before sending them across the subprocess seam. `scope` is null
+coverage is incomplete. The tool passes the same cap to the .NET adapter so
+Roslyn can truncate diagnostic and navigation lists before sending them across
+the subprocess seam. Truncated analysis can return a single-use `nextCursor`
+for `continue`. Cursors expire after five minutes and are scoped to the chat
+and original query. Each continuation reruns analysis of saved files and
+returns the next 100 entries per list, or up to 500 on a single page with
+approval through the pending-request panel. Continuations don't start builds,
+restore packages, or request a new .NET analysis scope. `scope` is null
 if analysis couldn't start; otherwise it describes the adapter language,
 requested `file` (null for project-wide), scope `kind`, configuration
 `projects`, and analyzed `fileCount`. Diagnostics use project-relative file
@@ -349,8 +362,7 @@ only covers the reported scope.
 The [JavaScript/TypeScript adapter](src/typescript-diagnostics.mjs) discovers
 `tsconfig.json`, `jsconfig.json` and their project references and constructs
 fresh TypeScript language services over disk snapshots. It reports configured,
-inferred, or mixed scope and caps result and omission lists at 100 entries
-each. For a file request, explicit config roots take precedence over programs that
+inferred, or mixed scope. For a file request, explicit config roots take precedence over programs that
 import the file. The adapter checks loaded program membership before analyzing
 the file; a file excluded by its enclosing config is reported as omitted
 rather than analyzed with inferred settings. Project-wide diagnostics use
@@ -442,9 +454,11 @@ different DLL path or edit the project.
 
 The explicit `.NET` `build` operation accepts no file or position and uses
 the selected solution or project. After scope and SDK selection, the
-[build runner](src/dotnet-build.mjs) handles approval and execution separately
-from Roslyn analysis and project restore. It follows the session's tool permission
-mode and also requires a one-off chat approval, even in Allow all. The build
+[MSBuild runner](src/dotnet-build.mjs) shares approval handling, cancellation,
+scope revalidation, and target execution across Build and Restore. The actions
+still require separate one-off chat approvals and report results separately.
+Build follows the session's tool permission mode and requires its one-off
+approval even in Allow all. The build
 approval reuses `runDownload`: MSBuild can execute project and dependency
 code, write files, and download packages from destinations Workbench cannot
 restrict. Unrestricted network access by custom MSBuild tasks is an accepted
@@ -568,8 +582,10 @@ resolved request placement and runtime-ID associations, and scroll following.
 Grouping uses row metadata; the text and labels in the DOM are presentation.
 Generated setup, step, resume, and completion requests use metadata carried
 by the persisted Copilot turn ID. Only legacy history falls back to prompt
-text matching. [Runtime event normalization](src/agent-events.mjs) translates
-live and saved events separately from the hub's session lifecycle. Concurrent
+text matching. [Runtime event normalization](src/agent-events.mjs) keeps
+supported SDK events, delegated admission, and replay visibility in one policy
+table, separate from the hub's session lifecycle. Workbench-generated events
+can also replay without an SDK policy entry. Concurrent
 attachments wait for the same initialized session. The hub replays history
 and then applies buffered live events without adding overlapping IDs twice.
 Saved turn order takes precedence over overlapping live events. An unfinished

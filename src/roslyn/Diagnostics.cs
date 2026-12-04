@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Reflection;
@@ -39,7 +40,8 @@ static class Program
     [MethodImpl(MethodImplOptions.NoInlining)]
     static void Analyze(string[] args)
     {
-        using var analysis = new Analysis(args[1], args[2], args[3]);
+        using var analysis = new Analysis(args[1], args[2], args[3],
+            int.Parse(args[9], CultureInfo.InvariantCulture), int.Parse(args[10], CultureInfo.InvariantCulture));
         analysis.Run(args[4], args[5], args[6], long.Parse(args[7]), long.Parse(args[8]));
     }
 }
@@ -47,7 +49,8 @@ static class Program
 sealed partial class Analysis : IDisposable
 {
     static readonly StringComparer Paths = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
-    const int Limit = 100;
+    int Limit { get; }
+    int PageOffset { get; }
     readonly string root, packs, sdkAnalyzerDirectory;
     readonly AdhocWorkspace workspace;
     readonly ProjectCollection evaluation;
@@ -60,8 +63,10 @@ sealed partial class Analysis : IDisposable
     sealed record LocalReferenceIssue(string project, string assembly, string expectedPath, string reason);
     readonly List<LocalReferenceIssue> localReferenceIssues = new();
 
-    public Analysis(string sdk, string packs, string root)
+    public Analysis(string sdk, string packs, string root, int resultLimit, int resultOffset)
     {
+        Limit = resultLimit;
+        PageOffset = resultOffset;
         this.root = root;
         this.packs = packs;
         sdkAnalyzerDirectory = Path.Combine(sdk, "Sdks", "Microsoft.NET.Sdk", "analyzers");
@@ -132,8 +137,8 @@ sealed partial class Analysis : IDisposable
         {
             var (navigation, truncated) = Navigate(target, operation, line, column);
             Program.Write(new { projects = loaded.Keys.Select(Relative).OrderBy(x => x).ToArray(), files,
-                navigation, truncated = truncated || localReferenceIssues.Count > Limit, omittedFiles, omittedProjects,
-                restoreProjects, verifiedPackageProjects, localReferenceIssues = localReferenceIssues.Take(Limit),
+                navigation, truncated = truncated || localReferenceIssues.Count > PageOffset + Limit, omittedFiles, omittedProjects,
+                restoreProjects, verifiedPackageProjects, localReferenceIssues = localReferenceIssues.Skip(PageOffset).Take(Limit),
                 partial = missingGenerated.Count != 0, reason = Reason() });
             return;
         }
@@ -153,12 +158,13 @@ sealed partial class Analysis : IDisposable
                 var item = new { file, line = file == null ? (int?)null : position.Line + 1,
                     column = file == null ? (int?)null : position.Character + 1, code = issue.Id,
                     severity = issue.Severity.ToString().ToLowerInvariant(), message = issue.GetMessage() };
-                if (diagnostics.Count <= Limit && unique.Add(JsonSerializer.Serialize(item))) diagnostics.Add(item);
+                if (diagnostics.Count <= PageOffset + Limit && unique.Add(JsonSerializer.Serialize(item))) diagnostics.Add(item);
             }
         }
         Program.Write(new { projects = loaded.Keys.Select(Relative).OrderBy(x => x).ToArray(), files,
-            diagnostics = diagnostics.Take(Limit), truncated = diagnostics.Count > Limit || localReferenceIssues.Count > Limit,
-            omittedFiles, omittedProjects, restoreProjects, verifiedPackageProjects, localReferenceIssues = localReferenceIssues.Take(Limit),
+            diagnostics = diagnostics.Skip(PageOffset).Take(Limit),
+            truncated = diagnostics.Count > PageOffset + Limit || localReferenceIssues.Count > PageOffset + Limit,
+            omittedFiles, omittedProjects, restoreProjects, verifiedPackageProjects, localReferenceIssues = localReferenceIssues.Skip(PageOffset).Take(Limit),
             partial = missingGenerated.Count != 0, reason = Reason() });
     }
 

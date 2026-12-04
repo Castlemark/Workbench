@@ -114,11 +114,23 @@ test('a failed project preference write leaves the previous dashboard usable', a
     assert.deepEqual(await response.json(), { project: 'old' });
 });
 
-test('activating a prepared project publishes its dashboard and closes the old session stream', async t => {
+test('switching projects closes the old session stream before its hub emits release', { timeout: 5000 }, async t => {
+    let publish;
+    let removed = 0;
+    const subscription = Promise.withResolvers();
+    const unsubscribed = Promise.withResolvers();
     const live = await serveWorkbench(
         { getState: async () => ({ project: 'old' }), ownsSession: async id => id === 'old-session' },
         assert.fail,
-        { subscribe: async (_id, write) => { write({ type: 'fixture' }); return () => {}; } }
+        { subscribe: async (_id, write) => {
+            publish = write;
+            write({ type: 'fixture' });
+            await subscription.promise;
+            return () => {
+                removed += 1;
+                unsubscribed.resolve();
+            };
+        } }
     );
     t.after(() => live.close());
     const token = async () => (await (await fetch(live.url)).text()).match(/name="workbench-token" content="([^"]+)"/)[1];
@@ -132,13 +144,19 @@ test('activating a prepared project publishes its dashboard and closes the old s
     await activateProject({
         prepare: async () => ({ board: { getState: async () => ({ project: 'new' }) }, dispose: assert.fail }),
         beforeCommit: async () => {},
-        commit: next => live.setProject(next.board, null),
+        commit: next => {
+            live.setProject(next.board, null);
+            publish({ type: 'workbench.released' });
+            subscription.resolve();
+        },
         reportError: assert.fail
     });
     assert.equal((await reader.read()).done, true);
+    await unsubscribed.promise;
     const state = supplied => fetch(new URL('api/state', live.url), { headers: { 'X-Workbench-Token': supplied } });
     assert.equal((await state(oldToken)).status, 403);
     assert.deepEqual(await (await state(await token())).json(), { project: 'new' });
+    assert.equal(removed, 1);
 });
 
 test('a session write cannot dispatch after a project switch during ownership lookup', async t => {
