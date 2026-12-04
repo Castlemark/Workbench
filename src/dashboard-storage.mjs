@@ -6,6 +6,7 @@ import { WorkbenchError, requireValue } from './errors.mjs';
 
 const host = createHash('sha256').update(hostname()).digest('hex');
 const ownerPattern = /^([a-f0-9]{64})-([1-9]\d*)-[a-f0-9-]{36}$/;
+const deliveryLockRecovery = 'If the lock was left behind, close all Workbench instances using this dashboard and follow the lock recovery instructions in the User Guide.';
 
 function exitedLocally(name) {
     const owner = ownerPattern.exec(name);
@@ -109,16 +110,23 @@ export function createDashboardStorage(file, { format, validate, migrate, lockWa
                 await rmdir(directory).catch(error => {
                     if (!['ENOENT', 'ENOTEMPTY', 'EEXIST'].includes(error.code)) throw error;
                 });
-            } else if (acquired) await rmdir(lock);
+            } else if (acquired) {
+                await rmdir(lock).catch(cause => {
+                    if (lock === boardLock) throw cause;
+                    throw Object.assign(new WorkbenchError('STORAGE_ERROR',
+                        `Could not release the work item's delivery lock: ${cause.message}. ${deliveryLockRecovery}`), { cause });
+                });
+            }
         }
     }
 
-    async function write(state) {
+    async function write(state, onSaved) {
         validate(state);
         const temporary = `${file}.${randomUUID()}.tmp`;
         try {
             await writeFile(temporary, `${JSON.stringify(state, null, 2)}\n`, { flag: 'wx' });
             await rename(temporary, file);
+            onSaved?.();
         } finally {
             await unlink(temporary).catch(missing);
         }
@@ -140,11 +148,11 @@ export function createDashboardStorage(file, { format, validate, migrate, lockWa
         deliverFreestyle: (id, operation) => locked(operation, `${deliveryLock(id)}.owned`, true),
         async requireNotDelivering(id) {
             requireValue(!await lstat(deliveryLock(id)).catch(missing),
-                'Skill delivery owns this work item. Wait for it to finish, or see the README for lock recovery.', 'STORAGE_BUSY');
+                `A delivery lock blocks this work item. If another operation is active, wait for it to finish. ${deliveryLockRecovery}`, 'STORAGE_BUSY');
         },
-        async commit(state) {
+        async commit(state, onSaved) {
             state.revision += 1;
-            await write(state);
+            await write(state, onSaved);
         }
     };
 }

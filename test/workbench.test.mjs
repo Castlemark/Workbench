@@ -1415,48 +1415,139 @@ test('restoring chat reopens the same delivery before the next step starts', asy
     await assert.rejects(restore(board, state, closed), { code: 'INVALID_STEP' });
 });
 
-test('final acceptance waits for a new summary beside the tickets and makes it readable after completion', async t => {
+test('HTTP choices report acceptance only for terminal workflow choices', async t => {
+    const { board } = await fixture(t);
+    const live = await serveWorkbench(board, assert.fail);
+    t.after(() => live.close());
+    const token = (await (await fetch(live.url)).text()).match(/name="workbench-token" content="([^"]+)"/)[1];
+    const choose = input => fetch(new URL('api/choose', live.url), {
+        method: 'POST',
+        headers: { 'X-Workbench-Token': token, 'Content-Type': 'application/json' },
+        body: JSON.stringify(input)
+    });
+
+    let state = await add(board);
+    for (const step of ['shape', 'spec', 'tickets', 'implement-spec', 'review']) {
+        assert.equal(state.items[0].currentStepId, step);
+        state = await board.startStep(operation(state));
+        state = await board.completeStep({ ...operation(state), confirmed: true });
+        if (step === 'tickets') {
+            const response = await choose({ ...operation(state), nextStepId: 'implement-spec' });
+            assert.equal(response.status, 200);
+            assert.equal(response.headers.get('X-Workbench-Acceptance'), null);
+            state = await response.json();
+        }
+    }
+
+    const terminal = { ...operation(state), nextStepId: null };
+    const rejected = await choose({ ...terminal, revision: terminal.revision - 1 });
+    assert.equal(rejected.status, 409);
+    assert.equal(rejected.headers.get('X-Workbench-Acceptance'), 'rejected');
+    assert.equal((await rejected.json()).code, 'STALE_STATE');
+    assert.equal((await board.getState()).items[0].currentStepId, 'review');
+
+    const saved = await choose(terminal);
+    assert.equal(saved.status, 200);
+    assert.equal(saved.headers.get('X-Workbench-Acceptance'), 'saved');
+    assert.equal((await saved.json()).items[0].currentStepId, null);
+    state = await board.getState();
+    assert.equal(state.items[0].currentStepId, null);
+    assert.equal(state.items[0].completionSummary, undefined);
+});
+
+for (const failure of ['snapshot', 'lock cleanup']) test(`final acceptance survives a post-save ${failure} failure`, async t => {
     const root = await mkdtemp(path.join(os.tmpdir(), 'workbench-summary-'));
     t.after(() => rm(root, { recursive: true, force: true }));
     const folder = path.join(root, '.scratch', 'example');
     const issues = path.join(folder, 'issues');
     await mkdir(issues, { recursive: true });
-    await writeFile(path.join(folder, 'spec.md'), '# Example work\nStatus: ready\n');
+    const spec = path.join(folder, 'spec.md');
+    const specContents = '# Example work\nStatus: ready\n';
+    await writeFile(spec, specContents);
     await writeFile(path.join(issues, '01-ticket.md'), '# Ticket\nStatus: done\n');
     const source = '.scratch/example/issues/workflow-completion-summary.md';
     const contents = '## Delivered\n\n- **Verified** the change.\n';
     const started = Promise.withResolvers();
     const finish = Promise.withResolvers();
     let write = false;
-    const board = createWorkbench(path.join(root, 'state.json'), async () => ({ sessionId: 'review-session', messageId: 'm' }), {
+    let summaryCalls = 0;
+    const stateFile = path.join(root, 'state.json');
+    const git = (...args) => promisify(execFile)('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', ...args], { cwd: root });
+    let deliveryLock;
+    const board = createWorkbench(stateFile, async () => ({ sessionId: 'review-session', messageId: 'm' }), {
         projectRoot: root,
+        manageWorkflowBranches: failure === 'lock cleanup',
         summarize: async (id, prompt) => {
+            summaryCalls += 1;
             assert.equal(id, 'review-session');
             assert.ok(prompt.includes(source));
             if (write) {
                 started.resolve();
                 await finish.promise;
                 await writeFile(path.join(root, source), contents);
+                if (failure === 'snapshot') await writeFile(spec, `${specContents}Workflow: invalid\n`);
+                else await writeFile(path.join(deliveryLock, 'obstruct-cleanup'), '');
             }
         }
     });
+    if (failure === 'lock cleanup') await git('init', '-q', '-b', 'main');
     let state = await board.initialize();
     assert.equal(state.items[0].currentStepId, 'review');
-    state = await board.startStep(operation(state));
+    if (failure === 'lock cleanup') {
+        await git('add', '.');
+        await git('commit', '-qm', 'Base');
+    }
+    state = await board.startStep({ ...operation(state), ...(failure === 'lock cleanup' && { workflowBranch: 'workflow' }) });
     state = await board.completeStep({ ...operation(state), confirmed: true });
+    const workIdHash = createHash('sha256').update(state.items[0].id).digest('hex');
+    deliveryLock = `${stateFile}.delivery-${workIdHash}.lock`;
     await assert.rejects(board.finishWorkflow(operation(state)), { code: 'SUMMARY_FAILED' });
     assert.equal((await board.getState()).items[0].status, 'choosing');
     await assert.rejects(board.getDocument({ source }), { code: 'NOT_FOUND' });
+    const reported = [];
+    const live = await serveWorkbench(board, error => { reported.push(error); });
+    t.after(() => live.close());
+    const token = (await (await fetch(live.url)).text()).match(/name="workbench-token" content="([^"]+)"/)[1];
+    const finishUrl = new URL('api/finish-workflow', live.url);
     write = true;
-    const accepting = board.finishWorkflow(operation(state));
-    await started.promise;
-    assert.equal((await board.getState()).items[0].currentStepId, 'review');
-    finish.resolve();
-    state = await accepting;
+    const accepting = fetch(finishUrl, {
+        method: 'POST',
+        headers: { 'X-Workbench-Token': token, 'Content-Type': 'application/json' },
+        body: JSON.stringify(operation(state)),
+        signal: AbortSignal.timeout(10_000)
+    });
+    try {
+        const earlyResponse = await Promise.race([started.promise, accepting]);
+        if (earlyResponse) assert.fail(`Finish returned before starting the summary (${earlyResponse.status}): ${await earlyResponse.text()}`);
+        assert.equal((await board.getState()).items[0].currentStepId, 'review');
+    } finally {
+        finish.resolve();
+    }
+    const response = await accepting;
+    assert.equal(response.status, 500);
+    assert.equal(response.headers.get('X-Workbench-Acceptance'), 'saved');
+    const { error } = await response.json();
+    assert.match(error, failure === 'snapshot' ? /Unknown Workflow: invalid/ : /rmdir.*close all Workbench instances.*lock recovery/i);
+    assert.equal(reported.length, 1);
+    if (failure === 'snapshot') await writeFile(spec, specContents);
+    state = await board.getState();
     assert.equal(state.items[0].currentStepId, null);
     assert.equal(state.items[0].completionSummary, source);
     assert.deepEqual(state.items[0].project.tickets.map(ticket => ticket.number), [1]);
     assert.equal((await board.getDocument({ source })).contents, contents);
+    if (failure === 'lock cleanup') {
+        const deliver = action => board.workflowDelivery({ revision: state.revision, workId: state.items[0].id, action, confirmed: true });
+        await assert.rejects(deliver('commit'), { code: 'STORAGE_BUSY', message: /lock recovery.*user guide/i });
+        await rm(path.join(deliveryLock, 'obstruct-cleanup'));
+        await rmdir(deliveryLock);
+        assert.ok((await deliver('commit')).commit);
+        assert.deepEqual(await deliver('merge'), { merged: true });
+        assert.equal((await git('show', `main:${source}`)).stdout, contents);
+        assert.equal(summaryCalls, 2, 'Delivery did not repeat either summary attempt');
+        const rejected = await fetch(finishUrl, { method: 'POST' });
+        assert.equal(rejected.status, 403);
+        assert.equal(rejected.headers.get('X-Workbench-Acceptance'), 'rejected');
+    }
 });
 
 test('a choosing state without its pending outcome is reported as corrupt', async t => {

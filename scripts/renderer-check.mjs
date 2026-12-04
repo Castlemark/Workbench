@@ -60,6 +60,14 @@ const completionPrompt = `Summarize the delivered workflow in "${completionSourc
 const completionGate = Promise.withResolvers();
 const completionDocumentGate = Promise.withResolvers();
 let rejectCompletion = true;
+const failedCompletionSnapshot = new WorkbenchError('PROJECT_SCAN_ERROR', 'Could not scan workflows after saving completion.');
+const savedCompletionSnapshotFailure = Object.assign(new WorkbenchError('COMPLETION_FOLLOWUP_FAILED',
+    'Workflow acceptance was saved, but the dashboard could not refresh.'), { acceptance: 'saved' });
+const rejectedCompletionSummary = new WorkbenchError('SUMMARY_FAILED', 'The agent did not write the completion summary.');
+const unavailableCompletionSession = new WorkbenchError('SESSION_UNAVAILABLE', 'The summary session is unavailable.');
+let failCompletionSnapshot = false;
+let completionRejection;
+let failCompletionStream = false;
 const setupSkill = 'mattpocock-skills:setup-matt-pocock-skills';
 const journey = process.argv[2];
 const motionProfile = process.env.WORKBENCH_MOTION_PROFILE === '1';
@@ -95,6 +103,7 @@ let setup = journey === 'setup' ? { skill: setupSkill, sessionId: null } : null;
 const setupId = 'repository-setup';
 const board = {
     async getState() {
+        if (failCompletionSnapshot) throw failedCompletionSnapshot;
         dashboardRefreshStarted?.resolve();
         await dashboardRefreshGate?.promise;
         return getState();
@@ -182,6 +191,12 @@ const board = {
             rejectCompletion = false;
             throw Object.assign(new Error('Endpoint not found.'), { code: 'NOT_FOUND' });
         }
+        if (completionRejection) {
+            if (completionRejection === rejectedCompletionSummary) {
+                Object.assign(queue.find(item => item.id === workId), { status: 'ready', currentStepId: null, completionSummary: completionSource });
+            }
+            throw completionRejection;
+        }
         completionSummaryCalls += 1;
         publish(event('user.message', { content: completionPrompt, request: { kind: 'summary', label: 'Workflow summary request' } }));
         publish(event('assistant.message', { messageId: 'completion-progress', content: 'Checking the verified changes.' }));
@@ -189,6 +204,7 @@ const board = {
         fixtureBranch = 'workflow/fixture';
         Object.assign(queue.find(item => item.id === workId), { status: 'ready', currentStepId: null, completionSummary: completionSource,
             workflowBranch: 'workflow/fixture', targetBranch: 'main' });
+        if (failCompletionSnapshot) throw savedCompletionSnapshotFailure;
         return getState();
     },
     workflowDeliveryMode: async () => journey === 'completion' ? fixtureDeliveryMode : undefined,
@@ -200,8 +216,6 @@ const board = {
         }
         if (input.action === 'pr') {
             assert.deepEqual(input, { revision: 1, workId: 'false-2', action: 'pr', confirmed: true });
-            assert.equal(workflowCommitCalls, 3, 'PR delivery does not repeat the completion commit');
-            assert.equal(completionSummaryCalls, 3, 'PR delivery does not repeat the summary turn');
             if (++prDeliveryCalls === 1) throw new WorkbenchError('INVALID_INPUT', 'Could not push workflow/fixture to origin.');
             return { url: fixtureCompareUrl };
         }
@@ -430,6 +444,7 @@ const hub = {
     sessionInfo: async () => ({}),
     activityFor: async () => ({ status: journey === 'skill-recommendations' ? 'idle' : 'stopped' }),
     async subscribe(id, write, { paged } = {}) {
+        if (failCompletionStream) throw new Error('Could not connect to the summary stream.');
         const conversation = freestyleSessions.get(id);
         if (conversation) {
             freestyle.creating?.selection.resolve('attach');
@@ -570,6 +585,8 @@ async function openDashboard(desktopWindow = journey === 'dashboard') {
         });
     }
     live = await serveWorkbench(null, error => {
+        if (journey === 'completion' &&
+            [failedCompletionSnapshot, savedCompletionSnapshotFailure, rejectedCompletionSummary, unavailableCompletionSession].includes(error)) return;
         if (journey !== 'freestyle' || !['DELIVERY_FAILED', 'SKILL_UNAVAILABLE'].includes(error.code)) throw error;
     }, null, {
         list: async () => ({ current: active ? project.path : null, lastOpened: project.path, busy: 0, projects: [project] }),
@@ -4201,6 +4218,83 @@ async function checkCompletion(contents) {
     assert.equal(workflowCommitCalls, 3);
     assert.equal(completionSummaryCalls, 3);
     assert.deepEqual(openedWebLinks.filter(url => url === fixtureCompareUrl), [fixtureCompareUrl], 'Successful retry opens GitHub once');
+
+    const finishUrl = new URL('api/finish-workflow', live.url).href;
+    const stateUrl = new URL('api/state', live.url).href;
+    const clickFinish = `document.querySelector('#finish-and-deliver').click()`;
+    const clickWithBodyInterrupted = `(() => {
+        const fetchRequest = window.fetch;
+        window.fetch = async (input, options) => {
+            if (new URL(input, location.href).href !== ${JSON.stringify(finishUrl)}) return fetchRequest(input, options);
+            window.fetch = fetchRequest;
+            const controller = new AbortController();
+            const response = await fetchRequest(input, { ...options, signal: controller.signal });
+            controller.abort();
+            return response;
+        };
+        ${clickFinish};
+    })()`;
+    for (const [index, interruption] of ['before headers', 'during body read', 'during snapshot generation'].entries()) {
+        await reopenCompletion();
+        const interruptBody = interruption === 'during body read';
+        failCompletionSnapshot = interruption === 'during snapshot generation';
+        if (!failCompletionSnapshot) {
+            contents.session.webRequest.onHeadersReceived({ urls: [finishUrl, stateUrl] },
+                ({ url }, respond) => respond({ cancel: url === stateUrl || !interruptBody }));
+        }
+        try {
+            await contents.executeJavaScript(interruptBody || failCompletionSnapshot ? clickWithBodyInterrupted : clickFinish);
+            await until(`document.querySelector('${completionDialog} .completion-error:not([hidden])')
+                && document.querySelector('#error:not([hidden])')?.textContent.includes('Refresh also failed:')`);
+            await contents.executeJavaScript(`document.querySelector('${completionDialog} .dialog-close').click()`);
+            await until(`!document.querySelector('${completionDialog}').open`);
+        } finally {
+            contents.session.webRequest.onHeadersReceived(null);
+            failCompletionSnapshot = false;
+        }
+        await contents.executeJavaScript(`document.querySelector('#refresh').click()`);
+        await until(`document.querySelector('#completed-work [data-work-id="false-2"]')`);
+        const resumeDelivery = `[...document.querySelectorAll('#active-content button')]
+            .find(button => button.textContent === 'Resume branch delivery')`;
+        assert.ok(await contents.executeJavaScript(`Boolean(${resumeDelivery})`),
+            `A later refresh recovers branch delivery after interruption ${interruption} and a failed immediate refresh`);
+        await contents.executeJavaScript(`(${resumeDelivery}).click()`);
+        await until(`document.querySelector('#finish-and-deliver:not([disabled])')?.textContent.includes('Push and open PR')`);
+        await contents.executeJavaScript(clickFinish);
+        await until(`!document.querySelector('${completionDialog}').open`);
+        assert.equal(completionSummaryCalls, 4 + index, 'Resuming after a lost response does not write another summary');
+        assert.equal(workflowCommitCalls, 4 + index, 'Resuming commits the recovered completion once');
+        assert.equal(prDeliveryCalls, 3 + index);
+    }
+
+    for (const [rejection, interruptBody] of [
+        [rejectedCompletionSummary, false], [unavailableCompletionSession, false], [unavailableCompletionSession, true], [null, false]
+    ]) {
+        await reopenCompletion();
+        completionRejection = rejection;
+        failCompletionStream = !rejection;
+        const message = interruptBody ? 'Could not read the server response (503)' : rejection?.message ?? 'Could not connect to the summary stream';
+        try {
+            await contents.executeJavaScript(interruptBody ? clickWithBodyInterrupted : clickFinish);
+            await until(`document.querySelector('${completionDialog} .completion-error:not([hidden])')
+                ?.textContent.includes(${JSON.stringify(message)})`);
+            if (rejection === rejectedCompletionSummary) {
+                assert.equal(await contents.executeJavaScript(`document.querySelector('${completionDialog} .completion-error').textContent`), message,
+                    'A rejected request only reports its error even when the immediate refresh finds completion elsewhere');
+            }
+            await contents.executeJavaScript(`document.querySelector('${completionDialog} .dialog-close').click()`);
+            await until(`!document.querySelector('${completionDialog}').open`);
+        } finally {
+            completionRejection = undefined;
+            failCompletionStream = false;
+        }
+        Object.assign(queue.find(item => item.id === 'false-2'), { currentStepId: null, status: 'ready', completionSummary: completionSource });
+        await contents.executeJavaScript(`document.querySelector('#refresh').click()`);
+        await until(`document.querySelector('#completed-work [data-work-id="false-2"]')`);
+        assert.ok(await contents.executeJavaScript(`[...document.querySelectorAll('#active-content button')]
+            .every(button => button.textContent !== 'Resume branch delivery')`),
+        `${message}: no delivery recovery for a workflow later completed elsewhere`);
+    }
 }
 
 async function createFreestyle(contents) {

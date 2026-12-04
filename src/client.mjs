@@ -173,9 +173,12 @@ async function confirmWorkflowCompletion(work, step) {
                 const completed = liveWork(work)?.currentStepId === null;
                 const recordsCommitted = outcome.phase === 'delivery';
                 const retryPR = recordsCommitted && method === 'pr';
-                if (completed && hasBranch) {
-                    deliveryRecovery.set(work.id, completion);
-                    renderActive(true);
+                const recoverableAcceptance = outcome.error.acceptance === 'saved' || outcome.error.code === 'NETWORK_ERROR';
+                const canResume = hasBranch && (outcome.phase !== 'finish' || recoverableAcceptance);
+                if (canResume) {
+                    // A later snapshot may confirm acceptance. Reopen with a fresh coordinator for that state.
+                    deliveryRecovery.set(work.id, completed ? completion : null);
+                    if (completed) renderActive(true);
                 }
                 badge.textContent = 'Failed';
                 badge.dataset.state = 'stopped';
@@ -183,10 +186,10 @@ async function confirmWorkflowCompletion(work, step) {
                 status.classList.remove('chat-start-progress');
                 status.textContent = completed ? 'Workflow completed.' : 'Workflow completion did not finish.';
                 error.textContent = outcome.error.message;
-                if (completed && hasBranch) {
+                if (completed && canResume) {
                     error.textContent = recordsCommitted
                         ? `Completion records are committed, but delivery did not finish. ${outcome.error.message} ${retryPR ? 'Retry delivery or open the pull request manually.' : 'Resume delivery from the dashboard or deliver the branch manually.'}`
-                        : `Completion records were not committed. ${outcome.error.message} Retry from the dashboard or commit the records manually.`;
+                        : `${outcome.error.message} Once the problem is resolved, use Resume branch delivery if available, or commit and deliver the branch manually.`;
                 }
                 if (!hasSummary) description.textContent = status.textContent;
                 error.hidden = false;

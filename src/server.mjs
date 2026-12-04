@@ -233,6 +233,8 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
         response.setHeader('X-Content-Type-Options', 'nosniff');
         response.setHeader('Referrer-Policy', 'no-referrer');
         response.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self'; base-uri 'none'; form-action 'none'");
+        let completingWorkflow = request.method === 'POST' && request.url === '/api/finish-workflow';
+        if (completingWorkflow) response.setHeader('X-Workbench-Acceptance', 'rejected');
         function json(status, data) {
             response.writeHead(status, { 'Content-Type': 'application/json' });
             response.end(JSON.stringify(data));
@@ -571,8 +573,14 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
             } catch {
                 throw new WorkbenchError('INVALID_INPUT', 'Invalid JSON body.');
             }
+            if (request.url === '/api/choose' && input?.nextStepId === null) {
+                completingWorkflow = true;
+                response.setHeader('X-Workbench-Acceptance', 'rejected');
+            }
             assertActive();
-            json(200, await handle(input));
+            const result = await handle(input);
+            if (completingWorkflow) response.setHeader('X-Workbench-Acceptance', 'saved');
+            json(200, result);
         } catch (error) {
             const status = ['FORBIDDEN', 'PERMISSION_MODE_REJECTED', 'BLOCKED_LINK'].includes(error.code) ? 403 : error.code === 'NOT_FOUND' ? 404
                 : ['STALE_STATE', 'STORAGE_BUSY', 'STEP_BUSY', 'INVALID_STEP', 'SESSION_BUSY', 'SETUP_REQUIRED', 'PROJECT_BUSY'].includes(error.code) ? 409
@@ -583,6 +591,7 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
                 await reportError(error);
             }
             if (!response.headersSent) {
+                if (completingWorkflow && error.acceptance === 'saved') response.setHeader('X-Workbench-Acceptance', 'saved');
                 json(status, { code: error.code || 'INTERNAL_ERROR', error: error.message });
             }
         }

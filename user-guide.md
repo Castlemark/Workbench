@@ -767,10 +767,17 @@ and no automatic retry occurs. Check the chat first: a request might
 already have been accepted. Use **Allow retry** only when safe, or confirm after
 verifying successful completion. Interrupted `sending` steps require outcome notes.
 
-An interrupted process may leave an empty lock directory. Close all Workbench
-instances using that dashboard before removing a leftover lock. Removing a
-delivery lock does not clear the `sending` checkpoint: check whether the skill
-ran before confirming completion or allowing a retry. Corrupt or unsupported
+An interrupted process or failed cleanup may leave a lock directory. If an
+operation is still active, wait for it to finish. For lock recovery, close all
+Workbench instances using that dashboard and verify no operation still owns the
+lock before inspecting and removing the specific leftover lock directory.
+Removing a delivery lock does not clear the `sending` checkpoint: check whether
+the skill ran before confirming completion or allowing a retry. If workflow
+acceptance was already saved, do not repeat it or regenerate its summary.
+**Resume branch delivery** is only available in the dashboard that attempted
+completion, until it closes or reloads. After offline lock repair, commit any
+pending completion records (the dashboard state and any completion summary) and
+deliver the branch manually. Corrupt or unsupported
 state is reported without being overwritten; repair it or restore a known-good
 version. See the [state format](architecture.md#state-format-and-recovery) before
 editing an artifact manually, and close Workbench first.

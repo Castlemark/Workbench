@@ -221,8 +221,19 @@ the workflow branch to `origin` without force and open GitHub's compare form.
 A later commit or delivery failure leaves acceptance intact. The
 [completion coordinator](src/workflow-completion.mjs) tracks the remaining
 phase. Retry a failed PR in the dialog or resume from the completed item
-without repeating successful phases. Recovery state lives in the current
-dashboard and is lost on reload.
+without repeating successful phases. If a submitted finish request has an
+unknown outcome, the dashboard also offers recovery once a refresh confirms
+acceptance. The finish routes report `saved` or `rejected` in the
+`X-Workbench-Acceptance` response header, so an interrupted response body does
+not hide that outcome. Acceptance is recorded when the dashboard file is
+replaced, before lock cleanup or snapshot construction can fail.
+A failed connection before submission or an explicit
+rejection does not enable recovery. If no response arrives, a refresh can
+confirm completion but cannot identify which dashboard completed the workflow.
+Recovery state lives in the current dashboard and is lost on reload.
+If a failed cleanup leaves a delivery lock behind, it still blocks branch
+delivery. Follow the [lock recovery guidance](user-guide.md#progress-and-persistence)
+before attempting delivery; do not repeat final acceptance.
 
 [Step delivery rules](src/step-state.mjs) are shared by the store, dashboard,
 graph, and chat. Live session activity is separate: an acknowledged step can

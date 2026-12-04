@@ -176,7 +176,7 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
         return locked(async () => {
             const state = await mutationState(input, options);
             await operation(state);
-            await commit(state);
+            await commit(state, options?.onSaved);
             return state;
         });
     }
@@ -515,17 +515,31 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
         return getState();
     }
 
+    async function completeAcceptance(complete) {
+        let saved = false;
+        try {
+            return await complete(() => { saved = true; });
+        } catch (cause) {
+            if (!saved) throw cause;
+            throw Object.assign(new WorkbenchError('COMPLETION_FOLLOWUP_FAILED',
+                `Workflow acceptance was saved, but the finish request did not complete: ${cause.message}`), { cause, acceptance: 'saved' });
+        }
+    }
+
     async function choosePath(input) {
         object(input, ['revision', 'workId', 'stepId', 'nextStepId']);
         requireValue(input.nextStepId === null || text(input.nextStepId, 100), 'Choose a next step.');
-        await mutate(input, async state => {
-            const work = currentWork(state, input);
-            requireValue(work.status === 'choosing', 'Complete the step before choosing its next path.', 'INVALID_STEP');
-            await requireWorkflowCheckout(work);
-            advance(work, transitionsFor(workflowFor(work.workflow), work.currentStepId), input.nextStepId, work.pendingOutcome);
-            if (input.nextStepId === null) delete work.chatRestore;
-        });
-        return getState();
+        const choose = async onSaved => {
+            await mutate(input, async state => {
+                const work = currentWork(state, input);
+                requireValue(work.status === 'choosing', 'Complete the step before choosing its next path.', 'INVALID_STEP');
+                await requireWorkflowCheckout(work);
+                advance(work, transitionsFor(workflowFor(work.workflow), work.currentStepId), input.nextStepId, work.pendingOutcome);
+                if (input.nextStepId === null) delete work.chatRestore;
+            }, { onSaved });
+            return getState();
+        };
+        return input.nextStepId === null ? completeAcceptance(choose) : choose();
     }
 
     async function finishWorkflow(input) {
@@ -537,7 +551,7 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
                 .some(edge => edge.to === null), 'Complete the final review before finishing the workflow.', 'INVALID_STEP');
             return work;
         }
-        return storage.deliver(input.workId, async () => {
+        return completeAcceptance(onSaved => storage.deliver(input.workId, async () => {
             const { sessionId, project, title } = await locked(async () => {
                 const state = await mutationState(input, { delivering: true });
                 const work = finishingWork(state);
@@ -573,10 +587,10 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
                 advance(work, transitionsFor(workflowFor(work.workflow), work.currentStepId), null, work.pendingOutcome);
                 delete work.chatRestore;
                 work.completionSummary = source;
-                await commit(state);
+                await commit(state, onSaved);
             });
             return getState();
-        });
+        }));
     }
 
     async function workflowDelivery(input) {

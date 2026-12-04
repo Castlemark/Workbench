@@ -8,10 +8,15 @@ export function createRequest(token) {
             throw Object.assign(new Error(cause.message, { cause }), { code: 'NETWORK_ERROR' });
         });
         if (response.ok && blob) return response.blob();
-        const result = await response.json();
+        const acceptance = response.headers.get('X-Workbench-Acceptance');
+        const result = await response.json().catch(cause => {
+            throw Object.assign(new Error(`Could not read the server response (${response.status}): ${cause.message}`, { cause }), {
+                status: response.status, acceptance
+            });
+        });
         if (!response.ok) {
             throw Object.assign(new Error(result.error || `Request failed (${response.status}).`), {
-                code: result.code, status: response.status
+                code: result.code, status: response.status, acceptance
             });
         }
         return result;
