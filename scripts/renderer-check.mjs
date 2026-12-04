@@ -1550,7 +1550,7 @@ async function checkChat(contents) {
         const [heading, paragraph, quote] = [...reply.children]
             .filter(child => !child.matches('.chat-timestamp')).map(child => child.getBoundingClientRect());
         const { top, bottom } = reply.getBoundingClientRect();
-        return { outer: [heading.top - top, bottom - quote.bottom].map(Math.round),
+        return { outer: [heading.top - top, bottom - quote.bottom].map(gap => Math.round(gap) + 0),
             inner: [paragraph.top - heading.bottom, quote.top - paragraph.bottom] };
     })()`);
     assert.deepEqual(replySpacing.outer, [0, 0], 'Only the transcript row gap separates agent Markdown from neighboring rows');
@@ -2830,11 +2830,13 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
         };
         const early = top(0.25);
         const log = document.querySelector('#chat-log');
-        const earlyBottom = log.getBoundingClientRect().bottom;
+        // The log's padding can overflow its flex container when the request takes most of the available height.
+        const transcriptBottom = () => Math.min(log.getBoundingClientRect().bottom, log.parentElement.getBoundingClientRect().bottom);
+        const earlyBottom = transcriptBottom();
         const panel = document.querySelector('#chat-pending-requests');
         const scrollbarVisible = panel.offsetWidth - panel.clientWidth > 2;
         const delta = top(0.75) - early;
-        const logDelta = log.getBoundingClientRect().bottom - earlyBottom;
+        const logDelta = transcriptBottom() - earlyBottom;
         slide.finish();
         return { delta, logDelta, scrollbarVisible };
     })()`);
@@ -2961,7 +2963,8 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
         && document.querySelector('#chat-input').value === 'Keep this composer draft'`), 'Resolving the last request restores the untouched draft');
     const closingRequest = await requestSlide();
     assert.ok(closingRequest.delta > 1, 'The final request slides down into the composer');
-    assert.ok(Math.abs(closingRequest.logDelta - closingRequest.delta) < 1, 'The transcript grows as the final request closes');
+    assert.ok(Math.abs(closingRequest.logDelta - closingRequest.delta) < 1,
+        `The transcript grows as the final request closes: ${JSON.stringify(closingRequest)}`);
     assert.equal(closingRequest.scrollbarVisible, planScrollbarVisible, 'No scrollbar flashes as the request panel closes');
     await until(`(() => {
         const transcript = document.querySelector('#chat-log').textContent;
