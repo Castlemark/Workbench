@@ -2520,6 +2520,18 @@ test('language diagnostics apply the importing configuration to a saved non-root
     }
 });
 
+test('language diagnostics load project configuration on a case-sensitive filesystem', async t => {
+    const { default: ts } = await import('typescript');
+    const { navigate } = await navigationFixture(t, {
+        'tsconfig.json': '{"files":["example.ts"]}',
+        'example.ts': 'export const value: number = "wrong";'
+    }, { loadTypeScript: () => ({ ...ts, sys: { ...ts.sys, useCaseSensitiveFileNames: true } }) });
+    const reply = await navigate({ operation: 'diagnostics' });
+    assert.equal(reply.outcome, 'complete', reply.reason);
+    assert.deepEqual(reply.scope.projects, ['tsconfig.json']);
+    assert.ok(reply.diagnostics.some(item => item.code === 2322));
+});
+
 test('language diagnostics do not reopen the enclosing program for an excluded file', async t => {
     const { default: ts } = await import('typescript');
     let services = 0;
@@ -2674,7 +2686,7 @@ test('project-wide diagnostics require a language in mixed projects and flag a c
     const analyze = async args => JSON.parse(await tool.handler({ operation: 'diagnostics', ...args }, { sessionId }));
     assert.equal((await analyze({})).outcome, 'unsupported');
     const result = await analyze({ language: 'javascript-typescript' });
-    assert.equal(result.outcome, 'partial');
+    assert.equal(result.outcome, 'partial', result.reason);
     assert.equal(result.scope.kind, 'inferred');
     assert.equal(result.scope.fileCount, 1);
     assert.equal(result.truncated, true);
@@ -2696,7 +2708,7 @@ test('language analysis reports a directory linked outside the active project wi
     const { sessionId } = await hub.start({ settings, prompt: 'Check the project' });
     const tool = client.sessions.get(sessionId).config.tools.find(tool => tool.name === 'workbench_language');
     const result = JSON.parse(await tool.handler({ operation: 'diagnostics' }, { sessionId }));
-    assert.equal(result.outcome, 'partial');
+    assert.equal(result.outcome, 'partial', result.reason);
     assert.deepEqual(result.omittedFiles, ['linked/']);
     assert.deepEqual(result.diagnostics, []);
 });

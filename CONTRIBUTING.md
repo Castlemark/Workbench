@@ -28,10 +28,11 @@ and Linux, requires file symlinks on Linux, and runs Electron on Windows.
 
 For manual testing, use the optional
 [testing grounds repository](user-guide.md#testing-grounds) instead of a real
-project. The browser favicon, desktop window, and desktop builds share the
-[Workbench icon PNG](assets/workbench-icon.png). Export the
-[editable SVG](assets/workbench-icon.svg) at 256 × 256 with a transparent background
-when updating the PNG.
+project. The browser favicon, desktop window, and Windows and Linux packages
+share the [256 × 256 Workbench icon](assets/workbench-icon.png). macOS packaging
+uses a [512 × 512 PNG](assets/workbench-icon-mac.png) to meet Electron Builder's
+ICNS size requirement. Update both PNGs from the
+[editable SVG](assets/workbench-icon.svg) with a transparent background.
 
 ## Release the desktop app
 

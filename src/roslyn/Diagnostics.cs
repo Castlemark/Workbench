@@ -378,7 +378,7 @@ sealed partial class Analysis : IDisposable
             using var document = JsonDocument.Parse(File.ReadAllText(assets));
             var data = document.RootElement;
             var restore = data.GetProperty("project").GetProperty("restore");
-            if (data.GetProperty("version").GetInt32() != 3 ||
+            if (data.GetProperty("version").GetInt32() is not (3 or 4) ||
                 !Paths.Equals(restore.GetProperty("projectPath").GetString(), project.FullPath)) return null;
             var dependencies = data.GetProperty("project").GetProperty("frameworks").GetProperty(framework)
                 .GetProperty("dependencies").EnumerateObject().ToDictionary(item => item.Name, item => item.Value, StringComparer.OrdinalIgnoreCase);
