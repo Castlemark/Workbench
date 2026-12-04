@@ -1831,7 +1831,10 @@ test('the first skill creates a checked-out workflow branch and records its dest
     const workflow = workflows.find(workflow => workflow.id === work.workflow);
     for (const id of ['implement', 'implement-spec']) {
         const prompt = skillPrompt(started.items[0], workflow.steps.find(step => step.id === id), file);
-        assert.match(prompt, /"feature\/widget".*Status: to claimed.*"feature\/widget" and been verified there, set its Status: to resolved.*Then, before handing off the ticket, use git worktree remove from another checkout/);
+        assert.match(prompt, /"feature\/widget".*Status: to claimed.*workflow checkout for sequential tickets.*parallel/s);
+        assert.match(prompt, /"feature\/widget" and been verified there, set its Status: to resolved/);
+        assert.match(prompt, /evidence needed for review or handoff outside disposable worktrees/);
+        assert.match(prompt, /tip reachable from the workflow branch.*checkout or its submodules.*not in use.*ignored files.*git worktree remove.*cleanup pending.*explicit approval/);
     }
     await assert.rejects(board.workflowDelivery({ revision: started.revision, workId: work.id, action: 'merge', confirmed: true }),
         /Only a completed workflow/);

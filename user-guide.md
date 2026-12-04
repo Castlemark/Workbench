@@ -625,10 +625,16 @@ won't carry over other uncommitted changes. Keep the workflow branch checked
 out while running skills and confirming steps. The dashboard reads tickets
 from the current checkout, so another branch may show older statuses. On
 the workflow branch, mark tickets `claimed` before work starts and `resolved`
-after the implementation is integrated and verified there. Agents must then
-remove temporary worktrees they created for the ticket with `git worktree remove`,
-not by deleting the folder. If a worktree still contains local work, is still in
-use, or Git refuses removal, the agent reports the blocker instead of forcing it.
+after the implementation is integrated and verified there. Agents use the
+workflow checkout for sequential tickets and reserve temporary worktrees for
+parallel work. Where practical, they initialize SDK submodules and build in one
+integration checkout, and keep review evidence outside temporary worktrees.
+Before removal with `git worktree remove`, agents check that the worktree tip is
+integrated, the checkout and its submodules have no local changes, and nothing
+is using it. They check ignored files for anything worth preserving. If a check
+fails or Git refuses removal, the handoff reports the path and reason as cleanup
+pending, separate from implementation verification. Agents do not force removal
+or delete worktree folders manually.
 
 Every **implementation choice** branches to either:
 
