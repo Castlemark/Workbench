@@ -8,7 +8,7 @@ import { promisify } from 'node:util';
 import { discoverLanguages, dotnet, savedSource } from './language-discovery.mjs';
 import { buildDotnet } from './dotnet-build.mjs';
 import { resolveDotnetPrerequisite, sdkSelection } from './dotnet-prerequisite.mjs';
-import { resolveAnalysisPackages } from './dotnet-restore.mjs';
+import { nugetAssetsVersions, resolveAnalysisPackages } from './dotnet-restore.mjs';
 
 const exec = promisify(execFile);
 const helperSources = ['Diagnostics.cs', 'SymbolNavigation.cs'];
@@ -173,7 +173,7 @@ async function analyzeWithRoslyn(tooling, directory, root, candidate, target, { 
         const restoreFile = path.join(output, 'restored.json');
         const analyze = async (activeSignal = signal) => {
             const { stdout } = await run(['exec', '--runtimeconfig', config, dll, format, sdk, packs, root, candidate,
-                target ?? '', operation, String(line ?? 0), String(column ?? 0), restoreFile], output, {
+                target ?? '', operation, String(line ?? 0), String(column ?? 0), restoreFile, nugetAssetsVersions.join(',')], output, {
                 MSBUILD_EXE_PATH: dll,
                 MSBuildExtensionsPath: sdk,
                 MSBuildSDKsPath: path.join(sdk, 'Sdks'),

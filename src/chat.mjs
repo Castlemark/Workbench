@@ -2256,9 +2256,15 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
             }
             attachments.remove(files);
         };
-        const submission = session.beginSubmission(resume);
         showError(null);
         try {
+            await session.submit(resume, () => deliverSubmission().catch(showSubmissionError));
+        } finally {
+            if (context === opening && dialog.open && !opening.branchQuestion && !session.deliveryUncertain
+                && !session.conversationBlocked && !input.disabled) input.focus();
+        }
+
+        async function deliverSubmission() {
             if (pendingSkill) {
                 const sessionId = await opening.start({ session: opening.sessionChoice, settings, note: message || undefined,
                     attachments: payload, workflowBranch });
@@ -2305,7 +2311,9 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
             }
             if (context !== opening || !dialog.open) return;
             clearSubmittedDraft();
-        } catch (error) {
+        }
+
+        function showSubmissionError(error) {
             if (context !== opening || !dialog.open) return;
             if (pendingSkill) {
                 if (error.workflowBranchSaved) opening.needsBranch = false;
@@ -2318,10 +2326,6 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
             } else {
                 showError(error.message);
             }
-        } finally {
-            session.endSubmission(submission);
-            if (context === opening && dialog.open && !opening.branchQuestion && !session.deliveryUncertain
-                && !session.conversationBlocked && !input.disabled) input.focus();
         }
     }
 

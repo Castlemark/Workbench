@@ -26,7 +26,7 @@ function previewPanel(id) {
     titleRow.append(title);
     header.append(eyebrow, titleRow, meta);
     const body = document.createElement('article');
-    body.className = 'markdown-body';
+    body.className = 'markdown-body surface-scroll-body';
     panel.append(header, body);
     return { panel, header, eyebrow, title, titleRow, meta, body };
 }

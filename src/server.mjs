@@ -27,6 +27,7 @@ const assets = {
     '/download-card.mjs': ['download-card.mjs', 'text/javascript; charset=utf-8'],
     '/setup-panel.mjs': ['setup-panel.mjs', 'text/javascript; charset=utf-8'],
     '/dashboard-refresh.mjs': ['dashboard-refresh.mjs', 'text/javascript; charset=utf-8'],
+    '/workflow-completion.mjs': ['workflow-completion.mjs', 'text/javascript; charset=utf-8'],
     '/chat.mjs': ['chat.mjs', 'text/javascript; charset=utf-8'],
     '/chat-session.mjs': ['chat-session.mjs', 'text/javascript; charset=utf-8'],
     '/chat-requests.mjs': ['chat-requests.mjs', 'text/javascript; charset=utf-8'],
@@ -355,11 +356,13 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
                 if (typeof sessionId !== 'string' || !(board.skillSetup?.ownsSession(sessionId) || await board.ownsSession(sessionId))) {
                     throw new WorkbenchError('NOT_FOUND', 'Session not found for an open work item.');
                 }
+                assertActive();
                 return sessionId;
             }
+            const sessionRoute = handle => jsonRoute(async ({ sessionId, ...input }) =>
+                handle(await ownedSession(sessionId), input));
             if (board && streaming) {
                 const sessionId = await ownedSession(url.searchParams.get('sessionId'));
-                assertActive();
                 let unsubscribe = () => {};
                 response.writeHead(200, { 'Content-Type': 'text/event-stream', Connection: 'keep-alive' });
                 const write = event => {
@@ -460,9 +463,7 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
                     return;
                 }
             }
-            const writes = board ? {
-                ...settingsRoutes,
-                ...setupRoutes,
+            const workflowWrites = board ? {
                 ...(workflowSelection ? {
                     '/api/workflow-selection': jsonRoute(async input => {
                         const workId = input?.workId;
@@ -500,6 +501,8 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
                     return board.workflowDelivery(input);
                 }),
                 '/api/settings/workflow-delivery': jsonRoute(board.setWorkflowDeliveryMode),
+            } : {};
+            const conversationWrites = board ? {
                 '/api/freestyle/restart': jsonRoute(input => {
                     assertActive();
                     return board.restartFreestyle(input, (id, unlink) => hub.restartConversation(id, () => {
@@ -530,19 +533,23 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
                         assertOwned: () => ownedSession(sessionId)
                     });
                 }),
-                '/api/agent/desktop-computer-use': jsonRoute(async ({ sessionId, enabled }) => {
-                    await ownedSession(sessionId);
-                    assertActive();
+                '/api/agent/desktop-computer-use': sessionRoute((sessionId, { enabled }) => {
                     requireValue(!board.skillSetup?.ownsSession(sessionId), 'Desktop computer use is unavailable in project setup.', 'FORBIDDEN');
                     requireValue(typeof enabled === 'boolean', 'Choose whether desktop computer use should be enabled.');
                     return enabled ? hub.enableDesktopForChat(sessionId) : hub.disableDesktopForChat(sessionId);
                 }),
-                '/api/agent/settings': jsonRoute(async ({ sessionId, ...changes }) => hub.configure(await ownedSession(sessionId), changes, {
+                '/api/agent/settings': sessionRoute((sessionId, changes) => hub.configure(sessionId, changes, {
                     rememberPermissionMode: !board.skillSetup?.ownsSession(sessionId) && changes.permissionMode !== undefined
                 })),
-                '/api/agent/respond': jsonRoute(async ({ sessionId, ...answer }) => hub.respond(await ownedSession(sessionId), answer)),
-                '/api/agent/compact': jsonRoute(async ({ sessionId }) => hub.compact(await ownedSession(sessionId))),
-                '/api/agent/abort': jsonRoute(async ({ sessionId }) => hub.abort(await ownedSession(sessionId))),
+                '/api/agent/respond': sessionRoute((sessionId, answer) => hub.respond(sessionId, answer)),
+                '/api/agent/compact': sessionRoute(sessionId => hub.compact(sessionId)),
+                '/api/agent/abort': sessionRoute(sessionId => hub.abort(sessionId))
+            } : {};
+            const writes = board ? {
+                ...settingsRoutes,
+                ...setupRoutes,
+                ...workflowWrites,
+                ...conversationWrites,
                 ...projectRoutes,
                 ...(projects ? { '/api/projects/home': jsonRoute(async () => {
                     await projects.goHome();

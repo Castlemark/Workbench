@@ -1,3 +1,5 @@
+import { desktopAssetNames } from './release-assets.mjs';
+
 const releases = 'https://api.github.com/repos/Castlemark/Workbench/releases';
 const releasePage = 'https://github.com/Castlemark/Workbench/releases/tag/';
 const stable = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
@@ -9,17 +11,11 @@ function isNewer(candidate, current) {
     return difference >= 0 && left[difference] > right[difference];
 }
 
-const assets = {
-    'win32-x64': version => [`Workbench-Setup-${version}-win-x64.exe`, `Workbench-${version}-win-x64.zip`],
-    'darwin-arm64': version => [`Workbench-${version}-mac-arm64.dmg`],
-    'linux-x64': version => [`Workbench-${version}-linux-x86_64.AppImage`]
-};
-
 export function createDesktopUpdateNotifications({
     version, platform, arch, fetch = globalThis.fetch, openExternal, reportError = console.error
 }) {
-    const assetNames = assets[`${platform}-${arch}`];
-    let state = { status: assetNames && stable.test(version) ? 'idle' : 'unsupported' };
+    const target = `${platform}-${arch}`;
+    let state = { status: desktopAssetNames(version, target).length && stable.test(version) ? 'idle' : 'unsupported' };
     let launched = false;
     const listeners = new Set();
     const set = next => {
@@ -52,7 +48,7 @@ export function createDesktopUpdateNotifications({
                     const candidate = tag.slice(1);
                     if (isNewer(candidate, latest) && release.assets.some(asset =>
                         asset?.state === 'uploaded' && Number.isSafeInteger(asset.size) && asset.size > 0
-                        && assetNames(candidate).includes(asset.name))) {
+                        && desktopAssetNames(candidate, target).includes(asset.name))) {
                         latest = candidate;
                     }
                 }

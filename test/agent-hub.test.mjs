@@ -1339,6 +1339,11 @@ test('Roslyn reuses matching local compile assets for central and locked package
     const result = await analyze();
     assert.equal(result.outcome, 'complete', result.reason);
     assert.equal(result.diagnostics[0]?.code, 'CS0029');
+    const assetsFile = path.join(repo, 'obj', 'project.assets.json');
+    const assets = await readFile(assetsFile, 'utf8');
+    await writeFile(assetsFile, JSON.stringify({ ...JSON.parse(assets), version: 99 }));
+    assert.equal((await analyze()).outcome, 'unavailable', 'An unknown assets format is not reused');
+    await writeFile(assetsFile, assets);
     await writeFile(props, central('2.0.0'));
     const stale = await analyze();
     assert.equal(stale.outcome, 'unavailable');
@@ -3446,6 +3451,11 @@ test('manual compaction rejects active or overlapping work and reports the SDK o
     await assert.rejects(hub.compact(sessionId), busy);
     sending.resolve('queued');
     await delivery;
+
+    const reused = hub.start({ settings, prompt: 'Continue the workflow', reuse: true, previousSessionId: sessionId });
+    await assert.rejects(hub.restartConversation(sessionId, assert.fail, assert.fail), busy);
+    await assert.rejects(hub.compact(sessionId), busy);
+    assert.equal((await reused).sessionId, sessionId);
 
     const compacting = Promise.withResolvers();
     session.rpc.history.compact = options => {

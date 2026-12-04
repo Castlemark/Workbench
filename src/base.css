@@ -263,10 +263,10 @@ aside > .list-group:not(:has(> details[open])) { flex-grow: 0; }
 }
 @media (forced-colors: none) {
     @supports (animation-timeline: scroll(self block)) {
-        :where(.scroll-edge-fade, .chat-log, .chat-pending-requests, .chat-subagents ul, .completion-dialog form,
+        :where(.scroll-edge-fade, .surface-scroll-body, .chat-log, .chat-pending-requests, .chat-subagents ul, .completion-dialog form,
             .chat-prompt-preview > pre, .chat-request-details > pre, .chat-card pre:not(.chat-summary-detail.permission pre),
             .picker-section-list, .scroll-popover-body, dialog:modal:not(.chat-frame, :has(> .surface-scroll-body)),
-            .item-preview-body, .node-tickets, .context, .document-preview > .markdown-body,
+            .node-tickets, .context,
             .graph-viewport, .file-change pre, .markdown-body pre:not(.chat-card pre), .markdown-body table) {
             --scroll-edge-fade-size: 16px;
             --scroll-edge-axis: block;
@@ -363,12 +363,14 @@ dialog.neutral-dialog.new-work-dialog { max-width: 520px; }
 :is(.surface-reveal, dialog.chat-dialog) {
     --surface-hidden-transform: translateY(6px) scale(.98);
     --surface-reveal-duration: 250ms;
+    --surface-reveal-easing: ease-out;
+    --surface-dismiss-easing: ease-in;
     transform-origin: top center;
 }
 .surface-reveal.surface-fade { --surface-hidden-transform: none; }
 @container workbench-motion style(--motion: full) {
-    .surface-reveal { animation: surface-reveal var(--surface-reveal-duration) ease-out both; }
-    :is(.surface-reveal, dialog.chat-dialog[data-presentation="inline"][open])[data-leaving] { animation: surface-dismiss var(--fold-duration) ease-in both; }
+    .surface-reveal { animation: surface-reveal var(--surface-reveal-duration) var(--surface-reveal-easing) both; }
+    :is(.surface-reveal, dialog.chat-dialog[data-presentation="inline"][open])[data-leaving] { animation: surface-dismiss var(--fold-duration) var(--surface-dismiss-easing) both; }
     .project-chevron { transition: rotate var(--fold-duration) var(--fold-easing); }
     .picker-popover {
         opacity: 0;

@@ -7,6 +7,7 @@ import { promisify } from 'node:util';
 const exec = promisify(execFile);
 const xml = value => value.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;');
 const nugetSource = 'https://api.nuget.org/v3/index.json';
+export const nugetAssetsVersions = Object.freeze([3, 4]);
 
 async function localFolder(folder) {
     try {
@@ -73,7 +74,8 @@ async function restorePackages(tooling, directory, request, plan, { signal, loca
     }
     const assets = JSON.parse(await readFile(path.join(folder, 'obj', 'project.assets.json'), 'utf8'));
     const target = assets.targets?.[plan.framework];
-    if (!target || !Object.keys(assets.packageFolders ?? {}).some(folder => path.relative(packages, folder) === ''))
+    if (!nugetAssetsVersions.includes(assets.version) || !target ||
+        !Object.keys(assets.packageFolders ?? {}).some(folder => path.relative(packages, folder) === ''))
         throw new Error('NuGet restore did not produce the expected compile assets.');
     const references = [];
     for (const [name, library] of Object.entries(target)) {

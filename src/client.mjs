@@ -14,6 +14,7 @@ import { createRequest, loadDocument } from './renderer-request.mjs';
 import { renderMarkdown } from './markdown.mjs';
 import { animateBlockSize, measureBlockSize, motionAllowed, onMotionChange } from './motion.mjs';
 import { attachTip, hideTip } from './tooltip.mjs';
+import { createWorkflowCompletion } from './workflow-completion.mjs';
 
 const $ = selector => document.querySelector(selector);
 const token = $('meta[name="workbench-token"]').content;
@@ -29,6 +30,7 @@ let busy = false;
 let activity;
 let activitySessionId;
 const closeErrors = new Map();
+const deliveryRecovery = new Map();
 const activeSection = $('#active');
 const activeContent = $('#active-content');
 activeSection.append($('#chat-template').content.cloneNode(true));
@@ -84,16 +86,47 @@ async function confirmWorkflowCompletion(work, step) {
     const actions = form.querySelector('.dialog-actions');
     const cancel = actions.querySelector('button[type="button"]');
     const deliverLabel = finishAndDeliver.querySelector('span');
-    const hasSummary = Boolean(work.project && work.sessionId);
+    const alreadyCompleted = work.currentStepId === null;
+    const hasSummary = Boolean(!alreadyCompleted && work.project && work.sessionId);
     const hasBranch = Boolean(work.workflowBranch);
     let deliveryMethod;
-    let completed = false;
-    let recordsCommitted = false;
+    let confirmationSize;
+    const completion = deliveryRecovery.get(work.id) ?? createWorkflowCompletion({
+        isCompleted: () => liveWork(work)?.currentStepId === null,
+        hasBranch,
+        async finish() {
+            const input = operation(liveWork(work), step);
+            if (!hasSummary) {
+                await update('choose', { ...input, nextStepId: null }, { throwOnFailure: true });
+                return;
+            }
+            description.hidden = true;
+            progress.hidden = false;
+            badge.hidden = false;
+            status.textContent = 'Connecting to the last agent session...';
+            status.classList.add('chat-start-progress');
+            animateBlockSize(completionDialog, confirmationSize);
+            status.focus();
+            const stream = chat.watchCompletion(work.sessionId, progress.querySelector('.chat-log'), text => { status.textContent = text; });
+            try {
+                await stream.ready;
+                status.textContent = 'Writing the workflow summary...';
+                await update('finish-workflow', input, { throwOnFailure: true });
+            } finally {
+                stream.close();
+            }
+        },
+        deliver: method => requestWorkflowDelivery(work, method)
+    });
     $('#complete-workflow-heading').textContent = work.title;
-    description.textContent = hasSummary
+    const needsCommit = completion.phase !== 'delivery';
+    description.textContent = alreadyCompleted ? needsCommit
+        ? 'The workflow is complete. Commit the completion records before delivering its branch.'
+        : 'The workflow is complete and its records are committed. You can retry branch delivery.'
+        : hasSummary
         ? 'Accept the review and save a summary alongside the tickets. Tool permissions will be allowed for this turn only.'
         : 'Accept the review and finish without a summary.';
-    if (hasBranch) description.textContent += ' Finishing commits the completion records, including any other changes in the shared dashboard file.';
+    if (hasBranch && needsCommit) description.textContent += ' This commits any other changes in the shared dashboard file too.';
     const completionDescription = description.textContent;
     description.hidden = false;
     badge.hidden = true;
@@ -101,7 +134,8 @@ async function confirmWorkflowCompletion(work, step) {
     error.hidden = true;
     actions.hidden = false;
     cancel.textContent = 'Cancel';
-    finishOnly.hidden = false;
+    finishOnly.textContent = alreadyCompleted ? 'Commit only' : 'Finish only';
+    finishOnly.hidden = alreadyCompleted && !needsCommit;
     finishOnly.disabled = false;
     finishOnly.className = 'primary';
     finishOnly.dataset.tip = hasBranch
@@ -122,50 +156,58 @@ async function confirmWorkflowCompletion(work, step) {
         if (actions.hidden) return;
         const method = event.submitter === finishAndDeliver ? deliveryMethod : undefined;
         if (event.submitter === finishAndDeliver && !method) return;
-        const from = hasSummary && !completed ? measureBlockSize(completionDialog) : 0;
         hideTip();
+        confirmationSize = hasSummary ? measureBlockSize(completionDialog) : undefined;
         completionDialog.setAttribute('closedby', 'none');
         actions.hidden = true;
         error.hidden = true;
-        let stream;
         try {
             badge.textContent = 'Working';
             badge.dataset.state = 'busy';
-            if (!completed) {
-                const input = operation(liveWork(work), step);
-                if (hasSummary) {
-                    description.hidden = true;
-                    progress.hidden = false;
-                    badge.hidden = false;
-                    status.textContent = 'Connecting to the last agent session...';
-                    status.classList.add('chat-start-progress');
-                    animateBlockSize(completionDialog, from);
-                    status.focus();
-                    stream = chat.watchCompletion(work.sessionId, progress.querySelector('.chat-log'), text => { status.textContent = text; });
-                    await stream.ready;
-                    status.textContent = 'Writing the workflow summary...';
-                    await update('finish-workflow', input, { throwOnFailure: true });
-                    stream.close();
-                } else {
-                    await update('choose', { ...input, nextStepId: null }, { throwOnFailure: true });
+            const outcome = await completion.run(method, phase => {
+                status.textContent = phase === 'commit' ? 'Committing completion records...'
+                    : phase === 'merge' ? 'Merging the workflow branch...' : `Publishing ${work.workflowBranch} to origin...`;
+                if (!hasSummary) description.textContent = status.textContent;
+            });
+            if (outcome.status === 'failed') {
+                const completed = liveWork(work)?.currentStepId === null;
+                const recordsCommitted = outcome.phase === 'delivery';
+                const retryPR = recordsCommitted && method === 'pr';
+                if (completed && hasBranch) {
+                    deliveryRecovery.set(work.id, completion);
+                    renderActive(true);
                 }
-                completed = true;
-            }
-            if (hasBranch && !recordsCommitted) {
-                status.textContent = 'Committing completion records...';
+                badge.textContent = 'Failed';
+                badge.dataset.state = 'stopped';
+                badge.hidden = false;
+                status.classList.remove('chat-start-progress');
+                status.textContent = completed ? 'Workflow completed.' : 'Workflow completion did not finish.';
+                error.textContent = outcome.error.message;
+                if (completed && hasBranch) {
+                    error.textContent = recordsCommitted
+                        ? `Completion records are committed, but delivery did not finish. ${outcome.error.message} ${retryPR ? 'Retry delivery or open the pull request manually.' : 'Resume delivery from the dashboard or deliver the branch manually.'}`
+                        : `Completion records were not committed. ${outcome.error.message} Retry from the dashboard or commit the records manually.`;
+                }
                 if (!hasSummary) description.textContent = status.textContent;
-                await requestWorkflowDelivery(work, 'commit');
-                recordsCommitted = true;
+                error.hidden = false;
+                cancel.textContent = 'Close';
+                finishOnly.hidden = true;
+                finishAndDeliver.hidden = !retryPR;
+                if (retryPR) {
+                    deliverLabel.textContent = 'Retry delivery';
+                    finishAndDeliver.dataset.tip = `Retry publishing ${work.workflowBranch} to origin and opening the GitHub pull request form.`;
+                }
+                actions.hidden = false;
+                cancel.focus();
+                return;
             }
-            if (method) {
-                status.textContent = method === 'merge' ? 'Merging the workflow branch...' : `Publishing ${work.workflowBranch} to origin...`;
-                if (!hasSummary) description.textContent = status.textContent;
-                const result = await requestWorkflowDelivery(work, method);
-                renderWorkflowDeliveryResult(hasSummary ? status : description, work, result);
+            if (deliveryRecovery.delete(work.id)) renderActive(true);
+            if (outcome.status === 'delivered') {
+                renderWorkflowDeliveryResult(hasSummary ? status : description, work, outcome.result);
                 if (method === 'merge') void request('state').then(next => applySnapshot(next)).catch(showError);
             } else {
                 status.textContent = hasSummary ? 'Workflow summary saved.' : 'Workflow completed.';
-                if (recordsCommitted) status.append(' Completion records committed. No delivery was run.');
+                if (outcome.recordsCommitted) status.append(' Completion records committed. No delivery was run.');
             }
             if (hasSummary || method === 'pr') {
                 badge.textContent = 'Saved';
@@ -175,28 +217,11 @@ async function confirmWorkflowCompletion(work, step) {
             }
             completionDialog.close();
         } catch (failure) {
-            badge.textContent = 'Failed';
-            badge.dataset.state = 'stopped';
-            badge.hidden = false;
-            status.classList.remove('chat-start-progress');
-            status.textContent = completed ? 'Workflow completed.' : 'Workflow completion did not finish.';
-            const retryPR = recordsCommitted && method === 'pr';
-            error.textContent = completed
-                ? `${recordsCommitted ? 'Completion records are committed, but delivery did not finish.' : 'Completion records were not committed.'} ${failure.message} ${retryPR ? 'Retry delivery or open the pull request manually.' : recordsCommitted ? 'Deliver the branch manually.' : 'Commit the completion records in Git before delivering the branch manually.'}`
-                : failure.message;
-            if (!hasSummary) description.textContent = status.textContent;
+            error.textContent = failure.message;
             error.hidden = false;
-            cancel.textContent = 'Close';
-            finishOnly.hidden = true;
-            finishAndDeliver.hidden = !retryPR;
-            if (retryPR) {
-                deliverLabel.textContent = 'Retry delivery';
-                finishAndDeliver.dataset.tip = `Retry publishing ${work.workflowBranch} to origin and opening the GitHub pull request form.`;
-            }
             actions.hidden = false;
             cancel.focus();
         } finally {
-            stream?.close();
             completionDialog.setAttribute('closedby', 'any');
         }
     };
@@ -205,23 +230,25 @@ async function confirmWorkflowCompletion(work, step) {
     if (!hasBranch) return;
     try {
         const { mode } = await request('settings/workflow-delivery');
-        if (!completionDialog.open || form.onsubmit !== submitCompletion || actions.hidden || finishOnly.hidden) return;
+        if (!completionDialog.open || form.onsubmit !== submitCompletion || actions.hidden || !error.hidden) return;
         if (mode === 'merge' || mode === 'pr') {
             deliveryMethod = mode;
             if (mode === 'pr') {
-                deliverLabel.textContent = 'Finish, push, and open PR';
-                description.textContent = `${completionDescription} This action pushes ${work.workflowBranch} to origin and opens GitHub's pull request form. Finish only does not push.`;
+                deliverLabel.textContent = alreadyCompleted ? 'Push and open PR' : 'Finish, push, and open PR';
+                description.textContent = `${completionDescription} This action pushes ${work.workflowBranch} to origin and opens GitHub's pull request form.${finishOnly.hidden ? '' : ` ${finishOnly.textContent} does not push.`}`;
+            } else if (alreadyCompleted) {
+                deliverLabel.textContent = needsCommit ? 'Commit and merge' : 'Merge locally';
             }
             finishAndDeliver.dataset.tip = mode === 'merge'
-                ? `Commit the completion records, then fast-forward ${work.targetBranch} locally. Nothing is pushed.`
-                : `Commit the completion records, push ${work.workflowBranch} to origin, then open the GitHub pull request form.`;
+                ? `${needsCommit ? 'Commit the completion records, then fast-forward' : 'Fast-forward'} ${work.targetBranch} locally. Nothing is pushed.`
+                : `${needsCommit ? 'Commit the completion records, push' : 'Push'} ${work.workflowBranch} to origin, then open the GitHub pull request form.`;
             finishOnly.className = 'quiet';
             finishAndDeliver.hidden = finishAndDeliver.disabled = false;
             if (document.activeElement === cancel) finishAndDeliver.focus();
         }
     } catch (failure) {
-        if (completionDialog.open && form.onsubmit === submitCompletion && !actions.hidden && !finishOnly.hidden) {
-            error.textContent = `Could not load workflow delivery settings. You can still finish without delivering. ${failure.message}`;
+        if (completionDialog.open && form.onsubmit === submitCompletion && !actions.hidden && error.hidden) {
+            error.textContent = `Could not load workflow delivery settings. ${failure.message}`;
             error.hidden = false;
         }
     }
@@ -465,7 +492,7 @@ function showItemPreview(row) {
         return;
     }
     itemPreview.className = `item-preview preview-panel speech-bubble surface-reveal surface-fade ${workflow.accent}`;
-    const body = element('div', undefined, 'item-preview-body');
+    const body = element('div', undefined, 'item-preview-body surface-scroll-body');
     body.append(
         element('p', `${workflow.title.toUpperCase()} / ${work.closed ? 'CLOSED' : work.currentStepId === null ? 'COMPLETED' : 'IN PROGRESS'}`, 'eyebrow'),
         element('h3', work.title),
@@ -651,38 +678,43 @@ function renderActive(force = false) {
         return;
     }
     const references = work ? referenceContext(state) : undefined;
-    const key = JSON.stringify([work, workflow, references && { ...references, documents: [...references.documents] }, state.currentBranch]);
+    const referenceKey = references && { ...references, documents: [...references.documents] };
+    const key = JSON.stringify([work, workflow, referenceKey, state.currentBranch]);
     if (!force && key === activeView?.key) return;
     const sameWork = work && activeView?.workId === work.id;
-    const oldGraph = sameWork && active.querySelector(':scope > .graph-viewport');
+    const oldGraph = sameWork && activeView.graph?.parentNode === active ? activeView.graph : null;
     const graphKey = work && graphRenderKey(workflow, work);
     const reuseGraph = oldGraph && activeView.graphKey === graphKey;
     const scroll = oldGraph ? [oldGraph.scrollLeft, oldGraph.scrollTop] : null;
     const focused = oldGraph?.contains?.(document.activeElement) ? document.activeElement : null;
     const stopGraphMotion = reuseGraph ? activeView.stopGraphMotion : undefined;
     if (!reuseGraph) activeView?.stopGraphMotion?.();
-    activeView = { key, graphKey, workId: work?.id, stopGraphMotion };
+    const oldContext = sameWork && activeView.context?.parentNode === active ? activeView.context : null;
+    const contextKey = work && JSON.stringify([work.history, work.inferredHistory, work.project, work.context, workflow, referenceKey]);
+    const reuseContext = oldContext && !force && activeView.contextKey === contextKey;
+    activeView = { key, graphKey, contextKey, workId: work?.id, stopGraphMotion };
     chat.closeInline();
-    active.replaceChildren();
     active.className = '';
     if (!work) {
         const empty = element('div', undefined, 'empty');
         empty.append(element('p', 'LESS GUESSWORK. MORE MOMENTUM.', 'eyebrow'),
             element('h2', 'Make room for focused work.'),
             element('p', 'Choose a path above, describe the work, and move through each skill with a clear next step.'));
-        active.append(empty);
+        active.replaceChildren(empty);
         return;
     }
+    const beforeGraph = document.createDocumentFragment();
+    const afterGraph = document.createDocumentFragment();
     active.classList.add(workflow.accent);
-    active.append(element('p', `${workflow.title.toUpperCase()} / ${work.closed ? 'CLOSED' : work.currentStepId === null ? 'COMPLETED' : 'IN PROGRESS'}`, 'eyebrow'));
+    beforeGraph.append(element('p', `${workflow.title.toUpperCase()} / ${work.closed ? 'CLOSED' : work.currentStepId === null ? 'COMPLETED' : 'IN PROGRESS'}`, 'eyebrow'));
     const heading = element('div', undefined, 'active-heading');
     heading.append(element('h2', work.title, 'active-title'), closeControl(work));
-    active.append(heading, renderSummary(work, workflow, (prompt, button) => { void copyHandoff(prompt, button); }));
+    beforeGraph.append(heading, renderSummary(work, workflow, (prompt, button) => { void copyHandoff(prompt, button); }));
     if (work.workflowBranch && work.currentStepId !== null) {
-        active.append(element('p', state.currentBranch === work.workflowBranch ? `Workflow branch: ${work.workflowBranch}`
+        beforeGraph.append(element('p', state.currentBranch === work.workflowBranch ? `Workflow branch: ${work.workflowBranch}`
             : `Tickets may be out of date. Check out ${work.workflowBranch} before sending a workflow skill.`, 'hint'));
     }
-    if (!work.closed && work.currentStepId === null && work.completionSummary) active.append(renderCompletionSummary(work));
+    if (!work.closed && work.currentStepId === null && work.completionSummary) beforeGraph.append(renderCompletionSummary(work));
     const current = workflow.steps.find(step => step.id === work.currentStepId);
     const flow = reuseGraph ? oldGraph : renderGraph(workflow, work, {
         center: !scroll,
@@ -698,17 +730,9 @@ function renderActive(force = false) {
             openStepChat(latest, step, workflow, () => update('choose', { ...operation(liveWork(work), current), nextStepId: step.id }));
         }
     });
-    active.append(flow);
-    if (!reuseGraph) activeView.stopGraphMotion = observeWorkflowMotion(flow);
-    if (scroll) flow.scrollTo(...scroll);
-    if (focused) {
-        const stepId = focused.dataset.stepId;
-        const nextFocus = reuseGraph ? focused : stepId ? flow.querySelector(`[data-step-id="${CSS.escape(stepId)}"]:enabled`) ?? flow : flow;
-        nextFocus.focus({ preventScroll: true });
-    }
-    active.append(element('p', 'Thicker green arrows mark confirmed transitions. Dotted grey arrows lead to or from steps that were not chosen. Scroll the chart to see every branch and loop.', 'hint'));
+    afterGraph.append(element('p', 'Thicker green arrows mark confirmed transitions. Dotted grey arrows lead to or from steps that were not chosen. Scroll the chart to see every branch and loop.', 'hint'));
     if (work.inferredHistory?.length) {
-        active.append(element('p', '“From artifacts” marks progress inferred from the tracker, not confirmed skill runs. New steps use the same invocation and confirmation controls.', 'hint'));
+        afterGraph.append(element('p', '“From artifacts” marks progress inferred from the tracker, not confirmed skill runs. New steps use the same invocation and confirmation controls.', 'hint'));
     }
     const openChat = (label, className = 'quiet') => {
         const node = element('button', label, `${className} open-chat`);
@@ -717,15 +741,21 @@ function renderActive(force = false) {
         return node;
     };
     if (work.closed) {
-        active.append(element('h3', 'Workflow closed.'), element('p', work.project
+        afterGraph.append(element('h3', 'Workflow closed.'), element('p', work.project
             ? 'The spec/map and tickets are marked won\'t do. This is not a successful completion or accepted review.'
             : 'This dashboard item is closed. No linked tracker files exist.', 'hint'));
     } else if (!current) {
-        active.append(element('h3', 'Workflow complete.'), element('p', work.inferredHistory?.at(-1)?.nextStepId === null
+        afterGraph.append(element('h3', 'Workflow complete.'), element('p', work.inferredHistory?.at(-1)?.nextStepId === null
             ? 'The spec/map and all tickets are marked done. Start another work item when you are ready.'
             : 'Chosen path confirmed and review accepted. Start another work item when you are ready.', 'hint'));
         if (work.sessionId) {
-            active.append(openChat('View last chat'));
+            afterGraph.append(openChat('View last chat'));
+        }
+        if (deliveryRecovery.has(work.id)) {
+            const retry = element('button', 'Resume branch delivery', 'quiet');
+            retry.type = 'button';
+            retry.onclick = () => { void confirmWorkflowCompletion(work); };
+            afterGraph.append(retry);
         }
     } else {
         const detail = element('div', undefined, 'detail');
@@ -760,15 +790,31 @@ function renderActive(force = false) {
                 detail.append(element('p', work.error));
             }
         }
-        active.append(detail);
+        afterGraph.append(detail);
     }
-    const context = renderContext(work, workflow, references, {
+    const context = reuseContext ? oldContext : renderContext(work, workflow, references, {
         onSave: context => update('context', { revision: state.revision, workId: work.id, context }),
         onSaveOutcomeNotes: (historyIndex, notes) => update('outcome-notes', { revision: state.revision, workId: work.id, historyIndex, notes }),
         rerender: () => renderActive(true),
         loadGit: workId => request(`git?${new URLSearchParams({ workId })}`)
     });
-    active.append(context);
+    for (const child of [...active.children]) {
+        if (!(reuseGraph && child === flow) && !(reuseContext && child === context)) child.remove();
+    }
+    if (!reuseGraph) active.prepend(flow);
+    flow.before(beforeGraph);
+    flow.after(afterGraph);
+    if (!reuseContext) active.append(context);
+    Object.assign(activeView, { graph: flow, context });
+    if (!reuseGraph) {
+        activeView.stopGraphMotion = observeWorkflowMotion(flow);
+        if (scroll) flow.scrollTo(...scroll);
+        if (focused) {
+            const stepId = focused.dataset.stepId;
+            const nextFocus = stepId ? flow.querySelector(`[data-step-id="${CSS.escape(stepId)}"]:enabled`) ?? flow : flow;
+            nextFocus.focus({ preventScroll: true });
+        }
+    }
 }
 
 function selectedWorkflow() {

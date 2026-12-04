@@ -161,12 +161,18 @@ export function createChatSession(token, onChange, EventStream) {
         setLoading(false);
     }
 
+    function clearPendingDraft(message) {
+        const clear = message.clearDraft;
+        message.clearDraft = undefined;
+        clear?.();
+    }
+
     function acknowledge(id, delivered = true) {
         const message = pending.get(id);
         if (!message) return;
         pending.delete(id);
         message.bubble.remove();
-        if (delivered) message.clearDraft?.();
+        if (delivered) clearPendingDraft(message);
         if (conversation?.sessionId && conversation.turnId === id) {
             conversation = { ...conversation, turnId: undefined };
             onChange();
@@ -249,16 +255,18 @@ export function createChatSession(token, onChange, EventStream) {
                 }
             });
         },
-        beginSubmission(resume = false) {
+        async submit(resume, perform) {
             const ticket = { resume };
             submission = ticket;
             onChange();
-            return ticket;
-        },
-        endSubmission(ticket) {
-            if (submission !== ticket) return;
-            submission = undefined;
-            onChange();
+            try {
+                return await perform();
+            } finally {
+                if (submission === ticket) {
+                    submission = undefined;
+                    onChange();
+                }
+            }
         },
         requireRecovery(check) {
             recovery = check;
@@ -298,9 +306,7 @@ export function createChatSession(token, onChange, EventStream) {
             if (scope !== expected) return;
             if (firstTurn) attachConversation(result.sessionId);
             if (pending.has(id)) {
-                const clearDraft = message.clearDraft;
-                message.clearDraft = undefined;
-                clearDraft();
+                clearPendingDraft(message);
                 return { state: 'sent' };
             }
         }

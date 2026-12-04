@@ -141,6 +141,33 @@ test('activating a prepared project publishes its dashboard and closes the old s
     assert.deepEqual(await (await state(await token())).json(), { project: 'new' });
 });
 
+test('a session write cannot dispatch after a project switch during ownership lookup', async t => {
+    const lookupStarted = Promise.withResolvers();
+    const ownership = Promise.withResolvers();
+    let aborts = 0;
+    const live = await serveWorkbench({
+        async ownsSession() {
+            lookupStarted.resolve();
+            return ownership.promise;
+        }
+    }, assert.fail, { abort: () => { aborts++; } });
+    t.after(() => live.close());
+    const page = await (await fetch(live.url)).text();
+    const token = page.match(/name="workbench-token" content="([^"]+)"/)[1];
+    const pending = fetch(new URL('api/agent/abort', live.url), {
+        method: 'POST',
+        headers: { 'X-Workbench-Token': token, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sessionId: 'old-session' }),
+        signal: AbortSignal.timeout(5000)
+    });
+    await Promise.race([lookupStarted.promise, pending.then(response => assert.fail(`Unexpected response: ${response.status}`))]);
+    live.setProject({}, null);
+    ownership.resolve(true);
+    const response = await pending;
+    assert.equal(response.status, 403);
+    assert.equal(aborts, 0);
+});
+
 test('an open side tab reloads only when Workbench comes back with a fresh token', async () => {
     const token = 'a'.repeat(64);
     const replacement = 'b'.repeat(64);

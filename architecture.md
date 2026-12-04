@@ -218,9 +218,11 @@ For a branch-backed workflow, both finish actions commit completion records
 after acceptance. **Finish only** stops after the local commit; the configured
 delivery action can fast-forward locally or, when explicitly confirmed, push only
 the workflow branch to `origin` without force and open GitHub's compare form.
-A later commit or delivery failure leaves acceptance intact. A failed PR
-delivery can be retried from the completion dialog without rerunning the summary
-or commit.
+A later commit or delivery failure leaves acceptance intact. The
+[completion coordinator](src/workflow-completion.mjs) tracks the remaining
+phase. Retry a failed PR in the dialog or resume from the completed item
+without repeating successful phases. Recovery state lives in the current
+dashboard and is lost on reload.
 
 [Step delivery rules](src/step-state.mjs) are shared by the store, dashboard,
 graph, and chat. Live session activity is separate: an acknowledged step can
@@ -409,9 +411,11 @@ reports partial results rather than treating missing generated source as
 definitive.
 
 The adapter first checks for matching local compile assets, including for
-centrally managed or locked packages, in NuGet assets file formats 3 and 4.
-That check does not restore packages or load analyzer assemblies.
-For single-target .NET 5+ C# projects without
+centrally managed or locked packages. Both saved and generated assets use the
+same supported version list (NuGet formats 3 and 4). Saved assets are checked against the evaluated
+project and lock file, while generated assets must come from the isolated
+restore directory. Checking saved assets does not restore packages or load
+analyzer assemblies. For single-target .NET 5+ C# projects without
 usable assets, evaluation can return a package plan for literal minimum or exact
 `PackageReference` versions and default asset metadata.
 [Analysis restore](src/dotnet-restore.mjs) owns local and consented restore,

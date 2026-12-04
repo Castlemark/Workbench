@@ -7,7 +7,7 @@
 .summary-facts a { color: var(--info); font-weight: 600; }
 .item-preview { position: fixed; z-index: 15; display: flex; flex-direction: column; width: min(520px, calc(100vw - 16px)); max-height: calc(100vh - 16px); border-top: 3px solid var(--accent); }
 .item-preview[hidden], #create-form :is(label, textarea)[hidden] { display: none; }
-.item-preview-body { min-height: 0; overflow-y: auto; padding: 12px 14px 0; }
+.item-preview-body { padding: 12px 14px 0; }
 .item-preview[data-wedge="top"] { --bubble-bg: var(--accent); --bubble-border: var(--accent); --wedge-border: 3px; }
 .item-preview .eyebrow { margin: 0; color: var(--accent); }
 .item-preview h3 { margin: 4px 0 10px; font-size: 15px; overflow-wrap: anywhere; }

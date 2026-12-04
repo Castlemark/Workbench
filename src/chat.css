@@ -46,7 +46,7 @@ dialog.chat-frame::backdrop { background: rgb(8 8 14 / 70%); }
 @container workbench-motion style(--motion: full) {
     dialog.chat-dialog:not([data-presentation="inline"]) {
         --chat-popup-duration: var(--fold-duration);
-        --chat-popup-easing: ease-in;
+        --chat-popup-easing: var(--surface-dismiss-easing);
         opacity: 0;
         transform: var(--surface-hidden-transform);
         transition: opacity var(--chat-popup-duration) var(--chat-popup-easing),
@@ -56,20 +56,20 @@ dialog.chat-frame::backdrop { background: rgb(8 8 14 / 70%); }
     }
     dialog.chat-dialog:modal {
         --chat-popup-duration: var(--surface-reveal-duration);
-        --chat-popup-easing: ease-out;
+        --chat-popup-easing: var(--surface-reveal-easing);
         opacity: 1;
         transform: none;
     }
     dialog.chat-dialog:not([open]) { pointer-events: none; }
     dialog.chat-dialog::backdrop {
         opacity: 0;
-        transition: opacity var(--fold-duration) ease-in, display var(--fold-duration) allow-discrete,
+        transition: opacity var(--fold-duration) var(--surface-dismiss-easing), display var(--fold-duration) allow-discrete,
             overlay var(--fold-duration) allow-discrete;
     }
     dialog.chat-dialog:modal::backdrop {
         opacity: 1;
         transition-duration: var(--surface-reveal-duration);
-        transition-timing-function: ease-out;
+        transition-timing-function: var(--surface-reveal-easing);
     }
     @starting-style {
         dialog.chat-dialog:modal { opacity: 0; transform: var(--surface-hidden-transform); }
@@ -128,7 +128,7 @@ dialog.chat-frame::backdrop { background: rgb(8 8 14 / 70%); }
 .chat-log { --chat-bubble-width: min(39.6rem, 96.8%); flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: var(--chat-log-block-padding, 18px) var(--chat-log-inline-padding, 20px); scroll-padding-block: var(--chat-log-block-padding, 18px); display: flex; flex-direction: column; gap: 10px; }
 .chat-history-pager { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; min-height: 1.5em; overflow-anchor: none; }
 #chat-dialog:has(.chat-read-only:not([hidden])) #chat-log { padding-block-end: calc(var(--chat-log-block-padding, 18px) + var(--chat-read-only-height)); }
-.chat-body { display: flex; flex: 1; flex-direction: column; min-block-size: 0; }
+.chat-body { display: flex; flex: 1; flex-direction: column; min-block-size: 0; overflow: clip; }
 #chat-feedback:not([hidden]) { padding: 8px 20px; border-block-end: 1px solid var(--line); }
 .chat-loading:not([hidden]) { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--muted); font-size: 13px; }
 .chat-body:has(.chat-start-feedback) #chat-feedback:not(:has(#chat-reopen-error:not([hidden]))) { display: none; }

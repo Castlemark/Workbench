@@ -1,0 +1,4 @@
+{
+  "package": "${productName}-${version}-${os}-${arch}.${ext}",
+  "installer": "${productName}-Setup-${version}-${os}-${arch}.${ext}"
+}

@@ -14,8 +14,10 @@ npm run test:renderer
 ```
 
 The Node suite covers the store, HTTP interface, agent hub, and project list.
-The Electron suite runs independent `setup`, `dashboard`, `chat`, and
-`completion` journeys with fresh processes and stubbed Copilot sessions.
+The Electron suite runs independent journeys with fresh processes and stubbed
+Copilot sessions. Desktop updates and computer-use acquisition checks live
+in [renderer-release-journeys.mjs](scripts/renderer-release-journeys.mjs)
+and use the same dashboard harness as the other journeys.
 Run one journey with `npm run test:renderer -- chat`, for example.
 Use `npm run test:renderer -- links` for link behavior in both desktop and
 side-tab modes. On an interactive desktop, `npm run test:browser-smoke` opens
@@ -64,6 +66,9 @@ the existing tag) rather than bumping the version again.
 
 To package locally without publishing, run `npm ci` and then `npm run package`
 on the target OS. Output goes to `dist/`.
+Release CI checks the actual packages against the same artifact names the
+desktop update checker uses. It checks each platform's output before upload
+and checks the complete set again before creating a tag.
 
 ## README goals
 

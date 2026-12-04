@@ -162,6 +162,7 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
     const live = new Map();
     const restartingConversations = new Set();
     const sendingTurns = new Map();
+    const hasDelivery = entry => sendingTurns.has(entry.sessionId) || entry.deliveries > 0;
     const attaching = new Map();
     const savedStatuses = new Map();
     // Test harness only: neither effective policy nor a compatible plugin is available to the production host.
@@ -931,7 +932,11 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
         }
     }
 
-    async function start({ previousSessionId = null, reuse = false, settings: requested, prompt, skill, attachments, acquireSessionId, generatedRequest }) {
+    function start(input) {
+        return trackSend(input.reuse && input.previousSessionId, () => startTurn(input));
+    }
+
+    async function startTurn({ previousSessionId = null, reuse = false, settings: requested, prompt, skill, attachments, acquireSessionId, generatedRequest }) {
         const settings = validateSettings(requested, await loadCatalog());
         const files = validateAttachments(attachments);
         requireValue(typeof prompt === 'string' && prompt.trim(), 'A prompt is required.');
@@ -968,18 +973,24 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
         }
     }
 
-    async function send(sessionId, input, options) {
-        if (!sessionId) return deliverTurn(sessionId, input, options);
+    async function trackSend(sessionId, perform) {
+        if (!sessionId) return perform();
         requireValue(!restartingConversations.has(sessionId), 'Wait for the conversation to finish closing.', 'SESSION_BUSY');
         sendingTurns.set(sessionId, (sendingTurns.get(sessionId) ?? 0) + 1);
         try {
-            await options?.assertOwned?.();
-            return await deliverTurn(sessionId, input, options);
+            return await perform();
         } finally {
             const count = sendingTurns.get(sessionId) - 1;
             if (count) sendingTurns.set(sessionId, count);
             else sendingTurns.delete(sessionId);
         }
+    }
+
+    function send(sessionId, input, options) {
+        return trackSend(sessionId, async () => {
+            if (sessionId) await options?.assertOwned?.();
+            return deliverTurn(sessionId, input, options);
+        });
     }
 
     async function deliverTurn(sessionId, { prompt, attachments, mode, clientTurnId, skill, command, resume }, { workflowChat = false, firstTurn } = {}) {
@@ -1064,7 +1075,7 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
 
     function chatIsIdle(entry) {
         return live.get(entry.sessionId) === entry && ['idle', 'stopped'].includes(entry.status) &&
-            !entry.pending.size && !entry.deliveries && !entry.configuring && !entry.compacting &&
+            !entry.pending.size && !hasDelivery(entry) && !entry.configuring && !entry.compacting &&
             !entry.summarizing && !entry.deleting && !entry.assisting.size;
     }
 
@@ -1296,7 +1307,7 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
     async function summarize(sessionId, prompt) {
         const entry = await attachWithoutDesktop(sessionId);
         requireValue(!entry.connection.client, 'Automatic summaries are unavailable in desktop computer use chats.', 'FORBIDDEN');
-        const busy = () => entry.status === 'busy' || entry.deliveries || entry.configuring
+        const busy = () => entry.status === 'busy' || hasDelivery(entry) || entry.configuring
             || entry.compacting || entry.pending.size || entry.assisting.size;
         const busyMessage = 'Wait for the current agent turn to finish before generating a summary.';
         requireValue(!entry.summarizing && !busy(), busyMessage, 'SESSION_BUSY');
@@ -1609,7 +1620,7 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
     async function compact(sessionId) {
         const entry = await attach(sessionId);
         requireValue(!entry.summarizing, 'Wait for the workflow summary to finish.', 'SESSION_BUSY');
-        const busy = () => sendingTurns.has(sessionId) || entry.status === 'busy' || entry.deliveries || entry.pending.size || entry.assisting.size;
+        const busy = () => entry.status === 'busy' || hasDelivery(entry) || entry.pending.size || entry.assisting.size;
         const message = 'Wait until the agent is idle before compacting the conversation.';
         requireValue(!entry.compacting && !busy(), message, 'SESSION_BUSY');
         entry.compacting = true;
@@ -1692,7 +1703,7 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
         return live.has(sessionId) || Boolean(await (await client()).getSessionMetadata(sessionId));
     }
 
-    const idleForClosing = entry => ['idle', 'stopped'].includes(entry.status) && !entry.pending.size && !entry.deliveries
+    const idleForClosing = entry => ['idle', 'stopped'].includes(entry.status) && !entry.pending.size && !hasDelivery(entry)
         && !entry.configuring && !entry.compacting && !entry.summarizing && !entry.assisting.size && !entry.desktopConnecting;
 
     async function restartConversation(sessionId, unlink, assertActive) {
@@ -1775,7 +1786,8 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
         await Promise.all(closingDesktopSessions.values());
     }
 
-    const busyCount = () => [...live.values()].filter(entry => entry.status === 'busy' || entry.pending.size || entry.compacting || entry.summarizing).length;
+    const busyCount = () => [...live.values()].filter(entry =>
+        entry.status === 'busy' || hasDelivery(entry) || entry.pending.size || entry.compacting || entry.summarizing).length;
 
     const activity = () => Object.fromEntries([...live.values()].map(entry => [entry.sessionId, {
         status: entry.pending.size ? 'waiting' : entry.status,

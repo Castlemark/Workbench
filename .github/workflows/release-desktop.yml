@@ -56,16 +56,15 @@ jobs:
           - runner: windows-latest
             platform: win
             arch: x64
-            extension: zip
+            target: win32-x64
           - runner: macos-15
             platform: mac
             arch: arm64
-            extension: dmg
+            target: darwin-arm64
           - runner: ubuntu-24.04
             platform: linux
             arch: x64
-            artifact_arch: x86_64
-            extension: AppImage
+            target: linux-x64
     runs-on: ${{ matrix.runner }}
     env:
       VERSION: ${{ inputs.version }}
@@ -83,16 +82,12 @@ jobs:
         run: npm version "$VERSION" --no-git-tag-version --ignore-scripts
       - name: Package desktop app
         run: npm run package -- --${{ matrix.platform }} --${{ matrix.arch }}
+      - name: Verify and stage desktop assets
+        run: node scripts/verify-release-assets.mjs "${{ inputs.version }}" dist "${{ matrix.target }}" verified-assets
       - uses: actions/upload-artifact@v6
         with:
           name: desktop-${{ matrix.platform }}-${{ matrix.arch }}
-          path: dist/Workbench-${{ inputs.version }}-*-${{ matrix.artifact_arch || matrix.arch }}.${{ matrix.extension }}
-          if-no-files-found: error
-      - uses: actions/upload-artifact@v6
-        if: matrix.platform == 'win'
-        with:
-          name: desktop-win-${{ matrix.arch }}-installer
-          path: dist/Workbench-Setup-${{ inputs.version }}-win-${{ matrix.arch }}.exe
+          path: verified-assets/
           if-no-files-found: error
 
   publish:
@@ -114,6 +109,8 @@ jobs:
           pattern: desktop-*
           path: release-assets
           merge-multiple: true
+      - name: Verify all release assets before tagging
+        run: node scripts/verify-release-assets.mjs "$VERSION" release-assets
       - name: Write changelog from commit history
         shell: bash
         run: |

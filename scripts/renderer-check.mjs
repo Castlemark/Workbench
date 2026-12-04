@@ -13,6 +13,7 @@ import { workflowCatalog, workflows } from '../src/workflows.mjs';
 import { createComputerUseFixture } from './fixtures/computer-use-acquisition.mjs';
 import { releaseUrl, releaseZip, validSigner } from './fixtures/computer-use-release.mjs';
 import manifest from '../package.json' with { type: 'json' };
+import { checkComputerUseDownload, checkComputerUseRelease, checkUpdateNotifications } from './renderer-release-journeys.mjs';
 
 const workflow = workflows[0];
 const work = {
@@ -545,8 +546,7 @@ async function checkBubbleTails(contents) {
 
 let computerUseFixture;
 let computerUseReleaseFixture;
-let fixturePolicy;
-let fixtureRetrievals = 0;
+const acquisition = { retrievals: 0, policy: undefined };
 const openedWebLinks = [];
 const webLinkDispatch = new EventEmitter();
 async function openDashboard(desktopWindow = journey === 'dashboard') {
@@ -554,7 +554,7 @@ async function openDashboard(desktopWindow = journey === 'dashboard') {
     const zoomFactor = desktopWindow ? 1.2 : 1.25;
     let active = false;
     const projectHub = computerUseFixture ? createAgentHub({
-        repo: project.path, computerUse: { ...computerUseFixture, policy: () => fixturePolicy,
+        repo: project.path, computerUse: { ...computerUseFixture, policy: () => acquisition.policy,
             createFixtureClient: async () => assert.fail('Settings opt-in must not create an SDK session') }
     }) : hub;
     let motionMode = 'system';
@@ -1244,6 +1244,12 @@ async function checkDashboard(contents) {
     })()`), 'An unrelated refresh preserves queue focus, the catalogue, and the active graph');
     const graphScroll = await contents.executeJavaScript(`(() => {
         const viewport = document.querySelector('.graph-viewport');
+        const context = document.querySelector('.work-context');
+        const removed = new Set();
+        const observer = new MutationObserver(records => records.forEach(record =>
+            record.removedNodes.forEach(node => removed.add(node))));
+        observer.observe(viewport.parentNode, { childList: true });
+        Object.assign(window.dashboardFixture, { context, removed, observer });
         viewport.scrollLeft = viewport.scrollWidth;
         viewport.focus({ preventScroll: true });
         return viewport.scrollLeft;
@@ -1252,8 +1258,13 @@ async function checkDashboard(contents) {
     work.title = 'Updated renderer fixture';
     await contents.executeJavaScript(`document.querySelector('#refresh').click()`);
     await until(`document.querySelector('.active-title').textContent === 'Updated renderer fixture'`);
-    assert.ok(await contents.executeJavaScript(`window.dashboardFixture.viewport === document.querySelector('.graph-viewport')`),
-        'Changing the dashboard heading does not rebuild the graph');
+    assert.ok(await contents.executeJavaScript(`(() => {
+        const { viewport, context, removed, observer } = window.dashboardFixture;
+        observer.disconnect();
+        return !removed.has(viewport) && !removed.has(context)
+            && viewport === document.querySelector('.graph-viewport')
+            && context === document.querySelector('.work-context') && document.activeElement === viewport;
+    })()`), 'Changing the dashboard heading leaves the focused graph and work context mounted');
     work.project = { ...work.project, tickets: [{ ...work.project.tickets[0], title: 'Updated graph ticket' }, ...work.project.tickets.slice(1)] };
     await contents.executeJavaScript(`document.querySelector('#refresh').click()`);
     await until(`document.querySelector('.graph-viewport')?.textContent.includes('Updated graph ticket')`);
@@ -4178,116 +4189,18 @@ async function checkCompletion(contents) {
     assert.ok(await contents.executeJavaScript(`document.querySelector('#finish-and-deliver:not([hidden])').textContent.includes('Retry delivery')
         && document.querySelector('#completed-work [data-work-id="false-2"]')`), 'A failed push leaves the workflow completed and offers retry');
     assert.ok(!openedWebLinks.includes(fixtureCompareUrl), 'A failed push does not open GitHub');
+    await contents.executeJavaScript(`document.querySelector('${completionDialog} .dialog-close').click()`);
+    await until(`!document.querySelector('${completionDialog}').open`);
+    await contents.executeJavaScript(`[...document.querySelectorAll('#active-content button')]
+        .find(button => button.textContent === 'Resume branch delivery').click()`);
+    await until(`document.querySelector('#finish-and-deliver:not([disabled])')?.textContent.includes('Push and open PR')
+        && document.querySelector('#finish-workflow-only').hidden`);
     await contents.executeJavaScript(`document.querySelector('#finish-and-deliver').click()`);
     await until(`!document.querySelector('${completionDialog}').open`);
     assert.equal(prDeliveryCalls, 2);
     assert.equal(workflowCommitCalls, 3);
     assert.equal(completionSummaryCalls, 3);
     assert.deepEqual(openedWebLinks.filter(url => url === fixtureCompareUrl), [fixtureCompareUrl], 'Successful retry opens GitHub once');
-}
-
-async function checkUpdateNotifications(contents) {
-    const execute = source => contents.executeJavaScript(source);
-    const setReducedMotion = value => contents.debugger.sendCommand('Emulation.setEmulatedMedia', {
-        features: [{ name: 'prefers-reduced-motion', value }]
-    });
-    const animation = `getComputedStyle(document.querySelector('#update-dialog form')).animationName`;
-    await execute(`document.querySelector('#settings-button').click()`);
-    await until(`document.querySelector('#settings-update-action').checkVisibility()`);
-    await execute(`document.querySelector('#settings-update-action').click()`);
-    await until(`document.querySelector('#settings-update-status').textContent === "You're up to date."`);
-    assert.ok(await execute(`!document.querySelector('#update-dialog').open`));
-    await setReducedMotion('no-preference');
-    await releaseNotifications.launch();
-    await until(`document.querySelector('#update-dialog').open`);
-    assert.equal(await execute(animation), 'surface-reveal', 'The launch notification uses the shared reveal with full motion');
-    await setReducedMotion('reduce');
-    await until(`${animation} === 'none'`);
-    assert.ok(await execute(`document.querySelector('#update-dialog').open`));
-    await execute(`document.querySelector('#update-dialog button[autofocus]').click()`);
-    await until(`!document.querySelector('#update-dialog').open`);
-    for (let attempt = 0; releaseNotifications.state().prompt && attempt < 50; attempt++) await delay(20);
-    assert.equal(releaseNotifications.state().prompt, false);
-    assert.ok(await execute(`document.querySelector('#settings-button').hasAttribute('data-update-available')`));
-    assert.equal(await execute(`getComputedStyle(document.querySelector('#settings-update-icon')).display`), 'block');
-    await window.loadURL(live.url);
-    await until(`document.querySelector('#settings-update-action').textContent === 'Open release'`);
-    assert.equal(await execute(`document.querySelector('#update-dialog').open`), false);
-    await execute(`document.querySelector('#settings-button').click(); document.querySelector('#settings-update-action').click()`);
-    await until(`document.querySelector('#settings-menu').matches(':popover-open')`);
-    for (let attempt = 0; !openedReleases.length && attempt < 50; attempt++) await delay(20);
-    assert.deepEqual(openedReleases, ['https://github.com/Castlemark/Workbench/releases/tag/v1.1.0']);
-}
-
-async function checkComputerUseDownload(contents) {
-    const execute = source => contents.executeJavaScript(source);
-    const button = `document.querySelector('#settings-computer-use-download')`;
-    const status = `document.querySelector('#settings-computer-use-status')`;
-    const card = `document.querySelector('#settings-computer-use-consent')`;
-    const answer = label => execute(`[...${card}.querySelectorAll('button')].find(button => button.textContent === '${label}').click()`);
-    await until(`document.querySelector('.workflow-graph .step.current')`);
-    await execute(`document.querySelector('#settings-button').click()`);
-    await until(`${button}?.checkVisibility() && !${button}.disabled`);
-    assert.equal(fixtureRetrievals, 0);
-    await execute(`${button}.click()`);
-    await until(`${card}.textContent.includes('Controlled Workbench fixture')`);
-    assert.equal(fixtureRetrievals, 0);
-    await answer('Decline');
-    await until(`${status}.textContent.includes('declined') && ${button}.checkVisibility()`);
-    assert.equal(fixtureRetrievals, 0);
-    await execute(`${button}.click()`);
-    await until(`${card}.textContent.includes('Controlled Workbench fixture')`);
-    await answer('Download');
-    await until(`${card}.textContent.includes('Downloading')`);
-    await answer('Cancel');
-    await until(`${status}.textContent.includes('cancelled') && ${button}.checkVisibility()`);
-    await execute(`${button}.click()`);
-    await until(`${card}.textContent.includes('Controlled Workbench fixture')`);
-    await answer('Download');
-    await until(`${status}.textContent.includes('Download failed') && ${button}.checkVisibility()`);
-    await execute(`${button}.click()`);
-    await until(`${card}.textContent.includes('Controlled Workbench fixture')`);
-    await answer('Download');
-    await until(`${status}.textContent.includes('installed and verified') && !${button}.checkVisibility()`);
-    assert.match(await execute(`${status}.textContent`), /not activated/);
-    const optIn = `document.querySelector('#settings-computer-use-toggle')`;
-    const limitations = `document.querySelector('#settings-computer-use-limitations')`;
-    assert.match(await execute(`${limitations}.textContent`), /chat approval is not an application grant/i);
-    assert.match(await execute(`${limitations}.textContent`), /does not confirm.*helper.*stopped/i);
-    assert.equal(await execute(`${optIn}.disabled`), true);
-    assert.match(await execute(`${status}.textContent`), /could not determine/i);
-    fixturePolicy = 'allowed';
-    await execute(`document.querySelector('#settings-button').click()`);
-    await until(`!document.querySelector('#settings-menu').matches(':popover-open')`);
-    await execute(`document.querySelector('#settings-button').click()`);
-    await until(`${optIn}.checkVisibility() && !${optIn}.disabled && !${optIn}.checked`);
-    await execute(`${optIn}.click()`);
-    await until(`${optIn}.checked && !${optIn}.disabled`);
-    await execute(`${optIn}.click()`);
-    await until(`!${optIn}.checked && !${optIn}.disabled`);
-    assert.equal(fixtureRetrievals, 3);
-}
-
-async function checkComputerUseRelease(contents) {
-    const execute = source => contents.executeJavaScript(source);
-    const button = `document.querySelector('#settings-computer-use-download')`;
-    const card = `document.querySelector('#settings-computer-use-consent')`;
-    await until(`document.querySelector('.workflow-graph .step.current')`);
-    await execute(`document.querySelector('#settings-button').click()`);
-    await until(`${button}?.checkVisibility() && !${button}.disabled`);
-    await execute(`${button}.click()`);
-    await until(`${card}.textContent.includes(${JSON.stringify(releaseUrl)})`);
-    assert.equal(fixtureRetrievals, 0);
-    await execute(`[...${card}.querySelectorAll('button')].find(button => button.textContent === 'Download').click()`);
-    const toggle = `document.querySelector('#settings-computer-use-toggle')`;
-    await until(`${toggle}.checkVisibility() && !${toggle}.disabled && !${toggle}.checked`);
-    assert.equal(await execute(`${button}.checkVisibility()`), false);
-    assert.match(await execute(`document.querySelector('#settings-computer-use-limitations').textContent`), /other Copilot sessions/);
-    await execute(`${toggle}.click()`);
-    await until(`!${toggle}.disabled && ${toggle}.checked`);
-    await execute(`${toggle}.click()`);
-    await until(`!${toggle}.disabled && !${toggle}.checked`);
-    assert.equal(fixtureRetrievals, 1);
 }
 
 async function createFreestyle(contents) {
@@ -4854,8 +4767,10 @@ async function checkFreestyle(contents) {
 
 app.whenReady().then(async () => {
     const check = { setup: checkSetup, dashboard: checkDashboard, freestyle: checkFreestyle, chat: checkChat, links: checkLinkOpening, completion: checkCompletion,
-        'skill-recommendations': checkSkillRecommendations, 'update-notifications': checkUpdateNotifications,
-        'computer-use-download': checkComputerUseDownload, 'computer-use-release': checkComputerUseRelease }[journey];
+        'skill-recommendations': checkSkillRecommendations,
+        'update-notifications': contents => checkUpdateNotifications(contents, { until, releaseNotifications, window, live, openedReleases }),
+        'computer-use-download': contents => checkComputerUseDownload(contents, { until, acquisition }),
+        'computer-use-release': contents => checkComputerUseRelease(contents, { until, acquisition }) }[journey];
     if (!check) throw new Error(`Unknown renderer journey: ${journey}`);
     if (journey === 'computer-use-download') {
         app.on('window-all-closed', () => {});
@@ -4864,14 +4779,14 @@ app.whenReady().then(async () => {
             const directory = path.resolve('.scratch', `renderer-computer-use-${randomUUID()}`);
             const tuple = { target, sdkVersion: 'fixture-sdk', runtimeVersion: 'fixture-runtime', pluginVersion: 'fixture-plugin' };
             const bytes = Buffer.from(JSON.stringify({ kind: 'workbench-computer-use-fixture', ...tuple }));
-            fixtureRetrievals = 0;
-            fixturePolicy = undefined;
+            acquisition.retrievals = 0;
+            acquisition.policy = undefined;
             computerUseFixture = { fixture: createComputerUseFixture({
                 ...tuple, directory, pin: { ...tuple, publisherKey: publicKey,
                     sha256: createHash('sha256').update(bytes).digest('hex'), signature: sign(null, bytes, privateKey) },
                 retrieve: async ({ signal }) => {
-                    if (++fixtureRetrievals === 1) await delay(15_000, undefined, { signal });
-                    if (fixtureRetrievals === 2) throw new Error('Fixture asset is missing.');
+                    if (++acquisition.retrievals === 1) await delay(15_000, undefined, { signal });
+                    if (acquisition.retrievals === 2) throw new Error('Fixture asset is missing.');
                     return bytes;
                 }
             }) };
@@ -4888,7 +4803,7 @@ app.whenReady().then(async () => {
         app.on('window-all-closed', () => {});
         for (const desktopWindow of [true, false]) {
             const directory = path.resolve('.scratch', `renderer-computer-use-release-${randomUUID()}`);
-            fixtureRetrievals = 0;
+            acquisition.retrievals = 0;
             let enabled = false;
             computerUseReleaseFixture = { profileClient: async (_directory, use) => use({
                 managedSettings: { resolve: async () => ({ account: 'fixture', resolved: { source: 'none', failClosed: false } }) },
@@ -4902,7 +4817,7 @@ app.whenReady().then(async () => {
                 fixturePin: { sha256: createHash('sha256').update(releaseZip).digest('hex'), size: releaseZip.length },
                 fetch: async url => {
                     assert.equal(url, releaseUrl);
-                    fixtureRetrievals++;
+                    acquisition.retrievals++;
                     return new Response(releaseZip);
                 },
                 signature: async () => validSigner

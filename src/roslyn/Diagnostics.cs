@@ -39,7 +39,7 @@ static class Program
     [MethodImpl(MethodImplOptions.NoInlining)]
     static void Analyze(string[] args)
     {
-        using var analysis = new Analysis(args[1], args[2], args[3], args[9]);
+        using var analysis = new Analysis(args[1], args[2], args[3], args[9], args[10].Split(',').Select(int.Parse).ToHashSet());
         analysis.Run(args[4], args[5], args[6], long.Parse(args[7]), long.Parse(args[8]));
     }
 }
@@ -59,11 +59,13 @@ sealed partial class Analysis : IDisposable
     readonly Dictionary<string, RestorePlan> restorePlans = new();
     sealed record RestoreResult(string[] References, string Reason);
     readonly Dictionary<string, RestoreResult> restored;
+    readonly HashSet<int> assetsVersions;
 
-    public Analysis(string sdk, string packs, string root, string restoreFile)
+    public Analysis(string sdk, string packs, string root, string restoreFile, HashSet<int> assetsVersions)
     {
         this.root = root;
         this.packs = packs;
+        this.assetsVersions = assetsVersions;
         sdkAnalyzerDirectory = Path.Combine(sdk, "Sdks", "Microsoft.NET.Sdk", "analyzers");
         restored = File.Exists(restoreFile)
             ? JsonSerializer.Deserialize<Dictionary<string, RestoreResult>>(File.ReadAllText(restoreFile),
@@ -378,7 +380,7 @@ sealed partial class Analysis : IDisposable
             using var document = JsonDocument.Parse(File.ReadAllText(assets));
             var data = document.RootElement;
             var restore = data.GetProperty("project").GetProperty("restore");
-            if (data.GetProperty("version").GetInt32() is not (3 or 4) ||
+            if (!assetsVersions.Contains(data.GetProperty("version").GetInt32()) ||
                 !Paths.Equals(restore.GetProperty("projectPath").GetString(), project.FullPath)) return null;
             var dependencies = data.GetProperty("project").GetProperty("frameworks").GetProperty(framework)
                 .GetProperty("dependencies").EnumerateObject().ToDictionary(item => item.Name, item => item.Value, StringComparer.OrdinalIgnoreCase);

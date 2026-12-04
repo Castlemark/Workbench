@@ -5,7 +5,7 @@
   "main": "src/main.mjs",
   "scripts": {
     "start": "electron .",
-    "package": "electron-builder --publish never",
+    "package": "electron-builder --config electron-builder.cjs --publish never",
     "test": "node --test",
     "test:renderer": "node scripts/renderer-suite.mjs",
     "test:browser-smoke": "electron scripts/browser-smoke.mjs"
@@ -25,43 +25,6 @@
   "devDependencies": {
     "electron": "^45.5.0",
     "electron-builder": "26.18.0"
-  },
-  "build": {
-    "appId": "com.castlemark.workbench",
-    "artifactName": "${productName}-${version}-${os}-${arch}.${ext}",
-    "asar": false,
-    "icon": "assets/workbench-icon.png",
-    "files": [
-      "src/**/*",
-      "assets/**/*",
-      "LICENSE"
-    ],
-    "win": {
-      "target": [
-        "zip",
-        "nsis"
-      ]
-    },
-    "nsis": {
-      "artifactName": "${productName}-Setup-${version}-${os}-${arch}.${ext}"
-    },
-    "mac": {
-      "icon": "assets/workbench-icon-mac.png",
-      "target": [
-        {
-          "target": "dmg",
-          "arch": [
-            "arm64"
-          ]
-        }
-      ],
-      "identity": "-",
-      "hardenedRuntime": false
-    },
-    "linux": {
-      "target": "AppImage",
-      "category": "Development"
-    }
   },
   "productName": "Workbench",
   "private": true,

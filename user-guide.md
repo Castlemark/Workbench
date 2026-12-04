@@ -671,11 +671,14 @@ not push. Set the repository's default delivery method in **Settings > Workflow
 delivery**. With **Push and open pull request**, the confirmation names the branch
 and `origin`. **Finish, push, and open PR** commits locally, pushes only the workflow
 branch without force, then opens GitHub's form. You still submit the PR yourself.
-If delivery fails after the commit, use **Retry delivery** in the completion
-dialog or deliver manually. You do not need to regenerate the summary.
+If PR delivery fails after the commit, use **Retry delivery** in the completion
+dialog. If you dismiss it, use **Resume branch delivery** on the completed
+item in the same dashboard. Neither action reruns the summary or commit.
 **Merge directly** requires an otherwise clean checkout, then switches to the
 destination branch and fast-forwards it without pushing. If the completion
-commit itself failed, commit the records in Git before delivering manually.
+commit itself failed, use **Resume branch delivery** to retry the commit, or
+commit the records in Git before delivering manually. Reloading the dashboard
+clears these retry controls.
 If the completion endpoint is missing after an update, restart Workbench
 itself; reloading the side tab does not restart its server.
 
