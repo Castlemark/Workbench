@@ -1,6 +1,6 @@
 {
   "name": "workbench",
-  "version": "0.0.1",
+  "version": "0.1.1",
   "description": "Desktop dashboard for running Matt Pocock / AI Hero workflows with Copilot agents in local Git repositories.",
   "main": "src/main.mjs",
   "scripts": {
@@ -31,11 +31,37 @@
     "artifactName": "${productName}-${version}-${os}-${arch}.${ext}",
     "asar": false,
     "icon": "assets/workbench-icon.png",
-    "files": ["src/**/*", "assets/**/*", "LICENSE"],
-    "win": { "target": ["zip", "nsis"] },
-    "nsis": { "artifactName": "${productName}-Setup-${version}-${os}-${arch}.${ext}" },
-    "mac": { "icon": "assets/workbench-icon-mac.png", "target": [{ "target": "dmg", "arch": ["arm64"] }], "identity": "-", "hardenedRuntime": false },
-    "linux": { "target": "AppImage", "category": "Development" }
+    "files": [
+      "src/**/*",
+      "assets/**/*",
+      "LICENSE"
+    ],
+    "win": {
+      "target": [
+        "zip",
+        "nsis"
+      ]
+    },
+    "nsis": {
+      "artifactName": "${productName}-Setup-${version}-${os}-${arch}.${ext}"
+    },
+    "mac": {
+      "icon": "assets/workbench-icon-mac.png",
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64"
+          ]
+        }
+      ],
+      "identity": "-",
+      "hardenedRuntime": false
+    },
+    "linux": {
+      "target": "AppImage",
+      "category": "Development"
+    }
   },
   "productName": "Workbench",
   "private": true,
