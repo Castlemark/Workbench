@@ -6,9 +6,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { discoverLanguages, dotnet, savedSource } from './language-discovery.mjs';
-import { buildDotnet } from './dotnet-build.mjs';
+import { buildDotnet, restoreDotnet } from './dotnet-build.mjs';
 import { resolveDotnetPrerequisite, sdkSelection } from './dotnet-prerequisite.mjs';
-import { nugetAssetsVersions, resolveAnalysisPackages } from './dotnet-restore.mjs';
 
 const exec = promisify(execFile);
 const helperSources = ['Diagnostics.cs', 'SymbolNavigation.cs'];
@@ -160,7 +159,7 @@ async function prepareHelper(tooling, directory, output, dll, signal, log) {
     }
 }
 
-async function analyzeWithRoslyn(tooling, directory, root, candidate, target, { operation, line, column, signal, host, download, log }) {
+async function analyzeWithRoslyn(tooling, directory, root, candidate, target, { operation, line, column, signal, download, log }) {
     const { sdk, format, config, packs, executable } = tooling;
     await mkdir(directory, { recursive: true });
     const output = await mkdtemp(path.join(directory, 'request-'));
@@ -170,10 +169,9 @@ async function analyzeWithRoslyn(tooling, directory, root, candidate, target, { 
         // Use the SDK's NuGet parsers without installing its SDK resolver.
         await Promise.all(['NuGet.Frameworks', 'NuGet.Versioning'].map(name =>
             copyFile(path.join(sdk, `${name}.dll`), path.join(output, `${name}.dll`))));
-        const restoreFile = path.join(output, 'restored.json');
         const analyze = async (activeSignal = signal) => {
             const { stdout } = await run(['exec', '--runtimeconfig', config, dll, format, sdk, packs, root, candidate,
-                target ?? '', operation, String(line ?? 0), String(column ?? 0), restoreFile, nugetAssetsVersions.join(',')], output, {
+                target ?? '', operation, String(line ?? 0), String(column ?? 0)], output, {
                 MSBUILD_EXE_PATH: dll,
                 MSBuildExtensionsPath: sdk,
                 MSBuildSDKsPath: path.join(sdk, 'Sdks'),
@@ -181,14 +179,21 @@ async function analyzeWithRoslyn(tooling, directory, root, candidate, target, { 
             }, executable, activeSignal);
             return JSON.parse(stdout);
         };
-        return await resolveAnalysisPackages(await analyze(), {
-            tooling, directory, request: output, candidate, signal, download,
-            localPackages: host?.localPackages, packageSource: host?.packageSource,
-            async reload(results, activeSignal) {
-                await writeFile(restoreFile, JSON.stringify(results));
-                return analyze(activeSignal);
-            }
-        });
+        const initial = await analyze();
+        if (!initial.restoreProjects?.length) return initial;
+        let latest = initial;
+        try {
+            return await restoreDotnet(tooling, root, candidate, { env, download, signal }, async activeSignal => {
+                latest = await analyze(activeSignal);
+                const verified = new Set(latest.verifiedPackageProjects);
+                const unverified = new Set([...initial.restoreProjects.filter(project => !verified.has(project)),
+                    ...(latest.restoreProjects ?? [])]);
+                if (unverified.size) throw new Error(`Could not verify usable project restore assets for ${[...unverified].join(', ')}.`);
+                return latest;
+            });
+        } catch (error) {
+            return { ...latest, reason: [`.NET restore could not finish: ${error.message}`, latest.reason].filter(Boolean).join(' ') };
+        }
     } catch (error) {
         return { reason: signal?.aborted ? '.NET analysis was cancelled.'
             : `Roslyn helper could not run: ${(error.stderr || error.stdout || error.message).trim().slice(0, 1000)}` };
@@ -222,8 +227,8 @@ export async function analyzeDotnet(discovery, { operation, file, line, column }
     const requested = target ? [target] : sources;
     const missingFiles = (covered = new Set(), additional = []) =>
         [...new Set(requested.filter(name => !covered.has(name)).concat(additional, target ? [] : undiscovered))].sort();
-    const unavailableInScope = (reason, omittedProjects = [candidate], omittedFiles = missingFiles(), truncated = false) =>
-        result('unavailable', { omittedProjects, omittedFiles, truncated, reason });
+    const unavailableInScope = (reason, omittedProjects = [candidate], omittedFiles = missingFiles(), truncated = false, details) =>
+        result('unavailable', { omittedProjects, omittedFiles, truncated, reason, ...details });
     const scope = path.dirname(path.join(root, candidate));
     let tooling;
     try {
@@ -242,19 +247,20 @@ export async function analyzeDotnet(discovery, { operation, file, line, column }
         return result(outcome, details);
     }
     const analysis = await analyzeWithRoslyn(tooling, directory, root, candidate, target,
-        { operation, line, column, signal, host, download, log });
+        { operation, line, column, signal, download, log });
+    const referenceDetails = analysis.localReferenceIssues?.length ? { localReferenceIssues: analysis.localReferenceIssues } : {};
     const covered = new Set(analysis.files);
     const omittedFiles = missingFiles(covered, analysis.omittedFiles);
     if (!analysis.projects?.length) {
         const omittedProjects = analysis.omittedProjects?.length ? analysis.omittedProjects : [candidate];
         return unavailableInScope(analysis.reason ?? 'No C# projects in the selected scope could be loaded.',
-            omittedProjects, omittedFiles, Boolean(analysis.truncated));
+            omittedProjects, omittedFiles, Boolean(analysis.truncated), referenceDetails);
     }
     const { diagnostics = [], omittedProjects, navigation } = analysis;
     return result(navigation?.reason ? 'unavailable' : 'complete', {
         scope: { language: dotnet, kind: 'configured', file: target, projects: analysis.projects,
             fileCount: operation === 'diagnostics' ? requested.filter(name => covered.has(name)).length : covered.size },
         diagnostics, omittedFiles, omittedProjects, truncated: analysis.truncated, partial: analysis.partial,
-        ...navigation, reason: analysis.reason ?? navigation?.reason
+        ...navigation, ...referenceDetails, reason: analysis.reason ?? navigation?.reason
     });
 }

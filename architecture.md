@@ -397,13 +397,13 @@ The card stays in the existing request area while work is pending and folds
 into the transcript when settled. Once Cancel appears, progress updates keep
 the same button and keyboard focus. Decline, cancel, or failure rejects the
 operation so its adapter can return an appropriate analysis outcome.
-Scope choices, downloads, and builds share request registration and settlement
-without changing their consent rules or saved event formats. Their cards also
-share the pending-request panel and its reveal and resize motion. Long scope
-paths and build actions wrap within the panel.
-The .NET adapter uses this seam for package downloads. Local-only restore
-runs under the original language tool invocation and its session permission
-mode; it does not use a download card.
+Scope choices, downloads, restores, and builds share request registration
+and settlement while keeping their own consent rules. Their cards share the
+pending-request panel and its reveal and resize motion. Long scope paths
+and approval actions wrap within the panel. Stopping a session dismisses
+pending questions and plans without treating them as answers or rejections.
+When Stop closes a desktop-enabled chat, cancelled operations record their
+cancellation before the chat detaches.
 
 The [bundled helper](src/roslyn/Diagnostics.cs) uses SDK-local Roslyn to
 populate a fresh C# workspace from evaluated MSBuild items, local reference
@@ -421,38 +421,29 @@ When the adapter detects analyzer or generator inputs that it cannot run, it
 reports partial results rather than treating missing generated source as
 definitive.
 
-The adapter first checks for matching local compile assets, including for
-centrally managed or locked packages. Both saved and generated assets use the
-same supported version list (NuGet formats 3 and 4). Saved assets are checked against the evaluated
-project and lock file, while generated assets must come from the isolated
-restore directory. Checking saved assets does not restore packages or load
-analyzer assemblies. For single-target .NET 5+ C# projects without
-usable assets, evaluation can return a package plan for literal minimum or exact
-`PackageReference` versions and default asset metadata.
-[Analysis restore](src/dotnet-restore.mjs) owns local and consented restore,
-verification, and fallback to local results. Roslyn runs the helper and
-reloads it with the restore results. Restore uses only the package plan in a
-generated project outside the repository. It runs the selected SDK's Restore target on
-the generated project, never the repository's targets. The first attempt
-uses only Workbench's package cache and the default local NuGet package
-folder, with package audit disabled. If packages are missing, the request
-can explicitly approve nuget.org; repository or user NuGet feed configuration
-is not consulted. Roslyn stages downloaded compile references and checks
-that each affected project reloads before returning a verified result.
-Denial, cancellation, and failure leave affected projects omitted without
-discarding usable local-only results.
+The adapter reads the project's saved NuGet compile assets (formats 3 and 4)
+and checks them against the evaluated project and lock file. It does not
+maintain a second package graph or cache. Without usable assets, it offers
+a separately approved Restore action for the selected scope, including in
+Allow all. The [MSBuild runner](src/dotnet-build.mjs) runs only the Restore
+target, using the project's configuration and package feeds. This can run
+project tasks, contact the network, and write the project's usual restore
+files. After approval, Roslyn rechecks the saved assets. Declining or failing
+restore still returns any usable analysis. Restore can be verified even when
+an unrelated problem prevents Roslyn from loading a project.
 
-Analysis restore is not a full project restore. It does not create project
-`obj` assets or support private feeds, version ranges or floating versions,
-central versions, lock files, runtime identifiers, `PackageDownload`, package
-build/content/analyzer assets, or compile references inherited from another
-project's packages. An explicit build must not treat a successful analysis
-restore as permission to download or as project build-ready state.
+Analysis uses validated compile references without running package build
+targets, content processing, or analyzers; the presence of those inputs makes
+analysis partial. Local DLL references use the project's evaluated `HintPath`
+and must be local, non-linked DLLs. Missing references are reported by
+project, assembly, and expected path (if configured). Fix the installation
+or project configuration and rerun analysis; Workbench does not substitute a
+different DLL path or edit the project.
 
 The explicit `.NET` `build` operation accepts no file or position and uses
 the selected solution or project. After scope and SDK selection, the
 [build runner](src/dotnet-build.mjs) handles approval and execution separately
-from Roslyn analysis and analysis restore. It follows the session's tool permission
+from Roslyn analysis and project restore. It follows the session's tool permission
 mode and also requires a one-off chat approval, even in Allow all. The build
 approval reuses `runDownload`: MSBuild can execute project and dependency
 code, write files, and download packages from destinations Workbench cannot

@@ -12,9 +12,10 @@ function element(tag, text, className) {
 
 export function createDownloadCard(data, answer) {
     const build = data.action === 'build';
+    const restore = data.action === 'restore';
     const card = element('div', undefined, 'chat-card download');
     const heading = element('div', undefined, 'chat-request-heading');
-    heading.append(element('p', build ? 'BUILD APPROVAL' : 'DOWNLOAD REQUEST', 'eyebrow'), element('h3', data.title));
+    heading.append(element('p', build ? 'BUILD APPROVAL' : restore ? 'RESTORE APPROVAL' : 'DOWNLOAD REQUEST', 'eyebrow'), element('h3', data.title));
     const status = element('p', undefined, 'hint');
     status.setAttribute('role', 'status');
     const actions = element('div', undefined, 'dialog-actions');
@@ -26,7 +27,7 @@ export function createDownloadCard(data, answer) {
     };
     const cancel = button('Cancel', 'quiet', 'cancel');
     const decline = button('Decline', 'quiet', 'decline');
-    const approve = button(build ? 'Approve build and network access' : 'Download', 'primary', 'approve');
+    const approve = button(build ? 'Approve build and network access' : restore ? 'Approve restore and network access' : 'Download', 'primary', 'approve');
     card.setDownloadPhase = phase => {
         status.textContent = phases[phase] ?? '';
         if (phase && actions.firstChild !== cancel) actions.replaceChildren(cancel);

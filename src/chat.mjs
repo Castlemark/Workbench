@@ -1369,6 +1369,12 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
         cancelled: { label: 'Build cancelled', tone: 'neutral' },
         failed: { label: 'Build failed', tone: 'failed' }
     };
+    const restoreOutcomes = {
+        ready: { label: 'Restore verified', tone: 'succeeded' },
+        declined: { label: 'Restore declined', tone: 'neutral' },
+        cancelled: { label: 'Restore cancelled', tone: 'neutral' },
+        failed: { label: 'Restore failed', tone: 'failed' }
+    };
 
     function downloadCard(data) {
         return createDownloadCard(data, (card, decision) => respond(card, { kind: 'download', requestId: data.requestId, decision }));
@@ -1485,14 +1491,15 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
     }
 
     function answerOutcome(answer) {
-        if (answer.kind === 'download') return (answer.action === 'build' ? buildOutcomes : downloadOutcomes)[answer.outcome];
+        if (answer.kind === 'download') return (answer.action === 'build' ? buildOutcomes
+            : answer.action === 'restore' ? restoreOutcomes : downloadOutcomes)[answer.outcome];
         if (answer.kind === 'desktopApproval') return {
             label: answer.decision === 'submit' ? 'Response submitted' : answer.decision === 'decline' ? 'Declined' : 'Dismissed',
             tone: 'neutral'
         };
+        if (answer.dismissed && (answer.kind === 'input' || answer.kind === 'plan')) return { label: 'Dismissed', tone: 'neutral' };
         return answer.kind === 'permission' ? permissionOutcomes[answer.decision]
-            : answer.kind === 'input' ? answer.dismissed ? { label: 'Dismissed', tone: 'neutral' }
-                : { label: answer.answer, answer: answer.answer, tone: 'succeeded' }
+            : answer.kind === 'input' ? { label: answer.answer, answer: answer.answer, tone: 'succeeded' }
                 : answer.approved ? { label: answer.selectedAction ? actionLabel(answer.selectedAction) : 'Approved', tone: 'succeeded' }
                     : { label: 'Sent back for more planning', tone: 'neutral' };
     }

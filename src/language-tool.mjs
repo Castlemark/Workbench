@@ -52,7 +52,7 @@ export function createLanguageTool({ repo, languageAdapters = async () => ({}), 
     return {
         name: 'workbench_language',
         skipPermission: false,
-        description: 'Analyze saved source in the active Workbench project. Analysis is read-only. Only the explicit .NET build operation runs project tasks and can write build outputs; it requires separate chat approval and does not restore. Read the outcome and scope before interpreting results.',
+        description: 'Analyze saved source in the active Workbench project. Analysis is read-only unless the user separately approves restoring missing .NET package assets with the project configuration. Missing local assemblies include their configured paths; correct them in the project or install them there and rerun analysis. The explicit .NET build operation requires its own approval and does not restore. Read the outcome and scope before interpreting results.',
         parameters: {
             type: 'object', additionalProperties: false, required: ['operation'],
             properties: {

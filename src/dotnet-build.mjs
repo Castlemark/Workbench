@@ -23,13 +23,13 @@ function spawnWindowsBuild(executable, args, cwd, options) {
     });
 }
 
-async function runBuild(tooling, project, env, signal) {
+async function runMSBuild(tooling, project, target, env, signal) {
     signal.throwIfAborted();
     const windows = process.platform === 'win32';
     const executable = tooling.executable ?? 'dotnet';
     const cwd = path.dirname(project);
     const args = ['exec', path.join(tooling.sdk, 'MSBuild.dll'), project,
-        '-target:Build', '-noAutoResponse', '-nodeReuse:false', '-nologo', '-verbosity:minimal',
+        `-target:${target}`, '-noAutoResponse', '-nodeReuse:false', '-nologo', '-verbosity:minimal',
         '-property:UseSharedCompilation=false'];
     const options = {
         cwd, env: { ...env, DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE: 'true' },
@@ -57,7 +57,7 @@ async function runBuild(tooling, project, env, signal) {
                 child.stderr.destroy();
                 child.unref();
                 cleanup.reject(new WorkbenchError('BUILD_CLEANUP_UNCONFIRMED',
-                    'Could not confirm Windows build cleanup. A build process may still be running.'));
+                    `Could not confirm Windows ${target.toLowerCase()} cleanup. An MSBuild process may still be running.`));
             }, 1000);
         }
         try {
@@ -87,7 +87,14 @@ async function runBuild(tooling, project, env, signal) {
         if (stopError && code !== 0) throw new Error(`Could not stop the MSBuild process tree: ${stopError.message}`);
         if (timedOut) throw new Error('MSBuild timed out.');
         signal.throwIfAborted();
-        if (code !== 0) throw new Error(output.trim() || `MSBuild exited with status ${code}.`);
+        if (code !== 0) {
+            if (target === 'Restore') {
+                // Restore logs can include private feed URLs or project task output.
+                const errors = [...new Set([...output.matchAll(/\berror ((?:NU|MSB|NETSDK)\d{4})\b/gi)].map(match => match[1]))];
+                throw new Error(`MSBuild Restore failed${errors.length ? ` (${errors.join(', ')})` : ''}. Run dotnet restore locally for full output.`);
+            }
+            throw new Error(output.trim() || `MSBuild exited with status ${code}.`);
+        }
     } finally {
         clearTimeout(timer);
         clearTimeout(cleanupTimer);
@@ -113,13 +120,13 @@ export async function buildDotnet(tooling, root, candidate, { env, download, sig
             progress('building');
             try {
                 // Invoke only Build, not the dotnet CLI's implicit Restore or an MSBuild response file.
-                await runBuild(tooling, project, env, activeSignal);
+                await runMSBuild(tooling, project, 'Build', env, activeSignal);
             } catch (error) {
                 if (error.code === 'BUILD_CLEANUP_UNCONFIRMED') throw error;
                 activeSignal.throwIfAborted();
                 const output = error.message;
                 const assets = /\bNETSDK(?:1004|1005|1047|1064)\b/.test(output)
-                    ? 'Build assets are missing or incomplete. Restore the selected scope separately in a trusted environment; analysis restore does not prepare a build. ' : '';
+                    ? 'Build assets are missing or incomplete. Restore the selected scope separately before building. ' : '';
                 throw new Error(`${assets}${output.slice(0, 4000)}`);
             }
         });
@@ -127,4 +134,22 @@ export async function buildDotnet(tooling, root, candidate, { env, download, sig
     } catch (error) {
         return unavailable(`.NET build could not finish: ${error.message}`);
     }
+}
+
+export async function restoreDotnet(tooling, root, candidate, { env, download, signal }, verify) {
+    if (!download) throw new Error('.NET restore approval requires an interactive chat.');
+    return download({
+        action: 'restore',
+        title: 'Restore project dependencies',
+        reason: `Restore ${candidate} without building? MSBuild can run project and imported restore tasks with your account’s access. Restore can contact configured feeds and write project restore files. Approve only if you trust this scope.`,
+        source: 'Project configuration and NuGet feeds (network destinations are not restricted)'
+    }, async ({ signal: restoreSignal, progress }) => {
+        const activeSignal = signal ? AbortSignal.any([signal, restoreSignal]) : restoreSignal;
+        activeSignal.throwIfAborted();
+        if (!await savedSource(root, candidate)) throw new Error('The selected .NET scope changed while chat was waiting.');
+        progress('restoring');
+        await runMSBuild(tooling, path.join(root, candidate), 'Restore', env, activeSignal);
+        progress('verifying');
+        return verify(activeSignal);
+    });
 }

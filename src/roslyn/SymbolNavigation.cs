@@ -40,7 +40,7 @@ sealed partial class Analysis
     (object payload, bool truncated) Navigate(string target, string operation, long line, long column)
     {
         var solution = workspace.CurrentSolution;
-        var documents = solution.GetDocumentIdsWithFilePath(Path.Combine(root, target))
+        var documents = solution.GetDocumentIdsWithFilePath(Path.GetFullPath(target, root))
             .Select(solution.GetDocument).ToArray();
         if (operation == "file-symbols")
         {

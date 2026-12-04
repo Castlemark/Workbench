@@ -1,7 +1,7 @@
 import { requireValue } from './errors.mjs';
 
 export function createPrerequisiteDownload({ action } = {}, perform, { signal: parent, onProgress } = {}) {
-    const label = action === 'build' ? 'Build' : 'Download';
+    const label = action === 'build' ? 'Build' : action === 'restore' ? 'Restore' : 'Download';
     const controller = new AbortController();
     const { signal } = controller;
     const { promise, resolve } = Promise.withResolvers();
@@ -37,7 +37,7 @@ export function createPrerequisiteDownload({ action } = {}, perform, { signal: p
         } catch (error) {
             if (signal.aborted) {
                 outcome = 'cancelled';
-                if (action === 'build' && error.code === 'BUILD_CLEANUP_UNCONFIRMED')
+                if (error.code === 'BUILD_CLEANUP_UNCONFIRMED')
                     throw new Error(`${label} cancelled. ${error.message}`);
                 throw new Error(`${label} cancelled.`);
             }
@@ -51,7 +51,7 @@ export function createPrerequisiteDownload({ action } = {}, perform, { signal: p
         get outcome() { return outcome; },
         answer(decision) {
             requireValue(decision === 'cancel' || (!signal.aborted && !answered && ['approve', 'decline'].includes(decision)),
-                'Choose Download, Decline, or Cancel for this request.');
+                'Choose Approve, Decline, or Cancel for this request.');
             if (decision === 'cancel') cancel();
             else {
                 answered = true;

@@ -2819,10 +2819,11 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
         emit('workbench.resolved', { kind: 'download', requestId, outcome });
         await until(`[...document.querySelectorAll('#chat-log .chat-request-outcome')].some(node => node.textContent === '${label}')`);
     }
-    const packageOffer = { requestId: 'nuget-restore', title: 'NuGet packages',
-        reason: 'Packages needed to analyze Example.csproj are not available locally.', source: 'https://api.nuget.org/v3/index.json' };
+    const packageOffer = { requestId: 'nuget-restore', action: 'restore', title: 'Restore project dependencies',
+        reason: 'Restore Example.csproj using its configured feeds?', source: 'Project configuration and NuGet feeds' };
     emit('workbench.download', packageOffer);
-    await until(`document.querySelector('${sdkCard}')?.textContent.includes('api.nuget.org')`);
+    await until(`document.querySelector('${sdkCard}')?.textContent.includes('RESTORE APPROVAL')`);
+    assert.deepEqual(await contents.executeJavaScript(sdkButtons), ['Decline', 'Approve restore and network access']);
     await contents.executeJavaScript(`document.querySelector('${sdkCard} button.primary').click()`);
     await until(`document.querySelector('${sdkCard} button.primary')?.disabled`);
     for (let attempt = 0; attempt < 100 && responses.at(-1)?.requestId !== packageOffer.requestId; attempt++) await delay(10);
@@ -2832,8 +2833,9 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
         emit('workbench.download-progress', { ...packageOffer, phase });
         await until(`document.querySelector('${sdkCard} [role=status]')?.textContent.startsWith('${label}')`);
     }
-    emit('workbench.resolved', { kind: 'download', requestId: packageOffer.requestId, outcome: 'ready' });
-    await until(`!document.querySelector('${sdkCard}')`);
+    emit('workbench.resolved', { kind: 'download', requestId: packageOffer.requestId, action: 'restore', outcome: 'ready' });
+    await until(`!document.querySelector('${sdkCard}')
+        && [...document.querySelectorAll('#chat-log .chat-request-outcome')].some(node => node.textContent === 'Restore verified')`);
 
     await contents.executeJavaScript(`document.querySelector('#chat-input').value = 'Keep this composer draft'`);
     emit('permission.requested', { requestId: 'pager-permission', kind: 'read', title: 'Read paged file', detail: 'example.md' });
@@ -3091,8 +3093,10 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
         return panel.scrollTop > 0 && panel.offsetWidth - panel.clientWidth > 2
             && Math.abs(panel.offsetHeight - Math.min(dialog.clientHeight * 0.4, 320)) < 2;
     })()`), 'Oversized requests still scroll at the existing height cap');
-    emit('workbench.resolved', { requestId: 'long-plan', kind: 'plan', approved: true });
-    await until(`!document.querySelector('#chat-pending-requests').firstElementChild`);
+    const dismissedRequests = `[...document.querySelectorAll('#chat-log .chat-request-outcome')].filter(node => node.textContent === 'Dismissed').length`;
+    const beforeDismiss = await contents.executeJavaScript(dismissedRequests);
+    emit('workbench.resolved', { requestId: 'long-plan', kind: 'plan', dismissed: true });
+    await until(`!document.querySelector('#chat-pending-requests').firstElementChild && ${dismissedRequests} === ${beforeDismiss + 1}`);
 
     for (const [index, question, answer] of [[1, 'Which tracker?', 'Local Markdown'], [2, 'Use default labels?', 'Yes']]) {
         emit('workbench.input_history', { requestId: `setup-question-${index}`, question, answer, choices: [answer] });

@@ -39,7 +39,7 @@ static class Program
     [MethodImpl(MethodImplOptions.NoInlining)]
     static void Analyze(string[] args)
     {
-        using var analysis = new Analysis(args[1], args[2], args[3], args[9], args[10].Split(',').Select(int.Parse).ToHashSet());
+        using var analysis = new Analysis(args[1], args[2], args[3]);
         analysis.Run(args[4], args[5], args[6], long.Parse(args[7]), long.Parse(args[8]));
     }
 }
@@ -55,22 +55,16 @@ sealed partial class Analysis : IDisposable
     readonly HashSet<string> omittedProjects = new(Paths), omittedFiles = new(Paths), files = new(Paths);
     readonly List<string> failures = new();
     readonly HashSet<string> missingGenerated = new(Paths);
-    sealed record RestorePlan(string framework, object packages, List<string> projects);
-    readonly Dictionary<string, RestorePlan> restorePlans = new();
-    sealed record RestoreResult(string[] References, string Reason);
-    readonly Dictionary<string, RestoreResult> restored;
-    readonly HashSet<int> assetsVersions;
+    readonly HashSet<string> restoreProjects = new(Paths);
+    readonly HashSet<string> verifiedPackageProjects = new(Paths);
+    sealed record LocalReferenceIssue(string project, string assembly, string expectedPath, string reason);
+    readonly List<LocalReferenceIssue> localReferenceIssues = new();
 
-    public Analysis(string sdk, string packs, string root, string restoreFile, HashSet<int> assetsVersions)
+    public Analysis(string sdk, string packs, string root)
     {
         this.root = root;
         this.packs = packs;
-        this.assetsVersions = assetsVersions;
         sdkAnalyzerDirectory = Path.Combine(sdk, "Sdks", "Microsoft.NET.Sdk", "analyzers");
-        restored = File.Exists(restoreFile)
-            ? JsonSerializer.Deserialize<Dictionary<string, RestoreResult>>(File.ReadAllText(restoreFile),
-                new JsonSerializerOptions { PropertyNameCaseInsensitive = true })
-            : new();
         workspace = new AdhocWorkspace(MefHostServices.Create(MefHostServices.DefaultAssemblies
             .Concat(new[] { typeof(CSharpCompilationOptions).Assembly, Assembly.Load("Microsoft.CodeAnalysis.CSharp.Workspaces") })
             .Distinct()));
@@ -138,7 +132,9 @@ sealed partial class Analysis : IDisposable
         {
             var (navigation, truncated) = Navigate(target, operation, line, column);
             Program.Write(new { projects = loaded.Keys.Select(Relative).OrderBy(x => x).ToArray(), files,
-                navigation, truncated, omittedFiles, omittedProjects, restorePlans, partial = missingGenerated.Count != 0, reason = Reason() });
+                navigation, truncated = truncated || localReferenceIssues.Count > Limit, omittedFiles, omittedProjects,
+                restoreProjects, verifiedPackageProjects, localReferenceIssues = localReferenceIssues.Take(Limit),
+                partial = missingGenerated.Count != 0, reason = Reason() });
             return;
         }
         var diagnostics = new List<object>();
@@ -161,8 +157,9 @@ sealed partial class Analysis : IDisposable
             }
         }
         Program.Write(new { projects = loaded.Keys.Select(Relative).OrderBy(x => x).ToArray(), files,
-            diagnostics = diagnostics.Take(Limit), truncated = diagnostics.Count > Limit, omittedFiles, omittedProjects,
-            restorePlans, partial = missingGenerated.Count != 0, reason = Reason() });
+            diagnostics = diagnostics.Take(Limit), truncated = diagnostics.Count > Limit || localReferenceIssues.Count > Limit,
+            omittedFiles, omittedProjects, restoreProjects, verifiedPackageProjects, localReferenceIssues = localReferenceIssues.Take(Limit),
+            partial = missingGenerated.Count != 0, reason = Reason() });
     }
 
     string Reason()
@@ -195,16 +192,28 @@ sealed partial class Analysis : IDisposable
             var references = project.GetItems("FrameworkReference").Select(item => item.EvaluatedInclude)
                 .Concat(new[] { "Microsoft.NETCore.App" }).Distinct()
                 .SelectMany(name => FrameworkReferences(name, framework)).ToList();
+            var before = localReferenceIssues.Count;
             foreach (var reference in project.GetItems("Reference"))
             {
                 var hint = reference.GetMetadataValue("HintPath");
                 var local = hint.Length == 0 ? null : Path.GetFullPath(hint, Path.GetDirectoryName(file));
-                if (local == null || !Saved(local))
-                    throw new InvalidOperationException("An assembly reference could not be resolved locally.");
+                if (local == null || !Path.GetExtension(local).Equals(".dll", StringComparison.OrdinalIgnoreCase) ||
+                    (Inside(local) ? !Saved(local) : !LocalPath(local)) || Relative(local).Split('/').Any(part => Paths.Equals(part, ".git")))
+                {
+                    localReferenceIssues.Add(new(Label(file), reference.EvaluatedInclude, local, local == null
+                        ? "No HintPath is configured." : "The expected DLL is missing or is not a supported local file."));
+                    continue;
+                }
                 references.Add(MetadataReference.CreateFromFile(local,
                     MetadataReferenceProperties.Assembly.WithAliases(ReferenceAliases(reference))));
             }
             var packageReferences = PackageReferences(project, framework, out var packageGenerated);
+            if (localReferenceIssues.Count != before)
+            {
+                var issue = localReferenceIssues[before];
+                throw new InvalidOperationException($"Local assembly '{issue.assembly}' could not be resolved. " +
+                    (issue.expectedPath == null ? issue.reason : $"Expected: {issue.expectedPath}. {issue.reason}"));
+            }
             var generated = packageGenerated || project.GetItems("Analyzer").Any(item => !SdkDiagnosticAnalyzer(item)) ||
                 project.GetItems("RazorComponent").Count != 0 || project.GetItems("RazorGenerate").Count != 0 ||
                 (Enabled(Property("UsingMicrosoftNETSdkRazor")) && project.GetItems("Content").Any(item =>
@@ -220,11 +229,12 @@ sealed partial class Analysis : IDisposable
                 if (item.GetMetadataValue("ReferenceOutputAssembly").Equals("false", StringComparison.OrdinalIgnoreCase)) continue;
                 var dependency = Load(item.GetMetadataValue("FullPath"));
                 if (dependency == null) throw new InvalidOperationException("A referenced project could not be loaded.");
-                if (evaluation.GetLoadedProjects(item.GetMetadataValue("FullPath")).Any(p => p.GetItems("PackageReference").Count != 0))
-                    throw new InvalidOperationException("Package references inherited through project references are not supported.");
+                if (!verifiedPackageProjects.Contains(Label(file)) &&
+                    evaluation.GetLoadedProjects(item.GetMetadataValue("FullPath")).Any(p => p.GetItems("PackageReference").Count != 0))
+                    restoreProjects.Add(Label(file));
                 projectReferences.Add(new ProjectReference(dependency, ReferenceAliases(item)));
             }
-            if (packageReferences == null) throw new InvalidOperationException("NuGet packages have not been restored.");
+            if (restoreProjects.Contains(Label(file))) throw new InvalidOperationException("Matching NuGet restore assets are missing or unusable.");
             references.AddRange(packageReferences.Select(file => MetadataReference.CreateFromFile(file)));
 
             var symbols = Split(Property("DefineConstants")).AsEnumerable();
@@ -325,44 +335,18 @@ sealed partial class Analysis : IDisposable
 
     string[] PackageReferences(Microsoft.Build.Evaluation.Project project, string framework, out bool generated)
     {
-        var items = project.GetItems("PackageReference");
-        generated = false;
-        if (items.Count == 0) return Array.Empty<string>();
         var local = LocalCompileAssets(project, framework, out generated);
-        if (local != null) return local;
-        if (Enabled(project.GetPropertyValue("ManagePackageVersionsCentrally")) ||
-            Enabled(project.GetPropertyValue("RestorePackagesWithLockFile")) ||
-            Enabled(project.GetPropertyValue("RestoreLockedMode")) ||
-            File.Exists(Path.Combine(Path.GetDirectoryName(project.FullPath), "packages.lock.json")) ||
-            project.GetPropertyValue("NuGetLockFilePath").Length != 0 ||
-            project.GetItems("PackageDownload").Count != 0 ||
-            project.GetPropertyValue("RuntimeIdentifier").Length != 0 ||
-            project.GetPropertyValue("RuntimeIdentifiers").Length != 0)
-            throw new InvalidOperationException("NuGet analysis restore does not support central versions, lock files, runtime identifiers or PackageDownload.");
-
-        var packages = items.Select(item =>
+        if (local != null)
         {
-            var id = item.EvaluatedInclude;
-            var version = item.GetMetadataValue("Version");
-            var minimum = version.StartsWith("[") && version.EndsWith("]") ? version[1..^1] : version;
-            if (!Regex.IsMatch(id, @"\A[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}\z") ||
-                !Regex.IsMatch(minimum, @"\A[0-9]+(\.[0-9]+){1,3}(-[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*)?\z") ||
-                new[] { "IncludeAssets", "ExcludeAssets", "PrivateAssets", "Aliases", "VersionOverride", "GeneratePathProperty" }
-                    .Any(name => item.GetMetadataValue(name).Length != 0))
-                throw new InvalidOperationException("NuGet analysis restore requires literal package IDs, minimum or exact versions and default asset metadata.");
-            return new { id, version };
-        }).OrderBy(item => item.id, StringComparer.OrdinalIgnoreCase).ToArray();
-        if (packages.Select(item => item.id).Distinct(StringComparer.OrdinalIgnoreCase).Count() != packages.Length)
-            throw new InvalidOperationException("Duplicate package IDs are not supported by NuGet analysis restore.");
-        var key = framework + ":" + string.Join(";", packages.Select(item => item.id + "/" + item.version));
-        if (restored.TryGetValue(key, out var outcome))
-        {
-            if (outcome.Reason != null) throw new InvalidOperationException(outcome.Reason);
-            return outcome.References;
+            verifiedPackageProjects.Add(Relative(project.FullPath));
+            return local;
         }
-        if (!restorePlans.TryGetValue(key, out var plan))
-            restorePlans.Add(key, plan = new(framework, packages, new()));
-        plan.projects.Add(Relative(project.FullPath));
+        if (project.GetItems("PackageReference").Count == 0) return Array.Empty<string>();
+        if (project.GetPropertyValue("RuntimeIdentifier").Length != 0 ||
+            project.GetPropertyValue("RuntimeIdentifiers").Length != 0 ||
+            project.GetItems("PackageDownload").Count != 0)
+            throw new InvalidOperationException("Analysis does not support runtime identifiers or PackageDownload.");
+        restoreProjects.Add(Relative(project.FullPath));
         return null;
     }
 
@@ -380,10 +364,12 @@ sealed partial class Analysis : IDisposable
             using var document = JsonDocument.Parse(File.ReadAllText(assets));
             var data = document.RootElement;
             var restore = data.GetProperty("project").GetProperty("restore");
-            if (!assetsVersions.Contains(data.GetProperty("version").GetInt32()) ||
+            if (data.GetProperty("version").GetInt32() is not (3 or 4) ||
                 !Paths.Equals(restore.GetProperty("projectPath").GetString(), project.FullPath)) return null;
-            var dependencies = data.GetProperty("project").GetProperty("frameworks").GetProperty(framework)
-                .GetProperty("dependencies").EnumerateObject().ToDictionary(item => item.Name, item => item.Value, StringComparer.OrdinalIgnoreCase);
+            var savedFramework = data.GetProperty("project").GetProperty("frameworks").GetProperty(framework);
+            var dependencies = savedFramework.TryGetProperty("dependencies", out var savedDependencies)
+                ? savedDependencies.EnumerateObject().ToDictionary(item => item.Name, item => item.Value, StringComparer.OrdinalIgnoreCase)
+                : new Dictionary<string, JsonElement>(StringComparer.OrdinalIgnoreCase);
             var direct = project.GetItems("PackageReference");
             var requested = new Dictionary<string, VersionRange>(StringComparer.OrdinalIgnoreCase);
             if (direct.Count != dependencies.Count) return null;
@@ -424,7 +410,9 @@ sealed partial class Analysis : IDisposable
             var mayGenerate = false;
             foreach (var entry in data.GetProperty("targets").GetProperty(framework).EnumerateObject())
             {
-                if (entry.Value.GetProperty("type").GetString() != "package") return null;
+                var type = entry.Value.GetProperty("type").GetString();
+                if (type == "project") continue;
+                if (type != "package") return null;
                 var parts = entry.Name.Split('/');
                 if (parts.Length != 2 || !Regex.IsMatch(parts[0], @"\A[A-Za-z0-9_][A-Za-z0-9_.-]*\z") ||
                     !NuGetVersion.TryParse(parts[1], out var version) || !resolved.TryAdd(parts[0], version)) return null;

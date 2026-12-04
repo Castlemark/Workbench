@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { ChildProcess, spawnSync } from 'node:child_process';
 import { createHash, generateKeyPairSync, randomUUID, sign } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
-import { mkdtemp, mkdir, readdir, readFile, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
+import { copyFile, mkdtemp, mkdir, readdir, readFile, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createAgentHub } from '../src/agent-hub.mjs';
@@ -949,6 +949,24 @@ test('only explicit opt-in loads the profile plugin; policy denial and disable l
     assert.ok(beforeStep.calls.some(([call, options]) => call === 'send' && options.prompt === 'Next workflow step'));
 });
 
+test('Stop dismisses a pending question in a desktop-enabled Freestyle chat', async t => {
+    const desktop = reconnectingClient();
+    const { hub, client } = await hubFixture(t, { desktopProfile: { openClient: async () => desktop } });
+    const { sessionId } = await hub.start({ settings, prompt: 'Go' });
+    client.sessions.get(sessionId).emit('session.idle', {});
+    await hub.enableDesktopForChat(sessionId);
+    const session = desktop.sessions.get(sessionId);
+    const events = [];
+    t.after(await hub.subscribe(sessionId, event => events.push(event)));
+    const answer = session.config.onUserInputRequest({ question: 'Which file?', choices: ['a.cs'], requestId: 'q1' }, { sessionId });
+
+    await hub.abort(sessionId);
+    assert.deepEqual(await answer, { answer: 'The user closed this session.', wasFreeform: true });
+    assert.ok(session.calls.some(([call]) => call === 'abort'));
+    assert.deepEqual(events.filter(event => event.type === 'workbench.resolved').map(event => event.data),
+        [{ kind: 'input', requestId: 'q1', dismissed: true }]);
+});
+
 test('workflow chats remember desktop enablement and disablement across hub restarts', async t => {
     let savedDefault;
     let profileEnabled = true;
@@ -1261,7 +1279,7 @@ const dotnetSdk = spawnSync('dotnet', ['--version'], { encoding: 'utf8' }).stdou
 // ZIP containing Workbench.Fixture.nuspec (version 1.0.0) and lib/any/_._.
 const fixturePackage = Buffer.from('UEsDBBQAAAAIAJuMfl2bDHVAawAAAKUAAAAYAAAAV29ya2JlbmNoLkZpeHR1cmUubnVzcGVjTY6xDsIwDER/pV8Ql/2UkZWR2SQOtQpJ5biIzweGqIz3dHd62DitfJeIpzhndo7QHK/N1pvUtISzvn03AX0pXmJdW42nMIcZNCJ496VZP2aggZClJ9PNf8VLKQ+tMrl0n8p4/m+ADg8abh9QSwMEFAAAAAAAm4x+XQAAAAAAAAAAAAAAAAsAAABsaWIvYW55L18uX1BLAQIUABQAAAAIAJuMfl2bDHVAawAAAKUAAAAYAAAAAAAAAAAAAAAAAAAAAABXb3JrYmVuY2guRml4dHVyZS5udXNwZWNQSwECFAAUAAAAAACbjH5dAAAAAAAAAAAAAAAACwAAAAAAAAAAAAAAAAChAAAAbGliL2FueS9fLl9QSwUGAAAAAAIAAgB/AAAAygAAAAAA', 'base64');
 
-async function restoreFixture(t) {
+async function restoreFixture(t, desktop) {
     const root = await mkdtemp(path.join(import.meta.dirname, '.language-fixture-'));
     t.after(() => rm(root, { recursive: true, force: true }));
     if (!await discoverRoslynSdk(root)) return t.skip('Requires an installed .NET SDK with Roslyn');
@@ -1269,53 +1287,37 @@ async function restoreFixture(t) {
     const localPackages = path.join(root, 'local');
     const feed = path.join(root, 'approved-source');
     await Promise.all([repo, localPackages, feed].map(folder => mkdir(folder)));
+    await writeFile(path.join(repo, 'NuGet.Config'), `<configuration>
+        <packageSources><clear /><add key="fixture" value="../approved-source" /></packageSources>
+        <config><add key="globalPackagesFolder" value="../local" /></config>
+    </configuration>`);
     await writeFile(path.join(repo, 'Example.csproj'), `<Project Sdk="Microsoft.NET.Sdk">
         <PropertyGroup><TargetFramework>net${dotnetSdk}.0</TargetFramework>
-        <RestoreSources>https://must-not-contact.invalid/v3/index.json</RestoreSources></PropertyGroup>
+        <NuGetAudit>false</NuGetAudit></PropertyGroup>
         <ItemGroup><PackageReference Include="Workbench.Fixture" Version="1.0.0" /></ItemGroup>
-        <Target Name="Unexpected" BeforeTargets="Restore;Build">
-            <WriteLinesToFile File="executed.txt" Lines="unexpected" />
+        <Target Name="RecordRestore" BeforeTargets="Restore">
+            <WriteLinesToFile File="restored.txt" Lines="restored" />
+        </Target>
+        <Target Name="Unexpected" BeforeTargets="Build">
+            <Error Text="A restore must not build the project." />
         </Target></Project>`);
     await writeFile(path.join(repo, 'Example.cs'), 'class Example { int Value => "saved"; }');
     const { hub, client } = await hubFixture(t, {
         repo, roslynDirectory: path.join(root, 'data'), languageAdapters: async () => ({ dotnet: true }),
-        dotnetHost: { localPackages, packageSource: feed }
+        ...(desktop && { desktopProfile: { openClient: async () => desktop } })
     });
     const { sessionId } = await hub.start({ settings: { ...settings, permissionMode: 'allow-all' }, prompt: 'Check the project' });
-    const tool = client.sessions.get(sessionId).config.tools.find(tool => tool.name === 'workbench_language');
+    if (desktop) {
+        client.sessions.get(sessionId).emit('session.idle', {});
+        await hub.enableDesktopForChat(sessionId);
+    }
+    const tool = (desktop ?? client).sessions.get(sessionId).config.tools.find(tool => tool.name === 'workbench_language');
     const events = [];
     await hub.subscribe(sessionId, event => events.push(event));
     const analyze = (args = { operation: 'diagnostics', file: 'Example.cs' }, invocation) =>
         tool.handler(args, { sessionId, ...invocation }).then(JSON.parse);
     return { repo, localPackages, feed, hub, sessionId, events, analyze };
 }
-
-test('.NET local-only restore accepts a cached version above the requested minimum', async t => {
-    const fixture = await restoreFixture(t);
-    if (!fixture) return;
-    const project = path.join(fixture.repo, 'Example.csproj');
-    await writeFile(project, (await readFile(project, 'utf8')).replace('Version="1.0.0"', 'Version="0.9.0"'));
-    await writeFile(path.join(fixture.localPackages, 'Workbench.Fixture.1.0.0.nupkg'), fixturePackage);
-    await fixture.hub.subscribe(fixture.sessionId, event => {
-        if (event.type === 'workbench.download') return fixture.hub.respond(fixture.sessionId, {
-            kind: 'download', requestId: event.data.requestId, decision: 'decline'
-        });
-    });
-    const analysis = await fixture.analyze();
-    assert.equal(analysis.outcome, 'complete', analysis.reason);
-    assert.ok(!fixture.events.some(event => event.type === 'workbench.download'));
-});
-
-test('.NET local-only restore resumes analysis without download consent or project targets', async t => {
-    const fixture = await restoreFixture(t);
-    if (!fixture) return;
-    await writeFile(path.join(fixture.localPackages, 'Workbench.Fixture.1.0.0.nupkg'), fixturePackage);
-    const analysis = await fixture.analyze();
-    assert.equal(analysis.outcome, 'complete', analysis.reason);
-    assert.equal(analysis.diagnostics[0]?.code, 'CS0029');
-    assert.ok(!fixture.events.some(event => event.type === 'workbench.download'));
-    assert.deepEqual((await readdir(fixture.repo)).sort(), ['Example.cs', 'Example.csproj']);
-});
 
 test('Roslyn reuses matching local compile assets for central and locked packages without running project targets', async t => {
     const fixture = await restoreFixture(t);
@@ -1326,8 +1328,8 @@ test('Roslyn reuses matching local compile assets for central and locked package
     const central = version => `<Project><PropertyGroup><ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
         </PropertyGroup><ItemGroup><PackageVersion Include="Workbench.Fixture" Version="${version}"/></ItemGroup></Project>`;
     const props = path.join(repo, 'Directory.Packages.props');
-    const configured = original.replace(/<RestoreSources>.*<\/RestoreSources>/,
-        '<RestorePackagesWithLockFile>true</RestorePackagesWithLockFile><NuGetAudit>false</NuGetAudit>')
+    const configured = original.replace('</NuGetAudit>',
+        '</NuGetAudit><RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>')
         .replace(' Version="1.0.0"', '');
     await writeFile(props, central('1.0.0'));
     await writeFile(project, configured.replace(/<Target Name="Unexpected"[\s\S]*?<\/Target>/, ''));
@@ -1339,6 +1341,12 @@ test('Roslyn reuses matching local compile assets for central and locked package
     const result = await analyze();
     assert.equal(result.outcome, 'complete', result.reason);
     assert.equal(result.diagnostics[0]?.code, 'CS0029');
+    assert.ok(!events.some(event => event.type === 'workbench.download'));
+    await fixture.hub.subscribe(fixture.sessionId, event => {
+        if (event.type === 'workbench.download') return fixture.hub.respond(fixture.sessionId, {
+            kind: 'download', requestId: event.data.requestId, decision: 'decline'
+        });
+    });
     const assetsFile = path.join(repo, 'obj', 'project.assets.json');
     const assets = await readFile(assetsFile, 'utf8');
     await writeFile(assetsFile, JSON.stringify({ ...JSON.parse(assets), version: 99 }));
@@ -1347,23 +1355,13 @@ test('Roslyn reuses matching local compile assets for central and locked package
     await writeFile(props, central('2.0.0'));
     const stale = await analyze();
     assert.equal(stale.outcome, 'unavailable');
-    assert.match(stale.reason, /central versions|lock files/);
-    assert.ok(!events.some(event => event.type === 'workbench.download'));
-    await assert.rejects(readFile(path.join(repo, 'executed.txt')), { code: 'ENOENT' });
+    assert.match(stale.reason, /restore declined/i);
 });
 
-test('.NET analysis restore does not make the selected scope build-ready', async t => {
+test('.NET build approval does not grant project restore approval', async t => {
     const fixture = await restoreFixture(t);
     if (!fixture) return;
-    const { analyze, hub, sessionId, events, repo, localPackages } = fixture;
-    await writeFile(path.join(localPackages, 'Workbench.Fixture.1.0.0.nupkg'), fixturePackage);
-    const project = path.join(repo, 'Example.csproj');
-    await writeFile(project, (await readFile(project, 'utf8'))
-        .replace('<RestoreSources>https://must-not-contact.invalid/v3/index.json</RestoreSources>', '')
-        .replace('<WriteLinesToFile File="executed.txt" Lines="unexpected" />',
-            '<Error Text="Unexpected project restore or completed build." />'));
-    await writeFile(path.join(repo, 'NuGet.Config'), '<configuration><packageSources><clear /></packageSources></configuration>');
-    assert.equal((await analyze()).outcome, 'complete');
+    const { analyze, hub, sessionId, events, repo } = fixture;
 
     const call = analyze({ operation: 'build' });
     const { data: { requestId } } = await waitForEvent(events, 'workbench.download');
@@ -1371,22 +1369,22 @@ test('.NET analysis restore does not make the selected scope build-ready', async
     const result = await call;
     assert.equal(result.outcome, 'unavailable');
     assert.equal(result.build.target, 'Example.csproj');
-    assert.match(result.reason, /analysis restore does not prepare a build.*NETSDK1004/s);
+    assert.match(result.reason, /Restore the selected scope separately.*NETSDK1004/s);
     await assert.rejects(readFile(path.join(repo, 'obj', 'project.assets.json')), { code: 'ENOENT' });
     assert.ok(events.some(event => event.type === 'workbench.resolved' && event.data.requestId === requestId && event.data.outcome === 'failed'));
 });
 
-test('.NET package downloads require separate consent in Allow all and resume navigation after verification', async t => {
+test('.NET project restore requires separate consent in Allow all and resumes navigation from saved assets', async t => {
     const fixture = await restoreFixture(t);
     if (!fixture) return;
-    const { analyze, hub, sessionId, events, feed, repo } = fixture;
+    const { analyze, hub, sessionId, events, feed, repo, localPackages } = fixture;
     await writeFile(path.join(feed, 'Workbench.Fixture.1.0.0.nupkg'), fixturePackage);
     const navigate = () => analyze({ operation: 'inspect', file: 'Example.cs', line: 1, column: 7 });
     const offer = async (call, previous) => {
         await Promise.race([call, waitForEvent(events, 'workbench.download', data => data.requestId !== previous, 1000)]);
         const request = events.find(event => event.type === 'workbench.download' && event.data.requestId !== previous);
-        assert.match(request?.data.title ?? '', /NuGet packages/i);
-        assert.match(request.data.source, /nuget.org/i);
+        assert.equal(request?.data.action, 'restore');
+        assert.match(request.data.reason, /configured feeds and write project restore files/i);
         return request.data.requestId;
     };
     const declined = navigate();
@@ -1397,6 +1395,7 @@ test('.NET package downloads require separate consent in Allow all and resume na
     assert.match(unavailable.reason, /declined/i);
     assert.deepEqual(unavailable.omittedProjects, ['Example.csproj']);
     assert.ok(!events.some(event => event.type === 'workbench.download-progress'));
+    await assert.rejects(readFile(path.join(repo, 'restored.txt')), { code: 'ENOENT' });
     assert.deepEqual((await hub.listSkills(sessionId)).map(skill => skill.name), ['mattpocock-skills:grill-with-docs']);
 
     const approved = navigate();
@@ -1410,7 +1409,85 @@ test('.NET package downloads require separate consent in Allow all and resume na
     assert.ok(events.some(event => event.type === 'workbench.resolved' && event.data.requestId === second && event.data.outcome === 'ready'));
     assert.equal((await navigate()).outcome, 'complete');
     assert.equal(events.filter(event => event.type === 'workbench.download').length, 2);
-    assert.deepEqual((await readdir(repo)).sort(), ['Example.cs', 'Example.csproj']);
+    const assets = JSON.parse(await readFile(path.join(repo, 'obj', 'project.assets.json'), 'utf8'));
+    assert.ok(assets.libraries['Workbench.Fixture/1.0.0']);
+    assert.equal(Object.keys(assets.packageFolders).some(folder => path.relative(localPackages, folder) === ''), true);
+    assert.match(await readFile(path.join(repo, 'restored.txt'), 'utf8'), /restored/);
+});
+
+test('Desktop Stop records a pending project restore as cancelled', async t => {
+    const fixture = await restoreFixture(t, reconnectingClient());
+    if (!fixture) return;
+    const { analyze, hub, sessionId, events, repo } = fixture;
+    const call = analyze();
+    const { data: { requestId } } = await waitForEvent(events, 'workbench.download');
+    await hub.abort(sessionId);
+    assert.match((await call).reason, /restore cancelled/i);
+    assert.deepEqual(events.filter(event => event.type === 'workbench.resolved' && event.data.requestId === requestId).map(event => event.data),
+        [{ kind: 'download', requestId, action: 'restore', outcome: 'cancelled' }]);
+    await assert.rejects(readFile(path.join(repo, 'restored.txt')), { code: 'ENOENT' });
+});
+
+test('.NET approved restore loads compile-only analysis when a package also contains build targets', async t => {
+    const fixture = await restoreFixture(t);
+    if (!fixture) return;
+    const { analyze, hub, sessionId, events, feed, repo } = fixture;
+    // Workbench.Fixture with lib/any/_._ and a buildTransitive target that fails if executed.
+    const packageWithTargets = Buffer.from(`
+UEsDBBQAAAAIAAAAIVBhl8DJbwAAAKoAAAAYAAAAV29ya2JlbmNoLkZpeHR1cmUubnVzcGVjTY5B
+DsIwDAS/khfE5W75yAuQOJvEoVYhqRwX8fyWQ4DjrEajxZXTwnchfIpzZmdCzXRtttykpjme9e2b
+CcKx4kusa6t0ilOcEAYibz4363SR7giDMEtPpqt/nG8xtFIeWiX4IYcy8v8uwu8MjIM7UEsDBBQA
+AAAAAAAAIVAAAAAAAAAAAAAAAAALAAAAbGliL2FueS9fLl9QSwMEFAAAAAgAAAAhUJlFkER1AAAA
+lwAAACkAAABidWlsZFRyYW5zaXRpdmUvV29ya2JlbmNoLkZpeHR1cmUudGFyZ2V0czWOUQqDMBBE
+r7LsAeoBTPKh9LdI0QMEXcXWZGWzAY/fQOzfvBlmGDMIf2hWZ0YvGym8fCCLU6TrLDYtg5+/fqOa
+InS0styULL4paeG2y/uxtD2Hcz8InXmKsMBIl1q8F0BrCUJOCpEVJMcHQuNMU/eK+L/5AVBLAQIU
+ABQAAAAIAAAAIVBhl8DJbwAAAKoAAAAYAAAAAAAAAAAAAAAAAAAAAABXb3JrYmVuY2guRml4dHVy
+ZS5udXNwZWNQSwECFAAUAAAAAAAAACFQAAAAAAAAAAAAAAAACwAAAAAAAAAAAAAAAAClAAAAbGli
+L2FueS9fLl9QSwECFAAUAAAACAAAACFQmUWQRHUAAACXAAAAKQAAAAAAAAAAAAAAAADOAAAAYnVp
+bGRUcmFuc2l0aXZlL1dvcmtiZW5jaC5GaXh0dXJlLnRhcmdldHNQSwUGAAAAAAMAAwDWAAAAigEA
+AAAA`, 'base64');
+    await writeFile(path.join(feed, 'Workbench.Fixture.1.0.0.nupkg'), packageWithTargets);
+    const call = analyze();
+    const { data: { requestId } } = await waitForEvent(events, 'workbench.download');
+    await hub.respond(sessionId, { kind: 'download', requestId, decision: 'approve' });
+    const result = await call;
+    assert.equal(result.outcome, 'partial', result.reason);
+    assert.deepEqual(result.scope.projects, ['Example.csproj']);
+    assert.equal(result.diagnostics[0]?.code, 'CS0029');
+    assert.match(result.reason, /offline analysis does not run generators, analyzers or project targets/);
+    assert.ok(events.some(event => event.type === 'workbench.resolved' && event.data.requestId === requestId && event.data.outcome === 'ready'));
+    assert.ok((await readdir(repo)).includes('obj'));
+});
+
+test('.NET restore verifies package assets independently of a missing local DLL and analysis rechecks its configured path', async t => {
+    const fixture = await restoreFixture(t);
+    if (!fixture) return;
+    const { analyze, hub, sessionId, events, feed, repo } = fixture;
+    await writeFile(path.join(feed, 'Workbench.Fixture.1.0.0.nupkg'), fixturePackage);
+    const project = path.join(repo, 'Example.csproj');
+    const expectedPath = path.join(path.dirname(repo), 'installed', 'NuGet.Versioning.dll');
+    const configured = (await readFile(project, 'utf8')).replace('</ItemGroup>',
+        '<Reference Include="NuGet.Versioning"><HintPath>../installed/NuGet.Versioning.dll</HintPath></Reference></ItemGroup>');
+    await writeFile(project, configured);
+    await writeFile(path.join(repo, 'Example.cs'), 'class Example { NuGet.Versioning.NuGetVersion Value; }');
+    const call = analyze();
+    const { data: { requestId } } = await waitForEvent(events, 'workbench.download');
+    await hub.respond(sessionId, { kind: 'download', requestId, decision: 'approve' });
+    const missing = await call;
+    assert.equal(missing.outcome, 'unavailable', missing.reason);
+    assert.deepEqual(missing.localReferenceIssues.map(({ project, assembly, expectedPath }) => ({ project, assembly, expectedPath })),
+        [{ project: 'Example.csproj', assembly: 'NuGet.Versioning', expectedPath }]);
+    assert.ok(events.some(event => event.type === 'workbench.resolved' && event.data.requestId === requestId && event.data.outcome === 'ready'));
+
+    await mkdir(path.dirname(expectedPath));
+    const { sdk } = await discoverRoslynSdk(repo);
+    await copyFile(path.join(sdk, 'NuGet.Versioning.dll'), expectedPath);
+    const available = await analyze();
+    assert.equal(available.outcome, 'complete', available.reason);
+    assert.equal(available.localReferenceIssues, undefined);
+    assert.ok(!available.diagnostics.some(issue => issue.severity === 'error'));
+    assert.equal(events.filter(event => event.type === 'workbench.download').length, 1);
+    assert.equal(await readFile(project, 'utf8'), configured);
 });
 
 test('.NET cancellation and failed package restore preserve analysis of other solution projects', async t => {
@@ -1424,7 +1501,7 @@ test('.NET cancellation and failed package restore preserve analysis of other so
     await writeFile(path.join(repo, 'Example.slnx'), '<Solution><Project Path="Example.csproj"/><Project Path="Healthy/Healthy.csproj"/></Solution>');
 
     let previous;
-    for (const [decision, outcome, reason] of [['cancel', 'cancelled', /cancelled/i], ['approve', 'failed', /not found/i]]) {
+    for (const [decision, outcome, reason] of [['cancel', 'cancelled', /cancelled/i], ['approve', 'failed', /NU1101/i]]) {
         const call = analyze({ operation: 'diagnostics', language: 'dotnet' });
         const { data: { requestId } } = await waitForEvent(events, 'workbench.download', data => data.requestId !== previous, 1000);
         previous = requestId;
@@ -1464,7 +1541,6 @@ test('.NET restore verification fails if the package-dependent project disappear
     const { analyze, hub, sessionId, events, repo, feed } = fixture;
     await writeFile(path.join(feed, 'Workbench.Fixture.1.0.0.nupkg'), fixturePackage);
     const project = name => path.join(repo, `${name}.csproj`);
-    const original = await readFile(project('Example'), 'utf8');
     await writeFile(project('Healthy'), `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup>
         <TargetFramework>net${dotnetSdk}.0</TargetFramework></PropertyGroup></Project>`);
     await writeFile(path.join(repo, 'Example.slnx'), '<Solution><Project Path="Example.csproj"/><Project Path="Healthy.csproj"/></Solution>');
@@ -2156,6 +2232,17 @@ test('C# file symbols locate declarations and members, not method-local variable
         { name: 'y', kind: 'field', file: 'Point.cs', line: 3, column: 10 },
         { name: 'Size', kind: 'property', file: 'Point.cs', line: 4, column: 7 }
     ]);
+});
+
+test('C# navigation finds symbols and definitions in nested source files', async t => {
+    if (!(Number(dotnetSdk) >= 7)) return t.skip('Requires an installed .NET SDK (7 or newer)');
+    const { repo, navigate, save } = await csharpNavigationFixture(t, { 'Greeter.cs': 'class Greeter {}\n' });
+    await mkdir(path.join(repo, 'src'));
+    await save('src/Use.cs', 'class Use { Greeter field = new Greeter(); }\n');
+    const symbols = await navigate({ operation: 'file-symbols', file: 'src/Use.cs' });
+    const definition = await navigate({ operation: 'definition', file: 'src/Use.cs', line: 1, column: 13 });
+    assert.deepEqual(symbols.symbols?.map(symbol => symbol.name), ['Use', 'field'], JSON.stringify(symbols));
+    assert.deepEqual(definition.definitions, [{ file: 'Greeter.cs', line: 1, column: 7 }], JSON.stringify(definition));
 });
 
 test('C# navigation distinguishes capped references and empty searches in an incomplete scope', async t => {
@@ -3583,6 +3670,25 @@ test('delegated requests are routed to the owning chat without replaying permiss
     const reopened = [];
     t.after(await hub.subscribe(sessionId, event => reopened.push(event)));
     assert.ok(!reopened[0].data.events.some(event => event.type === 'permission.requested'));
+});
+
+test('Standard Stop dismisses pending questions and plans without accepting a late answer', async t => {
+    const { hub, client } = await hubFixture(t);
+    const { sessionId } = await hub.start({ settings, prompt: 'Go' });
+    const session = client.sessions.get(sessionId);
+    const events = [];
+    t.after(await hub.subscribe(sessionId, event => events.push(event)));
+    const question = session.config.onUserInputRequest({ question: 'Which file?', choices: ['a.cs'], requestId: 'q1' }, { sessionId });
+    const plan = session.config.onExitPlanModeRequest({ summary: 'Plan', actions: [], requestId: 'p1' }, { sessionId });
+
+    await hub.abort(sessionId);
+    session.emit('abort');
+    assert.deepEqual(events.filter(event => event.type === 'workbench.resolved').map(event => event.data),
+        [{ kind: 'input', requestId: 'q1', dismissed: true }, { kind: 'plan', requestId: 'p1', dismissed: true }]);
+    await assert.rejects(hub.respond(sessionId, { kind: 'input', requestId: 'q1', answer: 'a.cs' }), { code: 'NOT_FOUND' });
+    await assert.rejects(hub.respond(sessionId, { kind: 'plan', requestId: 'p1', approved: true }), { code: 'NOT_FOUND' });
+    assert.deepEqual(await question, { answer: 'The user closed this session.', wasFreeform: true });
+    assert.deepEqual(await plan, { approved: false });
 });
 
 test('a stopped turn survives the trailing idle event and clears when another turn starts', async t => {

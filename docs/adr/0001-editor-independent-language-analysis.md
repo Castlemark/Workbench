@@ -20,6 +20,12 @@ Enabled adapters follow the agent's permission mode. External downloads
 always require separate consent in chat, with progress and verification before
 the tool call resumes. Prefer existing tooling, otherwise install under
 Workbench's data directory or give manual instructions if a system install is
-necessary. The .NET adapter can restore when needed but must ask before
-downloading packages; it builds only on explicit request. Recommend
-available skills in the slash picker without invoking them automatically.
+necessary. The .NET adapter uses the project's saved NuGet restore assets as
+the only source of package references. If those assets are missing or unusable,
+the adapter must obtain separate approval to run the selected project's or
+solution's normal Restore target, even when packages are already cached.
+Restore can run project tasks, contact configured feeds, and write project
+restore files. It does not grant build approval. Local assembly references use
+the project's configured paths; missing assemblies are reported, not replaced
+with analysis-only alternatives. The adapter builds only on explicit request.
+Recommend available skills in the slash picker without invoking them automatically.
