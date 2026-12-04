@@ -1609,7 +1609,7 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
     async function compact(sessionId) {
         const entry = await attach(sessionId);
         requireValue(!entry.summarizing, 'Wait for the workflow summary to finish.', 'SESSION_BUSY');
-        const busy = () => entry.status === 'busy' || entry.deliveries || entry.pending.size || entry.assisting.size;
+        const busy = () => sendingTurns.has(sessionId) || entry.status === 'busy' || entry.deliveries || entry.pending.size || entry.assisting.size;
         const message = 'Wait until the agent is idle before compacting the conversation.';
         requireValue(!entry.compacting && !busy(), message, 'SESSION_BUSY');
         entry.compacting = true;

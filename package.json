@@ -34,7 +34,7 @@
     "files": ["src/**/*", "assets/**/*", "LICENSE"],
     "win": { "target": ["zip", "nsis"] },
     "nsis": { "artifactName": "${productName}-Setup-${version}-${os}-${arch}.${ext}" },
-    "mac": { "target": [{ "target": "dmg", "arch": ["arm64"] }], "identity": "-", "hardenedRuntime": false },
+    "mac": { "icon": "assets/workbench-icon-mac.png", "target": [{ "target": "dmg", "arch": ["arm64"] }], "identity": "-", "hardenedRuntime": false },
     "linux": { "target": "AppImage", "category": "Development" }
   },
   "productName": "Workbench",
