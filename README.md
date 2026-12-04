@@ -12,6 +12,10 @@ and decide when to move on.
   the decisions and context intact.
 - Run Workbench as a desktop app or in a VS Code side tab.
 
+![Workbench dashboard showing a work queue, ticket progress, and the current step in a feature workflow](assets/workbench-dashboard.png)
+
+![Workbench chat showing parallel tickets converging on a verification task, plus color-coded activity bubbles with grouped file reads, searches, edits, and tests](assets/workbench-chat.png)
+
 ## Quick start
 
 You need macOS on Apple Silicon or Windows (x64 or ARM64), Node.js 22.12 or newer, Git on your
