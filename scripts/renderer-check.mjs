@@ -50,6 +50,10 @@ const freestyleTurns = () => latestFreestyleSession()?.turns ?? emptyTurns;
 let freestyle = {};
 let workflowDeliveryCalls = 0;
 let workflowCommitCalls = 0;
+let fixtureDeliveryMode = 'merge';
+let prDeliveryCalls = 0;
+let completionSummaryCalls = 0;
+const fixtureCompareUrl = 'https://github.com/example/project/compare/main...workflow%2Ffixture?expand=1';
 const completionSource = '.scratch/fixture/issues/workflow-completion-summary.md';
 const completionPrompt = `Summarize the delivered workflow in "${completionSource}".`;
 const completionGate = Promise.withResolvers();
@@ -177,6 +181,7 @@ const board = {
             rejectCompletion = false;
             throw Object.assign(new Error('Endpoint not found.'), { code: 'NOT_FOUND' });
         }
+        completionSummaryCalls += 1;
         publish(event('user.message', { content: completionPrompt, request: { kind: 'summary', label: 'Workflow summary request' } }));
         publish(event('assistant.message', { messageId: 'completion-progress', content: 'Checking the verified changes.' }));
         await completionGate.promise;
@@ -185,12 +190,19 @@ const board = {
             workflowBranch: 'workflow/fixture', targetBranch: 'main' });
         return getState();
     },
-    workflowDeliveryMode: async () => journey === 'completion' ? 'merge' : undefined,
+    workflowDeliveryMode: async () => journey === 'completion' ? fixtureDeliveryMode : undefined,
     async workflowDelivery(input) {
         if (input.action === 'commit') {
             assert.deepEqual(input, { revision: 1, workId: 'false-2', action: 'commit', confirmed: true });
             workflowCommitCalls += 1;
             return { commit: 'abc1234' };
+        }
+        if (input.action === 'pr') {
+            assert.deepEqual(input, { revision: 1, workId: 'false-2', action: 'pr', confirmed: true });
+            assert.equal(workflowCommitCalls, 3, 'PR delivery does not repeat the completion commit');
+            assert.equal(completionSummaryCalls, 3, 'PR delivery does not repeat the summary turn');
+            if (++prDeliveryCalls === 1) throw new WorkbenchError('INVALID_INPUT', 'Could not push workflow/fixture to origin.');
+            return { url: fixtureCompareUrl };
         }
         assert.deepEqual(input, { revision: 1, workId: 'false-2', action: 'merge', confirmed: true });
         assert.equal(workflowCommitCalls, 1, 'Completion records are committed before merge');
@@ -4119,18 +4131,39 @@ async function checkCompletion(contents) {
     fixtureBranch = null;
     await contents.executeJavaScript(`document.querySelector('#refresh').click()`);
     await until(`document.querySelector('#project-branch-name').textContent === 'Detached HEAD'`);
-    const completed = queue.find(item => item.id === 'false-2');
-    Object.assign(completed, { currentStepId: 'review', status: 'choosing', completionSummary: undefined });
-    fixtureBranch = 'workflow/fixture';
-    await contents.executeJavaScript(`document.querySelector('#refresh').click()`);
-    await until(`document.querySelector('button.graph-end:not([disabled])')`);
-    await contents.executeJavaScript(`document.querySelector('button.graph-end').click()`);
-    await until(`document.activeElement.id === 'finish-and-deliver'`);
+    const reopenCompletion = async () => {
+        const completed = queue.find(item => item.id === 'false-2');
+        Object.assign(completed, { currentStepId: 'review', status: 'choosing', completionSummary: undefined });
+        fixtureBranch = 'workflow/fixture';
+        await contents.executeJavaScript(`document.querySelector('#refresh').click()`);
+        await until(`document.querySelector('button.graph-end:not([disabled])')`);
+        await contents.executeJavaScript(`document.querySelector('button.graph-end').click()`);
+        await until(`document.activeElement.id === 'finish-and-deliver'`);
+    };
+    fixtureDeliveryMode = 'pr';
+    await reopenCompletion();
+    assert.ok(await contents.executeJavaScript(`document.querySelector('#finish-and-deliver').textContent.includes('Finish, push, and open PR')
+        && document.querySelector('#complete-workflow-description').textContent.includes('workflow/fixture to origin')`),
+    'PR completion identifies the push and its destination before confirmation');
     await contents.executeJavaScript(`document.querySelector('#finish-workflow-only').click()`);
     await until(`!document.querySelector('${completionDialog}').open`);
     assert.equal(workflowCommitCalls, 2, 'Finish only also commits completion records');
     assert.equal(workflowDeliveryCalls, 1, 'Finish only does not deliver');
+    assert.equal(prDeliveryCalls, 0, 'Finish only never pushes, even with PR delivery configured');
     assert.equal(fixtureBranch, 'workflow/fixture');
+
+    await reopenCompletion();
+    await contents.executeJavaScript(`document.querySelector('#finish-and-deliver').click()`);
+    await until(`document.querySelector('${completionDialog} .completion-error:not([hidden])')?.textContent.includes('Could not push')`);
+    assert.ok(await contents.executeJavaScript(`document.querySelector('#finish-and-deliver:not([hidden])').textContent.includes('Retry delivery')
+        && document.querySelector('#completed-work [data-work-id="false-2"]')`), 'A failed push leaves the workflow completed and offers retry');
+    assert.ok(!openedWebLinks.includes(fixtureCompareUrl), 'A failed push does not open GitHub');
+    await contents.executeJavaScript(`document.querySelector('#finish-and-deliver').click()`);
+    await until(`!document.querySelector('${completionDialog}').open`);
+    assert.equal(prDeliveryCalls, 2);
+    assert.equal(workflowCommitCalls, 3);
+    assert.equal(completionSummaryCalls, 3);
+    assert.deepEqual(openedWebLinks.filter(url => url === fixtureCompareUrl), [fixtureCompareUrl], 'Successful retry opens GitHub once');
 }
 
 async function checkUpdateNotifications(contents) {

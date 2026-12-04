@@ -83,14 +83,18 @@ async function confirmWorkflowCompletion(work, step) {
     const error = form.querySelector('.completion-error');
     const actions = form.querySelector('.dialog-actions');
     const cancel = actions.querySelector('button[type="button"]');
+    const deliverLabel = finishAndDeliver.querySelector('span');
     const hasSummary = Boolean(work.project && work.sessionId);
     const hasBranch = Boolean(work.workflowBranch);
     let deliveryMethod;
+    let completed = false;
+    let recordsCommitted = false;
     $('#complete-workflow-heading').textContent = work.title;
     description.textContent = hasSummary
         ? 'Accept the review and save a summary alongside the tickets. Tool permissions will be allowed for this turn only.'
         : 'Accept the review and finish without a summary.';
-    if (hasBranch) description.textContent += ' Finishing commits the completion records, including any other changes in the shared dashboard file. Nothing is pushed.';
+    if (hasBranch) description.textContent += ' Finishing commits the completion records, including any other changes in the shared dashboard file.';
+    const completionDescription = description.textContent;
     description.hidden = false;
     badge.hidden = true;
     progress.hidden = true;
@@ -105,6 +109,7 @@ async function confirmWorkflowCompletion(work, step) {
         : 'Record the workflow as complete. There is no workflow branch to deliver.';
     finishAndDeliver.hidden = true;
     finishAndDeliver.disabled = true;
+    deliverLabel.textContent = 'Finish and deliver';
     completionDialog.className = `chat-frame completion-dialog ${state.workflows.find(flow => flow.id === work.workflow)?.accent ?? ''}`;
     cancel.onclick = close.onclick = () => {
         if (completionDialog.getAttribute('closedby') !== 'none') completionDialog.close();
@@ -117,51 +122,52 @@ async function confirmWorkflowCompletion(work, step) {
         if (actions.hidden) return;
         const method = event.submitter === finishAndDeliver ? deliveryMethod : undefined;
         if (event.submitter === finishAndDeliver && !method) return;
-        const from = hasSummary ? measureBlockSize(completionDialog) : 0;
+        const from = hasSummary && !completed ? measureBlockSize(completionDialog) : 0;
         hideTip();
         completionDialog.setAttribute('closedby', 'none');
         actions.hidden = true;
         error.hidden = true;
         let stream;
-        let completed = false;
-        let recordsCommitted = false;
         try {
-            const input = operation(liveWork(work), step);
-            if (hasSummary) {
-                description.hidden = true;
-                progress.hidden = false;
-                badge.textContent = 'Working';
-                badge.dataset.state = 'busy';
-                badge.hidden = false;
-                status.textContent = 'Connecting to the last agent session...';
-                status.classList.add('chat-start-progress');
-                animateBlockSize(completionDialog, from);
-                status.focus();
-                stream = chat.watchCompletion(work.sessionId, progress.querySelector('.chat-log'), text => { status.textContent = text; });
-                await stream.ready;
-                status.textContent = 'Writing the workflow summary...';
-                await update('finish-workflow', input, { throwOnFailure: true });
-                stream.close();
-            } else {
-                await update('choose', { ...input, nextStepId: null }, { throwOnFailure: true });
+            badge.textContent = 'Working';
+            badge.dataset.state = 'busy';
+            if (!completed) {
+                const input = operation(liveWork(work), step);
+                if (hasSummary) {
+                    description.hidden = true;
+                    progress.hidden = false;
+                    badge.hidden = false;
+                    status.textContent = 'Connecting to the last agent session...';
+                    status.classList.add('chat-start-progress');
+                    animateBlockSize(completionDialog, from);
+                    status.focus();
+                    stream = chat.watchCompletion(work.sessionId, progress.querySelector('.chat-log'), text => { status.textContent = text; });
+                    await stream.ready;
+                    status.textContent = 'Writing the workflow summary...';
+                    await update('finish-workflow', input, { throwOnFailure: true });
+                    stream.close();
+                } else {
+                    await update('choose', { ...input, nextStepId: null }, { throwOnFailure: true });
+                }
+                completed = true;
             }
-            completed = true;
-            if (hasBranch) {
+            if (hasBranch && !recordsCommitted) {
                 status.textContent = 'Committing completion records...';
                 if (!hasSummary) description.textContent = status.textContent;
                 await requestWorkflowDelivery(work, 'commit');
                 recordsCommitted = true;
             }
             if (method) {
-                status.textContent = method === 'merge' ? 'Merging the workflow branch...' : 'Checking the published branch...';
+                status.textContent = method === 'merge' ? 'Merging the workflow branch...' : `Publishing ${work.workflowBranch} to origin...`;
+                if (!hasSummary) description.textContent = status.textContent;
                 const result = await requestWorkflowDelivery(work, method);
-                renderWorkflowDeliveryResult(status, work, result);
+                renderWorkflowDeliveryResult(hasSummary ? status : description, work, result);
                 if (method === 'merge') void request('state').then(next => applySnapshot(next)).catch(showError);
             } else {
                 status.textContent = hasSummary ? 'Workflow summary saved.' : 'Workflow completed.';
                 if (recordsCommitted) status.append(' Completion records committed. No delivery was run.');
             }
-            if (hasSummary) {
+            if (hasSummary || method === 'pr') {
                 badge.textContent = 'Saved';
                 badge.dataset.state = 'idle';
                 status.classList.remove('chat-start-progress');
@@ -174,12 +180,19 @@ async function confirmWorkflowCompletion(work, step) {
             badge.hidden = false;
             status.classList.remove('chat-start-progress');
             status.textContent = completed ? 'Workflow completed.' : 'Workflow completion did not finish.';
+            const retryPR = recordsCommitted && method === 'pr';
             error.textContent = completed
-                ? `${recordsCommitted ? 'Completion records are committed, but delivery did not finish.' : 'Completion records were not committed.'} ${failure.message} ${recordsCommitted ? 'Deliver the branch manually.' : 'Commit the completion records in Git before delivering the branch manually.'}`
+                ? `${recordsCommitted ? 'Completion records are committed, but delivery did not finish.' : 'Completion records were not committed.'} ${failure.message} ${retryPR ? 'Retry delivery or open the pull request manually.' : recordsCommitted ? 'Deliver the branch manually.' : 'Commit the completion records in Git before delivering the branch manually.'}`
                 : failure.message;
+            if (!hasSummary) description.textContent = status.textContent;
             error.hidden = false;
             cancel.textContent = 'Close';
-            finishOnly.hidden = finishAndDeliver.hidden = true;
+            finishOnly.hidden = true;
+            finishAndDeliver.hidden = !retryPR;
+            if (retryPR) {
+                deliverLabel.textContent = 'Retry delivery';
+                finishAndDeliver.dataset.tip = `Retry publishing ${work.workflowBranch} to origin and opening the GitHub pull request form.`;
+            }
             actions.hidden = false;
             cancel.focus();
         } finally {
@@ -195,9 +208,13 @@ async function confirmWorkflowCompletion(work, step) {
         if (!completionDialog.open || form.onsubmit !== submitCompletion || actions.hidden || finishOnly.hidden) return;
         if (mode === 'merge' || mode === 'pr') {
             deliveryMethod = mode;
+            if (mode === 'pr') {
+                deliverLabel.textContent = 'Finish, push, and open PR';
+                description.textContent = `${completionDescription} This action pushes ${work.workflowBranch} to origin and opens GitHub's pull request form. Finish only does not push.`;
+            }
             finishAndDeliver.dataset.tip = mode === 'merge'
                 ? `Commit the completion records, then fast-forward ${work.targetBranch} locally. Nothing is pushed.`
-                : 'Commit the completion records, then open the GitHub compare form if the branch is already pushed. Otherwise, push the branch and open the pull request yourself.';
+                : `Commit the completion records, push ${work.workflowBranch} to origin, then open the GitHub pull request form.`;
             finishOnly.className = 'quiet';
             finishAndDeliver.hidden = finishAndDeliver.disabled = false;
             if (document.activeElement === cancel) finishAndDeliver.focus();

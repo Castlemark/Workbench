@@ -215,11 +215,12 @@ and hides the leading Markdown H1 so the work title is not repeated. The saved
 document is unchanged.
 
 For a branch-backed workflow, both finish actions commit completion records
-after acceptance. The default **Finish and deliver** then runs the configured
-delivery action; **Finish only** stops after the commit. A later commit or
-delivery failure leaves acceptance intact; users can deliver manually. Local
-merge commits pending completion records before fast-forwarding;
-pull request delivery never pushes.
+after acceptance. **Finish only** stops after the local commit; the configured
+delivery action can fast-forward locally or, when explicitly confirmed, push only
+the workflow branch to `origin` without force and open GitHub's compare form.
+A later commit or delivery failure leaves acceptance intact. A failed PR
+delivery can be retried from the completion dialog without rerunning the summary
+or commit.
 
 [Step delivery rules](src/step-state.mjs) are shared by the store, dashboard,
 graph, and chat. Live session activity is separate: an acknowledged step can

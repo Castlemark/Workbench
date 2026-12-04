@@ -1910,7 +1910,7 @@ test('local delivery refuses dirty or diverged history and fast-forwards without
     assert.equal((await git('rev-parse', 'main')).stdout, (await git('rev-parse', 'workflow')).stdout);
 });
 
-test('PR delivery opens the correct compare form only for a published workflow tip', async t => {
+test('PR delivery pushes the completion commit and opens the correct compare form', async t => {
     const root = await mkdtemp(path.join(os.tmpdir(), 'workbench-pr-'));
     t.after(() => rm(root, { recursive: true, force: true }));
     const git = (...args) => promisify(execFile)('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', ...args], { cwd: root });
@@ -1923,11 +1923,25 @@ test('PR delivery opens the correct compare form only for a published workflow t
     await git('push', '-q', 'origin', 'main');
     await git('switch', '-c', 'workflow/widget');
     await git('commit', '-q', '--allow-empty', '-m', 'Implementation');
-    await assert.rejects(deliverWorkflowBranch(root, 'workflow/widget', 'main', 'pr'), /Push the latest commits/);
-    await git('push', '-q', 'origin', 'workflow/widget');
-    assert.deepEqual(await deliverWorkflowBranch(root, 'workflow/widget', 'main', 'pr'), {
-        url: 'https://github.com/example/project/compare/main...workflow%2Fwidget?expand=1'
-    });
+    const compare = { url: 'https://github.com/example/project/compare/main...workflow%2Fwidget?expand=1' };
+    const remoteWorkflow = async () => (await git('ls-remote', 'origin', 'refs/heads/workflow/widget')).stdout.trim();
+    await assert.rejects(deliverWorkflowBranch(root, 'workflow/widget', 'missing', 'pr'), /Destination branch missing does not exist/);
+    assert.equal(await remoteWorkflow(), '');
+    assert.deepEqual(await deliverWorkflowBranch(root, 'workflow/widget', 'main', 'pr'), compare);
+    await git('commit', '-q', '--allow-empty', '-m', 'Record workflow completion');
+    const tip = (await git('rev-parse', 'HEAD')).stdout.trim();
+    assert.deepEqual(await deliverWorkflowBranch(root, 'workflow/widget', 'main', 'pr'), compare);
+    assert.equal(await remoteWorkflow(), `${tip}\trefs/heads/workflow/widget`);
+    assert.deepEqual(await deliverWorkflowBranch(root, 'workflow/widget', 'main', 'pr'), compare);
+
+    await git('switch', '-c', 'other');
+    await git('commit', '-q', '--allow-empty', '-m', 'Remote-only change');
+    const remoteTip = (await git('rev-parse', 'HEAD')).stdout.trim();
+    await git('push', '-q', 'origin', 'other:refs/heads/workflow/widget');
+    await git('switch', 'workflow/widget');
+    await git('commit', '-q', '--allow-empty', '-m', 'Local-only change');
+    await assert.rejects(deliverWorkflowBranch(root, 'workflow/widget', 'main', 'pr'), /Could not push .* to origin/);
+    assert.equal(await remoteWorkflow(), `${remoteTip}\trefs/heads/workflow/widget`);
     assert.equal((await git('branch', '--show-current')).stdout.trim(), 'workflow/widget');
 });
 

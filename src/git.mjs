@@ -5,9 +5,9 @@ import { WorkbenchError, requireValue } from './errors.mjs';
 const maxPaths = 40;
 const separator = '\x1f';
 
-function git(root, args, maxBuffer = 1024 * 1024) {
+function git(root, args, maxBuffer = 1024 * 1024, timeout = 5000) {
     return new Promise((resolve, reject) => {
-        execFile('git', ['--no-pager', '--literal-pathspecs', ...args], { cwd: root, timeout: 5000, maxBuffer,
+        execFile('git', ['--no-pager', '--literal-pathspecs', ...args], { cwd: root, timeout, maxBuffer,
             env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } },
             (error, stdout, stderr) => error ? reject(new Error(stderr.trim() || error.message, { cause: error })) : resolve(stdout));
     });
@@ -84,16 +84,30 @@ export async function deliverWorkflowBranch(root, source, target, action, record
         const remote = await workflowGit(root, ['config', '--get', 'remote.origin.url'], 'A GitHub origin is required.');
         const url = URL.parse(webUrl(remote) ?? '');
         requireValue(url?.hostname === 'github.com' && /^\/[\w.-]+\/[\w.-]+\/?$/.test(url.pathname), 'Open pull request requires a GitHub origin.');
-        let branches;
-        try {
-            branches = await git(root, ['ls-remote', '--heads', 'origin', sourceRef, targetRef]);
-        } catch {
-            throw new WorkbenchError('INVALID_INPUT', 'Cannot check branches on origin. Check your connection and Git credentials, then try again.');
+        async function remoteBranches() {
+            let branches;
+            try {
+                branches = await git(root, ['ls-remote', '--heads', 'origin', sourceRef, targetRef]);
+            } catch {
+                throw new WorkbenchError('INVALID_INPUT', 'Cannot check branches on origin. Check your connection and Git credentials, then try again.');
+            }
+            const refs = new Map(branches.trimEnd().split(/\r?\n/).filter(Boolean).map(line => line.split('\t').reverse()));
+            requireValue(refs.has(targetRef), `Destination branch ${target} does not exist on origin.`);
+            requireValue(refs.get(targetRef) !== tip, 'The workflow commit is already the tip of the destination branch on origin.');
+            return refs;
         }
-        const refs = new Map(branches.split('\n').filter(Boolean).map(line => line.split('\t').reverse()));
-        requireValue(refs.get(sourceRef) === tip, `Push the latest commits on ${source} to origin before opening a pull request.`);
-        requireValue(refs.has(targetRef), `Destination branch ${target} does not exist on origin.`);
-        requireValue(refs.get(targetRef) !== tip, 'Both remote branches already point to the same commit.');
+        if ((await remoteBranches()).get(sourceRef) !== tip) {
+            try {
+                await git(root, ['push', '--no-force', '--no-follow-tags', '--recurse-submodules=no', 'origin', `${tip}:${sourceRef}`],
+                    undefined, 120_000);
+            } catch (error) {
+                throw new WorkbenchError('INVALID_INPUT', error.cause?.killed
+                    ? `Push of ${source} to origin timed out. Check the remote branch before retrying.`
+                    : `Could not push ${source} to origin. Check Git credentials, branch permissions, and whether the remote branch has changes to integrate.`);
+            }
+            requireValue((await remoteBranches()).get(sourceRef) === tip,
+                `Could not verify the pushed commit on origin/${source}. Check the remote branch before retrying.`);
+        }
         return { url: `${url.origin}${url.pathname.replace(/\/$/, '')}/compare/${encodeURIComponent(target)}...${encodeURIComponent(source)}?expand=1` };
     }
     const current = await currentWorkflowBranch(root);

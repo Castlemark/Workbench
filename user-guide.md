@@ -660,18 +660,16 @@ is marked complete and shows the Markdown summary above the chart. If summary
 generation fails, the workflow stays open so you can retry.
 For workflows with a saved branch, both finish actions commit the summary
 (if present) and the shared dashboard file, including other updates in that file
-but no unrelated files. **Finish only** stays on the workflow branch.
-**Finish and deliver** is the default when an automatic delivery method is
-configured. It commits the records first, then tries the configured action.
-If you choose **Finish only** or delivery fails after completion, merge or
-open a pull request manually. If the completion commit failed, commit the
-records in Git first. Neither finish action pushes.
-Set the repository's default delivery method in **Settings > Workflow
-delivery**. **Open pull request** opens GitHub's form after you push the branch
-yourself; it does not create or merge a PR. If finishing creates a new commit,
-push it and open the pull request yourself. **Merge directly** commits pending
-completion records first, requires an otherwise clean checkout, then switches
-to the destination branch and fast-forwards it without pushing.
+but no unrelated files. **Finish only** stays on the workflow branch and does
+not push. Set the repository's default delivery method in **Settings > Workflow
+delivery**. With **Push and open pull request**, the confirmation names the branch
+and `origin`. **Finish, push, and open PR** commits locally, pushes only the workflow
+branch without force, then opens GitHub's form. You still submit the PR yourself.
+If delivery fails after the commit, use **Retry delivery** in the completion
+dialog or deliver manually. You do not need to regenerate the summary.
+**Merge directly** requires an otherwise clean checkout, then switches to the
+destination branch and fast-forwards it without pushing. If the completion
+commit itself failed, commit the records in Git before delivering manually.
 If the completion endpoint is missing after an update, restart Workbench
 itself; reloading the side tab does not restart its server.
 
