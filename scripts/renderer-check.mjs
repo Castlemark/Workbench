@@ -1551,10 +1551,10 @@ async function checkRoadmapPicker(contents) {
     await until(`document.querySelector('#new-work-dialog').matches(':modal')
         && document.querySelectorAll('#roadmap-items .roadmap-item').length === 2`);
     await contents.executeJavaScript(`document.querySelectorAll('#roadmap-items .roadmap-item')[1].click()`);
-    assert.ok(await contents.executeJavaScript(`document.querySelector('#roadmap-select').disabled
-        && document.querySelector('#roadmap-status').textContent.includes('detached')
+    assert.ok(await contents.executeJavaScript(`document.querySelector('#roadmap-status').textContent.includes('detached')
         && !document.querySelector('#roadmap-status').hidden
         && !document.querySelector('#create-submit').disabled
+        && document.querySelector('#title').value === 'Keep this draft'
         && document.querySelector('#roadmap-preview').textContent.includes('Second item details')`),
     'Without a named branch, the roadmap remains readable and manual creation remains available');
     roadmapRestriction = null;
@@ -1579,13 +1579,13 @@ async function checkRoadmapPicker(contents) {
         && preview.text.includes('## not an item') && !preview.text.includes('First item details.'));
     assert.match(preview.html, /<h3>Nested detail<\/h3>/);
     assert.deepEqual(preview.pressed, ['false', 'true']);
-    assert.deepEqual([preview.title, preview.context], ['Keep this draft', 'Keep this context']);
+    assert.deepEqual([preview.title, preview.context], ['Repeat', roadmapItems[1].context]);
     await contents.executeJavaScript(`document.querySelector('#new-work-close').click()`);
     await until(`!document.querySelector('#new-work-dialog').open`);
     assert.deepEqual(await contents.executeJavaScript(`[
         document.querySelector('#title').value,
         document.querySelector('#context').value
-    ]`), ['Keep this draft', 'Keep this context']);
+    ]`), ['Repeat', roadmapItems[1].context]);
     assert.equal(createWorkCalls, creates, 'Browsing and cancelling do not create a work item');
     await contents.executeJavaScript(`document.querySelector('#title').value = '';
         document.querySelector('#context').value = ''`);
@@ -1598,8 +1598,7 @@ async function checkRoadmapPicker(contents) {
     })()`);
     await contents.executeJavaScript(`document.querySelector('#new-work-button').click()`);
     await until(`document.querySelectorAll('#roadmap-items .roadmap-item').length === 2`);
-    await contents.executeJavaScript(`document.querySelectorAll('#roadmap-items .roadmap-item')[1].click();
-        document.querySelector('#roadmap-select').click()`);
+    await contents.executeJavaScript(`document.querySelectorAll('#roadmap-items .roadmap-item')[1].click()`);
     assert.ok(await contents.executeJavaScript(`!document.querySelector('#roadmap-concurrency-warning').hidden
         && document.querySelector('#roadmap-concurrency-warning').textContent.includes('Concurrent changes')`),
     'Roadmap creation warns about concurrent external changes');
@@ -1608,6 +1607,23 @@ async function checkRoadmapPicker(contents) {
         document.querySelector('#context').value,
         document.querySelector('#create-submit').textContent
     ]`), ['Repeat', roadmapItems[1].context, 'Create and remove from roadmap →']);
+    const wide = window.getContentSize();
+    window.setContentSize(480, 720);
+    await until(`document.documentElement.clientWidth <= 620`);
+    assert.ok(await contents.executeJavaScript(`(() => {
+        const items = document.querySelector('.roadmap-items-panel').getBoundingClientRect();
+        const preview = document.querySelector('.roadmap-preview-panel').getBoundingClientRect();
+        return preview.top >= items.bottom;
+    })()`), 'The narrow layout stacks the roadmap panels');
+    await contents.executeJavaScript(`document.documentElement.dataset.motionPreference = 'reduce'`);
+    assert.equal(await contents.executeJavaScript(`getComputedStyle(document.querySelector('#roadmap-clear')).animationName`), 'none',
+        'The selection control respects reduced motion');
+    await contents.executeJavaScript(`delete document.documentElement.dataset.motionPreference`);
+    window.setContentSize(...wide);
+    await contents.executeJavaScript(`document.querySelector('#title').value = 'Edited draft';
+        document.querySelectorAll('#roadmap-items .roadmap-item')[1].click()`);
+    assert.equal(await contents.executeJavaScript(`document.querySelector('#title').value`), 'Edited draft',
+        'Previewing the selected item again does not overwrite the edited draft');
 
     roadmapRestriction = 'Cannot create from the roadmap on a detached or unnamed Git branch. Create the work item manually.';
     await contents.executeJavaScript(`document.querySelector('#roadmap-refresh').click()`);
@@ -1621,6 +1637,18 @@ async function checkRoadmapPicker(contents) {
     await contents.executeJavaScript(`document.querySelector('#roadmap-refresh').click()`);
     await until(`document.querySelectorAll('#roadmap-items .roadmap-item').length === 2
         && document.querySelector('#roadmap-status').hidden`);
+    roadmapItems = [];
+    await contents.executeJavaScript(`document.querySelector('#roadmap-refresh').click()`);
+    await until(`document.querySelector('#roadmap-status').textContent.includes('No roadmap items')`);
+    assert.ok(await contents.executeJavaScript(`document.querySelector('.roadmap-preview-panel').hidden
+        && !document.querySelector('#roadmap-clear').hidden`),
+    'An empty refreshed roadmap remains compact and a selection can still be cleared');
+    roadmapItems = [
+        { id: 'first', title: 'Repeat', context: 'First item details.' },
+        { id: 'second', title: 'Repeat', context: 'Second item details.\n\n### Nested detail\n\n```md\n## not an item\n```\n' }
+    ];
+    await contents.executeJavaScript(`document.querySelector('#roadmap-refresh').click()`);
+    await until(`document.querySelectorAll('#roadmap-items .roadmap-item').length === 2`);
 
     rejectRoadmapCreation = true;
     await contents.executeJavaScript(`document.querySelector('#create-form').requestSubmit()`);
@@ -1629,8 +1657,7 @@ async function checkRoadmapPicker(contents) {
         && !document.querySelector('#roadmap-refresh').hidden`);
     await contents.executeJavaScript(`document.querySelector('#roadmap-refresh').click()`);
     await until(`document.querySelectorAll('#roadmap-items .roadmap-item').length === 2`);
-    await contents.executeJavaScript(`document.querySelectorAll('#roadmap-items .roadmap-item')[1].click();
-        document.querySelector('#roadmap-select').click()`);
+    await contents.executeJavaScript(`document.querySelectorAll('#roadmap-items .roadmap-item')[1].click()`);
 
     await contents.executeJavaScript(`(() => {
         const workflow = document.querySelector('#workflow');
@@ -1660,7 +1687,6 @@ async function checkRoadmapPicker(contents) {
 
     await contents.executeJavaScript(`(() => {
         document.querySelectorAll('#roadmap-items .roadmap-item')[1].click();
-        document.querySelector('#roadmap-select').click();
         document.querySelector('#title').value = 'Edited roadmap title';
         document.querySelector('#context').value = 'Edited roadmap context';
         document.querySelector('#create-form').requestSubmit();

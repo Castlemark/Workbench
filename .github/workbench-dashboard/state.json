@@ -1,7 +1,7 @@
 {
   "format": "workbench-dashboard",
   "version": 2,
-  "revision": 223,
+  "revision": 244,
   "items": [
     {
       "id": "6507286d-4dbe-4813-af45-c872ca1dee2e",
@@ -486,13 +486,48 @@
       "id": "38fc4b9c-5153-4efd-889f-243ae952abad",
       "workflow": "feature",
       "title": "Add roadmap visualization",
-      "updatedAt": "2026-12-05T21:53:27.287Z",
+      "updatedAt": "2026-12-05T23:04:56.216Z",
       "context": "I'd like to add a roadmap visualization when creating a new workflow. If you choose an item from the roadmap, it automatically fills the name and the context. It also removes the item from the roadmap",
-      "currentStepId": "shape",
-      "history": [],
-      "status": "ready",
-      "messageId": null,
-      "error": null
+      "currentStepId": "fix",
+      "history": [
+        {
+          "stepId": "shape",
+          "nextStepId": "spec",
+          "confirmedAt": "2026-12-05T22:18:39.447Z",
+          "notes": "## Add roadmap visualization — shape outcome\n\nWork ID `38fc4b9c-5153-4efd-889f-243ae952abad`; workflow branch `roadmap`. The user agreed to the design below. No tracker, spec, or ADR was created.\n\n### Agreed behavior\n- Use the active project's root [ROADMAP.md](ROADMAP.md), not dashboard state, as the source. Each level-two heading is a roadmap item; its heading seeds the workflow name and its Markdown body, through the next level-two heading, seeds context.\n- Add an optional picker to the existing [Start a work item dialog](src/index.html#L77), in file order, with a Markdown preview. Keep workflow type and prefilled fields editable. Clearing the selection keeps the draft and makes creation manual. Missing or empty roadmaps leave manual creation unchanged.\n- Roadmap-backed creation requires a guided workflow because Freestyle does not store context. If the user switches to Freestyle with an item selected, retain the selection and block submission until they switch back or clear it; this supersedes the proposed automatic clearing.\n- Make removal explicit on submit, e.g. “Create and remove from roadmap.” Selecting or cancelling never writes. On successful creation, commit the removal and [.github/workbench-dashboard/state.json](.github/workbench-dashboard/state.json) together, locally, on the named branch checked out at creation. Do not change when the workflow branch is created. If Workbench cannot commit on a named branch, keep a readable roadmap visible for reference with an explanation and allow manual creation.\n- Reject stale roadmap selections and ask the user to refresh and reselect. Distinguish duplicate headings without matching by title alone. Require both files to be clean before writing; preserve unrelated changes and staging. A failed commit must not leave a half-applied creation or report success.\n\n### Implementation and verification\nAgreed reuse: the existing dialog and [Markdown renderer](src/markdown.mjs), plus an extension of the [path-scoped Git commit helper](src/git.mjs#L41). Keep roadmap parsing and failure recovery separate from workflow completion. The creation entry point is [createWork](src/store.mjs#L232). Follow [runtime parity](architecture.md#runtime-parity) and [UI motion guidance](architecture.md#ui-motion). Exact selection-token and recovery mechanics remain implementation decisions; research external reuse before substantial implementation per project guidance.\n\nTest Markdown section boundaries (including fenced code and nested headings), duplicate and stale selections, exact removal without changing neighboring content, manual creation, cancellation and clearing, the Freestyle guard, and readable-but-uncommittable projects. Use temporary Git repositories to verify the two-file commit on the checked-out branch, dirty-file rejection, preservation of unrelated staging, and recovery from write or commit failures. No runtime tests were run in this shaping step.\n\nOnly [GLOSSARY.md](GLOSSARY.md) changed, committed locally on `roadmap` as `b40e9300831a1644bb0f0f486f700cf199214cdb`. The existing dashboard state modification was left untouched and uncommitted. Nothing was pushed or published."
+        },
+        {
+          "stepId": "spec",
+          "nextStepId": "tickets",
+          "confirmedAt": "2026-12-05T22:19:56.858Z",
+          "notes": "The user approved [spec.md](.scratch/add-roadmap-visualization/spec.md), marked `ready-for-agent`. It is the source of truth for scope, exclusions, and testing. In particular, switching to Freestyle retains the selection and blocks submission until the user switches back or clears it; automatic clearing was rejected.\n\nThe user approved the existing Workbench store interface as the primary automated test seam, with real temporary Git repositories for stale selections, rollback, and the two-file commit. Verify picker interactions in both the desktop dialog and the VS Code side tab. No runtime tests were run in this spec-only step.\n\nSelection-token and recovery mechanics remain open. Before substantial implementation, follow the external reuse guidance in [architecture.md](architecture.md#external-reuse).\n\nSpec-only local commit on `roadmap`: `3e2ff21a9e67c17d6400842889f3ca33cb59400a`. The existing dashboard state modification was excluded. Nothing was pushed or published."
+        },
+        {
+          "stepId": "tickets",
+          "nextStepId": "implement-spec",
+          "confirmedAt": "2026-12-05T22:20:45.025Z",
+          "notes": "The user approved two vertical slices against the [approved spec](.scratch/add-roadmap-visualization/spec.md). Start with [01: Browse and preview roadmap items](.scratch/add-roadmap-visualization/issues/01-browse-and-preview-roadmap-items.md), a read-only slice that leaves manual creation unchanged. Then take [02: Create a guided workflow from a roadmap item](.scratch/add-roadmap-visualization/issues/02-create-a-guided-workflow-from-a-roadmap-item.md), which keeps editable prefill, the Freestyle guard, stale-selection checks, exact removal, and two-file commit recovery together. No scope decisions changed.\n\nUse the Workbench store as the automated test seam with temporary Git repositories, and verify the dialog on desktop and in the VS Code side tab. Selection-token and recovery mechanics remain implementation choices. Follow the spec's external reuse guidance before substantial implementation. No feature code changed or runtime tests ran.\n\nTicket-only local commit on `roadmap`: `4210ef3ce9e751aca2f1632abcf953c1e1c8672f`. The existing dashboard modification was excluded. Nothing was pushed or published."
+        },
+        {
+          "stepId": "implement-spec",
+          "nextStepId": "review",
+          "confirmedAt": "2026-12-05T23:00:19.210Z",
+          "notes": "Implementation is committed on `roadmap`, tip `fba9b69adba81c5bf9242cfa7437feb4b7db4c88`. Both [tickets](.scratch/add-roadmap-visualization/issues/) are resolved; the [spec](.scratch/add-roadmap-visualization/spec.md) records the current agreement.\n\nThe user accepted a limitation superseding the unconditional concurrent-edit guarantee: external edits or Git operations during creation can race checks and be overwritten or included in the commit. The dialog warns users.\n\nReview against `4210ef3`: no standards findings; the spec review's missing write-failure coverage was fixed in `fba9b69`. Seventeen focused roadmap tests and the automated Electron roadmap journey passed. Actual VS Code side-tab verification remains outstanding. The full Workbench test file reported 148 passes, two skips, and one unrelated pre-existing review-prompt assertion failure.\n\nThe existing dashboard state modification remains uncommitted and untouched. No temporary worktrees were created; nothing was pushed or published."
+        },
+        {
+          "stepId": "review",
+          "nextStepId": "fix",
+          "confirmedAt": "2026-12-05T23:01:27.806Z",
+          "notes": "Reviewed `roadmap` against `4210ef3`. No documented-standard breaches or blocking implementation findings. Review noted one non-blocking possible duplicated-error-handling smell in `src/git.mjs`.\n\nThe actual VS Code side-tab dialog check remains outstanding by user agreement. Keep that acceptance criterion unverified until checked; automated renderer coverage does not replace it.\n\nNo files changed and no commit was made during review. Existing dashboard state remains modified and untouched."
+        }
+      ],
+      "status": "awaiting-confirmation",
+      "messageId": "88af6b43-d17c-4adc-8b59-5d925030a552",
+      "error": null,
+      "targetBranch": "main",
+      "workflowBranch": "roadmap",
+      "sessionId": "72784d2c-8fc9-4928-9fef-1f60ce9fcf17",
+      "trackerFolder": ".scratch/add-roadmap-visualization"
     }
   ]
 }

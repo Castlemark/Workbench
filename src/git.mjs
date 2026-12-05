@@ -54,6 +54,12 @@ export async function commitWorkflowRecords(root, branch, files, message = 'Reco
     return { commit: readCommit ? await workflowGit(root, ['rev-parse', '--short', 'HEAD'], 'Cannot read the completion commit.') : null };
 }
 
+function roadmapGitError(error) {
+    if (error instanceof WorkbenchError) return error;
+    return new WorkbenchError('INVALID_INPUT',
+        `Cannot create from the roadmap because Git is unavailable or the project is not a usable repository. The roadmap is still available for reference; create the work item manually. ${error.message}`);
+}
+
 export async function roadmapBranch(root) {
     try {
         const branch = await currentWorkflowBranch(root);
@@ -61,9 +67,7 @@ export async function roadmapBranch(root) {
         const head = (await git(root, ['rev-parse', '--verify', 'HEAD'])).trim();
         return { branch, head };
     } catch (error) {
-        if (error instanceof WorkbenchError) throw error;
-        throw new WorkbenchError('INVALID_INPUT',
-            `Cannot create from the roadmap because Git is unavailable or the project is not a usable repository. The roadmap is still available for reference; create the work item manually. ${error.message}`);
+        throw roadmapGitError(error);
     }
 }
 
@@ -75,9 +79,7 @@ export async function prepareRoadmapCreation(root, files) {
             'Cannot create from the roadmap because ROADMAP.md or the dashboard state has staged or unstaged changes. Commit or set aside changes to both files, then retry.');
         return ready;
     } catch (error) {
-        if (error instanceof WorkbenchError) throw error;
-        throw new WorkbenchError('INVALID_INPUT',
-            `Cannot create from the roadmap because Git is unavailable or the project is not a usable repository. The roadmap is still available for reference; create the work item manually. ${error.message}`);
+        throw roadmapGitError(error);
     }
 }
 

@@ -302,6 +302,23 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
         }
     }
 
+    async function recoverRoadmapWrites(entries) {
+        const blockers = [];
+        for (const { target, before, after, written, label } of entries) {
+            if (before === undefined) continue;
+            try {
+                if (written) {
+                    await restoreIfUnchanged(target, before, after, label);
+                } else if (await readOptionalFile(target) !== before) {
+                    blockers.push(`${label} changed concurrently and was left untouched.`);
+                }
+            } catch (error) {
+                blockers.push(written ? error.message : `${label} could not be checked for concurrent changes: ${error.message}`);
+            }
+        }
+        return blockers;
+    }
+
     async function createRoadmapWork(input, workflow) {
         requireValue(projectRoot, 'Cannot create from the roadmap without an active project. Create the work item manually.');
         const roadmapPath = path.join(projectRoot, 'ROADMAP.md');
@@ -393,34 +410,10 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
                 };
             } catch (error) {
                 if (committed) return result;
-                const recoveryBlockers = [];
-                for (const [target, before, label] of [
-                    [file, dashboardBefore, 'Dashboard state'],
-                    [roadmapPath, roadmapBefore, 'ROADMAP.md']
-                ]) {
-                    if (before === undefined || (target === file ? dashboardWritten : roadmapWritten)) continue;
-                    try {
-                        if (await readOptionalFile(target) !== before) {
-                            recoveryBlockers.push(`${label} changed concurrently and was left untouched.`);
-                        }
-                    } catch (recoveryError) {
-                        recoveryBlockers.push(`${label} could not be checked for concurrent changes: ${recoveryError.message}`);
-                    }
-                }
-                if (dashboardWritten) {
-                    try {
-                        await restoreIfUnchanged(file, dashboardBefore, dashboardAfter, 'Dashboard state');
-                    } catch (recoveryError) {
-                        recoveryBlockers.push(recoveryError.message);
-                    }
-                }
-                if (roadmapWritten) {
-                    try {
-                        await restoreIfUnchanged(roadmapPath, roadmapBefore, roadmapAfter, 'ROADMAP.md');
-                    } catch (recoveryError) {
-                        recoveryBlockers.push(recoveryError.message);
-                    }
-                }
+                const recoveryBlockers = await recoverRoadmapWrites([
+                    { target: file, before: dashboardBefore, after: dashboardAfter, written: dashboardWritten, label: 'Dashboard state' },
+                    { target: roadmapPath, before: roadmapBefore, after: roadmapAfter, written: roadmapWritten, label: 'ROADMAP.md' }
+                ]);
                 const detail = recoveryBlockers.length
                     ? ` Recovery blocker: ${recoveryBlockers.join(' ')}`
                     : roadmapWritten || dashboardWritten ? ' Both target files were restored.' : '';
