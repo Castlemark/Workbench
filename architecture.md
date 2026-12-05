@@ -286,6 +286,7 @@ image fetching, and table alignment uses stylesheet classes rather than
 inline styles. Markdown typography is independent of card padding and color.
 The ticket page and dashboard cards opt into a surface; chat and previews
 control their own spacing and scrolling.
+Prefer `@media` rules over CSS `if(media(...))` in the renderer, and keep the [screen-only table header/footer override](src/workspace.css) covering any new tables: Chromium can accumulate functional media-query results during style recalculation and stall window resizing.
 
 The [link destination module](src/link-target.mjs) resolves Markdown links and
 reads the same canonical viewer URLs for chat, previews, and document
