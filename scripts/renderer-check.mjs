@@ -44,6 +44,7 @@ let roadmapItems = [];
 let roadmapRestriction = null;
 let createWorkCalls = 0;
 let rejectRoadmapCreation = false;
+let rejectRoadmapDashboardRevision = false;
 const getState = async () => ({ revision: 1, items: queue,
     workflows: journey === 'freestyle' ? workflowCatalog : workflows, projectWorkflows, references: {}, artifact: 'fixture',
     ...(fixtureBranch !== undefined ? { currentBranch: fixtureBranch } : {}) });
@@ -74,6 +75,10 @@ let completionRejection;
 let failCompletionStream = false;
 const setupSkill = 'mattpocock-skills:setup-matt-pocock-skills';
 const journey = process.argv[2];
+if (journey === 'roadmap' || journey === 'dashboard') {
+    app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
+    app.commandLine.appendSwitch('disable-renderer-backgrounding');
+}
 const motionProfile = process.env.WORKBENCH_MOTION_PROFILE === '1';
 
 async function sampleMotion(label, workload = () => delay(9000)) {
@@ -117,10 +122,14 @@ const board = {
     listProjectFiles: async () => ['docs/notes.txt'],
     async createWork(input) {
         createWorkCalls++;
+        if (input.roadmapItemId && rejectRoadmapDashboardRevision) {
+            rejectRoadmapDashboardRevision = false;
+            throw new WorkbenchError('STALE_STATE', 'Dashboard changed elsewhere. Refresh before trying again.');
+        }
         if (input.roadmapItemId && rejectRoadmapCreation) {
             rejectRoadmapCreation = false;
             roadmapItems = roadmapItems.map(item => item.id === input.roadmapItemId ? { ...item, id: 'second-refreshed' } : item);
-            throw new WorkbenchError('STALE_STATE', 'This roadmap selection is stale. Refresh the roadmap and reselect the item.');
+            throw new WorkbenchError('STALE_ROADMAP', 'This roadmap selection is stale. Refresh the roadmap and reselect the item.');
         }
         if (input.workflow === 'freestyle') {
             assert.deepEqual(input, { revision: 1, workflow: 'freestyle', title: 'Freestyle fixture' });
@@ -523,8 +532,8 @@ const hub = {
     }
 };
 
-async function until(expression) {
-    for (let attempt = 0; attempt < 100; attempt += 1) {
+async function until(expression, attempts = 100) {
+    for (let attempt = 0; attempt < attempts; attempt += 1) {
         const result = await window.webContents.executeJavaScript(expression);
         if (result) return result;
         await delay(30);
@@ -1536,6 +1545,34 @@ async function checkDashboard(contents) {
         'The chat header masks the drag region beneath its close button without including the modal backdrop');
 }
 
+async function checkRoadmapFold(contents) {
+    assert.equal(await contents.executeJavaScript(`document.querySelector('#roadmap-browser').open`), false,
+        'The roadmap section starts folded');
+    await contents.executeJavaScript(`document.documentElement.dataset.motionPreference = 'reduce';
+        document.querySelector('#roadmap-browser summary').click()`);
+    await until(`getComputedStyle(document.querySelector('#roadmap-browser'), '::details-content').contentVisibility === 'visible'`);
+    // Hidden renderer windows may sample frames slowly; lengthen the fold to observe its intermediate layout.
+    await contents.executeJavaScript(`document.documentElement.dataset.motionPreference = 'system';
+        document.documentElement.style.setProperty('--fold-duration', '2s')`);
+    await contents.executeJavaScript(`new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))`);
+    const expandedHeight = await contents.executeJavaScript(`document.querySelector('#roadmap-browser').getBoundingClientRect().height`);
+    await contents.executeJavaScript(`document.querySelector('#roadmap-browser summary').click()`);
+    assert.equal(await contents.executeJavaScript(`document.querySelector('#roadmap-browser').open`), false,
+        'The roadmap section can fold');
+    await until(`(() => {
+        const roadmap = document.querySelector('#roadmap-browser');
+        const height = roadmap.getBoundingClientRect().height;
+        return height < ${expandedHeight} - 2 && height > roadmap.querySelector('summary').getBoundingClientRect().height + 2;
+    })()`, 400);
+    await until(`(() => {
+        const roadmap = document.querySelector('#roadmap-browser');
+        return roadmap.getBoundingClientRect().height <= roadmap.querySelector('summary').getBoundingClientRect().height + 1;
+    })()`, 400);
+    await contents.executeJavaScript(`document.documentElement.style.removeProperty('--fold-duration')`);
+    await contents.executeJavaScript(`document.querySelector('#roadmap-browser summary').click()`);
+    await until(`getComputedStyle(document.querySelector('#roadmap-browser'), '::details-content').contentVisibility === 'visible'`);
+}
+
 async function checkRoadmapPicker(contents) {
     roadmapItems = [
         { id: 'first', title: 'Repeat', context: 'First item details.' },
@@ -1558,7 +1595,22 @@ async function checkRoadmapPicker(contents) {
     })()`);
     await until(`document.querySelector('#new-work-dialog').matches(':modal')
         && document.querySelectorAll('#roadmap-items .roadmap-item').length === 2`);
-    await until(`window.roadmapPanelEntrances === 1`);
+    await checkRoadmapFold(contents);
+    const items = roadmapItems;
+    roadmapItems = [];
+    await contents.executeJavaScript(`document.querySelector('#roadmap-refresh').click()`);
+    await until(`document.querySelector('.roadmap-preview-panel').hidden`);
+    await contents.executeJavaScript(`new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))`);
+    roadmapItems = items;
+    await contents.executeJavaScript(`window.roadmapPanelEntrances = 0; document.querySelector('#roadmap-refresh').click()`);
+    await until(`window.roadmapPanelEntrances >= 1`);
+    const refreshAlongsideHint = `(() => {
+        const hint = document.querySelector('.roadmap-items-heading .hint').getBoundingClientRect();
+        const refresh = document.querySelector('#roadmap-refresh').getBoundingClientRect();
+        return hint.right <= refresh.left && hint.top < refresh.bottom && refresh.top < hint.bottom;
+    })()`;
+    assert.ok(await contents.executeJavaScript(refreshAlongsideHint),
+        'The roadmap refresh action sits alongside the draft hint');
     await contents.executeJavaScript(`document.querySelectorAll('#roadmap-items .roadmap-item')[1].click()`);
     assert.ok(await contents.executeJavaScript(`document.querySelector('#roadmap-status').textContent.includes('detached')
         && !document.querySelector('#roadmap-status').hidden
@@ -1607,6 +1659,9 @@ async function checkRoadmapPicker(contents) {
     })()`);
     await contents.executeJavaScript(`document.querySelector('#new-work-button').click()`);
     await until(`document.querySelectorAll('#roadmap-items .roadmap-item').length === 2`);
+    assert.equal(await contents.executeJavaScript(`document.querySelector('#roadmap-browser').open`), false,
+        'The roadmap starts folded when reopening the dialog');
+    await contents.executeJavaScript(`document.querySelector('#roadmap-browser summary').click()`);
     await contents.executeJavaScript(`document.querySelectorAll('#roadmap-items .roadmap-item')[1].click()`);
     assert.ok(await contents.executeJavaScript(`!document.querySelector('#roadmap-concurrency-warning').hidden
         && document.querySelector('#roadmap-concurrency-warning').textContent.includes('Concurrent changes')`),
@@ -1619,6 +1674,8 @@ async function checkRoadmapPicker(contents) {
     const wide = window.getContentSize();
     window.setContentSize(480, 720);
     await until(`document.documentElement.clientWidth <= 620`);
+    assert.ok(await contents.executeJavaScript(refreshAlongsideHint),
+        'The refresh action stays alongside the draft hint in the narrow layout');
     assert.ok(await contents.executeJavaScript(`(() => {
         const items = document.querySelector('.roadmap-items-panel').getBoundingClientRect();
         const preview = document.querySelector('.roadmap-preview-panel').getBoundingClientRect();
@@ -1629,6 +1686,15 @@ async function checkRoadmapPicker(contents) {
         'The selection control respects reduced motion');
     assert.equal(await contents.executeJavaScript(`getComputedStyle(document.querySelector('.roadmap-preview-panel')).animationName`), 'none',
         'The roadmap preview panel respects reduced motion');
+    await contents.executeJavaScript(`document.querySelector('#roadmap-browser summary').click()`);
+    assert.ok(await contents.executeJavaScript(`(() => {
+        const roadmap = document.querySelector('#roadmap-browser');
+        return !roadmap.open && roadmap.getBoundingClientRect().height <= roadmap.querySelector('summary').getBoundingClientRect().height + 1;
+    })()`), 'Reduced motion collapses the roadmap immediately');
+    assert.ok(await contents.executeJavaScript(`document.querySelector('#title').value === 'Repeat'
+        && document.querySelectorAll('#roadmap-items .roadmap-item')[1].getAttribute('aria-pressed') === 'true'
+        && !document.querySelector('#roadmap-clear').hidden`), 'Folding retains the roadmap selection and draft');
+    await contents.executeJavaScript(`document.querySelector('#roadmap-browser summary').click()`);
     await contents.executeJavaScript(`delete document.documentElement.dataset.motionPreference`);
     window.setContentSize(...wide);
     await contents.executeJavaScript(`document.querySelector('#title').value = 'Edited draft';
@@ -1638,7 +1704,7 @@ async function checkRoadmapPicker(contents) {
 
     roadmapRestriction = 'Cannot create from the roadmap on a detached or unnamed Git branch. Create the work item manually.';
     await contents.executeJavaScript(`document.querySelector('#roadmap-refresh').click()`);
-    await until(`document.querySelector('#roadmap-status').textContent.includes('detached')`);
+    await until(`document.querySelector('#roadmap-status').textContent.includes('detached')`, 400);
     assert.ok(await contents.executeJavaScript(`document.querySelector('#create-submit').disabled
         && !document.querySelector('#roadmap-clear').hidden`),
     'A previously selected item cannot be submitted after the branch becomes unavailable');
@@ -1661,11 +1727,18 @@ async function checkRoadmapPicker(contents) {
     await contents.executeJavaScript(`document.querySelector('#roadmap-refresh').click()`);
     await until(`document.querySelectorAll('#roadmap-items .roadmap-item').length === 2`);
 
-    rejectRoadmapCreation = true;
+    rejectRoadmapDashboardRevision = true;
     await contents.executeJavaScript(`document.querySelector('#create-form').requestSubmit()`);
     await until(`!document.querySelector('#create-error').hidden
+        && document.querySelector('#create-error').textContent.includes('Dashboard changed elsewhere')`);
+    assert.ok(await contents.executeJavaScript(`!document.querySelector('#roadmap-status').textContent.includes('selection is stale')`),
+        'A stale dashboard revision does not claim the roadmap selection is stale');
+    rejectRoadmapCreation = true;
+    await contents.executeJavaScript(`document.querySelector('#roadmap-browser').open = false;
+        document.querySelector('#create-form').requestSubmit()`);
+    await until(`!document.querySelector('#create-error').hidden
         && document.querySelector('#create-error').textContent.includes('stale')
-        && !document.querySelector('#roadmap-refresh').hidden`);
+        && !document.querySelector('#roadmap-refresh').hidden && document.querySelector('#roadmap-browser').open`);
     await contents.executeJavaScript(`document.querySelector('#roadmap-refresh').click()`);
     await until(`document.querySelectorAll('#roadmap-items .roadmap-item').length === 2`);
     await contents.executeJavaScript(`document.querySelectorAll('#roadmap-items .roadmap-item')[1].click()`);
@@ -1679,7 +1752,7 @@ async function checkRoadmapPicker(contents) {
         && !document.querySelector('#roadmap-freestyle-warning').hidden`),
     'A roadmap selection is retained and blocks Freestyle submission with an explanation');
     await contents.executeJavaScript(`document.querySelector('#create-form').dispatchEvent(new Event('submit', { cancelable: true }))`);
-    assert.equal(createWorkCalls, creates + 1, 'The guided-only selection is rejected before the create request');
+    assert.equal(createWorkCalls, creates + 2, 'The guided-only selection is rejected before the create request');
     assert.ok(await contents.executeJavaScript(`!document.querySelector('#create-error').hidden`));
 
     await contents.executeJavaScript(`(() => {
@@ -1704,7 +1777,7 @@ async function checkRoadmapPicker(contents) {
     })()`);
     await until(`!document.querySelector('#new-work-dialog').open
         && document.querySelector('#open-work .item-list').textContent.includes('Edited roadmap title')`);
-    assert.equal(createWorkCalls, creates + 2);
+    assert.equal(createWorkCalls, creates + 3);
     assert.equal(roadmapItems.length, 1, 'Successful creation removes only the selected roadmap item');
 
     await contents.executeJavaScript(`document.querySelector('#new-work-button').click()`);

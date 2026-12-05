@@ -1,7 +1,7 @@
 {
   "format": "workbench-dashboard",
   "version": 2,
-  "revision": 244,
+  "revision": 253,
   "items": [
     {
       "id": "6507286d-4dbe-4813-af45-c872ca1dee2e",
@@ -486,7 +486,7 @@
       "id": "38fc4b9c-5153-4efd-889f-243ae952abad",
       "workflow": "feature",
       "title": "Add roadmap visualization",
-      "updatedAt": "2026-12-05T23:04:56.216Z",
+      "updatedAt": "2026-12-05T23:25:06.631Z",
       "context": "I'd like to add a roadmap visualization when creating a new workflow. If you choose an item from the roadmap, it automatically fills the name and the context. It also removes the item from the roadmap",
       "currentStepId": "fix",
       "history": [
@@ -519,10 +519,22 @@
           "nextStepId": "fix",
           "confirmedAt": "2026-12-05T23:01:27.806Z",
           "notes": "Reviewed `roadmap` against `4210ef3`. No documented-standard breaches or blocking implementation findings. Review noted one non-blocking possible duplicated-error-handling smell in `src/git.mjs`.\n\nThe actual VS Code side-tab dialog check remains outstanding by user agreement. Keep that acceptance criterion unverified until checked; automated renderer coverage does not replace it.\n\nNo files changed and no commit was made during review. Existing dashboard state remains modified and untouched."
+        },
+        {
+          "stepId": "fix",
+          "nextStepId": "review",
+          "confirmedAt": "2026-12-05T23:11:30.557Z",
+          "notes": "The user chose not to change the review’s non-blocking possible duplicated-error-handling smell in `src/git.mjs`. No changes or tests were made in this fix step; nothing was committed.\n\nActual VS Code side-tab verification remains outstanding, as recorded in the spec and tickets. No other review finding requires a code fix."
+        },
+        {
+          "stepId": "review",
+          "nextStepId": "fix",
+          "confirmedAt": "2026-12-05T23:17:52.463Z",
+          "notes": "Re-reviewed `d44517d` against `fba9b69`. One standards finding: the newly hidden roadmap preview panel is shown without a reveal transition, contrary to the UI motion guidance in `architecture.md`. No new blocking spec finding. The earlier optional duplicated Git error-handling smell was consolidated.\n\nThe roadmap renderer journey passed, including desktop and automated side-tab modes, narrow layout, and reduced-motion checks. The dashboard journey timed out earlier in its existing refresh-animation check, before reaching the newly added responsive assertion. Actual VS Code side-tab verification remains outstanding by prior agreement.\n\nNo files changed and no commit was made during review."
         }
       ],
       "status": "awaiting-confirmation",
-      "messageId": "88af6b43-d17c-4adc-8b59-5d925030a552",
+      "messageId": "a2920356-661d-484e-b4c3-29141e71cb2a",
       "error": null,
       "targetBranch": "main",
       "workflowBranch": "roadmap",

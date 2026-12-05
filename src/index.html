@@ -80,20 +80,24 @@
             <button id="new-work-close" type="button" class="dialog-close" aria-label="Close new work item"><span class="icon-plus icon-close" aria-hidden="true"></span></button>
         </div>
         <form id="create-form">
-            <section id="roadmap-browser" class="roadmap-browser" aria-label="Project roadmap">
-                <div class="roadmap-items-panel">
-                    <p class="eyebrow">PROJECT ROADMAP</p>
-                    <p class="hint">Choose an item to fill your draft.</p>
-                    <p id="roadmap-status" class="roadmap-status" role="status">Loading roadmap&hellip;</p>
-                    <button id="roadmap-refresh" type="button" class="quiet" hidden>Refresh roadmap</button>
-                    <ul id="roadmap-items" class="roadmap-items"></ul>
+            <details id="roadmap-browser" class="roadmap-browser">
+                <summary class="roadmap-heading">Project roadmap</summary>
+                <div id="roadmap-browser-content" class="roadmap-browser-content">
+                    <div class="roadmap-items-panel">
+                        <div class="roadmap-items-heading">
+                            <p class="hint">Choose an item to fill your draft.</p>
+                            <button id="roadmap-refresh" type="button" class="quiet" hidden>Refresh roadmap</button>
+                        </div>
+                        <p id="roadmap-status" class="roadmap-status" role="status">Loading roadmap&hellip;</p>
+                        <ul id="roadmap-items" class="roadmap-items"></ul>
+                    </div>
+                    <div class="roadmap-preview-panel surface-reveal surface-fade" hidden>
+                        <p id="roadmap-preview-empty" class="hint" role="status">Choose an item to preview its details.</p>
+                        <h3 id="roadmap-preview-title" hidden></h3>
+                        <article id="roadmap-preview" class="markdown-body roadmap-preview" hidden></article>
+                    </div>
                 </div>
-                <div class="roadmap-preview-panel" hidden>
-                    <p id="roadmap-preview-empty" class="hint" role="status">Choose an item to preview its details.</p>
-                    <h3 id="roadmap-preview-title" hidden></h3>
-                    <article id="roadmap-preview" class="markdown-body roadmap-preview" hidden></article>
-                </div>
-            </section>
+            </details>
             <div class="roadmap-actions"><button id="roadmap-clear" type="button" class="quiet surface-reveal surface-fade" hidden>Clear selection</button></div>
             <p id="roadmap-concurrency-warning" class="roadmap-status" hidden>Do not edit ROADMAP.md or dashboard state, or run Git operations, while creation runs. Concurrent changes may be overwritten or included in the commit.</p>
             <p id="roadmap-freestyle-warning" class="roadmap-status" role="status" hidden>Roadmap items require a guided workflow. Switch back to a guided workflow or clear the roadmap selection.</p>

@@ -123,8 +123,9 @@ export function createDashboardStorage(file, { format, validate, migrate, lockWa
 
     async function write(state, onSaved, expectedContents) {
         validate(state);
+        const contents = `${JSON.stringify(state, null, 2)}\n`;
         try {
-            await replaceFileAtomically(file, `${JSON.stringify(state, null, 2)}\n`, { expectedContents });
+            await replaceFileAtomically(file, contents, { expectedContents });
         } catch (error) {
             if (error.code === 'FILE_CHANGED') {
                 throw new WorkbenchError('STALE_STATE', 'Dashboard state changed during creation. Refresh and retry.');
@@ -132,6 +133,7 @@ export function createDashboardStorage(file, { format, validate, migrate, lockWa
             throw error;
         }
         onSaved?.();
+        return contents;
     }
 
     async function initialize() {
@@ -154,7 +156,7 @@ export function createDashboardStorage(file, { format, validate, migrate, lockWa
         },
         async commit(state, onSaved, expectedContents) {
             state.revision += 1;
-            await write(state, onSaved, expectedContents);
+            return write(state, onSaved, expectedContents);
         }
     };
 }

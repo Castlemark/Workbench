@@ -329,45 +329,41 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
         const targets = [roadmapRelative, dashboardRelative];
         let committed = false;
         let result;
-        let roadmapBefore;
-        let roadmapAfter;
-        let dashboardBefore;
-        let dashboardAfter;
-        let roadmapWritten = false;
-        let dashboardWritten = false;
+        const roadmapFile = { target: roadmapPath, label: 'ROADMAP.md', written: false };
+        const dashboardFile = { target: file, label: 'Dashboard state', written: false };
         await locked(async () => {
             try {
                 const state = await mutationState(input);
                 const snapshot = await getState();
                 try {
-                    roadmapBefore = await readFile(roadmapPath, 'utf8');
+                    roadmapFile.before = await readFile(roadmapPath, 'utf8');
                 } catch (error) {
                     if (error.code === 'ENOENT') {
-                        throw new WorkbenchError('STALE_STATE',
+                        throw new WorkbenchError('STALE_ROADMAP',
                             'This roadmap selection is stale because ROADMAP.md is no longer available. Refresh and reselect the item.');
                     }
                     throw error;
                 }
-                roadmapAfter = removeRoadmapItem(roadmapBefore, input.roadmapItemId);
+                roadmapFile.after = removeRoadmapItem(roadmapFile.before, input.roadmapItemId);
                 let ready;
                 try {
                     ready = await prepareRoadmapCreation(projectRoot, targets);
                 } catch (error) {
-                    if (roadmapAfter === null) {
-                        throw new WorkbenchError(error.code ?? 'INVALID_INPUT',
+                    if (roadmapFile.after === null) {
+                        throw new WorkbenchError('STALE_ROADMAP',
                             `${error.message} The roadmap selection is stale; refresh and reselect the item.`);
                     }
                     throw error;
                 }
                 const { branch, head } = ready;
-                requireValue(roadmapAfter !== null,
-                    'This roadmap selection is stale. Refresh the roadmap and reselect the item before creating work.', 'STALE_STATE');
-                dashboardBefore = await readOptionalFile(file);
-                requireValue(dashboardBefore !== null,
+                requireValue(roadmapFile.after !== null,
+                    'This roadmap selection is stale. Refresh the roadmap and reselect the item before creating work.', 'STALE_ROADMAP');
+                dashboardFile.before = await readOptionalFile(file);
+                requireValue(dashboardFile.before !== null,
                     'Cannot safely update the dashboard state. Create the work item manually and retry.');
                 let parsedDashboard;
                 try {
-                    parsedDashboard = JSON.parse(dashboardBefore);
+                    parsedDashboard = JSON.parse(dashboardFile.before);
                 } catch {
                     throw new WorkbenchError('CORRUPT_STATE', 'Cannot safely update the dashboard state. Repair it before creating work from the roadmap.');
                 }
@@ -375,28 +371,27 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
                     'Dashboard state changed during creation. Refresh and retry.', 'STALE_STATE');
                 const createdId = appendWorkItem(state, input, workflow, true);
 
-                requireValue(await readOptionalFile(roadmapPath) === roadmapBefore,
-                    'ROADMAP.md changed during creation. Refresh the roadmap and reselect the item.', 'STALE_STATE');
+                requireValue(await readOptionalFile(roadmapPath) === roadmapFile.before,
+                    'ROADMAP.md changed during creation. Refresh the roadmap and reselect the item.', 'STALE_ROADMAP');
                 try {
-                    await replaceFileAtomically(roadmapPath, roadmapAfter, { expectedContents: roadmapBefore });
+                    await replaceFileAtomically(roadmapPath, roadmapFile.after, { expectedContents: roadmapFile.before });
                 } catch (error) {
                     if (error.code === 'FILE_CHANGED') {
-                        throw new WorkbenchError('STALE_STATE', 'ROADMAP.md changed during creation. Refresh the roadmap and reselect the item.');
+                        throw new WorkbenchError('STALE_ROADMAP', 'ROADMAP.md changed during creation. Refresh the roadmap and reselect the item.');
                     }
                     throw error;
                 }
-                roadmapWritten = true;
+                roadmapFile.written = true;
 
-                await commit(state, undefined, dashboardBefore);
-                dashboardWritten = true;
-                dashboardAfter = `${JSON.stringify(state, null, 2)}\n`;
-                requireValue(await readOptionalFile(roadmapPath) === roadmapAfter,
-                    'ROADMAP.md changed during creation. The roadmap selection is stale; refresh and reselect the item.', 'STALE_STATE');
-                requireValue(await readOptionalFile(file) === dashboardAfter,
+                dashboardFile.after = await commit(state, undefined, dashboardFile.before);
+                dashboardFile.written = true;
+                requireValue(await readOptionalFile(roadmapPath) === roadmapFile.after,
+                    'ROADMAP.md changed during creation. The roadmap selection is stale; refresh and reselect the item.', 'STALE_ROADMAP');
+                requireValue(await readOptionalFile(file) === dashboardFile.after,
                     'Dashboard state changed during creation. Refresh and retry.', 'STALE_STATE');
                 await commitRoadmapCreation(projectRoot, branch, head, targets, {
-                    [roadmapRelative]: roadmapAfter,
-                    [dashboardRelative]: dashboardAfter
+                    [roadmapRelative]: roadmapFile.after,
+                    [dashboardRelative]: dashboardFile.after
                 });
                 committed = true;
                 result = {
@@ -410,13 +405,10 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
                 };
             } catch (error) {
                 if (committed) return result;
-                const recoveryBlockers = await recoverRoadmapWrites([
-                    { target: file, before: dashboardBefore, after: dashboardAfter, written: dashboardWritten, label: 'Dashboard state' },
-                    { target: roadmapPath, before: roadmapBefore, after: roadmapAfter, written: roadmapWritten, label: 'ROADMAP.md' }
-                ]);
+                const recoveryBlockers = await recoverRoadmapWrites([dashboardFile, roadmapFile]);
                 const detail = recoveryBlockers.length
                     ? ` Recovery blocker: ${recoveryBlockers.join(' ')}`
-                    : roadmapWritten || dashboardWritten ? ' Both target files were restored.' : '';
+                    : roadmapFile.written || dashboardFile.written ? ' Both target files were restored.' : '';
                 const message = `${error.message}${detail}`;
                 throw new WorkbenchError(error.code ?? 'INVALID_INPUT', message);
             }

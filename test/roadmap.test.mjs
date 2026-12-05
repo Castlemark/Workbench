@@ -8,6 +8,32 @@ import { promisify } from 'node:util';
 import { createWorkbench } from '../src/store.mjs';
 import { serveWorkbench } from '../src/server.mjs';
 
+test('roadmap discovery returns level-two sections in file order without changing project state', async t => {
+    const roadmap = '# Roadmap\n\nIntroductory notes.\n\n## First item\n\nFirst context.\n\n### Nested heading\n\nNested context.\n\n```md\n## Not an item\n```\n\n## Repeat\nSecond context.\n\n## Repeat\nThird context.\n';
+    const { board, file, roadmapFile } = await roadmapRepository(t, roadmap);
+    const before = await readFile(file, 'utf8');
+    const items = await board.getRoadmapItems();
+    assert.deepEqual(items.map(({ title, context }) => ({ title, context })), [
+        { title: 'First item', context: '\nFirst context.\n\n### Nested heading\n\nNested context.\n\n```md\n## Not an item\n```\n\n' },
+        { title: 'Repeat', context: 'Second context.\n\n' },
+        { title: 'Repeat', context: 'Third context.\n' }
+    ]);
+    assert.equal(new Set(items.map(item => item.id)).size, 3);
+    assert.equal(await readFile(file, 'utf8'), before);
+    assert.equal((await board.getState()).items.length, 0);
+    assert.equal(await readFile(roadmapFile, 'utf8'), roadmap);
+});
+
+test('roadmap discovery leaves manual creation available when ROADMAP.md is missing or empty', async t => {
+    const { board, roadmapFile } = await roadmapRepository(t);
+    await rm(roadmapFile);
+    assert.deepEqual(await board.getRoadmapItems(), []);
+    await writeFile(roadmapFile, '');
+    assert.deepEqual(await board.getRoadmapItems(), []);
+    const created = await board.createWork({ revision: 0, workflow: 'feature', title: 'Example work', context: '' });
+    assert.equal(created.items[0].title, 'Example work');
+});
+
 test('creating guided work from a roadmap item removes it and commits only both target files', async t => {
     const root = await mkdtemp(path.join(process.cwd(), '.scratch', 'roadmap-create-'));
     t.after(() => rm(root, { recursive: true, force: true }));
@@ -77,10 +103,23 @@ test('roadmap selection becomes stale after any roadmap change and duplicate hea
         title: selection.title,
         context: selection.context,
         roadmapItemId: selection.id
-    }), /stale.*refresh.*reselect/i);
+    }), { code: 'STALE_ROADMAP', message: /stale.*refresh.*reselect/i });
     assert.equal((await board.getState()).items.length, 0);
     assert.equal((await git('rev-parse', 'HEAD')).stdout.trim(), head);
     assert.equal(await readFile(roadmapFile, 'utf8'), `${original}\nUnrelated roadmap note.\n`);
+});
+
+test('a stale dashboard revision is distinct from a stale roadmap selection', async t => {
+    const { board, git, roadmapFile } = await roadmapRepository(t);
+    const selection = (await board.getRoadmapItems())[0];
+    await board.createWork({ revision: 0, workflow: 'feature', title: 'Manual', context: '' });
+    await git('add', '.github/workbench-dashboard/state.json');
+    await git('commit', '-qm', 'Save manual work');
+    await assert.rejects(board.createWork({
+        revision: 0, workflow: 'feature', title: selection.title, context: selection.context, roadmapItemId: selection.id
+    }), { code: 'STALE_STATE', message: /Dashboard changed elsewhere/ });
+    assert.equal((await board.getState()).items.length, 1);
+    assert.match(await readFile(roadmapFile, 'utf8'), /First section/);
 });
 
 for (const [target, staged] of [
@@ -387,4 +426,24 @@ test('authenticated roadmap discovery is read-only and uses the active project r
     assert.match(restriction, /Git.*create the work item manually/i);
     assert.equal(await readFile(file, 'utf8'), before);
     assert.equal(await readFile(path.join(root, 'ROADMAP.md'), 'utf8'), contents);
+});
+
+test('roadmap creation reports a stale selection as a conflict through the server', async t => {
+    const { board, git, roadmapFile } = await roadmapRepository(t);
+    const selection = (await board.getRoadmapItems())[0];
+    await writeFile(roadmapFile, '## Changed\n\nNew details.\n');
+    await git('add', 'ROADMAP.md');
+    await git('commit', '-qm', 'Update roadmap');
+    const live = await serveWorkbench(board, assert.fail);
+    t.after(() => live.close());
+    const html = await (await fetch(live.url)).text();
+    const token = html.match(/name="workbench-token" content="([^"]+)"/)[1];
+    const response = await fetch(new URL('api/create', live.url), {
+        method: 'POST',
+        headers: { 'X-Workbench-Token': token, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ revision: 0, workflow: 'feature', title: selection.title,
+            context: selection.context, roadmapItemId: selection.id })
+    });
+    assert.equal(response.status, 409);
+    assert.equal((await response.json()).code, 'STALE_ROADMAP');
 });

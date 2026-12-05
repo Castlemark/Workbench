@@ -443,7 +443,7 @@ the remembered workflow is no longer open, Workbench uses the usual default.
 
 ### Start from the roadmap
 
-The new-work dialog shows sections of the project's `ROADMAP.md`. Choose an
+Expand **Project roadmap** in the new-work dialog to see sections of the project's `ROADMAP.md`. Choose an
 item to preview it and prefill an editable guided-workflow
 draft. Clearing the selection keeps the draft. Creating it removes that section
 and commits it together with the dashboard update on the current named branch.
