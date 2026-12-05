@@ -12,6 +12,6 @@
 
 - Store Notes, Decisions-so-far, and Fog in `.scratch/<effort>/map.md`.
 - Store each child ticket in `issues/<NN>-<slug>.md`, numbered from `01`. Put the question in the body and record `Type:` as `research`, `prototype`, `grilling`, or `task`.
-- List dependencies as `Blocked by: NN, NN`. A child is unblocked when every listed ticket has `Status: resolved`.
+- List dependencies as `Blocked by: NN, NN`. Inline ticket links such as `[01: Base](01-base.md)` also work when the link label starts with the ticket number. A child is unblocked when every listed ticket has `Status: resolved`.
 - Select the lowest-numbered open, unblocked, unclaimed child. Save `Status: claimed` before starting work.
 - To resolve a child, append the result under `## Answer`, set `Status: resolved`, and add a summary and link to Decisions-so-far in `map.md`.

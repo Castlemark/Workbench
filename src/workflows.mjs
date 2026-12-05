@@ -22,9 +22,18 @@ const implementation = (column, row) => [
 ];
 const review = (column, row) => [
     step('review', 'Code review', 'mattpocock-skills:code-review',
-        'Review this work item against its agreed scope/spec and a fixed diff base. Ask for the base if unclear. Report findings without editing files. The user chooses acceptance or the fix-and-re-review path.', column, row),
+        [
+            'Review this work item against its agreed scope/spec and a fixed diff base. Ask for the base if unclear. Do not edit files.',
+            'Review for acceptance, not exhaustive coverage. Report only high-confidence defects, material violations of the agreed spec or repository standards, and test gaps that leave an explicit acceptance criterion without credible evidence. For each finding, cite the relevant code and explain the concrete impact. A hypothetical regression or a possible stronger test is not, by itself, a finding.',
+            'On re-review, keep the original diff base for context, but start with what changed since the last review and follow the impact into related code. Confirm whether each prior finding is resolved and check for regressions introduced by the fixes. If the previous review point is unavailable, state that limitation rather than guessing what changed. Raise an older issue only if it materially changes the acceptance decision, and explain why.',
+            'Separate blockers from optional improvements. Do not count optional test hardening or refactoring as findings or include them in the fix handoff. Call out any explicit acceptance criteria you could not verify; do not imply they passed. If nothing warrants another fix pass, say "No blocking findings" and stop. The user chooses acceptance or the fix-and-re-review path.'
+        ].join('\n\n'), column, row),
     step('fix', 'Fix review findings', 'tdd',
-        'Address the agreed code-review findings using the approved testing seams. Preserve scope and verify the changes. Commit the verified fixes before handing off for re-review, and record the commit SHA in the handoff. If the commit is blocked or still awaiting approval, report that the fixes remain uncommitted. Do not push. Stop so the user can confirm and return to code review.', column + 1, row + 1)
+        [
+            'Address the agreed code-review findings using the approved testing seams. Treat findings as evidence of a problem, not as implementation instructions. Reproduce the failure through an approved testing seam and identify the underlying cause before editing.',
+            'Fix the cause at the smallest scope that addresses it. If the same faulty rule affects other callers, include those directly affected callers and verify their behavior. If the fix would materially expand the agreed scope, explain why and ask before proceeding.',
+            'In the handoff, report the cause, what changed, and how you verified it. Commit the verified fixes before handing off for re-review, and record the commit SHA in the handoff. If the commit is blocked or still awaiting approval, report that the fixes remain uncommitted. Do not push. Stop so the user can confirm and return to code review.'
+        ].join('\n\n'), column + 1, row + 1)
 ];
 const implementationEdges = [
     edge('tickets', 'implement', 'One ticket at a time'),

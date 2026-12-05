@@ -60,6 +60,9 @@ export function dashboardItems(items, projects) {
     return [
         ...items.map(work => {
             const project = projectByWork.get(work.id);
+            if (work.status === 'sending' && work.deliverySessionId) {
+                work = { ...work, sessionId: work.deliverySessionId };
+            }
             return project ? { ...work, project, closed: work.closed || project.closed } : work;
         }),
         ...Array.from(unlinked.values(), ({ work, project }) => ({ ...work, project }))

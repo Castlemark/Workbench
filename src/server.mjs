@@ -594,7 +594,7 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
             const status = ['FORBIDDEN', 'PERMISSION_MODE_REJECTED', 'BLOCKED_LINK'].includes(error.code) ? 403 : error.code === 'NOT_FOUND' ? 404
                 : ['STALE_STATE', 'STORAGE_BUSY', 'STEP_BUSY', 'INVALID_STEP', 'SESSION_BUSY', 'SETUP_REQUIRED', 'PROJECT_BUSY'].includes(error.code) ? 409
                     : ['AGENT_UNAVAILABLE', 'SESSION_UNAVAILABLE'].includes(error.code) ? 503
-                    : ['INVALID_INPUT', 'CLI_NOT_FOUND', 'SETUP_ACTION_FAILED'].includes(error.code) ? 400 : 500;
+                    : ['INVALID_INPUT', 'DELIVERY_VERIFICATION_REQUIRED', 'CLI_NOT_FOUND', 'SETUP_ACTION_FAILED'].includes(error.code) ? 400 : 500;
             // Rejected requests are answered to their caller; only report failures of the provider itself.
             if (status >= 500) {
                 await reportError(error);

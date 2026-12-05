@@ -105,7 +105,9 @@ between two measured layouts; native disclosures and state-driven grid
 transitions stay in CSS.
 
 The workflow graph pauses looping motion outside the visible scroll area and
-resumes the same animation when it returns. Chat tool summaries and running
+resumes the same animation when it returns. Both ticket views pair status text
+with icons; only in-progress tickets spin, with a static ring in reduced
+motion. Chat tool summaries and running
 subagent rows use the same visibility check, including inside preview
 transcripts. The moving glow paints behind the text sweep on running summaries
 and task names, and a clipped base color keeps the letters visible throughout.
@@ -117,6 +119,9 @@ updates its summary but defers Markdown for the body until it opens. Final
 events and turn end flush pending visible content without waiting for a frame;
 closing or rebuilding the transcript discards queued renders. History replay
 and auxiliary transcripts still render synchronously.
+
+Backward workflow arrows run below cards within their horizontal span, so
+an expanded ticket list elsewhere does not push a review loop down.
 Attachment previews use the transcript disclosure. An opened image preview
 reserves its frame before loading the bytes, so decoding does not resize the row.
 
@@ -189,6 +194,11 @@ supplies geometry, branch availability, and step state separately from live agen
 Delivery holds a per-work lock from checkpoint to acknowledgment. Each write
 takes the dashboard lock separately. The acknowledgment checks the checkpoint
 and updates the latest saved state so it preserves writes to other work items.
+An interrupted checkpoint records the intended session and a unique attempt
+ID carried by the skill request. On explicit completion, Workbench can
+confirm delivery from that exact saved request without resending it. If no
+match is available (including older checkpoints), user verification notes
+are still required.
 
 ### State format and recovery
 
@@ -203,7 +213,9 @@ or invent confirmed transitions.
 Writes use revision checks, an adjacent `state.json.lock` directory, and the
 same [atomic replacement helper](src/atomic-file.mjs) as application and .NET
 scope preferences. The helper owns and cleans up its unique staging file in the
-destination directory; callers own validation and locking. The delivery lock is
+destination directory. On Windows it briefly retries a blocked rename without
+rewriting the staged contents or removing the destination. Callers own
+validation and locking. The delivery lock is
 `state.json.delivery-<work-id hash>.lock`. Inspect the saved state directly when
 debugging. If repairing an artifact manually with Workbench closed, preserve its
 format marker, version, item identities, and revision.

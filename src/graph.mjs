@@ -7,6 +7,7 @@ const width = 148;
 const height = 82;
 const columnGap = 48;
 const rowGap = 52;
+const workflowLoopClearance = 52;
 const arrowheadInset = 8;
 const arrowheadRefX = 4;
 const arrowheadTipX = 10.75;
@@ -63,6 +64,21 @@ function svgElement(tag, attributes) {
         node.setAttribute(key, value);
     }
     return node;
+}
+
+const ticketStatePaths = {
+    ready: 'M 12 7 A 5 5 0 1 1 2 7 A 5 5 0 1 1 12 7 Z',
+    active: 'M 7 2 A 5 5 0 1 1 2 7',
+    blocked: 'M 12 7 A 5 5 0 1 1 2 7 A 5 5 0 1 1 12 7 Z M 4 7 H 10',
+    done: 'M 2.5 7 L 5.5 10 L 11.5 4',
+    dropped: 'M 3.5 3.5 L 10.5 10.5 M 10.5 3.5 L 3.5 10.5'
+};
+
+function paintTicketStatus(status, state, label) {
+    const icon = svgElement('svg', { viewBox: '0 0 14 14', 'aria-hidden': 'true' });
+    icon.append(svgElement('path', { d: ticketStatePaths[state] }));
+    status.dataset.ticketState = state;
+    status.replaceChildren(icon, label);
 }
 
 function reachable(workflow, start) {
@@ -287,7 +303,17 @@ export function projectGraph(workflow, work) {
     }
     const edges = workflow.edges.map(edge => {
         const to = edge.to ?? '$complete';
-        const line = route(positions.get(edge.from), positions.get(to), edge.from === edge.to, graphHeight - 28);
+        const source = positions.get(edge.from);
+        const target = positions.get(to);
+        let loopBottom;
+        if (target.x < source.x) {
+            const left = target.x + target.width / 2;
+            const right = source.x + source.width / 2;
+            loopBottom = Math.max(...[...positions.values()]
+                .filter(point => point.x <= right && point.x + point.width >= left)
+                .map(point => point.y + point.height)) + workflowLoopClearance;
+        }
+        const line = route(source, target, edge.from === edge.to, loopBottom);
         const taken = work?.history.some(entry => entry.stepId === edge.from && entry.nextStepId === edge.to);
         const style = taken ? 'taken' : skipped.has(edge.from) || skipped.has(edge.to) ? 'skipped' : line.style;
         const flow = previousStepId
@@ -432,6 +458,7 @@ export function createTicketGraph(panel, attachPreview) {
     let structure;
     let frame;
     let viewport;
+    let stopMotion;
     const nodes = new Map();
     return (tickets, live = false) => {
         panel.hidden = !tickets.length;
@@ -441,6 +468,8 @@ export function createTicketGraph(panel, attachPreview) {
         if (key !== structure) {
             structure = key;
             const scroll = [viewport?.scrollLeft ?? 0, viewport?.scrollTop ?? 0];
+            stopMotion?.();
+            stopMotion = undefined;
             frame?.remove();
             nodes.clear();
             if (!tickets.length) {
@@ -463,6 +492,7 @@ export function createTicketGraph(panel, attachPreview) {
                 const link = documentLink(ticket);
                 link.dataset.noDocumentPreview = '';
                 const status = document.createElement('small');
+                status.className = 'ticket-state';
                 const worktree = document.createElement('small');
                 node.append(link, status, worktree);
                 canvas.graph.append(node);
@@ -473,6 +503,7 @@ export function createTicketGraph(panel, attachPreview) {
             frame.className = 'ticket-graph-frame';
             frame.append(viewport);
             panel.append(frame);
+            stopMotion = observeWorkflowMotion(viewport);
             viewport.scrollTo(...scroll);
         }
         for (const { ticket, status: state, waitingOn } of ticketStatuses(tickets)) {
@@ -483,7 +514,7 @@ export function createTicketGraph(panel, attachPreview) {
                 node.classList.toggle('current', state === 'active');
                 node.classList.toggle('done', state === 'done' || state === 'dropped');
                 node.classList.toggle('locked', !['active', 'done', 'dropped'].includes(state));
-                status.textContent = { ready: 'To do', blocked: 'To do (blocked)', active: 'Doing', done: 'Done', dropped: 'Closed' }[state];
+                paintTicketStatus(status, state, { ready: 'To do', blocked: 'To do (blocked)', active: 'Doing', done: 'Done', dropped: 'Closed' }[state]);
                 if (live && panel.open && previous && motionAllowed()) {
                     node.animate([{ opacity: .55 }, { opacity: 1 }], { duration: 220, easing: 'ease-out' });
                 }
@@ -498,7 +529,7 @@ export function createTicketGraph(panel, attachPreview) {
 }
 
 export function observeWorkflowMotion(viewport) {
-    const targets = viewport.querySelectorAll('.session-node, .step.candidate, .graph-end.candidate, .graph-transition-flow');
+    const targets = viewport.querySelectorAll('.session-node, .step.candidate, .graph-end.candidate, .graph-transition-flow, .ticket-state');
     if (!targets.length) return undefined;
     const observer = createMotionVisibilityObserver({ margin: '24px' });
     for (const target of targets) observer.observe(target);
@@ -626,12 +657,14 @@ export function renderGraph(workflow, work, { onStart, onResume, onChoose, activ
                 list.className = 'node-tickets';
                 list.style.maxHeight = `${Math.min(tickets.length * ticketRowHeight, ticketListHeight)}px`;
                 list.setAttribute('aria-label', `${step.title} ticket status`);
-                for (const ticket of tickets) {
+                for (const { ticket, status: state, waitingOn } of ticketStatuses(tickets)) {
                     const item = document.createElement('li');
                     item.dataset.source = ticket.source;
-                    item.className = isDoneStatus(ticket.status) ? 'ticket-done' : ticket.status === "won't do" ? 'ticket-closed' : '';
+                    item.className = state === 'done' ? 'ticket-done' : state === 'dropped' ? 'ticket-closed' : '';
                     const status = document.createElement('span');
-                    status.textContent = `${isDoneStatus(ticket.status) ? '\u2713 ' : ''}${ticket.status}`;
+                    status.className = 'ticket-state';
+                    paintTicketStatus(status, state, ticket.status);
+                    if (state === 'blocked') status.title = blockerText({ ...ticket, waitingOn });
                     item.append(documentLink(ticket), status);
                     list.append(item);
                 }

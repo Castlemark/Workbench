@@ -7,7 +7,7 @@ import { sessionTurnStatus } from './session-status.mjs';
 import { activitySummary, clip } from './agent-presentation.mjs';
 import { eventNormalizer, normalizeEvent, pickerModelId, replayable, replayNormalizer } from './agent-events.mjs';
 import { createTurnEdits } from './agent-turn-edits.mjs';
-import { generatedTurnId } from './generated-request.mjs';
+import { generatedTurnId, readGeneratedTurn } from './generated-request.mjs';
 import { createLanguageTool } from './language-tool.mjs';
 import { createPrerequisiteDownload } from './prerequisite-download.mjs';
 import { desktopPolicyBlock } from './computer-use-profile.mjs';
@@ -956,7 +956,7 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
         return trackSend(input.reuse && input.previousSessionId, () => startTurn(input));
     }
 
-    async function startTurn({ previousSessionId = null, reuse = false, settings: requested, prompt, skill, attachments, acquireSessionId, generatedRequest }) {
+    async function startTurn({ previousSessionId = null, reuse = false, settings: requested, prompt, skill, attachments, acquireSessionId, generatedRequest, deliveryAttemptId }) {
         const settings = validateSettings(requested, await loadCatalog());
         const files = validateAttachments(attachments);
         requireValue(typeof prompt === 'string' && prompt.trim(), 'A prompt is required.');
@@ -983,13 +983,29 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
             }
             const messageId = await sendTo(entry, {
                 prompt, skill, attachments: files, mode: settings.mode, stepStart: Boolean(skill),
-                clientTurnId: generatedRequest && generatedTurnId({ ...generatedRequest, skill }),
+                clientTurnId: generatedRequest && generatedTurnId({ ...generatedRequest, skill }, deliveryAttemptId),
                 assertActive: entry.connection.client ? requireLiveDesktopConnection : undefined
             });
             return { sessionId: entry.sessionId, messageId };
         } catch (error) {
             error.sessionId = entry.sessionId;
             throw error;
+        }
+    }
+
+    async function findStepDelivery({ sessionId, id, currentStepId, deliveryAttemptId }) {
+        try {
+            const entry = await attach(sessionId, { workflowChat: true });
+            const events = await entry.session.getEvents();
+            const request = events.find(event => {
+                if (event.type !== 'user.message' || event.agentId || event.data?.parentToolCallId || !event.id) return false;
+                const turn = readGeneratedTurn(event.data?.clientTurnId);
+                return turn?.turnId === deliveryAttemptId && turn.request.kind === 'step'
+                    && turn.request.workId === id && turn.request.stepId === currentStepId;
+            });
+            return request?.id;
+        } catch (error) {
+            log(`Cannot verify interrupted step delivery from saved chat: ${error.message}`);
         }
     }
 
@@ -1828,5 +1844,5 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
         return live.has(sessionId) && !attaching.has(sessionId) ? activity()[sessionId] : saved;
     }
 
-    return { warmClient, catalog, listSkills, listCommands, start, send, configure, summarize, respond, subscribe, olderHistory, sessionInfo, mcpInfo, compact, abort, release, restartConversation, remove, hasSession, stop, busyCount, activity, activityFor, computerUseState, setComputerUseEnabled, enableDesktopForChat: id => setDesktopForChat(id, true), disableDesktopForChat: id => setDesktopForChat(id, false), closeDesktopSessions, readChatMedia: chatMedia.read, isLive: sessionId => live.has(sessionId) };
+    return { warmClient, catalog, listSkills, listCommands, start, findStepDelivery, send, configure, summarize, respond, subscribe, olderHistory, sessionInfo, mcpInfo, compact, abort, release, restartConversation, remove, hasSession, stop, busyCount, activity, activityFor, computerUseState, setComputerUseEnabled, enableDesktopForChat: id => setDesktopForChat(id, true), disableDesktopForChat: id => setDesktopForChat(id, false), closeDesktopSessions, readChatMedia: chatMedia.read, isLive: sessionId => live.has(sessionId) };
 }

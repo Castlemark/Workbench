@@ -399,8 +399,8 @@ function finishFor(work, step, workflow) {
                     folders: state.projectWorkflows.filter(project => project.folder).map(project => project.folder)
                 };
             } : undefined,
-        complete: ({ notes, evidence, trackerFolder }) => update('complete', {
-            ...operation(work, step), confirmed: true, notes, evidence, trackerFolder
+        complete: ({ notes, evidence, trackerFolder, requireDeliveryAcknowledgment }) => update('complete', {
+            ...operation(work, step), confirmed: true, notes, evidence, trackerFolder, requireDeliveryAcknowledgment
         }, { throwOnFailure: true }),
         retry: () => update('retry', { ...operation(work, step), confirmed: true })
     };
@@ -779,11 +779,15 @@ function renderActive(force = false) {
                 : 'The agent session for this step is open. Work with the agent in the chat, then complete the step there.', 'hint'));
             if (work.sessionId) {
                 detail.append(openChat('Open chat', 'primary'));
-            } else {
+            }
+            if (!work.sessionId || (work.status === 'sending' && work.deliverySessionId)) {
                 const retry = element('button', 'Allow retry...', 'quiet');
                 retry.type = 'button';
                 retry.onclick = () => {
-                    if (window.confirm('No agent session was recorded for this request. Only continue if it is safe to invoke this skill again. Allow retry?')) {
+                    const prompt = work.sessionId
+                        ? 'Only allow a retry if you checked the conversation or confirmed it never opened, and it is safe to invoke the skill again. Allow retry?'
+                        : 'No agent session was recorded for this request. Only continue if it is safe to invoke this skill again. Allow retry?';
+                    if (window.confirm(prompt)) {
                         void update('retry', { ...operation(work, current), confirmed: true });
                     }
                 };

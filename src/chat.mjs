@@ -407,7 +407,7 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
         }
         const interrupted = isStepDeliveryUncertain(finish.status);
         $('#chat-finish-hint').textContent = interrupted
-            ? 'Delivery may have been interrupted. Check the chat, note what you verified under More, then complete the step or allow a retry.'
+            ? 'Delivery may have been interrupted. Check the chat before completing the step or allowing a retry. If delivery cannot be confirmed, record what you verified under More.'
             : context?.setup ? 'Review the configuration, then finish setup to unlock workflows.'
                 : `Review the agent's work, then complete this step${finish.choosesPath ? ' and pick the next path in the chart' : ''}.`;
     }
@@ -2707,12 +2707,7 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
         }
         const completing = context;
         const notes = outcomeNotes.value;
-        if (needsDeliveryVerification(finish.status) && !notes.trim()) {
-            setFoldable($('#chat-finish-more'), $('#chat-finish-details'), true);
-            $('#chat-finish-notes').focus({ preventScroll: true });
-            showError('Delivery was interrupted: note what you verified in the chat before completing the step.');
-            return;
-        }
+        const requireDeliveryAcknowledgment = needsDeliveryVerification(finish.status) && !notes.trim();
         const completion = { released: false };
         completing.completing = completion;
         setCompleting(true);
@@ -2722,13 +2717,18 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
             const draft = proposedTrackerFolder() ? handoffDraft.split('\n').slice(1).join('\n').trim() : handoffDraft;
             const savedNotes = [draft, notes.trim()].filter(Boolean).join('\n\n');
             const trackerFolder = trackerSelect.value || undefined;
-            if (await finish.complete({ notes: savedNotes, evidence: evidence.value(), trackerFolder }) && context === completing && dialog.open) {
+            if (await finish.complete({ notes: savedNotes, evidence: evidence.value(), trackerFolder,
+                requireDeliveryAcknowledgment: requireDeliveryAcknowledgment || undefined }) && context === completing && dialog.open) {
                 animateCompletedChat();
                 session.disconnect();
             }
         } catch (error) {
             if (context === completing && dialog.open) {
                 if (completion.released) setStatus('released');
+                if (error.code === 'DELIVERY_VERIFICATION_REQUIRED') {
+                    setFoldable($('#chat-finish-more'), $('#chat-finish-details'), true);
+                    outcomeNotes.focus({ preventScroll: true });
+                }
                 showError(error.message);
             }
         } finally {

@@ -13,7 +13,8 @@ export function parseBlockers(value) {
     if (!value || /^none\b/i.test(value.trim())) {
         return [];
     }
-    return [...new Set(value.split(/[;,]/)
+    const references = value.replace(/(^|[;,])\s*\[(#?\d+\b)[^\]\r\n]*\]\([^\r\n)]+\)/g, '$1 $2 ');
+    return [...new Set(references.split(/[;,]/)
         .map(part => /^\s*#?(\d+)\b/.exec(part)?.[1])
         .filter(Boolean)
         .map(Number))];

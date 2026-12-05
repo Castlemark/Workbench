@@ -8,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createAgentHub } from '../src/agent-hub.mjs';
 import { eventNormalizer, normalizeEvent, replayNormalizer } from '../src/agent-events.mjs';
+import { generatedTurnId } from '../src/generated-request.mjs';
 import { discoverRoslynSdk } from '../src/roslyn-diagnostics.mjs';
 import { createWorkbench } from '../src/store.mjs';
 import { serveWorkbench } from '../src/server.mjs';
@@ -4270,6 +4271,41 @@ test('agent rejections leave the step ready while uncertain delivery keeps the n
     current = await board.getState();
     assert.equal(current.items[0].status, 'delivery-uncertain');
     assert.equal(current.items[0].sessionId, 'session-b');
+});
+
+test('completion recovers an interrupted step only from its exact saved request', async t => {
+    const { hub, client, attachmentDirectory } = await hubFixture(t);
+    const artifact = path.join(attachmentDirectory, 'state.json');
+    let checkpoint;
+    const board = createWorkbench(artifact, async input => {
+        checkpoint = await readFile(artifact, 'utf8');
+        return hub.start(input);
+    }, {
+        findStepDelivery: checkpoint => hub.findStepDelivery(checkpoint)
+    });
+    const state = await board.createWork({ revision: 0, workflow: 'feature', title: 'Recover a continued step', context: '' });
+    const first = await board.startStep({ revision: state.revision, workId: state.items[0].id, stepId: 'shape', settings });
+    const work = first.items[0];
+    const session = client.sessions.get(work.sessionId);
+    const clientTurnId = session.calls.find(([kind]) => kind === 'send')[1].clientTurnId;
+    await writeFile(artifact, checkpoint);
+    const interrupted = await board.getState();
+    assert.equal(interrupted.items[0].sessionId, work.sessionId);
+    assert.equal(await board.ownsSession(work.sessionId), true);
+    const event = {
+        type: 'user.message', id: 'saved-request', timestamp: new Date().toISOString(),
+        data: { clientTurnId: generatedTurnId({ kind: 'step', workId: work.id, stepId: 'shape' }) }
+    };
+    session.getEvents = async () => [event];
+    const input = { revision: interrupted.revision, workId: work.id, stepId: 'shape', confirmed: true,
+        requireDeliveryAcknowledgment: true, notes: 'Automatic handoff, not user verification.' };
+    await assert.rejects(board.completeStep(input), { code: 'DELIVERY_VERIFICATION_REQUIRED' });
+    event.data.clientTurnId = clientTurnId;
+    const completed = await board.completeStep(input);
+    assert.equal(completed.items[0].currentStepId, 'spec');
+    assert.equal(completed.items[0].chatRestore.status, 'awaiting-confirmation');
+    assert.equal(completed.items[0].sessionId, work.sessionId);
+    assert.equal(session.calls.filter(([kind]) => kind === 'send').length, 1);
 });
 
 test('agent routes only reach sessions owned by open work items and the event stream needs the token', async t => {

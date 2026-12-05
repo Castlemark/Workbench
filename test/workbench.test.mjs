@@ -19,8 +19,9 @@ import { permissionIconKind } from '../src/chat-transcript.mjs';
 import { sessionFinishPanel } from '../src/session-status.mjs';
 import { createDashboardRefresh } from '../src/dashboard-refresh.mjs';
 import { replaceFileAtomically } from '../src/atomic-file.mjs';
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { once } from 'node:events';
 import { promisify } from 'node:util';
 import { pathToFileURL } from 'node:url';
 
@@ -42,6 +43,41 @@ test('atomic file replacement preserves the previous contents and removes stagin
     await replaceFileAtomically(file, 'replacement');
     assert.equal(await readFile(file, 'utf8'), 'replacement');
     assert.deepEqual(await readdir(root), ['state.json']);
+});
+
+test('atomic file replacement retries a Windows sharing denial but reports a lasting lock', { skip: process.platform !== 'win32' }, async t => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'workbench-atomic-lock-'));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const file = path.join(root, 'state.json');
+    await writeFile(file, 'previous');
+    const holder = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `
+        $ErrorActionPreference = 'Stop'
+        $handle = [IO.File]::Open($env:WORKBENCH_TEST_FILE, 'Open', 'Read', 'ReadWrite')
+        try {
+            [Console]::WriteLine('locked')
+            $null = [Console]::ReadLine()
+        } finally {
+            $handle.Dispose()
+        }
+    `], { env: { ...process.env, WORKBENCH_TEST_FILE: file }, stdio: ['pipe', 'pipe', 'inherit'] });
+    const closed = once(holder, 'close');
+    try {
+        const ready = await Promise.race([once(holder.stdout, 'data').then(([chunk]) => chunk.toString().trim()), closed]);
+        assert.equal(ready, 'locked');
+        await assert.rejects(replaceFileAtomically(file, 'blocked'), { code: 'EPERM', syscall: 'rename' });
+        assert.equal(await readFile(file, 'utf8'), 'previous');
+        assert.deepEqual(await readdir(root), ['state.json']);
+        async function* replacement() {
+            yield 'replacement';
+            setTimeout(() => holder.stdin.end(), 150);
+        }
+        await replaceFileAtomically(file, replacement());
+        assert.equal(await readFile(file, 'utf8'), 'replacement');
+        assert.deepEqual(await readdir(root), ['state.json']);
+    } finally {
+        holder.stdin.end();
+        await closed;
+    }
 });
 
 test('combined chat titles pluralize counted objects without changing singular or already plural titles', () => {
@@ -727,6 +763,29 @@ test('inferred completion defers other workflow forks, including an option to fi
     const review = atFork(['baseline', 'approach', 'optimize', 'review']);
     assert.equal(review.steps.find(({ step }) => step.id === 'fix').action, 'choose');
     assert.equal(review.end.choice, 'Accepted');
+});
+
+test('the Re-review arrow clears cards in its path without following unrelated ticket expansion', () => {
+    const workflow = workflows.find(workflow => workflow.id === 'feature');
+    const work = {
+        status: 'in-progress', currentStepId: 'implement-spec', sessionId: 'fixture', history: [],
+        project: { source: '.scratch/fixture/spec.md', tickets: [] }
+    };
+    const render = (flow, tickets) => projectGraph(flow, { ...work, project: { ...work.project, tickets } });
+    const reviewY = graph => graph.edges.find(edge => edge.from === 'fix' && edge.to === 'review').line.y;
+    const tickets = Array.from({ length: 5 }, () => ({ status: 'claimed' }));
+    const collapsed = render(workflow, []);
+    const expanded = render(workflow, tickets);
+    assert.ok(expanded.graphHeight > collapsed.graphHeight, 'The graph still makes room for the tickets');
+    assert.equal(reviewY(expanded), reviewY(collapsed));
+
+    const reviewColumn = workflow.steps.find(step => step.id === 'review').column;
+    const overlapping = render({
+        ...workflow,
+        steps: workflow.steps.map(step => step.id === 'implement-spec' ? { ...step, column: reviewColumn } : step)
+    }, tickets);
+    const { point } = overlapping.steps.find(({ step }) => step.id === 'implement-spec');
+    assert.ok(reviewY(overlapping) > point.y + point.height, 'The arrow still clears an expanded card in its path');
 });
 
 test('discovered work resumes, dispatches, confirms, and persists without duplicate items or false confirmations', async t => {
@@ -1637,8 +1696,8 @@ test('ticket frontier follows blocking edges, triage labels, and done or dropped
     const root = path.dirname(file);
     await tracker(root, 'frontier', '# Frontier\n\nStatus: ready-for-agent\n', {
         '01-base.md': '# Base\n\n**Status:** done\n**Blocked by:** None (can start immediately).\n',
-        '02-next.md': '# Next\n\n**Status:** ready-for-agent\n**Blocked by:** 01: Base\n',
-        '03-later.md': '# Later\n\n**Status:** ready-for-agent\n**Blocked by:** 01: Base; 02: Next\n',
+        '02-next.md': '# Next\n\n**Status:** ready-for-agent\n**Blocked by:** [01: Base](01-base.md).\n',
+        '03-later.md': '# Later\n\n**Status:** ready-for-agent\n**Blocked by:** [01: Base, 06 checks](01-base.md); [#02: Next](02-next.md), #01\n',
         '04-triage.md': '# Triage\n\n**Status:** needs-info\n**Blocked by:** None\n',
         '05-active.md': '# Active\n\nStatus: in-progress\n**Worktree:** ../frontier-ticket-05\n',
         '06-dropped.md': '# Dropped\n\nStatus: wontfix\n\n## Notes\n**Blocked by:** 99\n'
@@ -1861,11 +1920,26 @@ test('git file references normalize Windows separators before validating and ded
     assert.deepEqual(referencedPaths(notes), ['Assets/Code/A.cs', 'Docs/adr/0001.md']);
 });
 
+test('workflow review prompts focus on acceptance and narrow re-review to fixes and their impact', () => {
+    const workflow = workflows.find(candidate => candidate.id === 'feature');
+    const work = { id: 'work', title: 'Example work', workflow: workflow.id, history: [] };
+    const prompt = skillPrompt(work, workflow.steps.find(step => step.id === 'review'), 'state.json');
+    assert.match(prompt, /explicit acceptance criterion without credible evidence/);
+    assert.match(prompt, /keep the original diff base.*start with what changed since the last review/);
+    assert.match(prompt, /whether each prior finding is resolved/);
+    assert.match(prompt, /Do not count optional test hardening or refactoring as findings or include them in the fix handoff/);
+    assert.match(prompt, /"No blocking findings".*The user chooses acceptance/);
+});
+
 test('specs, tickets, and review fixes use the chat permission mode for local commits', () => {
     const work = { id: 'work', title: 'Example work', workflow: 'feature', workflowBranch: 'feature/widget', history: [] };
     const workflow = workflows.find(candidate => candidate.id === work.workflow);
     const promptFor = id => skillPrompt(work, workflow.steps.find(step => step.id === id), 'state.json');
     const fix = promptFor('fix');
+    assert.match(fix, /Reproduce the failure through an approved testing seam and identify the underlying cause before editing/);
+    assert.match(fix, /include those directly affected callers and verify their behavior/);
+    assert.match(fix, /materially expand the agreed scope, explain why and ask before proceeding/);
+    assert.match(fix, /report the cause, what changed, and how you verified it/);
     assert.match(fix, /Commit the verified fixes before handing off for re-review, and record the commit SHA/);
     assert.match(fix, /Commit the review fixes on "feature\/widget"/);
     for (const [id, artifact] of [['spec', 'spec'], ['tickets', 'tickets']]) {

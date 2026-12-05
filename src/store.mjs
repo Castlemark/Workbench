@@ -72,6 +72,10 @@ function validate(state) {
             || !text(work.updatedAt, 100) || !Number.isFinite(Date.parse(work.updatedAt))
             || !(work.messageId === null || text(work.messageId, 500))
             || !(work.sessionId === undefined || work.sessionId === null || /^[\w.-]{1,200}$/.test(work.sessionId))
+            || !((work.deliveryAttemptId === undefined && work.deliverySessionId === undefined)
+                || (state.version === 2 && work.status === 'sending' && typeof work.deliveryAttemptId === 'string'
+                    && /^[a-f0-9-]{36}$/.test(work.deliveryAttemptId) && typeof work.deliverySessionId === 'string'
+                    && /^[\w.-]{1,200}$/.test(work.deliverySessionId)))
             || !((work.workflowBranch === undefined && work.targetBranch === undefined)
                 || (text(work.workflowBranch, 200) && text(work.targetBranch, 200) && work.workflowBranch !== work.targetBranch))
             || !(work.completionSummary === undefined || (work.currentStepId === null
@@ -143,7 +147,7 @@ function migrate(state) {
 }
 
 export function createWorkbench(file, send, { projectRoot, jiraBase = null, lockWaitMs = 2000, release = async () => {}, summarize,
-    manageWorkflowBranches = false, loadDeliveryMode, saveDeliveryMode } = {}) {
+    findStepDelivery, manageWorkflowBranches = false, loadDeliveryMode, saveDeliveryMode } = {}) {
     const storage = createDashboardStorage(file, { format: stateFormat, validate, migrate, lockWaitMs });
     const { read, locked, commit } = storage;
 
@@ -320,6 +324,8 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
                 }
             }
             work.status = 'sending';
+            work.deliveryAttemptId = randomUUID();
+            work.deliverySessionId = input.session === 'continue' ? work.sessionId : randomUUID();
             work.updatedAt = new Date().toISOString();
             try {
                 await commit(state);
@@ -346,7 +352,8 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
                 prompt: note ? `${prompt}\n\nMessage from the user for this step:\n\n${note}` : prompt,
                 generatedRequest: { kind: 'step', title: step.title, workId: work.id, stepId: step.id,
                     promptLength: prompt.length, noteLength: note?.length },
-                skill: step.skill,
+                skill: step.skill, deliveryAttemptId: work.deliveryAttemptId,
+                ...(input.session === 'continue' ? {} : { acquireSessionId: () => work.deliverySessionId }),
                 previousSessionId: work.sessionId ?? null, reuse: input.session === 'continue',
                 settings: input.settings ?? {}, attachments: input.attachments
             });
@@ -362,7 +369,7 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
             const state = await read();
             const work = state.items.find(item => item.id === checkpoint.id);
             requireValue(work?.currentStepId === checkpoint.currentStepId && work.status === 'sending'
-                && work.updatedAt === checkpoint.updatedAt && !work.closed,
+                && work.updatedAt === checkpoint.updatedAt && work.deliveryAttemptId === checkpoint.deliveryAttemptId && !work.closed,
                 'The delivery checkpoint changed before acknowledgment. Check the chat before retrying.', 'STALE_STATE');
             if (result) {
                 delete work.chatRestore;
@@ -382,6 +389,8 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
                     work.error = String(failure.message).slice(0, 2000) || 'Unknown delivery error.';
                 }
             }
+            delete work.deliveryAttemptId;
+            delete work.deliverySessionId;
             work.updatedAt = new Date().toISOString();
             await commit(state);
         });
@@ -418,9 +427,10 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
         };
     }
 
-    function requireInvoked(work, outcome) {
+    function requireInvoked(work, outcome, requireDeliveryAcknowledgment) {
         requireValue(hasStepDelivery(work.status), 'Invoke the step before confirming completion.');
-        requireValue(!needsDeliveryVerification(work.status) || outcome.notes, 'For interrupted delivery, record what you verified in the chat.');
+        requireValue(!needsDeliveryVerification(work.status) || (outcome.notes && !requireDeliveryAcknowledgment),
+            'For interrupted delivery, record what you verified in the chat.', 'DELIVERY_VERIFICATION_REQUIRED');
     }
 
     function advance(work, transitions, nextStepId, outcome) {
@@ -431,6 +441,8 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
         else work.history.push({ ...transition, ...outcome });
         work.currentStepId = nextStepId;
         work.status = 'ready';
+        delete work.deliveryAttemptId;
+        delete work.deliverySessionId;
         delete work.pendingOutcome;
         work.error = null;
         work.messageId = null;
@@ -445,7 +457,9 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
 
     // Completes the step without picking a path; with several next steps the user then picks one in the chart.
     async function completeStep(input) {
-        object(input, ['revision', 'workId', 'stepId', 'confirmed', 'notes', 'evidence', 'trackerFolder']);
+        object(input, ['revision', 'workId', 'stepId', 'confirmed', 'notes', 'evidence', 'trackerFolder', 'requireDeliveryAcknowledgment']);
+        requireValue(input.requireDeliveryAcknowledgment === undefined || typeof input.requireDeliveryAcknowledgment === 'boolean',
+            'Invalid delivery verification preference.');
         const outcome = outcomeOf({ notes: '', ...input });
         return finishStep(input, outcome, { deferChoice: true });
     }
@@ -457,9 +471,27 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
 
     async function completeAndRelease(input, outcome, { nextStepId, deferChoice }) {
         let sessionId;
+        let delivery;
+        if (findStepDelivery) {
+            const state = await read();
+            if (state.revision === input.revision) {
+                const work = state.items.find(item => item.id === input.workId);
+                if (needsDeliveryVerification(work?.status) && !work.closed && work.currentStepId === input.stepId
+                    && work.deliverySessionId && work.deliveryAttemptId) {
+                    const messageId = await findStepDelivery({ ...work, sessionId: work.deliverySessionId });
+                    if (messageId) delivery = { messageId, sessionId: work.deliverySessionId };
+                }
+            }
+        }
         await mutate(input, async state => {
             const work = currentWork(state, input);
-            requireInvoked(work, outcome);
+            if (delivery) {
+                work.status = 'awaiting-confirmation';
+                Object.assign(work, delivery);
+                work.error = null;
+                delete work.chatRestore;
+            }
+            requireInvoked(work, outcome, input.requireDeliveryAcknowledgment);
             await requireWorkflowCheckout(work);
             if (input.trackerFolder !== undefined) {
                 requireValue(isTrackerFolder(input.trackerFolder), 'Choose a project-relative tracker folder under .scratch.');
@@ -485,6 +517,8 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
                 return;
             }
             work.status = 'choosing';
+            delete work.deliveryAttemptId;
+            delete work.deliverySessionId;
             work.pendingOutcome = outcome;
             work.error = null;
             work.messageId = null;
@@ -631,6 +665,8 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
             const work = currentWork(state, input);
             requireValue(hasStepDelivery(work.status), 'This step is not waiting on a skill run.');
             work.status = 'ready';
+            delete work.deliveryAttemptId;
+            delete work.deliverySessionId;
             work.messageId = null;
             work.error = null;
             work.updatedAt = new Date().toISOString();
@@ -813,7 +849,8 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
     }
 
     async function ownsSession(sessionId) {
-        return (await read()).items.some(work => work.sessionId === sessionId && !work.closed);
+        return (await read()).items.some(work => !work.closed && (work.sessionId === sessionId
+            || (work.status === 'sending' && work.deliverySessionId === sessionId)));
     }
 
     return { initialize, ownsSession, getState, createWork, freestyleConversation, restartFreestyle, sendFreestyle, startStep, confirmStep, completeStep, restoreChat, choosePath, finishWorkflow,

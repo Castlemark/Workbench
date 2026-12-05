@@ -1347,6 +1347,13 @@ async function checkDashboard(contents) {
             && edges.querySelector('[data-from="implement"][data-to="implement"] path').getTotalLength() > 0
             && tickets.clientHeight > 0 && tickets.scrollHeight > tickets.clientHeight;
     })()`), true);
+    assert.deepEqual(await contents.executeJavaScript(`(() => {
+        const rows = [...document.querySelectorAll('#active .node-tickets li')].slice(0, 2);
+        return rows.map(row => {
+            const icon = row.querySelector('svg');
+            return [icon.parentElement.dataset.ticketState, icon.getAnimations().length];
+        });
+    })()`), [['ready', 0], ['blocked', 0]], 'Workflow card tickets show static ready and blocked icons');
     const dashboardArrowEnds = await contents.executeJavaScript(`(() => {
         const path = document.querySelector('#active .graph-edge[data-from="tickets"][data-to="implement-spec"] > path');
         return (${arrowEndLengths})(path);
@@ -3487,6 +3494,9 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
         document.querySelector('#chat-tickets').open
     ]`), ['original', true, false], 'Tracker refresh updates the same node without reopening the section');
     await contents.executeJavaScript(`document.querySelector('#chat-tickets').open = true`);
+    const ticketIcon = `(${firstTicket}).querySelector('.ticket-state svg')`;
+    assert.equal(await contents.executeJavaScript(`${ticketIcon}.getAnimations().length`), 0,
+        'Reduced motion keeps the in-progress ticket icon static');
     emit('tool.execution_start', { toolCallId: 'ticket-agent', toolName: 'task', summary: 'Implement fixture ticket',
         ticketSource: tickets[0].source });
     emit('subagent.started', { toolCallId: 'ticket-agent', name: 'runtime-profile' });
@@ -3505,6 +3515,7 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
     await contents.debugger.sendCommand('Emulation.setEmulatedMedia', {
         features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }]
     });
+    await until(`${ticketIcon}.getAnimations().some(animation => animation.animationName === 'spin' && animation.playState === 'running')`);
     tickets[0] = { ...tickets[0], status: 'resolved', worktree: undefined };
     const animated = await contents.executeJavaScript(`new Promise(resolve => {
         const node = ${firstTicket};

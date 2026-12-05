@@ -41,6 +41,15 @@
 .node-tickets span { flex-shrink: 0; color: var(--accent); font-size: 10px; white-space: nowrap; }
 .node-tickets .ticket-done, .node-tickets .ticket-closed { color: var(--muted); }
 .node-tickets .ticket-done span, .node-tickets .ticket-closed span { color: inherit; }
+.node-tickets .ticket-state, .ticket-graph-node > .ticket-state { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.ticket-state svg { flex: none; width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.ticket-state[data-ticket-state="active"] svg { color: var(--accent); }
+.ticket-state[data-ticket-state="blocked"] svg { color: var(--danger-text); }
+.ticket-state[data-ticket-state="done"] svg { color: var(--success); }
+@container workbench-motion style(--motion: full) {
+    .ticket-state[data-ticket-state="active"] svg { animation: spin .9s linear infinite; }
+    .ticket-state[data-motion-offscreen] svg { animation-play-state: paused; }
+}
 .step.locked strong { color: #d3cede; }
 .step.skipped { --step-accent: var(--muted); border-style: dashed; }
 .path-summary { display: block; margin: 4px 0 12px; color: var(--text); }
