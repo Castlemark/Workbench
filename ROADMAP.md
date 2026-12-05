@@ -11,15 +11,52 @@ the reader, but keeps fetched rows mounted. Virtualization would limit renderer
 work and DOM memory as the transcript grows. It would not change how much
 history the server retains or how much the Copilot SDK reads on resume.
 
-## Preview chat attachments
+## Show the project roadmap in Workbench
 
-Let users open a preview of a file attached to a message without leaving the
-chat panel.
+Let users view the active project's roadmap in Workbench when the project
+provides one.
+
+## Move Pick your path to the header
+
+Put the Pick your path entry point in the Workbench header and show its
+workflow choices in a panel.
+
+## Add a Wayfinder workflow
+
+Offer Wayfinder as a workflow users can select in Workbench.
+
+## Split dashboard state into multiple files
+
+Separate the dashboard's `state.json` into smaller files organized by concern.
+
+## Refactor attachment previews
+
+Refactor attachment previews in both the chat transcript and the chat
+composer. Let users open a preview without leaving chat.
 
 ## Recall sent messages in the chat composer
 
 Let users press Up and Down in the chat composer to browse previously sent
 messages and bring one back into the composer to edit or resend.
+
+## Render Markdown in the chat composer
+
+Add Markdown rendering to the chat composer and verify whether Mermaid
+diagrams render correctly in the chat transcript.
+
+## Adopt a commit message convention
+
+Define a commit message convention that makes generated release notes more
+useful.
+
+## Add a session control side panel
+
+Let users browse, manage, and delete older sessions from a side panel.
+
+## Add a Git control side panel
+
+Show the repository tree and pending changes, and let users commit and push
+from the panel. Let users expand the panel to full screen.
 
 ## Custom workflows
 
