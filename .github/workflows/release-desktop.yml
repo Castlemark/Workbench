@@ -84,7 +84,7 @@ jobs:
         run: npm run package -- --${{ matrix.platform }} --${{ matrix.arch }}
       - name: Verify and stage desktop assets
         run: node scripts/verify-release-assets.mjs "${{ inputs.version }}" dist "${{ matrix.target }}" verified-assets
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         with:
           name: desktop-${{ matrix.platform }}-${{ matrix.arch }}
           path: verified-assets/
