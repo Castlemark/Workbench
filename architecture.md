@@ -39,7 +39,8 @@ Keep the desktop app on the latest [stable Electron release](https://releases.el
 after desktop verification passes. Electron has no separate LTS channel;
 use the Node.js and Chromium versions it bundles rather than upgrading either
 runtime separately or shipping an Electron prerelease. [Dependabot](.github/dependabot.yml)
-checks for Electron updates weekly and opens pull requests for review.
+checks for Electron updates weekly and for GitHub Actions updates monthly.
+Review update pull requests before merging.
 
 Release notifications use the same local update service and authenticated
 Settings routes in every runtime. The server checks GitHub once per launch
