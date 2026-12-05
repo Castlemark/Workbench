@@ -49,6 +49,11 @@ diagrams render correctly in the chat transcript.
 Define a commit message convention that makes generated release notes more
 useful.
 
+## Check for dependency updates
+
+Let Workbench check for newer versions of its dependencies, including the
+Copilot SDK and Matt Pocock skills, and report available updates.
+
 ## Add a session control side panel
 
 Let users browse, manage, and delete older sessions from a side panel.
