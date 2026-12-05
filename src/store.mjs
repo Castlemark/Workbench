@@ -1,4 +1,4 @@
-import { lstat, open, realpath } from 'node:fs/promises';
+import { lstat, open, readFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { WorkbenchError, requireValue } from './errors.mjs';
@@ -9,8 +9,10 @@ import { closeProjectWorkflow, completionSummaryTarget, readCompletionSummary, r
 import { dashboardItems, isTrackerFolder, linkProjects } from './dashboard-projection.mjs';
 import { createDashboardStorage } from './dashboard-storage.mjs';
 import { evidenceFields } from './insights.mjs';
-import { commitWorkflowRecords, createWorkflowBranch, currentWorkflowBranch, deliverWorkflowBranch, gitActivity, referencedPaths, repositoryWebUrl, workingTreeFiles } from './git.mjs';
-import { readRoadmapItems } from './roadmap.mjs';
+import { commitRoadmapCreation, commitWorkflowRecords, createWorkflowBranch, currentWorkflowBranch, deliverWorkflowBranch, gitActivity,
+    prepareRoadmapCreation, roadmapBranch, referencedPaths, repositoryWebUrl, workingTreeFiles } from './git.mjs';
+import { readRoadmapItems, removeRoadmapItem } from './roadmap.mjs';
+import { replaceFileAtomically } from './atomic-file.mjs';
 
 const maxProjectAttachmentBytes = 10 * 1024 * 1024;
 const attachmentImageTypes = new Map([
@@ -211,7 +213,7 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
         const state = await read();
         const projectWorkflows = await scan();
         const items = dashboardItems(state.items, projectWorkflows);
-        const branch = manageWorkflowBranches ? { currentBranch: await currentWorkflowBranch(projectRoot) } : {};
+        const branch = manageWorkflowBranches ? { currentBranch: await currentWorkflowBranch(projectRoot).catch(() => null) } : {};
         return { ...state, items, workflows: workflowCatalog, artifact: file, projectWorkflows, references: await references(), ...branch };
     }
 
@@ -220,6 +222,16 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
             return await readRoadmapItems(projectRoot);
         } catch (error) {
             throw new WorkbenchError('PROJECT_SCAN_ERROR', `Cannot read ROADMAP.md: ${error.message}`);
+        }
+    }
+
+    async function roadmapCreationRestriction() {
+        if (!projectRoot) return 'Cannot create from the roadmap without an active project. Create the work item manually.';
+        try {
+            await roadmapBranch(projectRoot);
+            return null;
+        } catch (error) {
+            return error.message;
         }
     }
 
@@ -236,26 +248,187 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
     }
 
     async function createWork(input) {
-        object(input, ['revision', 'workflow', 'title', 'context']);
+        object(input, ['revision', 'workflow', 'title', 'context', 'roadmapItemId']);
         const workflow = catalogWorkflowFor(input.workflow);
         requireValue(workflow, 'Unknown workflow.');
         const guided = hasWorkflowSteps(workflow);
         requireValue(text(input.title, 160), 'Provide a title of 1-160 characters.');
         if (!guided) requireValue(input.context === undefined, 'Freestyle takes only a title.');
         else requireValue(text(input.context, 12000, true), 'Context must be text of at most 12000 characters.');
+        if (input.roadmapItemId !== undefined) {
+            requireValue(guided, 'Roadmap items can only start a guided workflow. Switch to a guided workflow or clear the roadmap selection.');
+            return createRoadmapWork(input, workflow);
+        }
         let createdId;
         await mutate(input, state => {
-            createdId = randomUUID();
-            state.items.push({
-                id: createdId, workflow: input.workflow, title: input.title.trim(),
-                updatedAt: new Date().toISOString(),
-                ...(guided && {
-                    context: input.context, currentStepId: workflow.start, history: [], status: 'ready',
-                    messageId: null, error: null
-                })
-            });
+            createdId = appendWorkItem(state, input, workflow, guided);
         });
         return { ...await getState(), createdId };
+    }
+
+    function appendWorkItem(state, input, workflow, guided) {
+        const createdId = randomUUID();
+        state.items.push({
+            id: createdId, workflow: input.workflow, title: input.title.trim(),
+            updatedAt: new Date().toISOString(),
+            ...(guided && {
+                context: input.context, currentStepId: workflow.start, history: [], status: 'ready',
+                messageId: null, error: null
+            })
+        });
+        return createdId;
+    }
+
+    async function readOptionalFile(target) {
+        try {
+            return await readFile(target, 'utf8');
+        } catch (error) {
+            if (error.code === 'ENOENT') return null;
+            throw error;
+        }
+    }
+
+    async function restoreIfUnchanged(target, before, written, label) {
+        const current = await readOptionalFile(target);
+        if (current === before) return;
+        if (current !== written) {
+            throw new Error(`${label} changed concurrently and was left untouched.`);
+        }
+        try {
+            await replaceFileAtomically(target, before, { expectedContents: written });
+        } catch (error) {
+            if (error.code === 'FILE_CHANGED') throw new Error(`${label} changed concurrently and was left untouched.`);
+            throw error;
+        }
+    }
+
+    async function createRoadmapWork(input, workflow) {
+        requireValue(projectRoot, 'Cannot create from the roadmap without an active project. Create the work item manually.');
+        const roadmapPath = path.join(projectRoot, 'ROADMAP.md');
+        const dashboardRelative = path.relative(projectRoot, file).split(path.sep).join('/');
+        requireValue(isProjectFilePath(dashboardRelative),
+            'Cannot create from the roadmap because the dashboard state is outside the active project. The roadmap is still available for reference; create the work item manually.');
+        const roadmapRelative = 'ROADMAP.md';
+        const targets = [roadmapRelative, dashboardRelative];
+        let committed = false;
+        let result;
+        let roadmapBefore;
+        let roadmapAfter;
+        let dashboardBefore;
+        let dashboardAfter;
+        let roadmapWritten = false;
+        let dashboardWritten = false;
+        await locked(async () => {
+            try {
+                const state = await mutationState(input);
+                const snapshot = await getState();
+                try {
+                    roadmapBefore = await readFile(roadmapPath, 'utf8');
+                } catch (error) {
+                    if (error.code === 'ENOENT') {
+                        throw new WorkbenchError('STALE_STATE',
+                            'This roadmap selection is stale because ROADMAP.md is no longer available. Refresh and reselect the item.');
+                    }
+                    throw error;
+                }
+                roadmapAfter = removeRoadmapItem(roadmapBefore, input.roadmapItemId);
+                let ready;
+                try {
+                    ready = await prepareRoadmapCreation(projectRoot, targets);
+                } catch (error) {
+                    if (roadmapAfter === null) {
+                        throw new WorkbenchError(error.code ?? 'INVALID_INPUT',
+                            `${error.message} The roadmap selection is stale; refresh and reselect the item.`);
+                    }
+                    throw error;
+                }
+                const { branch, head } = ready;
+                requireValue(roadmapAfter !== null,
+                    'This roadmap selection is stale. Refresh the roadmap and reselect the item before creating work.', 'STALE_STATE');
+                dashboardBefore = await readOptionalFile(file);
+                requireValue(dashboardBefore !== null,
+                    'Cannot safely update the dashboard state. Create the work item manually and retry.');
+                let parsedDashboard;
+                try {
+                    parsedDashboard = JSON.parse(dashboardBefore);
+                } catch {
+                    throw new WorkbenchError('CORRUPT_STATE', 'Cannot safely update the dashboard state. Repair it before creating work from the roadmap.');
+                }
+                requireValue(parsedDashboard.revision === state.revision,
+                    'Dashboard state changed during creation. Refresh and retry.', 'STALE_STATE');
+                const createdId = appendWorkItem(state, input, workflow, true);
+
+                requireValue(await readOptionalFile(roadmapPath) === roadmapBefore,
+                    'ROADMAP.md changed during creation. Refresh the roadmap and reselect the item.', 'STALE_STATE');
+                try {
+                    await replaceFileAtomically(roadmapPath, roadmapAfter, { expectedContents: roadmapBefore });
+                } catch (error) {
+                    if (error.code === 'FILE_CHANGED') {
+                        throw new WorkbenchError('STALE_STATE', 'ROADMAP.md changed during creation. Refresh the roadmap and reselect the item.');
+                    }
+                    throw error;
+                }
+                roadmapWritten = true;
+
+                await commit(state, undefined, dashboardBefore);
+                dashboardWritten = true;
+                dashboardAfter = `${JSON.stringify(state, null, 2)}\n`;
+                requireValue(await readOptionalFile(roadmapPath) === roadmapAfter,
+                    'ROADMAP.md changed during creation. The roadmap selection is stale; refresh and reselect the item.', 'STALE_STATE');
+                requireValue(await readOptionalFile(file) === dashboardAfter,
+                    'Dashboard state changed during creation. Refresh and retry.', 'STALE_STATE');
+                await commitRoadmapCreation(projectRoot, branch, head, targets, {
+                    [roadmapRelative]: roadmapAfter,
+                    [dashboardRelative]: dashboardAfter
+                });
+                committed = true;
+                result = {
+                    ...snapshot,
+                    ...state,
+                    items: dashboardItems(state.items, snapshot.projectWorkflows),
+                    workflows: workflowCatalog,
+                    artifact: file,
+                    createdId,
+                    ...(manageWorkflowBranches ? { currentBranch: branch } : {})
+                };
+            } catch (error) {
+                if (committed) return result;
+                const recoveryBlockers = [];
+                for (const [target, before, label] of [
+                    [file, dashboardBefore, 'Dashboard state'],
+                    [roadmapPath, roadmapBefore, 'ROADMAP.md']
+                ]) {
+                    if (before === undefined || (target === file ? dashboardWritten : roadmapWritten)) continue;
+                    try {
+                        if (await readOptionalFile(target) !== before) {
+                            recoveryBlockers.push(`${label} changed concurrently and was left untouched.`);
+                        }
+                    } catch (recoveryError) {
+                        recoveryBlockers.push(`${label} could not be checked for concurrent changes: ${recoveryError.message}`);
+                    }
+                }
+                if (dashboardWritten) {
+                    try {
+                        await restoreIfUnchanged(file, dashboardBefore, dashboardAfter, 'Dashboard state');
+                    } catch (recoveryError) {
+                        recoveryBlockers.push(recoveryError.message);
+                    }
+                }
+                if (roadmapWritten) {
+                    try {
+                        await restoreIfUnchanged(roadmapPath, roadmapBefore, roadmapAfter, 'ROADMAP.md');
+                    } catch (recoveryError) {
+                        recoveryBlockers.push(recoveryError.message);
+                    }
+                }
+                const detail = recoveryBlockers.length
+                    ? ` Recovery blocker: ${recoveryBlockers.join(' ')}`
+                    : roadmapWritten || dashboardWritten ? ' Both target files were restored.' : '';
+                const message = `${error.message}${detail}`;
+                throw new WorkbenchError(error.code ?? 'INVALID_INPUT', message);
+            }
+        });
+        return result;
     }
 
     async function withFreestyle(workId, operation) {
@@ -862,7 +1035,7 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
             || (work.status === 'sending' && work.deliverySessionId === sessionId)));
     }
 
-    return { initialize, ownsSession, getState, getRoadmapItems, createWork, freestyleConversation, restartFreestyle, sendFreestyle, startStep, confirmStep, completeStep, restoreChat, choosePath, finishWorkflow,
+    return { initialize, ownsSession, getState, getRoadmapItems, roadmapCreationRestriction, createWork, freestyleConversation, restartFreestyle, sendFreestyle, startStep, confirmStep, completeStep, restoreChat, choosePath, finishWorkflow,
         workflowDelivery, workflowDeliveryMode: loadDeliveryMode, setWorkflowDeliveryMode, allowRetry, closeWork, getDocument,
         updateContext, updateOutcomeNotes, getGitActivity, listProjectFiles, getProjectAttachment };
 }

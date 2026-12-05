@@ -1,12 +1,21 @@
 import { randomUUID } from 'node:crypto';
-import { open, rename, unlink } from 'node:fs/promises';
+import { open, readFile, rename, unlink } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 
 const windowsRenameDelays = [25, 50, 100, 200, 400];
 
-async function replace(temporary, file) {
+async function replace(temporary, file, expectedContents) {
     for (let attempt = 0; ; attempt++) {
         try {
+            if (expectedContents !== undefined) {
+                const current = await readFile(file, 'utf8').catch(error => {
+                    if (error.code === 'ENOENT') return null;
+                    throw error;
+                });
+                if (current !== expectedContents) {
+                    throw Object.assign(new Error(`${file} changed during replacement.`), { code: 'FILE_CHANGED' });
+                }
+            }
             await rename(temporary, file);
             return;
         } catch (error) {
@@ -17,7 +26,7 @@ async function replace(temporary, file) {
     }
 }
 
-export async function replaceFileAtomically(file, contents) {
+export async function replaceFileAtomically(file, contents, { expectedContents } = {}) {
     const temporary = `${file}.${randomUUID()}.tmp`;
     const handle = await open(temporary, 'wx');
     try {
@@ -26,7 +35,7 @@ export async function replaceFileAtomically(file, contents) {
         } finally {
             await handle.close();
         }
-        await replace(temporary, file);
+        await replace(temporary, file, expectedContents);
     } catch (error) {
         try {
             await unlink(temporary);

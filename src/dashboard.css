@@ -5,6 +5,8 @@
 .roadmap-items-panel > .eyebrow { margin: 0; font-size: 10px; }
 .roadmap-items-panel > .hint { margin: 4px 0 8px; font-size: 11px; }
 .roadmap-status { margin: 8px 0 0; color: var(--muted); font-size: 12px; }
+.roadmap-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-block-start: 10px; }
+.roadmap-items-panel > #roadmap-refresh { margin-block-start: 8px; }
 .roadmap-items { display: grid; gap: 4px; max-height: 220px; overflow: auto; margin: 8px 0 0; padding: 0; list-style: none; }
 .roadmap-item { display: flex; align-items: baseline; gap: 8px; width: 100%; padding: 7px 8px; border: 1px solid transparent; border-radius: 6px; background: transparent; text-align: left; }
 .roadmap-item:hover { background: var(--surface-hover); }
@@ -25,6 +27,7 @@
 .item-preview { position: fixed; z-index: 15; display: flex; flex-direction: column; width: min(520px, calc(100vw - 16px)); max-height: calc(100vh - 16px); border-top: 3px solid var(--accent); }
 .item-preview[hidden], #create-form :is(label, textarea)[hidden],
 #roadmap-status[hidden], #roadmap-preview-title[hidden], #roadmap-preview[hidden], #roadmap-preview-empty[hidden] { display: none; }
+#roadmap-refresh[hidden], #roadmap-select[hidden], #roadmap-clear[hidden], #roadmap-freestyle-warning[hidden] { display: none; }
 .item-preview-body { padding: 12px 14px 0; }
 .item-preview[data-wedge="top"] { --bubble-bg: var(--accent); --bubble-border: var(--accent); --wedge-border: 3px; }
 .item-preview .eyebrow { margin: 0; color: var(--accent); }

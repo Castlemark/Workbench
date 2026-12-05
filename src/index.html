@@ -85,14 +85,21 @@
                     <p class="eyebrow">PROJECT ROADMAP</p>
                     <p class="hint">Browse and preview items without changing your draft.</p>
                     <p id="roadmap-status" class="roadmap-status" role="status">Loading roadmap&hellip;</p>
+                    <button id="roadmap-refresh" type="button" class="quiet" hidden>Refresh roadmap</button>
                     <ul id="roadmap-items" class="roadmap-items"></ul>
                 </div>
                 <div class="roadmap-preview-panel">
                     <p id="roadmap-preview-empty" class="hint" role="status">Choose an item to preview its details.</p>
                     <h3 id="roadmap-preview-title" hidden></h3>
                     <article id="roadmap-preview" class="markdown-body roadmap-preview" hidden></article>
+                    <div class="roadmap-actions">
+                        <button id="roadmap-select" type="button" class="quiet surface-reveal surface-fade" hidden>Use this roadmap item</button>
+                        <button id="roadmap-clear" type="button" class="quiet surface-reveal surface-fade" hidden>Clear selection</button>
+                    </div>
                 </div>
             </section>
+            <p id="roadmap-concurrency-warning" class="roadmap-status" hidden>Do not edit ROADMAP.md or dashboard state, or run Git operations, while creation runs. Concurrent changes may be overwritten or included in the commit.</p>
+            <p id="roadmap-freestyle-warning" class="roadmap-status" role="status" hidden>Roadmap items require a guided workflow. Switch back to a guided workflow or clear the roadmap selection.</p>
             <label for="workflow">Workflow</label><select id="workflow" name="workflow"></select>
             <label for="title">What are you working on?</label><input id="title" name="title" required maxlength="160" placeholder="e.g. Speed up tournament loading">
             <label for="context">Context & artifact references</label><textarea id="context" name="context" rows="4" maxlength="12000" placeholder="Goal, code area, spec path, bug details, or measurement target"></textarea>

@@ -441,6 +441,24 @@ On reload or reopen, Workbench restores the last open workflow you selected in
 that repository. Viewing a completed or closed workflow doesn't replace it. If
 the remembered workflow is no longer open, Workbench uses the usual default.
 
+### Start from the roadmap
+
+The new-work dialog shows sections of the project's `ROADMAP.md`. Preview an
+item and choose **Use this roadmap item** to prefill an editable guided-workflow
+draft. Clearing the selection keeps the draft. Creating it removes that section
+and commits it together with the dashboard update on the current named branch.
+Both target files must be clean; unrelated edits and staging are left alone.
+If Git or a usable named branch is unavailable, the roadmap remains readable
+and manual creation remains available.
+
+Workbench serializes dashboard writers and checks for external edits before
+replacing or restoring either file. Other editors and Git processes do not use
+that lock: checks and file replacement are not an atomic compare-and-swap, so
+an edit in the remaining gap can still be overwritten or included in a commit.
+Avoid editing either target or changing Git state while creation runs. If a
+failure reports a recovery blocker, inspect the files and Git status before
+retrying.
+
 Step headers show live session activity or guidance for the next available steps.
 **Agent working** animates the pickaxe striking the rock, with a small recoil and
 sparks. The animation stops when the session leaves that state and stays static

@@ -121,9 +121,16 @@ export function createDashboardStorage(file, { format, validate, migrate, lockWa
         }
     }
 
-    async function write(state, onSaved) {
+    async function write(state, onSaved, expectedContents) {
         validate(state);
-        await replaceFileAtomically(file, `${JSON.stringify(state, null, 2)}\n`);
+        try {
+            await replaceFileAtomically(file, `${JSON.stringify(state, null, 2)}\n`, { expectedContents });
+        } catch (error) {
+            if (error.code === 'FILE_CHANGED') {
+                throw new WorkbenchError('STALE_STATE', 'Dashboard state changed during creation. Refresh and retry.');
+            }
+            throw error;
+        }
         onSaved?.();
     }
 
@@ -145,9 +152,9 @@ export function createDashboardStorage(file, { format, validate, migrate, lockWa
             requireValue(!await lstat(deliveryLock(id)).catch(missing),
                 `A delivery lock blocks this work item. If another operation is active, wait for it to finish. ${deliveryLockRecovery}`, 'STORAGE_BUSY');
         },
-        async commit(state, onSaved) {
+        async commit(state, onSaved, expectedContents) {
             state.revision += 1;
-            await write(state, onSaved);
+            await write(state, onSaved, expectedContents);
         }
     };
 }

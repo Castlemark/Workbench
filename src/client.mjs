@@ -25,6 +25,9 @@ installDocumentNavigation(request, loadLinkedDocument);
 let state;
 let selected;
 let roadmapRequestId = 0;
+let previewRoadmapItem;
+let selectedRoadmapItem;
+let roadmapRestriction = 'Checking whether roadmap creation is available.';
 let dismissedFreestyle;
 let remembersSelection = false;
 let busy = false;
@@ -834,14 +837,21 @@ function syncCreateForm() {
     const workflow = selectedWorkflow();
     $('#context').hidden = $('label[for="context"]').hidden = !hasWorkflowSteps(workflow);
     button.className = workflow ? `primary ${workflow.accent}` : 'primary';
+    const freestyleBlocked = Boolean(selectedRoadmapItem && !hasWorkflowSteps(workflow));
+    button.disabled = freestyleBlocked || Boolean(selectedRoadmapItem && roadmapRestriction);
+    button.textContent = selectedRoadmapItem ? 'Create and remove from roadmap →' : 'Create work item →';
+    $('#roadmap-concurrency-warning').hidden = !selectedRoadmapItem;
+    $('#roadmap-freestyle-warning').hidden = !freestyleBlocked;
 }
 
 function resetRoadmapPreview() {
+    previewRoadmapItem = undefined;
     $('#roadmap-preview-title').hidden = true;
     $('#roadmap-preview').hidden = true;
     $('#roadmap-preview').replaceChildren();
     $('#roadmap-preview-empty').hidden = false;
     $('#roadmap-preview-empty').textContent = 'Choose an item to preview its details.';
+    $('#roadmap-select').hidden = true;
 }
 
 function renderRoadmapItems(items) {
@@ -865,24 +875,50 @@ function renderRoadmapItems(items) {
             preview.innerHTML = renderMarkdown(item.context, 'ROADMAP.md');
             preview.hidden = false;
             $('#roadmap-preview-empty').hidden = true;
+            previewRoadmapItem = item;
+            const select = $('#roadmap-select');
+            select.hidden = false;
+            const selected = selectedRoadmapItem?.id === item.id;
+            select.disabled = selected || Boolean(roadmapRestriction);
+            select.textContent = selected ? 'Selected for creation' : 'Use this roadmap item';
         };
         row.append(button);
         list.append(row);
     });
 }
 
+function clearRoadmapSelection() {
+    selectedRoadmapItem = undefined;
+    $('#create-error').hidden = true;
+    $('#roadmap-clear').hidden = true;
+    $('#roadmap-select').disabled = Boolean(roadmapRestriction);
+    $('#roadmap-select').textContent = 'Use this roadmap item';
+    syncCreateForm();
+}
+
 async function loadRoadmapItems() {
     const requestId = ++roadmapRequestId;
+    roadmapRestriction = 'Checking whether roadmap creation is available.';
+    syncCreateForm();
     const status = $('#roadmap-status');
     status.hidden = false;
     status.textContent = 'Loading roadmap\u2026';
     $('#roadmap-items').replaceChildren();
     resetRoadmapPreview();
+    $('#roadmap-refresh').hidden = true;
     try {
-        const items = await request('roadmap');
+        const [items, restriction] = await Promise.all([
+            request('roadmap'),
+            request('roadmap-restriction').catch(() => 'Cannot check whether roadmap creation is available. Refresh or create the work item manually.')
+        ]);
         if (requestId !== roadmapRequestId || !$('#new-work-dialog').open) return;
+        roadmapRestriction = restriction;
+        syncCreateForm();
         renderRoadmapItems(items);
-        if (items.length) {
+        $('#roadmap-refresh').hidden = false;
+        if (restriction) {
+            status.textContent = restriction;
+        } else if (items.length) {
             status.hidden = true;
         } else {
             status.textContent = 'No roadmap items found. Manual creation is still available.';
@@ -890,6 +926,7 @@ async function loadRoadmapItems() {
     } catch {
         if (requestId !== roadmapRequestId || !$('#new-work-dialog').open) return;
         status.textContent = 'Roadmap unavailable. Manual creation is still available.';
+        $('#roadmap-refresh').hidden = false;
     }
 }
 
@@ -897,9 +934,11 @@ function openNewWork() {
     if (!state || state.skillSetup) return;
     hideItemPreview();
     $('#create-error').hidden = true;
-    syncCreateForm();
     const dialog = $('#new-work-dialog');
     if (!dialog.open) {
+        selectedRoadmapItem = undefined;
+        $('#roadmap-clear').hidden = true;
+        syncCreateForm();
         dialog.showModal();
     }
     void loadRoadmapItems();
@@ -908,7 +947,6 @@ function openNewWork() {
 
 $('#new-work-button').onclick = openNewWork;
 $('#new-work-close').onclick = () => { $('#new-work-dialog').close(); };
-$('#new-work-dialog').addEventListener('close', () => { roadmapRequestId++; });
 $('#new-work-dialog').addEventListener('keydown', event => {
     if (event.key === 'Escape' && !event.target.matches('select:open, select:open option')) {
         event.preventDefault();
@@ -916,21 +954,53 @@ $('#new-work-dialog').addEventListener('keydown', event => {
     }
 });
 
+$('#roadmap-refresh').onclick = () => void loadRoadmapItems();
+$('#roadmap-select').onclick = () => {
+    if (!previewRoadmapItem || roadmapRestriction) return;
+    selectedRoadmapItem = previewRoadmapItem;
+    $('#create-error').hidden = true;
+    $('#title').value = previewRoadmapItem.title;
+    $('#context').value = previewRoadmapItem.context;
+    $('#roadmap-clear').hidden = false;
+    syncCreateForm();
+    $('#roadmap-select').disabled = true;
+    $('#roadmap-select').textContent = 'Selected for creation';
+};
+$('#roadmap-clear').onclick = clearRoadmapSelection;
+
 $('#create-form').onsubmit = async event => {
     event.preventDefault();
     if (!state || state.skillSetup) return;
     $('#create-error').hidden = true;
+    if (selectedRoadmapItem && roadmapRestriction) {
+        $('#create-error').textContent = roadmapRestriction;
+        $('#create-error').hidden = false;
+        return;
+    }
     const workflow = selectedWorkflow();
+    if (selectedRoadmapItem && !hasWorkflowSteps(workflow)) {
+        $('#create-error').textContent = 'Roadmap items require a guided workflow. Switch back to a guided workflow or clear the roadmap selection.';
+        $('#create-error').hidden = false;
+        return;
+    }
     const created = await update('create', {
         revision: state.revision, workflow: $('#workflow').value, title: $('#title').value,
-        ...(hasWorkflowSteps(workflow) && { context: $('#context').value })
+        ...(hasWorkflowSteps(workflow) && { context: $('#context').value }),
+        ...(selectedRoadmapItem && { roadmapItemId: selectedRoadmapItem.id })
     });
     if (created) {
         $('#title').value = '';
         $('#context').value = '';
+        clearRoadmapSelection();
     } else if (!$('#error').hidden) {
-        $('#create-error').textContent = $('#error').textContent;
+        const message = $('#error').textContent;
+        $('#create-error').textContent = message;
         $('#create-error').hidden = false;
+        if (/stale|changed during|refresh and retry/i.test(message)) {
+            $('#roadmap-status').textContent = 'This roadmap selection is stale. Refresh the roadmap and reselect the item.';
+            $('#roadmap-status').hidden = false;
+            $('#roadmap-refresh').hidden = false;
+        }
     }
 };
 
@@ -949,7 +1019,7 @@ function applySnapshot(next, { background = false } = {}) {
     state = next;
     chat.updateTickets(next.items);
     const branch = $('#project-branch');
-    const branchName = next.currentBranch ?? 'Detached HEAD';
+    const branchName = next.currentBranch ?? 'Detached HEAD or Git unavailable';
     branch.hidden = !Object.hasOwn(next, 'currentBranch');
     if (!branch.hidden && branch.title !== branchName) {
         branch.title = branchName;

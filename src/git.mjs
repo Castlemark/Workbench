@@ -38,7 +38,7 @@ async function requireClean(root, dashboardFile) {
     'Commit or set aside local changes before changing branches. Workbench will not stash or overwrite them.');
 }
 
-export async function commitWorkflowRecords(root, branch, files) {
+export async function commitWorkflowRecords(root, branch, files, message = 'Record workflow completion', readCommit = true) {
     requireValue(await currentWorkflowBranch(root) === branch, `Check out ${branch} before committing completion records.`);
     const records = await workflowStatus(root, files);
     if (!records.length) return { commit: null };
@@ -49,9 +49,70 @@ export async function commitWorkflowRecords(root, branch, files) {
     if (untracked.length) {
         await workflowGit(root, ['add', '--intent-to-add', '--', ...untracked], 'Cannot add new completion records.');
     }
-    await workflowGit(root, ['commit', '--only', '-m', 'Record workflow completion', '--', ...records.map(record => record.slice(3))],
+    await workflowGit(root, ['commit', '--only', '-m', message, '--', ...records.map(record => record.slice(3))],
         'Cannot commit completion records. Check Git status and retry or commit manually.');
-    return { commit: await workflowGit(root, ['rev-parse', '--short', 'HEAD'], 'Cannot read the completion commit.') };
+    return { commit: readCommit ? await workflowGit(root, ['rev-parse', '--short', 'HEAD'], 'Cannot read the completion commit.') : null };
+}
+
+export async function roadmapBranch(root) {
+    try {
+        const branch = await currentWorkflowBranch(root);
+        requireValue(branch, 'Cannot create from the roadmap on a detached or unnamed Git branch. The roadmap is still available for reference; create the work item manually.');
+        const head = (await git(root, ['rev-parse', '--verify', 'HEAD'])).trim();
+        return { branch, head };
+    } catch (error) {
+        if (error instanceof WorkbenchError) throw error;
+        throw new WorkbenchError('INVALID_INPUT',
+            `Cannot create from the roadmap because Git is unavailable or the project is not a usable repository. The roadmap is still available for reference; create the work item manually. ${error.message}`);
+    }
+}
+
+export async function prepareRoadmapCreation(root, files) {
+    try {
+        const ready = await roadmapBranch(root);
+        const records = await workflowStatus(root, files);
+        requireValue(!records.length,
+            'Cannot create from the roadmap because ROADMAP.md or the dashboard state has staged or unstaged changes. Commit or set aside changes to both files, then retry.');
+        return ready;
+    } catch (error) {
+        if (error instanceof WorkbenchError) throw error;
+        throw new WorkbenchError('INVALID_INPUT',
+            `Cannot create from the roadmap because Git is unavailable or the project is not a usable repository. The roadmap is still available for reference; create the work item manually. ${error.message}`);
+    }
+}
+
+export async function commitRoadmapCreation(root, branch, expectedHead, files, expectedContents) {
+    requireValue(await currentWorkflowBranch(root) === branch,
+        `Cannot create from the roadmap because the checked-out branch changed. Check out ${branch} and retry.`);
+    requireValue((await git(root, ['rev-parse', '--verify', 'HEAD'])).trim() === expectedHead,
+        'Cannot create from the roadmap because Git history changed during creation. Refresh and retry.');
+    const records = await workflowStatus(root, files);
+    requireValue(records.length === files.length
+        && records.every(record => files.includes(record.slice(3)) && [' M', '??'].includes(record.slice(0, 2))),
+    'Cannot safely commit the roadmap removal and dashboard update. The target files changed during creation; recover them manually and retry.');
+    try {
+        return await commitWorkflowRecords(root, branch, files, 'Create work from roadmap item', false);
+    } catch (error) {
+        try {
+            const head = (await git(root, ['rev-parse', '--verify', 'HEAD'])).trim();
+            if (head !== expectedHead
+                && (await git(root, ['rev-parse', '--verify', 'HEAD^'])).trim() === expectedHead
+                && (await currentWorkflowBranch(root)) === branch) {
+                const committedFiles = (await git(root, ['diff-tree', '--no-commit-id', '--name-only', '-r', '-z', 'HEAD']))
+                    .split('\0').filter(Boolean).sort();
+                if (JSON.stringify(committedFiles) === JSON.stringify([...files].sort())) {
+                    const contentsMatch = await Promise.all(files.map(async file => {
+                        const committed = await git(root, ['show', `HEAD:${file}`], 16 * 1024 * 1024);
+                        return committed.replace(/\r\n/g, '\n') === expectedContents[file].replace(/\r\n/g, '\n');
+                    }));
+                    if (contentsMatch.every(Boolean)) return { commit: null };
+                }
+            }
+        } catch {
+            // Preserve the original commit error when Git cannot verify the outcome.
+        }
+        throw error;
+    }
 }
 
 export async function createWorkflowBranch(root, name, dashboardFile) {

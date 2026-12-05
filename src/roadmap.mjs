@@ -19,6 +19,33 @@ function headingText(inline) {
     }).join('').trim();
 }
 
+function roadmapSections(contents) {
+    const offsets = lineOffsets(contents);
+    const lines = markdown.parse(contents, {});
+    const headings = [];
+    for (let index = 0; index < lines.length; index++) {
+        const token = lines[index];
+        if (token.type === 'heading_open' && token.tag === 'h2' && token.map) {
+            headings.push({ start: token.map[0], end: token.map[1], title: headingText(lines[index + 1]) });
+        }
+    }
+    const digest = createHash('sha256').update(contents).digest('hex');
+    return headings.map((heading, index) => {
+        const start = offsets[heading.start] ?? contents.length;
+        const end = offsets[headings[index + 1]?.start] ?? contents.length;
+        const contextStart = offsets[heading.end] ?? contents.length;
+        return {
+            ...heading,
+            start,
+            end,
+            context: contents.slice(contextStart, end),
+            id: createHash('sha256')
+                .update(`${digest}\0${heading.start}\0${contents.slice(start, end)}`)
+                .digest('hex')
+        };
+    });
+}
+
 export async function readRoadmapItems(projectRoot) {
     if (!projectRoot) return [];
     const file = path.join(projectRoot, 'ROADMAP.md');
@@ -32,23 +59,11 @@ export async function readRoadmapItems(projectRoot) {
     }
     if (!contents) return [];
 
-    const offsets = lineOffsets(contents);
-    const lines = markdown.parse(contents, {});
-    const headings = [];
-    for (let index = 0; index < lines.length; index++) {
-        const token = lines[index];
-        if (token.type === 'heading_open' && token.tag === 'h2' && token.map) {
-            headings.push({ start: token.map[0], end: token.map[1], title: headingText(lines[index + 1]) });
-        }
-    }
-    return headings.map((heading, index) => {
-        const sectionStart = offsets[heading.start] ?? contents.length;
-        const sectionEnd = offsets[headings[index + 1]?.start] ?? contents.length;
-        const contextStart = offsets[heading.end] ?? contents.length;
-        const context = contents.slice(contextStart, sectionEnd);
-        const id = createHash('sha256')
-            .update(`${heading.start}\0${contents.slice(sectionStart, sectionEnd)}`)
-            .digest('hex');
-        return { id, title: heading.title, context };
-    });
+    return roadmapSections(contents).map(({ id, title, context }) => ({ id, title, context }));
+}
+
+export function removeRoadmapItem(contents, id) {
+    const selected = roadmapSections(contents).find(item => item.id === id);
+    if (!selected) return null;
+    return contents.slice(0, selected.start) + contents.slice(selected.end);
 }

@@ -41,7 +41,9 @@ const catalog = { agents: [{ name: 'reviewer', displayName: 'Reviewer' }],
 let fixtureBranch;
 let projectWorkflows = [];
 let roadmapItems = [];
+let roadmapRestriction = null;
 let createWorkCalls = 0;
+let rejectRoadmapCreation = false;
 const getState = async () => ({ revision: 1, items: queue,
     workflows: journey === 'freestyle' ? workflowCatalog : workflows, projectWorkflows, references: {}, artifact: 'fixture',
     ...(fixtureBranch !== undefined ? { currentBranch: fixtureBranch } : {}) });
@@ -111,12 +113,30 @@ const board = {
         return getState();
     },
     async getRoadmapItems() { return roadmapItems; },
+    async roadmapCreationRestriction() { return roadmapRestriction; },
     listProjectFiles: async () => ['docs/notes.txt'],
     async createWork(input) {
         createWorkCalls++;
-        assert.deepEqual(input, { revision: 1, workflow: 'freestyle', title: 'Freestyle fixture' });
+        if (input.roadmapItemId && rejectRoadmapCreation) {
+            rejectRoadmapCreation = false;
+            roadmapItems = roadmapItems.map(item => item.id === input.roadmapItemId ? { ...item, id: 'second-refreshed' } : item);
+            throw new WorkbenchError('STALE_STATE', 'This roadmap selection is stale. Refresh the roadmap and reselect the item.');
+        }
+        if (input.workflow === 'freestyle') {
+            assert.deepEqual(input, { revision: 1, workflow: 'freestyle', title: 'Freestyle fixture' });
+        } else {
+            assert.deepEqual(input, {
+                revision: 1, workflow: 'feature', title: 'Edited roadmap title',
+                context: 'Edited roadmap context', roadmapItemId: 'second-refreshed'
+            });
+        }
         const createdId = randomUUID();
-        queue.push({ id: createdId, workflow: input.workflow, title: input.title });
+        queue.push({ id: createdId, workflow: input.workflow, title: input.title, updatedAt: new Date().toISOString(),
+            ...(input.workflow !== 'freestyle' && {
+            context: input.context, currentStepId: workflows[0].start, history: [], status: 'ready', sessionId: null,
+            messageId: null, error: null
+        }) });
+        if (input.roadmapItemId) roadmapItems = roadmapItems.filter(item => item.id !== input.roadmapItemId);
         return { ...await getState(), createdId };
     },
     async freestyleConversation(workId) {
@@ -1522,6 +1542,7 @@ async function checkRoadmapPicker(contents) {
         { id: 'second', title: 'Repeat', context: 'Second item details.\n\n### Nested detail\n\n```md\n## not an item\n```\n' }
     ];
     const creates = createWorkCalls;
+    roadmapRestriction = 'Cannot create from the roadmap on a detached or unnamed Git branch. The roadmap is still available for reference; create the work item manually.';
     await contents.executeJavaScript(`(() => {
         document.querySelector('#title').value = 'Keep this draft';
         document.querySelector('#context').value = 'Keep this context';
@@ -1529,6 +1550,17 @@ async function checkRoadmapPicker(contents) {
     })()`);
     await until(`document.querySelector('#new-work-dialog').matches(':modal')
         && document.querySelectorAll('#roadmap-items .roadmap-item').length === 2`);
+    await contents.executeJavaScript(`document.querySelectorAll('#roadmap-items .roadmap-item')[1].click()`);
+    assert.ok(await contents.executeJavaScript(`document.querySelector('#roadmap-select').disabled
+        && document.querySelector('#roadmap-status').textContent.includes('detached')
+        && !document.querySelector('#roadmap-status').hidden
+        && !document.querySelector('#create-submit').disabled
+        && document.querySelector('#roadmap-preview').textContent.includes('Second item details')`),
+    'Without a named branch, the roadmap remains readable and manual creation remains available');
+    roadmapRestriction = null;
+    await contents.executeJavaScript(`document.querySelector('#roadmap-refresh').click()`);
+    await until(`document.querySelectorAll('#roadmap-items .roadmap-item').length === 2
+        && document.querySelector('#roadmap-status').hidden`);
     assert.deepEqual(await contents.executeJavaScript(`[...document.querySelectorAll('#roadmap-items .roadmap-item')]
         .map(button => button.getAttribute('aria-label'))`), [
         'Roadmap item 1: Repeat', 'Roadmap item 2: Repeat'
@@ -1557,6 +1589,95 @@ async function checkRoadmapPicker(contents) {
     assert.equal(createWorkCalls, creates, 'Browsing and cancelling do not create a work item');
     await contents.executeJavaScript(`document.querySelector('#title').value = '';
         document.querySelector('#context').value = ''`);
+
+    await contents.executeJavaScript(`(() => {
+        const option = document.createElement('option');
+        option.value = 'freestyle';
+        option.textContent = 'Freestyle';
+        document.querySelector('#workflow').append(option);
+    })()`);
+    await contents.executeJavaScript(`document.querySelector('#new-work-button').click()`);
+    await until(`document.querySelectorAll('#roadmap-items .roadmap-item').length === 2`);
+    await contents.executeJavaScript(`document.querySelectorAll('#roadmap-items .roadmap-item')[1].click();
+        document.querySelector('#roadmap-select').click()`);
+    assert.ok(await contents.executeJavaScript(`!document.querySelector('#roadmap-concurrency-warning').hidden
+        && document.querySelector('#roadmap-concurrency-warning').textContent.includes('Concurrent changes')`),
+    'Roadmap creation warns about concurrent external changes');
+    assert.deepEqual(await contents.executeJavaScript(`[
+        document.querySelector('#title').value,
+        document.querySelector('#context').value,
+        document.querySelector('#create-submit').textContent
+    ]`), ['Repeat', roadmapItems[1].context, 'Create and remove from roadmap →']);
+
+    roadmapRestriction = 'Cannot create from the roadmap on a detached or unnamed Git branch. Create the work item manually.';
+    await contents.executeJavaScript(`document.querySelector('#roadmap-refresh').click()`);
+    await until(`document.querySelector('#roadmap-status').textContent.includes('detached')`);
+    assert.ok(await contents.executeJavaScript(`document.querySelector('#create-submit').disabled
+        && !document.querySelector('#roadmap-clear').hidden`),
+    'A previously selected item cannot be submitted after the branch becomes unavailable');
+    await contents.executeJavaScript(`document.querySelector('#create-form').dispatchEvent(new Event('submit', { cancelable: true }))`);
+    assert.equal(createWorkCalls, creates);
+    roadmapRestriction = null;
+    await contents.executeJavaScript(`document.querySelector('#roadmap-refresh').click()`);
+    await until(`document.querySelectorAll('#roadmap-items .roadmap-item').length === 2
+        && document.querySelector('#roadmap-status').hidden`);
+
+    rejectRoadmapCreation = true;
+    await contents.executeJavaScript(`document.querySelector('#create-form').requestSubmit()`);
+    await until(`!document.querySelector('#create-error').hidden
+        && document.querySelector('#create-error').textContent.includes('stale')
+        && !document.querySelector('#roadmap-refresh').hidden`);
+    await contents.executeJavaScript(`document.querySelector('#roadmap-refresh').click()`);
+    await until(`document.querySelectorAll('#roadmap-items .roadmap-item').length === 2`);
+    await contents.executeJavaScript(`document.querySelectorAll('#roadmap-items .roadmap-item')[1].click();
+        document.querySelector('#roadmap-select').click()`);
+
+    await contents.executeJavaScript(`(() => {
+        const workflow = document.querySelector('#workflow');
+        workflow.value = 'freestyle';
+        workflow.dispatchEvent(new Event('change'));
+    })()`);
+    assert.ok(await contents.executeJavaScript(`document.querySelector('#create-submit').disabled
+        && !document.querySelector('#roadmap-freestyle-warning').hidden`),
+    'A roadmap selection is retained and blocks Freestyle submission with an explanation');
+    await contents.executeJavaScript(`document.querySelector('#create-form').dispatchEvent(new Event('submit', { cancelable: true }))`);
+    assert.equal(createWorkCalls, creates + 1, 'The guided-only selection is rejected before the create request');
+    assert.ok(await contents.executeJavaScript(`!document.querySelector('#create-error').hidden`));
+
+    await contents.executeJavaScript(`(() => {
+        const workflow = document.querySelector('#workflow');
+        workflow.value = 'feature';
+        workflow.dispatchEvent(new Event('change'));
+        document.querySelector('#roadmap-clear').click();
+    })()`);
+    assert.deepEqual(await contents.executeJavaScript(`[
+        document.querySelector('#title').value,
+        document.querySelector('#context').value,
+        document.querySelector('#create-submit').textContent,
+        document.querySelector('#roadmap-clear').hidden
+    ]`), ['Repeat', roadmapItems[1].context, 'Create work item →', true],
+    'Clearing restores manual creation and keeps the prefilled draft');
+
+    await contents.executeJavaScript(`(() => {
+        document.querySelectorAll('#roadmap-items .roadmap-item')[1].click();
+        document.querySelector('#roadmap-select').click();
+        document.querySelector('#title').value = 'Edited roadmap title';
+        document.querySelector('#context').value = 'Edited roadmap context';
+        document.querySelector('#create-form').requestSubmit();
+    })()`);
+    await until(`!document.querySelector('#new-work-dialog').open
+        && document.querySelector('#open-work .item-list').textContent.includes('Edited roadmap title')`);
+    assert.equal(createWorkCalls, creates + 2);
+    assert.equal(roadmapItems.length, 1, 'Successful creation removes only the selected roadmap item');
+
+    await contents.executeJavaScript(`document.querySelector('#new-work-button').click()`);
+    await until(`document.querySelectorAll('#roadmap-items .roadmap-item').length === 1`);
+    assert.equal(await contents.executeJavaScript(`document.querySelectorAll('#roadmap-items .roadmap-item')[0].textContent.trim()`),
+        '1Repeat', 'The remaining duplicate heading stays available after creation');
+    await contents.executeJavaScript(`document.querySelector('#new-work-close').click()`);
+    await until(`!document.querySelector('#new-work-dialog').open`);
+    const created = queue.findIndex(item => item.title === 'Edited roadmap title');
+    if (created >= 0) queue.splice(created, 1);
     roadmapItems = [];
 }
 
@@ -5084,7 +5205,8 @@ async function checkFreestyle(contents) {
 }
 
 app.whenReady().then(async () => {
-    const check = { setup: checkSetup, dashboard: checkDashboard, freestyle: checkFreestyle, chat: checkChat, appearance: checkAppearance, links: checkLinkOpening, completion: checkCompletion,
+    const check = { setup: checkSetup, dashboard: checkDashboard, roadmap: checkRoadmapPicker,
+        freestyle: checkFreestyle, chat: checkChat, appearance: checkAppearance, links: checkLinkOpening, completion: checkCompletion,
         'skill-recommendations': checkSkillRecommendations,
         'update-notifications': contents => checkUpdateNotifications(contents, { until, releaseNotifications, window, live, openedReleases }),
         'computer-use-download': contents => checkComputerUseDownload(contents, { until, acquisition }),
@@ -5149,14 +5271,18 @@ app.whenReady().then(async () => {
                 await rm(directory, { recursive: true, force: true });
             }
         }
-    } else if (['dashboard', 'update-notifications', 'freestyle', 'links'].includes(journey)) {
+    } else if (['dashboard', 'roadmap', 'update-notifications', 'freestyle', 'links'].includes(journey)) {
         app.on('window-all-closed', () => {});
-        const surfaces = journey === 'dashboard' ? [true, false] : [false, true];
+        const surfaces = ['dashboard', 'roadmap'].includes(journey) ? [true, false] : [false, true];
         for (const desktopWindow of surfaces) {
             const contents = await openDashboard(desktopWindow);
             await until(`document.querySelector('.workflow-graph .step.current')`);
-            if (journey === 'dashboard' && !desktopWindow) await checkRoadmapPicker(contents);
-            else await check(contents, desktopWindow);
+            if (journey === 'roadmap') {
+                await checkRoadmapPicker(contents);
+            } else {
+                await check(contents, desktopWindow);
+                if (journey === 'dashboard') await checkRoadmapPicker(contents);
+            }
             window.destroy();
             await live.close();
             window = live = undefined;
