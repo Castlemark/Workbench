@@ -372,7 +372,7 @@ aside > details + details, aside > .list-group + details { margin-top: 16px; }
 .icon-plus::before, .icon-plus::after { position: absolute; top: 5px; left: 0; width: 12px; height: 2px; border-radius: 1px; background: currentColor; content: ""; }
 .icon-plus::after { transform: rotate(90deg); }
 .icon-close { transform: rotate(45deg); }
-dialog.neutral-dialog.new-work-dialog { max-width: 520px; }
+dialog.neutral-dialog.new-work-dialog { max-width: 900px; max-height: calc(100dvh - 24px); overflow: auto; }
 .new-work-dialog .primary { margin-top: 0; }
 #create-submit { background: var(--accent, var(--pink)); }
 @keyframes accent-wipe {

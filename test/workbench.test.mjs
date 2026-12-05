@@ -552,6 +552,62 @@ async function add(board, workflow = 'feature', title = 'Example work') {
     return board.createWork({ revision: state.revision, workflow, title, context: 'Scope: preserve existing behavior.' });
 }
 
+test('roadmap discovery returns level-two sections in file order without changing project state', async t => {
+    const { file } = await fixture(t);
+    const root = path.dirname(file);
+    const roadmap = [
+        '# Roadmap',
+        '',
+        'Introductory notes.',
+        '',
+        '## First item',
+        '',
+        'First context.',
+        '',
+        '### Nested heading',
+        '',
+        'Nested context.',
+        '',
+        '```md',
+        '## Not an item',
+        '```',
+        '',
+        '## Repeat',
+        'Second context.',
+        '',
+        '## Repeat',
+        'Third context.',
+        ''
+    ].join('\n');
+    await writeFile(path.join(root, 'ROADMAP.md'), roadmap);
+    const board = createWorkbench(file, () => assert.fail('Roadmap discovery must not dispatch skills'), { projectRoot: root });
+    const before = await readFile(file, 'utf8');
+
+    const items = await board.getRoadmapItems();
+
+    assert.deepEqual(items.map(({ title, context }) => ({ title, context })), [
+        { title: 'First item', context: '\nFirst context.\n\n### Nested heading\n\nNested context.\n\n```md\n## Not an item\n```\n\n' },
+        { title: 'Repeat', context: 'Second context.\n\n' },
+        { title: 'Repeat', context: 'Third context.\n' }
+    ]);
+    assert.equal(new Set(items.map(item => item.id)).size, 3);
+    assert.equal(await readFile(file, 'utf8'), before);
+    assert.equal((await board.getState()).items.length, 0);
+    assert.equal(await readFile(path.join(root, 'ROADMAP.md'), 'utf8'), roadmap);
+});
+
+test('roadmap discovery leaves manual creation available when ROADMAP.md is missing or empty', async t => {
+    const { file } = await fixture(t);
+    const root = path.dirname(file);
+    const board = createWorkbench(file, () => assert.fail('Roadmap discovery must not dispatch skills'), { projectRoot: root });
+
+    assert.deepEqual(await board.getRoadmapItems(), []);
+    await writeFile(path.join(root, 'ROADMAP.md'), '');
+    assert.deepEqual(await board.getRoadmapItems(), []);
+    const created = await add(board);
+    assert.equal(created.items[0].title, 'Example work');
+});
+
 function navigationBrowser(url = 'https://workbench.example/') {
     const entries = [{ url, state: null }];
     let index = 0;
@@ -1297,6 +1353,31 @@ test('HTTP UI serves local assets and protects state mutations with same-origin 
     assert.equal((await fetch(createUrl, { method: 'POST', headers, body: '{broken' })).status, 400);
     assert.equal((await fetch(new URL('api/state', live.url))).status, 403);
     assert.deepEqual(errors, [], 'Rejected client requests are answered, not reported as provider errors');
+});
+
+test('authenticated roadmap discovery is read-only and uses the active project root', async t => {
+    const { file } = await fixture(t);
+    const root = path.dirname(file);
+    const contents = '## Current project\n\nRead-only preview.\n';
+    await writeFile(path.join(root, 'ROADMAP.md'), contents);
+    const before = await readFile(file, 'utf8');
+    const live = await serveWorkbench(
+        createWorkbench(file, () => assert.fail('Roadmap discovery must not dispatch skills'), { projectRoot: root }),
+        assert.fail
+    );
+    t.after(() => live.close());
+    const html = await (await fetch(live.url)).text();
+    const token = html.match(/name="workbench-token" content="([^"]+)"/)[1];
+    const url = new URL('api/roadmap', live.url);
+
+    assert.equal((await fetch(url)).status, 403);
+    const response = await fetch(url, { headers: { 'X-Workbench-Token': token } });
+    assert.equal(response.status, 200);
+    const [item] = await response.json();
+    assert.equal(item.title, 'Current project');
+    assert.equal(item.context, '\nRead-only preview.\n');
+    assert.equal(await readFile(file, 'utf8'), before);
+    assert.equal(await readFile(path.join(root, 'ROADMAP.md'), 'utf8'), contents);
 });
 
 test('unexpected server failures are still reported to the provider log', async t => {

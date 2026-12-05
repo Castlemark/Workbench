@@ -449,7 +449,7 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
                 ...(projects ? { '/api/projects': projects.list } : {}),
                 ...(checkSetup ? { '/api/setup': checkSetup } : {}),
                 ...(signInStatus ? { '/api/setup/sign-in': signInStatus } : {}),
-                ...(board ? { '/api/state': dashboardState } : {})
+                ...(board ? { '/api/state': dashboardState, '/api/roadmap': () => board.getRoadmapItems() } : {})
             };
             const queryReads = board ? {
                 '/api/freestyle/conversation': () => board.freestyleConversation(parameter('workId', 'Provide exactly one work item.')),

@@ -10,6 +10,7 @@ import { dashboardItems, isTrackerFolder, linkProjects } from './dashboard-proje
 import { createDashboardStorage } from './dashboard-storage.mjs';
 import { evidenceFields } from './insights.mjs';
 import { commitWorkflowRecords, createWorkflowBranch, currentWorkflowBranch, deliverWorkflowBranch, gitActivity, referencedPaths, repositoryWebUrl, workingTreeFiles } from './git.mjs';
+import { readRoadmapItems } from './roadmap.mjs';
 
 const maxProjectAttachmentBytes = 10 * 1024 * 1024;
 const attachmentImageTypes = new Map([
@@ -212,6 +213,14 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
         const items = dashboardItems(state.items, projectWorkflows);
         const branch = manageWorkflowBranches ? { currentBranch: await currentWorkflowBranch(projectRoot) } : {};
         return { ...state, items, workflows: workflowCatalog, artifact: file, projectWorkflows, references: await references(), ...branch };
+    }
+
+    async function getRoadmapItems() {
+        try {
+            return await readRoadmapItems(projectRoot);
+        } catch (error) {
+            throw new WorkbenchError('PROJECT_SCAN_ERROR', `Cannot read ROADMAP.md: ${error.message}`);
+        }
     }
 
     let repositoryUrl;
@@ -853,7 +862,7 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
             || (work.status === 'sending' && work.deliverySessionId === sessionId)));
     }
 
-    return { initialize, ownsSession, getState, createWork, freestyleConversation, restartFreestyle, sendFreestyle, startStep, confirmStep, completeStep, restoreChat, choosePath, finishWorkflow,
+    return { initialize, ownsSession, getState, getRoadmapItems, createWork, freestyleConversation, restartFreestyle, sendFreestyle, startStep, confirmStep, completeStep, restoreChat, choosePath, finishWorkflow,
         workflowDelivery, workflowDeliveryMode: loadDeliveryMode, setWorkflowDeliveryMode, allowRetry, closeWork, getDocument,
         updateContext, updateOutcomeNotes, getGitActivity, listProjectFiles, getProjectAttachment };
 }

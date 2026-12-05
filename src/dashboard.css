@@ -1,12 +1,30 @@
 .work-summary,
 .workflow-completion-summary { --card-padding: 12px 14px; --card-surface: var(--context-surface); }
+.roadmap-browser { display: grid; grid-template-columns: minmax(0, .8fr) minmax(0, 1.2fr); gap: 12px; margin-block: 18px 22px; }
+.roadmap-items-panel, .roadmap-preview-panel { min-width: 0; padding: 12px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface); }
+.roadmap-items-panel > .eyebrow { margin: 0; font-size: 10px; }
+.roadmap-items-panel > .hint { margin: 4px 0 8px; font-size: 11px; }
+.roadmap-status { margin: 8px 0 0; color: var(--muted); font-size: 12px; }
+.roadmap-items { display: grid; gap: 4px; max-height: 220px; overflow: auto; margin: 8px 0 0; padding: 0; list-style: none; }
+.roadmap-item { display: flex; align-items: baseline; gap: 8px; width: 100%; padding: 7px 8px; border: 1px solid transparent; border-radius: 6px; background: transparent; text-align: left; }
+.roadmap-item:hover { background: var(--surface-hover); }
+.roadmap-item[aria-pressed="true"] { border-color: var(--pink); background: var(--surface-hover); }
+.roadmap-item-number { flex: none; min-width: 1.5em; color: var(--muted); font-size: 11px; text-align: right; }
+.roadmap-item-title { min-width: 0; overflow-wrap: anywhere; font-size: 12px; font-weight: 600; }
+.roadmap-preview-panel { max-height: 290px; overflow: auto; }
+.roadmap-preview-panel > .hint { margin: 4px 0; font-size: 12px; }
+.roadmap-preview-panel > h3 { margin: 0 0 10px; overflow-wrap: anywhere; font-size: 15px; }
+.roadmap-preview.markdown-body { padding: 0; background: transparent; font-size: 12px; line-height: 1.55; }
+.roadmap-preview.markdown-body > :first-child { margin-block-start: 0; }
+.roadmap-preview.markdown-body > :last-child { margin-block-end: 0; }
 .work-summary { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 6px 16px; margin: -4px 0 18px; }
 .summary-facts:last-child { grid-column: 1 / -1; }
 .summary-facts p { margin: 4px 0; font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
 .summary-label { color: var(--muted); }
 .summary-facts a { color: var(--info); font-weight: 600; }
 .item-preview { position: fixed; z-index: 15; display: flex; flex-direction: column; width: min(520px, calc(100vw - 16px)); max-height: calc(100vh - 16px); border-top: 3px solid var(--accent); }
-.item-preview[hidden], #create-form :is(label, textarea)[hidden] { display: none; }
+.item-preview[hidden], #create-form :is(label, textarea)[hidden],
+#roadmap-status[hidden], #roadmap-preview-title[hidden], #roadmap-preview[hidden], #roadmap-preview-empty[hidden] { display: none; }
 .item-preview-body { padding: 12px 14px 0; }
 .item-preview[data-wedge="top"] { --bubble-bg: var(--accent); --bubble-border: var(--accent); --wedge-border: 3px; }
 .item-preview .eyebrow { margin: 0; color: var(--accent); }
@@ -83,3 +101,4 @@ body:has(> #dashboard:not([hidden])):not(:has(> .desktop-titlebar)) > :is(header
 #dashboard > .workspace { flex: 1 0 auto; }
 @media (max-width: 1100px) { .workflow-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 700px) { header, main { padding-inline: 16px; }main { padding-block: 22px; }.workspace { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }aside { contain: none; border-right: none; border-bottom: 1px solid var(--line); }.item-list { max-height: 300px; }#active { padding: 10px; }.workflow-card { padding: 10px 12px; } }
+@media (max-width: 620px) { .roadmap-browser { grid-template-columns: minmax(0, 1fr); }.roadmap-items { max-height: 150px; }.roadmap-preview-panel { max-height: 220px; } }

@@ -24,6 +24,7 @@ installDocumentPreviews(loadLinkedDocument);
 installDocumentNavigation(request, loadLinkedDocument);
 let state;
 let selected;
+let roadmapRequestId = 0;
 let dismissedFreestyle;
 let remembersSelection = false;
 let busy = false;
@@ -835,6 +836,63 @@ function syncCreateForm() {
     button.className = workflow ? `primary ${workflow.accent}` : 'primary';
 }
 
+function resetRoadmapPreview() {
+    $('#roadmap-preview-title').hidden = true;
+    $('#roadmap-preview').hidden = true;
+    $('#roadmap-preview').replaceChildren();
+    $('#roadmap-preview-empty').hidden = false;
+    $('#roadmap-preview-empty').textContent = 'Choose an item to preview its details.';
+}
+
+function renderRoadmapItems(items) {
+    const list = $('#roadmap-items');
+    list.replaceChildren();
+    items.forEach((item, index) => {
+        const row = element('li');
+        const button = element('button', undefined, 'roadmap-item');
+        button.type = 'button';
+        button.setAttribute('aria-pressed', 'false');
+        button.setAttribute('aria-label', `Roadmap item ${index + 1}: ${item.title}`);
+        button.append(element('span', String(index + 1), 'roadmap-item-number'));
+        button.append(element('span', item.title, 'roadmap-item-title'));
+        button.onclick = () => {
+            for (const option of list.querySelectorAll('.roadmap-item')) {
+                option.setAttribute('aria-pressed', String(option === button));
+            }
+            $('#roadmap-preview-title').textContent = item.title;
+            $('#roadmap-preview-title').hidden = false;
+            const preview = $('#roadmap-preview');
+            preview.innerHTML = renderMarkdown(item.context, 'ROADMAP.md');
+            preview.hidden = false;
+            $('#roadmap-preview-empty').hidden = true;
+        };
+        row.append(button);
+        list.append(row);
+    });
+}
+
+async function loadRoadmapItems() {
+    const requestId = ++roadmapRequestId;
+    const status = $('#roadmap-status');
+    status.hidden = false;
+    status.textContent = 'Loading roadmap\u2026';
+    $('#roadmap-items').replaceChildren();
+    resetRoadmapPreview();
+    try {
+        const items = await request('roadmap');
+        if (requestId !== roadmapRequestId || !$('#new-work-dialog').open) return;
+        renderRoadmapItems(items);
+        if (items.length) {
+            status.hidden = true;
+        } else {
+            status.textContent = 'No roadmap items found. Manual creation is still available.';
+        }
+    } catch {
+        if (requestId !== roadmapRequestId || !$('#new-work-dialog').open) return;
+        status.textContent = 'Roadmap unavailable. Manual creation is still available.';
+    }
+}
+
 function openNewWork() {
     if (!state || state.skillSetup) return;
     hideItemPreview();
@@ -844,11 +902,13 @@ function openNewWork() {
     if (!dialog.open) {
         dialog.showModal();
     }
+    void loadRoadmapItems();
     $('#title').focus();
 }
 
 $('#new-work-button').onclick = openNewWork;
 $('#new-work-close').onclick = () => { $('#new-work-dialog').close(); };
+$('#new-work-dialog').addEventListener('close', () => { roadmapRequestId++; });
 $('#new-work-dialog').addEventListener('keydown', event => {
     if (event.key === 'Escape' && !event.target.matches('select:open, select:open option')) {
         event.preventDefault();

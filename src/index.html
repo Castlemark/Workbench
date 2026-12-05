@@ -80,6 +80,19 @@
             <button id="new-work-close" type="button" class="dialog-close" aria-label="Close new work item"><span class="icon-plus icon-close" aria-hidden="true"></span></button>
         </div>
         <form id="create-form">
+            <section id="roadmap-browser" class="roadmap-browser" aria-label="Project roadmap">
+                <div class="roadmap-items-panel">
+                    <p class="eyebrow">PROJECT ROADMAP</p>
+                    <p class="hint">Browse and preview items without changing your draft.</p>
+                    <p id="roadmap-status" class="roadmap-status" role="status">Loading roadmap&hellip;</p>
+                    <ul id="roadmap-items" class="roadmap-items"></ul>
+                </div>
+                <div class="roadmap-preview-panel">
+                    <p id="roadmap-preview-empty" class="hint" role="status">Choose an item to preview its details.</p>
+                    <h3 id="roadmap-preview-title" hidden></h3>
+                    <article id="roadmap-preview" class="markdown-body roadmap-preview" hidden></article>
+                </div>
+            </section>
             <label for="workflow">Workflow</label><select id="workflow" name="workflow"></select>
             <label for="title">What are you working on?</label><input id="title" name="title" required maxlength="160" placeholder="e.g. Speed up tournament loading">
             <label for="context">Context & artifact references</label><textarea id="context" name="context" rows="4" maxlength="12000" placeholder="Goal, code area, spec path, bug details, or measurement target"></textarea>

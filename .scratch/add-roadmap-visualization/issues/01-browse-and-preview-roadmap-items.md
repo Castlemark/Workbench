@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately).
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] List items from the active project's root roadmap in file order. Each level-two Markdown heading starts an item; nested headings stay in the body, and fenced code does not split sections.
 - [ ] Show a rendered preview of the selected item's Markdown using the existing renderer. Keep items with identical headings individually selectable.

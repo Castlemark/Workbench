@@ -40,6 +40,8 @@ const catalog = { agents: [{ name: 'reviewer', displayName: 'Reviewer' }],
     defaults: { model: 'large' }, auth: { authenticated: true } };
 let fixtureBranch;
 let projectWorkflows = [];
+let roadmapItems = [];
+let createWorkCalls = 0;
 const getState = async () => ({ revision: 1, items: queue,
     workflows: journey === 'freestyle' ? workflowCatalog : workflows, projectWorkflows, references: {}, artifact: 'fixture',
     ...(fixtureBranch !== undefined ? { currentBranch: fixtureBranch } : {}) });
@@ -108,8 +110,10 @@ const board = {
         await dashboardRefreshGate?.promise;
         return getState();
     },
+    async getRoadmapItems() { return roadmapItems; },
     listProjectFiles: async () => ['docs/notes.txt'],
     async createWork(input) {
+        createWorkCalls++;
         assert.deepEqual(input, { revision: 1, workflow: 'freestyle', title: 'Freestyle fixture' });
         const createdId = randomUUID();
         queue.push({ id: createdId, workflow: input.workflow, title: input.title });
@@ -1485,6 +1489,7 @@ async function checkDashboard(contents) {
     await until(`window.readyPulse.playState === 'running' && window.readyPulse.currentTime > ${pausedAt}`);
     assert.ok(await contents.executeJavaScript(`${readyNode}.getAnimations().includes(window.readyPulse)`),
         'Returning to view resumes the same animation');
+    await checkRoadmapPicker(contents);
     await contents.debugger.sendCommand('Emulation.setDeviceMetricsOverride', {
         width: 1600, height: 1000, deviceScaleFactor: 1, mobile: false
     });
@@ -1509,6 +1514,50 @@ async function checkDashboard(contents) {
     })()`);
     assert.deepEqual(closeHit, { overlapsTitlebar: true, regions: ['drag', 'none', 'no-drag'], closeAtPoint: true },
         'The chat header masks the drag region beneath its close button without including the modal backdrop');
+}
+
+async function checkRoadmapPicker(contents) {
+    roadmapItems = [
+        { id: 'first', title: 'Repeat', context: 'First item details.' },
+        { id: 'second', title: 'Repeat', context: 'Second item details.\n\n### Nested detail\n\n```md\n## not an item\n```\n' }
+    ];
+    const creates = createWorkCalls;
+    await contents.executeJavaScript(`(() => {
+        document.querySelector('#title').value = 'Keep this draft';
+        document.querySelector('#context').value = 'Keep this context';
+        document.querySelector('#new-work-button').click();
+    })()`);
+    await until(`document.querySelector('#new-work-dialog').matches(':modal')
+        && document.querySelectorAll('#roadmap-items .roadmap-item').length === 2`);
+    assert.deepEqual(await contents.executeJavaScript(`[...document.querySelectorAll('#roadmap-items .roadmap-item')]
+        .map(button => button.getAttribute('aria-label'))`), [
+        'Roadmap item 1: Repeat', 'Roadmap item 2: Repeat'
+    ]);
+    await contents.executeJavaScript(`document.querySelectorAll('#roadmap-items .roadmap-item')[1].click()`);
+    await until(`document.querySelector('#roadmap-preview-title').textContent === 'Repeat'
+        && !document.querySelector('#roadmap-preview').hidden`);
+    const preview = await contents.executeJavaScript(`({
+        text: document.querySelector('#roadmap-preview').textContent,
+        html: document.querySelector('#roadmap-preview').innerHTML,
+        pressed: [...document.querySelectorAll('#roadmap-items .roadmap-item')].map(button => button.getAttribute('aria-pressed')),
+        title: document.querySelector('#title').value,
+        context: document.querySelector('#context').value
+    })`);
+    assert.ok(preview.text.includes('Second item details.') && preview.text.includes('Nested detail')
+        && preview.text.includes('## not an item') && !preview.text.includes('First item details.'));
+    assert.match(preview.html, /<h3>Nested detail<\/h3>/);
+    assert.deepEqual(preview.pressed, ['false', 'true']);
+    assert.deepEqual([preview.title, preview.context], ['Keep this draft', 'Keep this context']);
+    await contents.executeJavaScript(`document.querySelector('#new-work-close').click()`);
+    await until(`!document.querySelector('#new-work-dialog').open`);
+    assert.deepEqual(await contents.executeJavaScript(`[
+        document.querySelector('#title').value,
+        document.querySelector('#context').value
+    ]`), ['Keep this draft', 'Keep this context']);
+    assert.equal(createWorkCalls, creates, 'Browsing and cancelling do not create a work item');
+    await contents.executeJavaScript(`document.querySelector('#title').value = '';
+        document.querySelector('#context').value = ''`);
+    roadmapItems = [];
 }
 
 async function checkSkillRecommendations(contents) {
@@ -5100,12 +5149,14 @@ app.whenReady().then(async () => {
                 await rm(directory, { recursive: true, force: true });
             }
         }
-    } else if (['update-notifications', 'freestyle', 'links'].includes(journey)) {
+    } else if (['dashboard', 'update-notifications', 'freestyle', 'links'].includes(journey)) {
         app.on('window-all-closed', () => {});
-        for (const desktopWindow of [false, true]) {
+        const surfaces = journey === 'dashboard' ? [true, false] : [false, true];
+        for (const desktopWindow of surfaces) {
             const contents = await openDashboard(desktopWindow);
             await until(`document.querySelector('.workflow-graph .step.current')`);
-            await check(contents, desktopWindow);
+            if (journey === 'dashboard' && !desktopWindow) await checkRoadmapPicker(contents);
+            else await check(contents, desktopWindow);
             window.destroy();
             await live.close();
             window = live = undefined;
