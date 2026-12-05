@@ -4,7 +4,7 @@
 
 **Blocked by:** [01: Browse and preview roadmap items](01-browse-and-preview-roadmap-items.md).
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] Selection fills the name and context. Both remain editable under normal validation, and changing them does not change which section will be removed. Clearing keeps the draft and restores manual creation. Selecting or cancelling does not persist changes.
 - [ ] Switching to Freestyle retains the selection but blocks submission with an explanation until the user switches back or clears it. The creation interface also rejects roadmap-backed Freestyle requests.
