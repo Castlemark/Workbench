@@ -775,6 +775,93 @@ test('failed roadmap commit restores both files and does not create dashboard wo
     assert.equal((await git('status', '--porcelain', '--', 'ROADMAP.md', '.github/workbench-dashboard/state.json')).stdout, '');
 });
 
+async function assertRoadmapWriteFailure(t, target) {
+    if (target === 'dashboard' && process.platform !== 'win32') {
+        t.skip('A Windows sharing lock permits the dashboard lock while blocking replacement');
+        return;
+    }
+    const { board, file, git, roadmapFile, root } = await roadmapRepository(t);
+    await writeFile(path.join(root, 'unrelated-unstaged.txt'), 'Original\n');
+    await git('add', 'unrelated-unstaged.txt');
+    await git('commit', '-qm', 'Add unrelated file');
+    await writeFile(path.join(root, 'unrelated-unstaged.txt'), 'Unstaged change\n');
+    await writeFile(path.join(root, 'unrelated-staged.txt'), 'Staged change\n');
+    await git('add', 'unrelated-staged.txt');
+    const selection = (await board.getRoadmapItems())[0];
+    const state = await board.getState();
+    const beforeRoadmap = await readFile(roadmapFile, 'utf8');
+    const beforeDashboard = await readFile(file, 'utf8');
+    const head = (await git('rev-parse', 'HEAD')).stdout;
+    const status = (await git('status', '--porcelain')).stdout;
+    const staged = (await git('diff', '--cached', '--binary')).stdout;
+    const unstaged = (await git('diff', '--binary')).stdout;
+
+    let release;
+    if (process.platform === 'win32') {
+        const holder = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `
+            $ErrorActionPreference = 'Stop'
+            $handle = [IO.File]::Open($env:WORKBENCH_TEST_FILE, 'Open', 'Read', 'ReadWrite')
+            try { [Console]::WriteLine('locked'); $null = [Console]::ReadLine() } finally { $handle.Dispose() }
+        `], { env: { ...process.env, WORKBENCH_TEST_FILE: target === 'roadmap' ? roadmapFile : file }, stdio: ['pipe', 'pipe', 'inherit'] });
+        const closed = once(holder, 'close');
+        release = async () => { holder.stdin.end(); await closed; };
+        try {
+            assert.equal(await Promise.race([once(holder.stdout, 'data').then(([chunk]) => chunk.toString().trim()), closed]), 'locked');
+        } catch (error) {
+            await release();
+            throw error;
+        }
+    } else {
+        await chmod(root, 0o555);
+        release = () => chmod(root, 0o700);
+        const probe = path.join(root, 'permission-probe');
+        try {
+            await writeFile(probe, '', { flag: 'wx' });
+            await rm(probe);
+            await release();
+            t.skip('Directory permissions do not prevent writes for this process');
+            return;
+        } catch (error) {
+            if (!['EACCES', 'EPERM'].includes(error.code)) {
+                await release();
+                throw error;
+            }
+        }
+    }
+
+    try {
+        await assert.rejects(board.createWork({
+            revision: state.revision,
+            workflow: 'feature',
+            title: selection.title,
+            context: selection.context,
+            roadmapItemId: selection.id
+        }), error => {
+            assert.ok(['EACCES', 'EPERM', 'EBUSY'].includes(error.code), error.message);
+            assert.match(error.message, target === 'roadmap' ? /(?:open|rename).*ROADMAP\.md/i : /(?:open|rename).*state\.json/i);
+            if (target === 'dashboard') assert.match(error.message, /Both target files were restored/i);
+            return true;
+        });
+    } finally {
+        await release();
+    }
+    assert.equal(await readFile(roadmapFile, 'utf8'), beforeRoadmap);
+    assert.equal(await readFile(file, 'utf8'), beforeDashboard);
+    assert.deepEqual(await board.getState(), state);
+    assert.equal((await git('rev-parse', 'HEAD')).stdout, head);
+    assert.equal((await git('branch', '--show-current')).stdout.trim(), 'main');
+    assert.equal((await git('status', '--porcelain')).stdout, status);
+    assert.equal((await git('diff', '--cached', '--binary')).stdout, staged);
+    assert.equal((await git('diff', '--binary')).stdout, unstaged);
+    assert.equal(await readFile(path.join(root, 'unrelated-staged.txt'), 'utf8'), 'Staged change\n');
+    assert.equal(await readFile(path.join(root, 'unrelated-unstaged.txt'), 'utf8'), 'Unstaged change\n');
+}
+
+for (const target of ['roadmap', 'dashboard']) {
+    test(`a ${target} atomic write failure leaves the work queue, files, and unrelated changes intact`,
+        t => assertRoadmapWriteFailure(t, target));
+}
+
 test('roadmap recovery does not overwrite a concurrent edit made during a failed commit', async t => {
     const { board, file, git, roadmapFile, root } = await roadmapRepository(t, '## A roadmap idea\n\nOriginal context.\n');
     const selection = (await board.getRoadmapItems())[0];
