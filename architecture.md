@@ -35,6 +35,12 @@ paths. Gate a feature on the capability it needs, not the build type.
 If a capability requires different behavior, document the reason and test
 both paths.
 
+Keep the desktop app on the latest [stable Electron release](https://releases.electronjs.org/)
+after desktop verification passes. Electron has no separate LTS channel;
+use the Node.js and Chromium versions it bundles rather than upgrading either
+runtime separately or shipping an Electron prerelease. [Dependabot](.github/dependabot.yml)
+checks for Electron updates weekly and opens pull requests for review.
+
 Release notifications use the same local update service and authenticated
 Settings routes in every runtime. The server checks GitHub once per launch
 and streams update state to the renderer. The platform and architecture
