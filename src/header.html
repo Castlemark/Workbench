@@ -57,6 +57,23 @@
                 <button class="quiet" type="button" data-zoom="reset">Reset</button>
                 <button class="quiet" type="button" data-zoom="in" aria-label="Zoom in">+</button>
             </div>
+            <div id="settings-appearance" hidden>
+                <label class="settings-switch-row">
+                    <span>Appearance</span>
+                    <select id="settings-color-scheme">
+                        <option value="dark">Dark</option>
+                        <option value="light">Light</option>
+                        <option value="system">System</option>
+                    </select>
+                </label>
+                <label class="settings-switch-row">
+                    <span>Contrast</span>
+                    <select id="settings-contrast">
+                        <option value="system">Follow system</option>
+                        <option value="high">High contrast</option>
+                    </select>
+                </label>
+            </div>
             <label id="settings-motion" class="native-switch settings-switch-row" hidden>
                 <span>
                     <span id="settings-motion-label">Reduce motion</span>

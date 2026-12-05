@@ -3,8 +3,8 @@
 .workflow-graph { --available-tint: 34%; --available-hover-tint: 38%; position: relative; }
 .graph-edges { position: absolute; inset: 0; pointer-events: none; color: var(--accent); }
 .graph-edges .descending { color: var(--info); }
-.graph-edges .repeat { color: #ffb896; }
-.graph-edges .taken { color: #68e4a4; }
+.graph-edges .repeat { color: light-dark(#8b431f, #ffb896); }
+.graph-edges .taken { color: light-dark(#156944, #68e4a4); }
 .graph-edges .skipped { color: var(--muted); }
 .graph-edge > path { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .graph-edge.taken > path { stroke-width: 3; }
@@ -19,25 +19,25 @@
 .graph-edge text { fill: currentColor; font-size: 10px; paint-order: stroke; stroke: var(--work-surface); stroke-width: 5px; stroke-linejoin: round; }
 .graph-node { position: absolute; width: var(--step-width); height: var(--step-height); }
 .graph-end { display: grid; place-items: center; background: color-mix(in srgb, var(--accent) 10%, var(--graph-surface)); border: 1px dashed var(--line); border-radius: 30px; color: var(--muted); font-size: 12px; }
-.graph-end.done { --completed-accent: color-mix(in srgb, var(--mint) 42%, #b1b1b1); border-color: var(--completed-accent); color: var(--completed-accent); background: color-mix(in srgb, var(--completed-accent) 15%, #202020); }
-.step { --step-accent: var(--accent); display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 4px; padding: 7px 6px; background: color-mix(in srgb, var(--step-accent) 20%, var(--graph-surface)); border: 1px solid color-mix(in srgb, var(--step-accent) 32%, #4b465a); border-radius: 9px; text-align: left; }
+.graph-end.done { --completed-accent: color-mix(in srgb, var(--mint) 42%, light-dark(#4c4656, #b1b1b1)); border-color: var(--completed-accent); color: var(--completed-accent); background: color-mix(in srgb, var(--completed-accent) 15%, light-dark(#eaf0ec, #202020)); }
+.step { --step-accent: var(--accent); display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 4px; padding: 7px 6px; background: color-mix(in srgb, var(--step-accent) 20%, var(--graph-surface)); border: 1px solid color-mix(in srgb, var(--step-accent) 32%, light-dark(var(--control-border), #4b465a)); border-radius: 9px; text-align: left; }
 .step strong, .step small { display: block; }.step strong { margin: 0; font-size: 12px; }.step small { color: var(--muted); font-size: 10px; overflow-wrap: anywhere; max-width: 100%; }
 .step.current { border-color: var(--step-accent); background: color-mix(in srgb, var(--step-accent) var(--current-step-tint, 30%), var(--graph-surface)); }
 .step.current:not(:disabled):hover { background: color-mix(in srgb, var(--step-accent) var(--current-step-hover-tint, 34%), var(--graph-surface)); }
-.step.current small { color: #dfdcea; }
-.step.done { --step-accent: #aaa; color: var(--step-accent); background: #232323; border-color: #404040; }
+.step.current small { color: light-dark(var(--text), #dfdcea); }
+.step.done { --step-accent: light-dark(var(--muted), #aaa); color: var(--step-accent); background: light-dark(#eeeeef, #232323); border-color: light-dark(var(--line), #404040); }
 .step.done small { color: inherit; }
 .step.done .pill { display: flex; align-items: center; gap: 5px; }
-.step-check { color: #ddd; font-size: 14px; font-weight: 700; line-height: 1; }
-.artifact-node { border: 1px solid var(--line); border-radius: 9px; background: #1b1b25; overflow: hidden; }
-.artifact-node:has(> .step.done:not(.candidate)) { background: #202020; }
+.step-check { color: light-dark(var(--text), #ddd); font-size: 14px; font-weight: 700; line-height: 1; }
+.artifact-node { border: 1px solid var(--line); border-radius: 9px; background: light-dark(var(--surface), #1b1b25); overflow: hidden; }
+.artifact-node:has(> .step.done:not(.candidate)) { background: light-dark(#eaf0ec, #202020); }
 .artifact-node > .step { position: static; width: 100%; height: var(--step-height); border-radius: 8px 8px 0 0; }
 .spec-link { display: block; padding: 8px; color: var(--text); font-size: 11px; }
 .ticket-summary { height: 26px; margin: 0; padding: 5px 7px; color: var(--muted); font-size: 10px; line-height: 16px; }
 .node-tickets { overflow-y: auto; margin: 0; padding: 0; list-style: none; }
 .node-tickets li { display: flex; align-items: center; gap: 6px; height: var(--ticket-row-height); padding: 4px 7px; border-top: 1px solid var(--line); }
 .node-tickets a { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: inherit; text-decoration-color: var(--quote-border); text-underline-offset: 2px; font-size: 11px; font-weight: 600; }
-.node-tickets a:hover { color: #fff; text-decoration-color: currentColor; }
+.node-tickets a:hover { color: light-dark(var(--text), #fff); text-decoration-color: currentColor; }
 .node-tickets span { flex-shrink: 0; color: var(--accent); font-size: 10px; white-space: nowrap; }
 .node-tickets .ticket-done, .node-tickets .ticket-closed { color: var(--muted); }
 .node-tickets .ticket-done span, .node-tickets .ticket-closed span { color: inherit; }
@@ -50,7 +50,7 @@
     .ticket-state[data-ticket-state="active"] svg { animation: spin .9s linear infinite; }
     .ticket-state[data-motion-offscreen] svg { animation-play-state: paused; }
 }
-.step.locked strong { color: #d3cede; }
+.step.locked strong { color: light-dark(var(--text), #d3cede); }
 .step.skipped { --step-accent: var(--muted); border-style: dashed; }
 .path-summary { display: block; margin: 4px 0 12px; color: var(--text); }
 .step .pill { color: var(--step-accent); font-size: 10px; text-transform: uppercase; letter-spacing: 1px; }

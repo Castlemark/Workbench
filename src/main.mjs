@@ -1,4 +1,5 @@
-import { app, BrowserWindow, dialog, Menu, session, shell } from 'electron';
+import { app, BrowserWindow, dialog, Menu, nativeTheme, session, shell, systemPreferences } from 'electron';
+import { resolveAppearance } from './appearance.mjs';
 import { webUrl } from './link-target.mjs';
 import { openBrowser } from './open-browser.mjs';
 import { mkdir, readFile, realpath, rm } from 'node:fs/promises';
@@ -32,6 +33,7 @@ const updates = createDesktopUpdateNotifications({
     openExternal: url => openBrowser(url, dispatchBrowser), reportError
 });
 let window;
+let appearance = resolveAppearance();
 let running;
 let quitPending = false;
 let readyToQuit = false;
@@ -200,6 +202,14 @@ async function startServer() {
         motionPreference: {
             load: async () => (await readPrefs()).motion,
             set: mode => updatePrefs(prefs => ({ ...prefs, motion: mode }))
+        },
+        appearancePreference: {
+            load: async () => (await readPrefs()).appearance,
+            async set(value) {
+                await updatePrefs(prefs => ({ ...prefs, appearance: value }));
+                appearance = value;
+                syncWindowAppearance();
+            }
         },
         desktopWindow: !sideTab,
         desktopZoom: sideTab ? undefined : action => {
@@ -376,14 +386,33 @@ function buildMenu() {
     ]));
 }
 
+function windowColors() {
+    const forced = process.platform === 'win32' && nativeTheme.inForcedColorsMode;
+    const dark = appearance.appearance === 'system' ? nativeTheme.shouldUseDarkColors : appearance.appearance === 'dark';
+    const high = appearance.contrast === 'high';
+    const canvas = forced ? systemPreferences.getColor('window')
+        : high ? (dark ? '#000000' : '#ffffff') : (dark ? '#101119' : '#f6f5fa');
+    const text = forced ? systemPreferences.getColor('window-text')
+        : high ? (dark ? '#ffffff' : '#141414') : (dark ? '#eeedf5' : '#242133');
+    return { canvas, overlay: { color: canvas, symbolColor: text, height: 36 } };
+}
+
+function syncWindowAppearance() {
+    if (!window || window.isDestroyed()) return;
+    const { canvas, overlay } = windowColors();
+    window.setBackgroundColor(canvas);
+    if (process.platform !== 'darwin') window.setTitleBarOverlay(overlay);
+}
+
 function createWindow() {
     const icon = fileURLToPath(new URL('../assets/workbench-icon.png', import.meta.url));
     app.dock?.setIcon(icon);
+    const { canvas, overlay } = windowColors();
     window = new BrowserWindow({
         width: 1440, height: 960, minWidth: 900, minHeight: 600,
-        title: 'Workbench', backgroundColor: '#14121f', icon,
+        title: 'Workbench', backgroundColor: canvas, icon,
         titleBarStyle: 'hidden',
-        titleBarOverlay: process.platform === 'darwin' ? true : { color: '#101119', symbolColor: '#eeedf5', height: 36 },
+        titleBarOverlay: process.platform === 'darwin' ? true : overlay,
         autoHideMenuBar: true,
         webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: true, zoomFactor: 1.2 }
     });
@@ -415,8 +444,10 @@ function createWindow() {
 
 async function startWorkbench() {
     if (!sideTab) {
+        appearance = resolveAppearance((await readPrefs()).appearance);
         buildMenu();
         createWindow();
+        nativeTheme.on('updated', syncWindowAppearance);
     }
     const repository = await projects.startupProject();
     await startServer();

@@ -573,6 +573,7 @@ async function openDashboard(desktopWindow = journey === 'dashboard') {
             createFixtureClient: async () => assert.fail('Settings opt-in must not create an SDK session') }
     }) : hub;
     let motionMode = 'system';
+    let appearanceMode;
     if (journey === 'update-notifications') {
         let checks = 0;
         releaseNotifications = createDesktopUpdateNotifications({
@@ -608,6 +609,10 @@ async function openDashboard(desktopWindow = journey === 'dashboard') {
         motionPreference: {
             load: async () => motionMode,
             set: async mode => { motionMode = mode; }
+        },
+        appearancePreference: {
+            load: async () => appearanceMode,
+            set: async value => { appearanceMode = value; }
         },
         ...(journey === 'skill-recommendations' ? { installSkills: async () => { skillInstalls += 1; } } : {}),
         languageAdapters: {
@@ -941,6 +946,15 @@ function inputControls(contents) {
     return { pointer, clickAt, escape };
 }
 
+const resolveCssColor = `(scope, value) => {
+    const probe = document.createElement('span');
+    probe.style.color = value;
+    scope.append(probe);
+    const color = getComputedStyle(probe).color;
+    probe.remove();
+    return color;
+}`;
+
 const edgeFades = `list => {
     const style = getComputedStyle(list);
     return ['--scroll-edge-fade-start', '--scroll-edge-fade-end'].map(edge => parseFloat(style.getPropertyValue(edge)));
@@ -1072,7 +1086,7 @@ async function checkDashboard(contents) {
         const { right, top, bottom } = page.getBoundingClientRect();
         const canvas = document.createElement('canvas');
         const ctx = canvas.getContext('2d');
-        ctx.fillStyle = getComputedStyle(page).getPropertyValue('--muted');
+        ctx.fillStyle = (${resolveCssColor})(page, 'var(--muted)');
         ctx.fillRect(0, 0, 1, 1);
         const [red, green, blue] = ctx.getImageData(0, 0, 1, 1).data;
         return { x: right - (page.offsetWidth - page.clientWidth) / 2, top: top + 8, bottom: bottom - 8,
@@ -1365,14 +1379,13 @@ async function checkDashboard(contents) {
     assert.ok(await contents.executeJavaScript(`(() => {
         const svg = document.querySelector('.workflow-graph .graph-edges');
         const dotted = svg.querySelectorAll('.graph-edge:is([data-from="implement"], [data-to="implement"]) > path');
-        const grey = getComputedStyle(document.querySelector('.step[data-step-id="implement"]')).getPropertyValue('--muted').trim();
-        const color = rgb => rgb.match(/\\d+/g).map(channel => Number(channel).toString(16).padStart(2, '0')).join('');
+        const grey = (${resolveCssColor})(svg, 'var(--muted)');
         const confirmed = svg.querySelector('[data-from="tickets"][data-to="implement-spec"] > path');
         const future = svg.querySelector('[data-from="implement-spec"][data-to="review"] > path');
         return dotted.length === 3 && Array.from(dotted).every(path => {
             const markerId = path.getAttribute('marker-end').slice(5, -1);
             const stroke = getComputedStyle(path).stroke;
-            return getComputedStyle(path).strokeDasharray !== 'none' && '#' + color(stroke) === grey
+            return getComputedStyle(path).strokeDasharray !== 'none' && stroke === grey
                 && getComputedStyle(path).strokeWidth === getComputedStyle(future).strokeWidth
                 && getComputedStyle(document.getElementById(markerId).firstElementChild).fill === stroke;
         }) && confirmed.parentElement.matches('.taken')
@@ -1554,6 +1567,118 @@ async function checkSkillRecommendations(contents) {
     await suggest('/analyzing');
     await until(`${option}?.textContent === '/analyzing-dotnet-performance'`);
     assert.equal(await contents.executeJavaScript(`Boolean(${group})`), false, 'Disabling .NET restores normal discovery');
+}
+
+async function checkAppearance(contents) {
+    const media = (scheme, forced = 'none') => contents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [
+        { name: 'prefers-color-scheme', value: scheme }, { name: 'forced-colors', value: forced },
+        { name: 'prefers-reduced-motion', value: 'reduce' }
+    ] });
+    const canvasColor = () => contents.executeJavaScript('getComputedStyle(document.documentElement).backgroundColor');
+    const select = async (id, value) => {
+        await contents.executeJavaScript(`(() => {
+            const select = document.querySelector('#settings-${id}');
+            select.value = ${JSON.stringify(value)};
+            select.dispatchEvent(new Event('change', { bubbles: true }));
+        })()`);
+        await until(`!document.querySelector('#settings-${id}').disabled
+            && document.documentElement.dataset.${id === 'contrast' ? 'contrast' : 'appearance'} === ${JSON.stringify(value)}`);
+    };
+    await media('light');
+    assert.equal(await canvasColor(), 'rgb(16, 17, 25)', 'Existing installations stay dark by default');
+    await contents.executeJavaScript(`document.querySelector('#settings-button').click()`);
+    await until(`document.querySelector('#settings-menu:popover-open #settings-color-scheme')?.checkVisibility()`);
+    await select('color-scheme', 'system');
+    assert.equal(await canvasColor(), 'rgb(246, 245, 250)', 'System appearance uses a light OS preference');
+    await media('dark');
+    assert.equal(await canvasColor(), 'rgb(16, 17, 25)', 'System appearance changes when the OS changes');
+    await select('color-scheme', 'light');
+    await select('contrast', 'high');
+    assert.equal(await canvasColor(), 'rgb(255, 255, 255)', 'Light high contrast uses a white canvas regardless of OS appearance');
+    for (const route of ['/', '/ticket.html']) {
+        assert.match(await (await fetch(new URL(route, live.url))).text(),
+            /<html\b[^>]*data-appearance="light" data-contrast="high"/, 'New pages receive both saved preferences before rendering');
+    }
+    await contents.executeJavaScript(`document.querySelector('#settings-button').click()`);
+    rows.length = 0;
+    const add = (type, data) => rows.push(event(type, data));
+    add('assistant.reasoning', { reasoningId: 'appearance-thinking', content: 'Consider the colors.' });
+    for (const [kind, name] of [['read', 'view'], ['edit', 'apply_patch'], ['shell', 'powershell'],
+        ['ask', 'exit_plan_mode'], ['agent', 'task'], ['other', 'custom_tool']]) {
+        add('tool.execution_start', { toolCallId: kind, toolName: name, title: `Color fixture: ${kind}` });
+        add('tool.execution_complete', { toolCallId: kind, success: true, result: 'Finished' });
+    }
+    for (const outcome of ['approve-once', 'denied']) {
+        add('permission.requested', { requestId: outcome, kind: 'read', title: `Color fixture: ${outcome}` });
+        add('permission.completed', { requestId: outcome, result: outcome });
+    }
+    rows.push(...readPair('appearance-a'), ...readPair('appearance-b'));
+    for (const toolCallId of ['group-a', 'group-b']) {
+        add('tool.execution_start', { toolCallId, toolName: 'apply_patch', title: 'Color fixture: grouped edits' });
+        add('tool.execution_complete', { toolCallId, success: true, result: 'Finished' });
+    }
+    add('tool.execution_start', { toolCallId: 'failed-color', toolName: 'view', title: 'Color fixture: failed' });
+    add('tool.execution_complete', { toolCallId: 'failed-color', success: false, error: 'Failed' });
+    add('tool.execution_start', { toolCallId: 'running-color', toolName: 'powershell', title: 'Color fixture: running' });
+    attached = true;
+    sessionStatus = 'busy';
+    await contents.executeJavaScript(`Array.from(document.querySelectorAll('button')).find(button => button.textContent === 'Open chat').click()`);
+    await until(`document.querySelector('#chat-log .chat-tool.running > summary')?.textContent.includes('Color fixture: running')
+        && document.querySelector('#chat-log .chat-group[data-kind="edit"]') && document.querySelector('#chat-log .chat-pair-group')`);
+    for (const [scheme, contrast, forced] of [['dark', 'system', 'none'], ['light', 'system', 'none'],
+        ['dark', 'high', 'none'], ['light', 'high', 'none'], ['dark', 'high', 'active'], ['light', 'high', 'active']]) {
+        await media(forced === 'active' ? (scheme === 'dark' ? 'light' : 'dark') : scheme, forced);
+        const result = await contents.executeJavaScript(`(() => {
+            Object.assign(document.documentElement.dataset, { appearance: ${JSON.stringify(scheme)}, contrast: ${JSON.stringify(contrast)} });
+            const ctx = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+            const rgba = color => {
+                ctx.clearRect(0, 0, 1, 1);
+                ctx.fillStyle = color;
+                ctx.fillRect(0, 0, 1, 1);
+                return [...ctx.getImageData(0, 0, 1, 1).data].map(v => v / 255);
+            };
+            const background = node => {
+                const [r, g, b, a] = rgba(getComputedStyle(node).backgroundColor);
+                if (a === 1 || !node.parentElement) return [r, g, b];
+                return background(node.parentElement).map((channel, index) => a * [r, g, b][index] + (1 - a) * channel);
+            };
+            const luminance = rgb => rgb.slice(0, 3).reduce((total, c, i) =>
+                total + (c <= .04045 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4) * [.2126, .7152, .0722][i], 0);
+            const contrast = (color, back) => {
+                const [a, b] = [luminance(rgba(color)), luminance(back)];
+                return (Math.max(a, b) + .05) / (Math.min(a, b) + .05);
+            };
+            const log = document.querySelector('#chat-log');
+            const types = new Map();
+            const measurements = [];
+            for (const state of [false, true]) {
+                for (const row of log.querySelectorAll('.chat-summary-stack > details')) row.open = state;
+                const nodes = log.querySelectorAll('summary :is(.chat-tool-title, .chat-request-outcome, .chat-group-count, .chat-tool-icon)');
+                for (const node of nodes) {
+                    if (!node.checkVisibility()) continue;
+                    const row = node.closest('details');
+                    const icon = node.matches('.chat-tool-icon');
+                    const title = node.matches('.chat-tool-title');
+                    const failure = icon && row.classList.contains('failed');
+                    const color = getComputedStyle(node, failure ? '::before' : null).color;
+                    const kind = row.dataset.kind ?? 'thinking';
+                    if (title && !state && !types.has(kind)) types.set(kind, color);
+                    measurements.push({ name: node.closest('summary').textContent, icon, ratio: contrast(color, background(node)), open: state });
+                }
+            }
+            const forced = matchMedia('(forced-colors: active)').matches;
+            const followsForcedPalette = !forced || (${resolveCssColor})(document.body, 'CanvasText') === getComputedStyle(log).color;
+            return { forced, followsForcedPalette, kinds: types.size, distinct: new Set(types.values()).size, measurements };
+        })()`);
+        assert.equal(result.forced, forced === 'active');
+        assert.ok(result.followsForcedPalette, 'Windows forced colors override the Workbench palette');
+        assert.equal(result.kinds, 8);
+        if (forced === 'none') assert.equal(result.distinct, 8, 'Each summary category keeps a distinct title color');
+        for (const { name, icon, ratio, open } of result.measurements) {
+            const minimum = icon ? 3 : contrast === 'high' && forced === 'none' ? 7 : 4.5;
+            assert.ok(ratio >= minimum, `${scheme}/${contrast}/${forced} ${open ? 'open' : 'closed'} ${name}: ${ratio.toFixed(2)} < ${minimum}`);
+        }
+    }
 }
 
 async function checkToolBurst(contents) {
@@ -4910,7 +5035,7 @@ async function checkFreestyle(contents) {
 }
 
 app.whenReady().then(async () => {
-    const check = { setup: checkSetup, dashboard: checkDashboard, freestyle: checkFreestyle, chat: checkChat, links: checkLinkOpening, completion: checkCompletion,
+    const check = { setup: checkSetup, dashboard: checkDashboard, freestyle: checkFreestyle, chat: checkChat, appearance: checkAppearance, links: checkLinkOpening, completion: checkCompletion,
         'skill-recommendations': checkSkillRecommendations,
         'update-notifications': contents => checkUpdateNotifications(contents, { until, releaseNotifications, window, live, openedReleases }),
         'computer-use-download': contents => checkComputerUseDownload(contents, { until, acquisition }),

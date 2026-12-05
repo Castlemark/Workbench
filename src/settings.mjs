@@ -29,6 +29,15 @@ if (confirmedMotion !== 'unavailable') {
     motionSwitch.checked = confirmedMotion === 'reduce';
     motion.hidden = false;
 }
+const appearance = document.querySelector('#settings-appearance');
+const colorScheme = document.querySelector('#settings-color-scheme');
+const contrast = document.querySelector('#settings-contrast');
+const appearanceControls = [colorScheme, contrast];
+const preferences = document.documentElement.dataset;
+if (preferences.appearance !== 'unavailable') {
+    showAppearancePreferences();
+    appearance.hidden = false;
+}
 const adapters = [...document.querySelectorAll('[data-language-adapter]')];
 let languageTask;
 let confirmedAdapters;
@@ -229,6 +238,28 @@ motionSwitch.onchange = async () => {
         motionSwitch.disabled = false;
     }
 };
+
+function showAppearancePreferences() {
+    colorScheme.value = preferences.appearance;
+    contrast.value = preferences.contrast;
+}
+
+async function saveAppearancePreferences() {
+    for (const control of appearanceControls) control.disabled = true;
+    try {
+        const saved = await request('settings/appearance', { appearance: colorScheme.value, contrast: contrast.value });
+        preferences.appearance = saved.appearance;
+        preferences.contrast = saved.contrast;
+        status.textContent = 'Appearance preferences saved.';
+    } catch (error) {
+        status.textContent = `Could not save appearance preferences. ${error.message}`;
+    } finally {
+        showAppearancePreferences();
+        for (const control of appearanceControls) control.disabled = false;
+    }
+}
+
+for (const control of appearanceControls) control.addEventListener('change', saveAppearancePreferences);
 
 deliveryMode.onchange = async () => {
     deliveryMode.disabled = true;

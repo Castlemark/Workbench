@@ -90,10 +90,14 @@ requests. The chat reports active access separately from the saved default.
 The shared roles in [base.css](src/base.css) define surface levels, text,
 and status colors. Reuse an existing role where it has the same purpose.
 Keep success, warning, error, and info distinct.
-The [chat transcript palette](src/chat.css) is intentionally scoped separately
-so chrome changes do not recolor summaries, expanded details, or history previews.
-Summary tints help readers scan adjacent rows; icons and labels remain the
-non-color cues for summary kinds and outcomes.
+**Appearance** defaults to Dark and can be set to Light or System. **Contrast**
+is independent and defaults to following the system. The saved options are
+rendered into each page before styles load, and native Windows forced colors
+take precedence over the app's high-contrast palette.
+The [chat transcript palette](src/chat.css) uses shared theme roles with local
+tints for each summary kind. Check labels, outcomes, and icons against the
+actual summary surface in both appearances, both contrast settings, and
+forced colors. Icons and labels remain the non-color cues for kind and outcome.
 
 ## UI motion
 

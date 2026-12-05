@@ -2,14 +2,14 @@
 .step.candidate:hover, .graph-end.candidate:hover { background: color-mix(in srgb, var(--step-accent) var(--available-hover-tint), var(--graph-surface)); }
 .graph-end.candidate { color: var(--step-accent); font-weight: 700; }
 @keyframes candidate-glow { 50% { box-shadow: 0 0 0 6px color-mix(in srgb, var(--step-accent) 8%, transparent); } }
-.session-node { display: flex; flex-direction: column; border: 1px solid var(--accent); border-radius: 11px; background: color-mix(in srgb, var(--accent) 9%, #171823); box-shadow: 0 6px 22px #0006; overflow: hidden; }
+.session-node { display: flex; flex-direction: column; border: 1px solid var(--accent); border-radius: 11px; background: color-mix(in srgb, var(--accent) 9%, light-dark(var(--surface), #171823)); box-shadow: 0 6px 22px #0006; overflow: hidden; }
 .session-head { position: relative; flex: 0 0 var(--session-head-height); box-sizing: border-box; padding: 7px 48px 6px 9px; }
 .session-state { display: block; color: var(--accent); font-size: 9px; font-weight: 700; letter-spacing: 1px; text-transform: uppercase; }
 .session-summary { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin: 2px 0 0; color: var(--text); font-size: 11px; line-height: 14px; }
 .session-head[data-state="waiting"] .session-state { color: var(--gold); }
 .session-head[data-state="stopped"] .session-state { color: var(--pink); }
 .session-head[data-state="offline"] .session-state, .session-head[data-state="idle"] .session-state { color: var(--muted); }
-.session-node:has(> .session-head:is([data-state="next"], [data-state="choose"])) { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 7%, #171823); }
+.session-node:has(> .session-head:is([data-state="next"], [data-state="choose"])) { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 7%, light-dark(var(--surface), #171823)); }
 .session-node:has(> .session-head[data-state="next"]) { --current-step-tint: var(--available-tint); --current-step-hover-tint: var(--available-hover-tint); }
 .session-node.clickable > .session-head { cursor: pointer; }
 .session-node.clickable:has(> .session-head:hover) .step.current { background: color-mix(in srgb, var(--step-accent) var(--current-step-hover-tint, 34%), var(--graph-surface)); }
@@ -17,8 +17,8 @@
 .session-node > .session-body { position: static; width: 100%; flex: 1; border-radius: 0; border-width: 1px 0 0; }
 .session-node > .artifact-node.session-body > .step { border-radius: 0; }
 .pickaxe { position: absolute; top: 9px; right: 7px; overflow: visible; }
-.pickaxe-rock-shape { fill: #6c6779; stroke: #8d889c; stroke-width: 1; stroke-linejoin: round; }
-.pickaxe-rock-facet { fill: none; stroke: #8d889c; stroke-width: .8; stroke-linejoin: round; opacity: .8; }
+.pickaxe-rock-shape { fill: light-dark(#80768f, #6c6779); stroke: light-dark(#453d54, #8d889c); stroke-width: 1; stroke-linejoin: round; }
+.pickaxe-rock-facet { fill: none; stroke: light-dark(#453d54, #8d889c); stroke-width: .8; stroke-linejoin: round; opacity: .8; }
 .pickaxe-handle { stroke: var(--pink); stroke-width: 2.6; stroke-linecap: round; }
 .pickaxe-head { fill: none; stroke: var(--gold); stroke-width: 2.6; stroke-linecap: round; }
 .pickaxe-tool { transform-origin: 6px 28px; transform: rotate(-30deg); }
@@ -26,14 +26,14 @@
 .pickaxe-shine { fill: none; stroke: var(--mint); stroke-width: 1.6; stroke-linecap: round; stroke-dasharray: 9 51; opacity: 0; }
 .pickaxe-bubble, .pickaxe-sleep, .pickaxe-pause, .pickaxe-stop, .pickaxe-lock, .pickaxe-dots { opacity: 0; }
 .pickaxe-bubble path { fill: var(--gold); }
-.pickaxe-bubble-mark { fill: #171823; font: 800 9px system-ui, sans-serif; text-anchor: middle; }
+.pickaxe-bubble-mark { fill: light-dark(var(--surface), #171823); font: 800 9px system-ui, sans-serif; text-anchor: middle; }
 .pickaxe-z { fill: var(--lavender); font: 800 9px system-ui, sans-serif; opacity: 0; transform-box: fill-box; transform-origin: center; }
-.pickaxe-pause circle { fill: #3a3946; stroke: var(--muted); stroke-width: 1; }
+.pickaxe-pause circle { fill: light-dark(var(--surface-hover), #3a3946); stroke: var(--muted); stroke-width: 1; }
 .pickaxe-pause rect { fill: var(--muted); }
-.pickaxe-stop circle { fill: #3a3946; stroke: var(--pink); stroke-width: 1; }
+.pickaxe-stop circle { fill: light-dark(var(--surface-hover), #3a3946); stroke: var(--pink); stroke-width: 1; }
 .pickaxe-stop rect { fill: var(--pink); }
 .pickaxe-lock { transform-origin: 35px 9px; stroke: var(--gold); stroke-width: 1.4; }
-.pickaxe-lock rect { fill: #3a3946; }
+.pickaxe-lock rect { fill: light-dark(var(--surface-hover), #3a3946); }
 .pickaxe-lock path { fill: none; }
 .pickaxe-dots circle { fill: var(--lavender); opacity: .25; }
 .pickaxe[data-motion="waiting"] .pickaxe-tool { transform: rotate(-55deg); }
@@ -94,7 +94,7 @@
 @keyframes pickaxe-shine { from { stroke-dashoffset: 60; } to { stroke-dashoffset: 0; } }
 @keyframes pickaxe-tilt { 0%, 100% { transform: rotate(-38deg); } 50% { transform: rotate(-20deg); } }
 @keyframes pickaxe-hold { 0%, 100% { transform: rotate(-55deg); } 50% { transform: rotate(-61deg); } }
-@keyframes pickaxe-amber { 50% { fill: color-mix(in srgb, var(--gold) 55%, #6c6779); stroke: var(--gold); } }
+@keyframes pickaxe-amber { 50% { fill: color-mix(in srgb, var(--gold) 55%, light-dark(#80768f, #6c6779)); stroke: var(--gold); } }
 @keyframes pickaxe-bubble { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-1.5px); } }
 @keyframes pickaxe-breathe { 0%, 100% { transform: rotate(12deg); } 50% { transform: rotate(9deg); } }
 @keyframes pickaxe-z {
@@ -109,7 +109,7 @@
     .pickaxe[data-motion="busy"] .pickaxe-sparks { opacity: 1; }
     .pickaxe[data-motion="next"] .pickaxe-tool { transform: rotate(-40deg); }
     .pickaxe[data-motion="choose"] .pickaxe-shine { stroke-dasharray: none; opacity: .6; }
-    .pickaxe[data-motion="waiting"] .pickaxe-rock-shape { fill: color-mix(in srgb, var(--gold) 40%, #6c6779); stroke: var(--gold); }
+    .pickaxe[data-motion="waiting"] .pickaxe-rock-shape { fill: color-mix(in srgb, var(--gold) 40%, light-dark(#80768f, #6c6779)); stroke: var(--gold); }
     .pickaxe[data-motion="idle"] .pickaxe-z { opacity: .8; }
     .pickaxe[data-motion="idle"] .pickaxe-z:nth-child(2) { transform: translate(4px, -8px); }
     .pickaxe[data-motion="idle"] .pickaxe-z:nth-child(3) { transform: translate(8px, -16px); }

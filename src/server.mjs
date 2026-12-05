@@ -7,6 +7,7 @@ import { createNemotronDictation, maxDictationBytes } from './nemotron-dictation
 import { createComputerUseRelease } from './computer-use-release.mjs';
 import { createComputerUseProfile } from './computer-use-profile.mjs';
 import { createPrerequisiteDownload } from './prerequisite-download.mjs';
+import { appearances, contrasts, resolveAppearance } from './appearance.mjs';
 import manifest from '../package.json' with { type: 'json' };
 
 const assets = {
@@ -78,7 +79,7 @@ function authorized(supplied, token) {
 
 export async function serveWorkbench(initialBoard, reportError, initialHub, projects, {
     checkSetup, signIn, signInStatus, cancelSignIn, installSkills, onLastTabClosed, port = 0, desktopWindow = false,
-    dictation = createNemotronDictation(), desktopZoom, languageAdapters, motionPreference, updates, computerUse, openExternal
+    dictation = createNemotronDictation(), desktopZoom, languageAdapters, motionPreference, appearancePreference, updates, computerUse, openExternal
 } = {}) {
     let active = { board: initialBoard, hub: initialHub, token: randomBytes(32).toString('hex') };
     const streams = new Set();
@@ -250,6 +251,12 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
             await motionPreference.set(input.mode);
             return { mode: input.mode };
         }) } : {}),
+        ...(appearancePreference ? { '/api/settings/appearance': jsonRoute(async input => {
+            requireValue(appearances.includes(input?.appearance) && contrasts.includes(input?.contrast), 'Choose an appearance and contrast setting.');
+            const value = resolveAppearance(input);
+            await appearancePreference.set(value);
+            return value;
+        }) } : {}),
         ...(desktopZoom ? { '/api/settings/zoom': jsonRoute(input => {
             requireValue(['in', 'out', 'reset'].includes(input?.action), 'Choose Zoom in, Zoom out, or Reset.');
             return { zoom: desktopZoom(input.action) };
@@ -318,8 +325,11 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
                         : header.trimEnd());
                     contents = contents.replace('__REQUEST_TOKEN__', token);
                     contents = contents.replace('__DICTATION_AVAILABLE__', dictation ? 'true' : 'false');
-                    const motion = motionPreference ? await motionPreference.load() : null;
+                    const [motion, savedAppearance] = await Promise.all([motionPreference?.load(), appearancePreference?.load()]);
                     contents = contents.replace('__MOTION_PREFERENCE__', !motionPreference ? 'unavailable' : motion === 'reduce' ? 'reduce' : 'system');
+                    const { appearance, contrast } = resolveAppearance(savedAppearance);
+                    contents = contents.replace('__APPEARANCE__', appearancePreference ? appearance : 'unavailable')
+                        .replace('__CONTRAST__', contrast);
                     if (onLastTabClosed) {
                         contents = contents.replace('</head>', '    <script type="module" src="/side-tab.mjs"></script>\n</head>');
                     }
