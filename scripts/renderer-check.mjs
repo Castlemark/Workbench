@@ -1543,13 +1543,22 @@ async function checkRoadmapPicker(contents) {
     ];
     const creates = createWorkCalls;
     roadmapRestriction = 'Cannot create from the roadmap on a detached or unnamed Git branch. The roadmap is still available for reference; create the work item manually.';
+    await contents.debugger.sendCommand('Emulation.setEmulatedMedia', {
+        features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }]
+    });
     await contents.executeJavaScript(`(() => {
+        document.documentElement.dataset.motionPreference = 'system';
+        window.roadmapPanelEntrances = 0;
+        document.querySelector('.roadmap-preview-panel').addEventListener('animationstart', event => {
+            if (event.animationName === 'surface-reveal') window.roadmapPanelEntrances++;
+        });
         document.querySelector('#title').value = 'Keep this draft';
         document.querySelector('#context').value = 'Keep this context';
         document.querySelector('#new-work-button').click();
     })()`);
     await until(`document.querySelector('#new-work-dialog').matches(':modal')
         && document.querySelectorAll('#roadmap-items .roadmap-item').length === 2`);
+    await until(`window.roadmapPanelEntrances === 1`);
     await contents.executeJavaScript(`document.querySelectorAll('#roadmap-items .roadmap-item')[1].click()`);
     assert.ok(await contents.executeJavaScript(`document.querySelector('#roadmap-status').textContent.includes('detached')
         && !document.querySelector('#roadmap-status').hidden
@@ -1618,6 +1627,8 @@ async function checkRoadmapPicker(contents) {
     await contents.executeJavaScript(`document.documentElement.dataset.motionPreference = 'reduce'`);
     assert.equal(await contents.executeJavaScript(`getComputedStyle(document.querySelector('#roadmap-clear')).animationName`), 'none',
         'The selection control respects reduced motion');
+    assert.equal(await contents.executeJavaScript(`getComputedStyle(document.querySelector('.roadmap-preview-panel')).animationName`), 'none',
+        'The roadmap preview panel respects reduced motion');
     await contents.executeJavaScript(`delete document.documentElement.dataset.motionPreference`);
     window.setContentSize(...wide);
     await contents.executeJavaScript(`document.querySelector('#title').value = 'Edited draft';

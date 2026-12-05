@@ -912,7 +912,10 @@ async function loadRoadmapItems() {
         roadmap = { status: 'ready', restriction };
         syncCreateForm();
         renderRoadmapItems(items);
-        $('.roadmap-preview-panel').hidden = !items.length;
+        const previewPanel = $('.roadmap-preview-panel');
+        previewPanel.classList.toggle('surface-reveal', items.length > 0);
+        previewPanel.classList.toggle('surface-fade', items.length > 0);
+        previewPanel.hidden = !items.length;
         $('#roadmap-refresh').hidden = false;
         if (restriction) {
             status.textContent = restriction;
@@ -925,7 +928,9 @@ async function loadRoadmapItems() {
         if (requestId !== roadmapRequestId || !$('#new-work-dialog').open) return;
         roadmap = { status: 'unavailable', restriction: null };
         syncCreateForm();
-        $('.roadmap-preview-panel').hidden = true;
+        const previewPanel = $('.roadmap-preview-panel');
+        previewPanel.classList.remove('surface-reveal', 'surface-fade');
+        previewPanel.hidden = true;
         status.textContent = 'Roadmap unavailable. Manual creation is still available.';
         $('#roadmap-refresh').hidden = false;
     }
