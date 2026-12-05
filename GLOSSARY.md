@@ -7,6 +7,9 @@ Workbench guides agents and users through engineering workflows in local project
 **Freestyle workflow**:
 A Work queue item with one resumable agent conversation and no prescribed workflow steps.
 
+**Roadmap item**:
+A proposed piece of work in the active project's roadmap, with a name and context that can seed a new workflow.
+
 ## Language analysis
 
 **Language adapter**:
