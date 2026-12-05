@@ -1556,6 +1556,40 @@ async function checkSkillRecommendations(contents) {
     assert.equal(await contents.executeJavaScript(`Boolean(${group})`), false, 'Disabling .NET restores normal discovery');
 }
 
+async function checkToolBurst(contents) {
+    for (const pinned of [false, true]) {
+        await contents.executeJavaScript(`(() => {
+            const log = document.querySelector('#chat-log');
+            log.scrollTop = ${pinned ? 'log.scrollHeight' : '0'};
+            const { get } = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollHeight');
+            window.toolBatchReads = 0;
+            Object.defineProperty(log, 'scrollHeight', { configurable: true, get() {
+                window.toolBatchReads++;
+                return get.call(this);
+            } });
+        })()`);
+        for (let index = 0; index < 12; index++) {
+            const toolCallId = `batch-${pinned}-${index}`;
+            publish(event('tool.execution_start', { toolCallId, toolName: 'view', title: 'Read burst fixture' }));
+            publish(event('tool.execution_complete', { toolCallId, success: true, result: 'Burst result' }));
+        }
+        const boundary = `Tool burst boundary ${pinned}`;
+        publish(event('assistant.message', { messageId: boundary, content: boundary }));
+        await until(`document.querySelector('#chat-log .chat-message:last-child')?.dataset.text === ${JSON.stringify(boundary)}`);
+        const burst = await contents.executeJavaScript(`(() => {
+            const log = document.querySelector('#chat-log');
+            delete log.scrollHeight;
+            const stack = log.lastElementChild.previousElementSibling;
+            return { reads: window.toolBatchReads,
+                results: [...stack.querySelectorAll('.chat-tool-result')].filter(node => node.textContent === 'Burst result').length,
+                preserved: ${pinned ? 'log.scrollHeight - log.clientHeight - log.scrollTop <= 1' : 'log.scrollTop === 0'} };
+        })()`);
+        assert.equal(burst.results, 12, 'Tool results render before the following reply');
+        assert.ok(burst.preserved, 'A tool burst honors the reader’s scroll position');
+        assert.ok(burst.reads < 12, `A tool burst must not measure scroll geometry per tool: ${burst.reads} reads`);
+    }
+}
+
 async function checkChat(contents) {
     const { pointer, clickAt, escape } = inputControls(contents);
     const open = async () => {
@@ -3755,6 +3789,7 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
     assert.ok(await contents.executeJavaScript(`document.querySelector('#chat-log').textContent.includes('Earliest fixture message')
         && document.querySelector('#chat-log .chat-tool-result').textContent === 'Earlier result'
         && document.querySelector('#chat-input').value === 'Unsent paging draft'`));
+    await checkToolBurst(contents);
     await sampleMotion('chat streaming', async () => {
         const chunk = '\n- **Animation profile**: parse and display this chunk.';
         const chunks = 120;

@@ -243,7 +243,7 @@ dialog.completion-dialog:has(.completion-progress:not([hidden])) { height: min(5
 /* Inline widgets overlap the heading padding so every summary row keeps the same height. */
 :is(.chat-tool, .chat-reasoning) > summary .chat-diff-button { margin-block: -4px; }
 :is(.chat-tool[data-kind], .chat-reasoning) { --tool-tint: hsl(from var(--tool-base-tint) h calc(s * 1.44) l); --chat-summary-surface: color-mix(in srgb, var(--tool-tint) 18%, var(--chat-stack-surface, #171722)); }
-.chat-reasoning { --tool-base-tint: #91ab77; }
+.chat-reasoning { --tool-base-tint: #a3b968; }
 :is(.chat-tool[data-kind], .chat-reasoning) > summary { border-color: color-mix(in srgb, var(--tool-tint) 40%, var(--line)); background-color: var(--chat-summary-surface); }
 .chat-summary-stack > details:not([open]) { background-color: var(--chat-summary-surface, var(--chat-stack-surface)); }
 .chat-summary-stack > :not([open]) > summary { background: none; }
@@ -265,11 +265,11 @@ dialog.completion-dialog:has(.completion-progress:not([hidden])) { height: min(5
 :is(.chat-tool[data-kind], .chat-reasoning) .chat-tool-title { color: color-mix(in srgb, var(--tool-tint) 55%, var(--text)); }
 .chat-tool[data-kind="read"] { --tool-base-tint: #7c97c0; }
 .chat-tool[data-kind="edit"] { --tool-base-tint: #c4a46a; }
-.chat-tool[data-kind="shell"] { --tool-base-tint: #6aaa92; }
-.chat-tool[data-kind="ask"] { --tool-base-tint: #a08fd0; }
+.chat-tool[data-kind="shell"] { --tool-base-tint: #54a99e; }
+.chat-tool[data-kind="ask"] { --tool-base-tint: #ac83dc; }
 .chat-tool[data-kind="agent"] { --tool-base-tint: #c58b7a; }
-.chat-tool[data-kind="permission"] { --tool-base-tint: #b9839e; }
-.chat-tool[data-kind="other"] { --tool-base-tint: #8a8899; }
+.chat-tool[data-kind="permission"] { --tool-base-tint: #c17ca7; }
+.chat-tool[data-kind="other"] { --tool-base-tint: #929292; }
 .chat-group-count { flex: none; padding: 0 6px; border: 1px solid color-mix(in srgb, var(--tool-tint, #8a8899) 45%, transparent); border-radius: 999px; color: color-mix(in srgb, var(--tool-tint, #8a8899) 55%, var(--text)); font-size: 10px; font-weight: 700; line-height: 14px; font-variant-numeric: tabular-nums; }
 :is(.chat-group-items, .chat-pair-items) { overflow: hidden; border: 1px solid color-mix(in srgb, var(--tool-tint) 40%, var(--line)); border-radius: 8px; background: color-mix(in srgb, var(--tool-tint) 5%, #13131b); }
 :is(.chat-group-items, .chat-pair-items) > .chat-tool > summary { border: 0; border-radius: 0; background: none; }

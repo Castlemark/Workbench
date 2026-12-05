@@ -86,6 +86,8 @@ and status colors. Reuse an existing role where it has the same purpose.
 Keep success, warning, error, and info distinct.
 The [chat transcript palette](src/chat.css) is intentionally scoped separately
 so chrome changes do not recolor summaries, expanded details, or history previews.
+Summary tints help readers scan adjacent rows; icons and labels remain the
+non-color cues for summary kinds and outcomes.
 
 ## UI motion
 
@@ -113,6 +115,10 @@ transcripts. The moving glow paints behind the text sweep on running summaries
 and task names, and a clipped base color keeps the letters visible throughout.
 These pauses affect presentation, not agent activity. Transcript
 resize animation transactions measure their rows before starting the animations.
+Consecutive live tool updates in the main transcript share a frame transaction;
+other stream events flush that batch first to preserve event order. A batch
+samples bottom-follow intent before mutating the transcript and follows once
+after the updates, rather than forcing layout to check each row.
 Live reply and reasoning chunks in the main transcript update the accumulated
 text immediately and batch rendering by animation frame. Collapsed reasoning
 updates its summary but defers Markdown for the body until it opens. Final

@@ -210,7 +210,7 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
     intent.prepend(pickaxe('busy'));
     const turnDiff = $('#chat-turn-diff');
     const { append: appendToTranscript, markdown, nearBottom: transcriptNearBottom, duringReplay, isReplaying, createTranscript, withMotion,
-        scrollToBottom,
+        scrollToBottom, withTranscriptBatch,
         appendMessageAttachments, appendResumed, showProgress, clearProgress, stampMessage, renderTurnDiff,
         attachTicketPreview, syncDelegation, suspendDelegation, resetDelegation, hideSubagentPreview, placeSubagentPreview,
         dropQueuedTranscriptRenders, flushQueuedTranscriptRenders } =
@@ -469,6 +469,7 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
     }
 
     function resetView(preserveDisclosure = false) {
+        dropToolEvents();
         dropQueuedTranscriptRenders();
         stopHistoryPaging?.();
         resetDelegation(preserveDisclosure);
@@ -1826,7 +1827,26 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
         });
     }
 
+    let toolEventFrame;
+    let toolEvents = [];
+
+    function dropToolEvents() {
+        if (toolEventFrame !== undefined) cancelAnimationFrame(toolEventFrame);
+        toolEventFrame = undefined;
+        toolEvents = [];
+    }
+
+    function flushToolEvents() {
+        const events = toolEvents;
+        dropToolEvents();
+        if (!events.length) return;
+        withTranscriptBatch(() => {
+            for (const event of events) handle(event);
+        });
+    }
+
     function connect(sessionId = context.sessionId, preview = false) {
+        dropToolEvents();
         const startedAt = performance.now();
         function measureTranscript(label) {
             const end = performance.now();
@@ -1851,7 +1871,15 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
                 scrollToBottom(log);
                 measureTranscript('provisional');
             },
-            onEvent: event => withMotion(() => handle(event)),
+            onEvent(event) {
+                if (!view.isDelegated(event) && (event.type === 'tool.execution_start' || event.type === 'tool.execution_complete')) {
+                    toolEvents.push(event);
+                    toolEventFrame ??= requestAnimationFrame(flushToolEvents);
+                } else {
+                    flushToolEvents();
+                    withMotion(() => handle(event));
+                }
+            },
             onSnapshot(event, replay) {
                 const replayStartedAt = performance.now();
                 if (!preview) {
@@ -1885,6 +1913,7 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
             },
             onError(message, { terminal }) {
                 if (!terminal) return;
+                flushToolEvents();
                 session.acknowledge(pendingSkillTurn, false);
                 log.querySelector('.chat-start-feedback')?.remove();
                 showError(message);
@@ -2649,6 +2678,7 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
     function teardown() {
         if (chatTornDown) return;
         chatTornDown = true;
+        dropToolEvents();
         dropQueuedTranscriptRenders();
         stopHistoryPaging?.();
         dictation.cancel();
@@ -2720,6 +2750,7 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
             if (await finish.complete({ notes: savedNotes, evidence: evidence.value(), trackerFolder,
                 requireDeliveryAcknowledgment: requireDeliveryAcknowledgment || undefined }) && context === completing && dialog.open) {
                 animateCompletedChat();
+                dropToolEvents();
                 session.disconnect();
             }
         } catch (error) {
