@@ -39,6 +39,11 @@ composer. Let users open a preview without leaving chat.
 Let users press Up and Down in the chat composer to browse previously sent
 messages and bring one back into the composer to edit or resend.
 
+## Queue messages instead of steering an active turn
+
+Offer a Wait to send option while the agent is working. Hold the message
+until the current turn ends instead of sending it as a steering message.
+
 ## Render Markdown in the chat composer
 
 Add Markdown rendering to the chat composer and verify whether Mermaid

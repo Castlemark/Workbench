@@ -1,7 +1,7 @@
 {
   "format": "workbench-dashboard",
   "version": 2,
-  "revision": 222,
+  "revision": 223,
   "items": [
     {
       "id": "6507286d-4dbe-4813-af45-c872ca1dee2e",
@@ -481,6 +481,18 @@
       "sessionId": "eb77cc5c-788a-4606-939f-e0b988447d3c",
       "trackerFolder": ".scratch/chat-transcript",
       "completionSummary": ".scratch/chat-transcript/issues/workflow-completion-summary.md"
+    },
+    {
+      "id": "38fc4b9c-5153-4efd-889f-243ae952abad",
+      "workflow": "feature",
+      "title": "Add roadmap visualization",
+      "updatedAt": "2026-12-05T21:53:27.287Z",
+      "context": "I'd like to add a roadmap visualization when creating a new workflow. If you choose an item from the roadmap, it automatically fills the name and the context. It also removes the item from the roadmap",
+      "currentStepId": "shape",
+      "history": [],
+      "status": "ready",
+      "messageId": null,
+      "error": null
     }
   ]
 }
