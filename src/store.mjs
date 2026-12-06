@@ -501,7 +501,7 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
             if (work.workflow === 'wayfinder' && step.id === 'one') {
                 const project = linkProjects(state.items, await scan()).projectByWork.get(work.id);
                 requireValue(project, 'Link a Wayfinder tracker before starting a decision.', 'INVALID_STEP');
-                requireValue(!work.wayfinderClaim, 'An earlier decision claim requires recovery before starting again.', 'TRACKER_CONFLICT');
+                requireValue(!work.wayfinderClaim, work.wayfinderClaim ? claimRecoveryMessage(work.wayfinderClaim) : '', 'TRACKER_CONFLICT');
                 const claimed = await withWayfinderLock(projectRoot, project.folder, current =>
                     claimWayfinderTicket(projectRoot, current, input.ticketSource, work.deliveryAttemptId));
                 work.trackerFolder = project.folder;
@@ -526,6 +526,13 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
             requireValue(await currentWorkflowBranch(projectRoot) === work.workflowBranch,
                 `Check out ${work.workflowBranch} before continuing. Ticket statuses on other branches may be out of date.`);
         }
+    }
+
+    function claimRecoveryMessage(claim) {
+        return `A previous decision run left ${claim.source} claimed by ${claim.owner}. `
+            + 'For recovery, close all Workbench instances and sessions using this tracker, back up the tracker and dashboard, '
+            + 'then reconcile the ticket claim and dashboard wayfinderClaim as described in user-guide.md#wayfinder-decision-saves. '
+            + 'Do not remove a claim if its owner is active.';
     }
 
     async function deliver(work, step, input) {
@@ -572,6 +579,7 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
                 if (work.sessionId !== checkpoint.sessionId) delete work.chatRestore;
                 if (isStepDeliveryRejected(failure.code)) {
                     work.status = 'ready';
+                    work.error = work.wayfinderClaim ? claimRecoveryMessage(work.wayfinderClaim) : null;
                 } else {
                     delete work.chatRestore;
                     work.status = 'delivery-uncertain';
@@ -596,7 +604,8 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
             await recordDelivery(checkpoint, delivery, input.session === 'continue');
             const { failure } = delivery;
             if (failure) {
-                if (isStepDeliveryRejected(failure.code)) throw new WorkbenchError(failure.code, failure.message);
+                if (isStepDeliveryRejected(failure.code)) throw new WorkbenchError(failure.code,
+                    checkpoint.wayfinderClaim ? `${failure.message} ${claimRecoveryMessage(checkpoint.wayfinderClaim)}` : failure.message);
                 throw new WorkbenchError('DELIVERY_FAILED', `Skill delivery is uncertain: ${failure.message}. Check the chat before allowing a retry.`);
             }
         });
@@ -706,8 +715,9 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
                 requireValue(input.humanInput?.trim(), 'Enter your own confirmation and any human decision input before integrating the answer.', 'HUMAN_INPUT_REQUIRED');
                 const claim = work.wayfinderClaim;
                 requireValue(wayfinderProject, 'A linked Wayfinder tracker is required.', 'INVALID_STEP');
-                await resolveWayfinderTicket(projectRoot, wayfinderProject, claim.source, `${work.wayfinderResult.answer}\n\nUser input: ${input.humanInput.trim()}`, {
-                    ...work.wayfinderResult, owner: claim.owner, expectedContents: claim.contents, humanConfirmed: true, deferJournalCleanup: true
+                await resolveWayfinderTicket(projectRoot, wayfinderProject, claim.source, work.wayfinderResult.answer, {
+                    ...work.wayfinderResult, owner: claim.owner, expectedContents: claim.contents,
+                    humanInput: input.humanInput, deferJournalCleanup: true
                 });
                 delete work.wayfinderClaim;
                 delete work.wayfinderResult;

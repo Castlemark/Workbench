@@ -294,9 +294,9 @@ export async function resolveWayfinderTicket(root, project, ticketSource, answer
     if (!original) throw new WorkbenchError('INVALID_TICKET', 'The ticket is not in the linked Wayfinder tracker.');
     if (original.status !== 'claimed') throw new WorkbenchError('INVALID_TICKET',
         'Only a ticket claimed by the current decision run can be resolved.');
-    if (options.humanConfirmed !== true) {
+    if (typeof options.humanInput !== 'string' || !options.humanInput.trim() || options.humanInput.length > 12000) {
         throw new WorkbenchError('HUMAN_INPUT_REQUIRED',
-            'An explicit human confirmation with input is required before recording a decision.');
+            'Human input is required and must be at most 12000 characters.');
     }
     if (typeof answer !== 'string' || !answer.trim() || answer.length > 12000) {
         throw new WorkbenchError('INVALID_INPUT', 'A non-empty answer of at most 12000 characters is required.');
@@ -328,7 +328,7 @@ export async function resolveWayfinderTicket(root, project, ticketSource, answer
     }
     let ticketAfter = replaceHeaderStatus(ticketBefore, 'resolved', ticketSource)
         .replace(/^Claimed by:[^\r\n]*(?:\r?\n|$)/mi, '');
-    ticketAfter = answerSection(ticketAfter, answer);
+    ticketAfter = answerSection(ticketAfter, `${answer.trim()}\n\nUser input: ${options.humanInput.trim()}`);
 
     const mapSource = project.source;
     const mapTarget = await trackerFile(root, mapSource);
@@ -346,6 +346,15 @@ export async function resolveWayfinderTicket(root, project, ticketSource, answer
     const decision = `- [${String(original.number ?? 0).padStart(2, '0')}: ${original.title}](${ticketSource.replace(/^\.scratch\/[^/]+\//, '')}) — ${answer.trim()}`;
     mapAfter = updateSection(mapAfter, 'Decisions so far', body =>
         `${body.trimEnd()}${body.trim() ? '\n' : ''}${decision}\n\n`);
+    const scopeTickets = [...new Set(options.outOfScopeTicketSources ?? [])].map(source =>
+        project.tickets.find(ticket => ticket.source === source));
+    if (scopeTickets.length) {
+        const decisionLink = `[${String(original.number).padStart(2, '0')}: ${original.title}](${ticketSource.replace(/^\.scratch\/[^/]+\//, '')})`;
+        const entries = scopeTickets.map(ticket =>
+            `- [${String(ticket.number).padStart(2, '0')}: ${ticket.title}](${ticket.source.replace(/^\.scratch\/[^/]+\//, '')}) — Out of scope; see ${decisionLink}.`);
+        mapAfter = updateSection(mapAfter, 'Out of scope', body =>
+            `${body.trimEnd()}${body.trim() ? '\n' : ''}${entries.join('\n')}\n\n`);
+    }
     const newTickets = options.newTickets ?? options.newQuestions ?? [];
     const newLinks = [];
     if (Array.isArray(newTickets) && newTickets.length) {

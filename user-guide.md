@@ -665,6 +665,14 @@ Only after recovery, remove the recovery file and any stale
 `.workbench-wayfinder.lock` directory. A stale claim also requires reconciling
 its `Claimed by` owner and the dashboard's `wayfinderClaim` before retrying.
 If the correct state is unclear, leave the ticket unresolved.
+For a definite delivery rejection, after stopping all sessions and making the
+backups, locate the dashboard work item whose `wayfinderClaim.owner` matches
+the ticket's `Claimed by` line. Compare the ticket with the work item's
+`wayfinderClaim.contents` and stop if it has otherwise changed.
+Restore its previous open status from the backup (or use `needs-triage` if it
+is unknown), remove its `Claimed by` line, and remove that work item's
+`wayfinderClaim` and `error` fields. Preserve all other dashboard fields.
+Reopen Workbench and check the ticket and work item before retrying.
 
 When you first send a workflow skill, Workbench asks for a new branch name.
 It creates and checks out that branch from your current branch, which becomes

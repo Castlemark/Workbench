@@ -858,10 +858,8 @@ function renderActive(force = false) {
                 };
                 detail.append(retry);
             }
-            if (work.error) {
-                detail.append(element('p', work.error));
-            }
         }
+        if (work.error) detail.append(element('p', work.error));
         afterGraph.append(detail);
     }
     const context = reuseContext ? oldContext : renderContext(work, workflow, references, {
