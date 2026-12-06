@@ -717,7 +717,7 @@ export function ticketLayout(tickets) {
     return { ...layout, edges };
 }
 
-export function createTicketGraph(panel, attachPreview) {
+export function createTicketGraph(panel, attachPreview, openSession) {
     const count = panel.querySelector('summary span');
     let structure;
     let frame;
@@ -768,7 +768,13 @@ export function createTicketGraph(panel, attachPreview) {
                 const status = document.createElement('small');
                 status.className = 'ticket-state';
                 const worktree = document.createElement('small');
-                node.append(link, status, worktree);
+                const sessionButton = document.createElement('button');
+                sessionButton.type = 'button';
+                sessionButton.className = 'quiet ticket-session-button';
+                sessionButton.textContent = 'Chat';
+                sessionButton.hidden = true;
+                sessionButton.onclick = () => openSession?.(sessionButton.dataset.sessionId);
+                node.append(link, status, worktree, sessionButton);
                 canvas.graph.append(node);
                 node.addEventListener('pointerenter', event => {
                     if (event.pointerType === 'touch') return;
@@ -790,7 +796,7 @@ export function createTicketGraph(panel, attachPreview) {
                     highlight(hovered);
                 });
                 attachPreview(source, node);
-                nodes.set(source, { node, link, status, worktree });
+                nodes.set(source, { node, link, status, worktree, sessionButton });
             }
             frame = document.createElement('div');
             frame.className = 'ticket-graph-frame';
@@ -800,7 +806,7 @@ export function createTicketGraph(panel, attachPreview) {
             viewport.scrollTo(...scroll);
         }
         for (const { ticket, status: state, waitingOn } of ticketStatuses(tickets)) {
-            const { node, link, status, worktree } = nodes.get(ticket.source);
+            const { node, link, status, worktree, sessionButton } = nodes.get(ticket.source);
             const previous = node.dataset.state;
             if (previous !== state) {
                 node.dataset.state = state;
@@ -815,8 +821,13 @@ export function createTicketGraph(panel, attachPreview) {
             const title = `${Number.isInteger(ticket.number) ? `${ticketLabel(ticket.number)} ` : ''}${ticket.title}`;
             if (link.title !== title) link.textContent = link.title = title;
             status.title = state === 'blocked' ? blockerText({ ...ticket, waitingOn }) : ticket.status;
-            const location = ticket.worktree ? `Worktree: ${ticket.worktree}` : 'Worktree: Not recorded';
+            const location = ticket.parallelActivity
+                ? `Decision agent: ${ticket.parallelActivity.status}${ticket.parallelActivity.error ? ` — ${ticket.parallelActivity.error}` : ''}`
+                : ticket.worktree ? `Worktree: ${ticket.worktree}` : 'Worktree: Not recorded';
             if (worktree.title !== location) worktree.textContent = worktree.title = location;
+            sessionButton.hidden = !ticket.parallelActivity?.sessionId || !openSession;
+            sessionButton.dataset.sessionId = ticket.parallelActivity?.sessionId ?? '';
+            sessionButton.setAttribute('aria-label', `Open decision chat: ${title}`);
         }
     };
 }

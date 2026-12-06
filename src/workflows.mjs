@@ -67,7 +67,7 @@ const wayfinder = {
         step('one', 'Resolve one decision', 'mattpocock-skills:wayfinder',
             'Workbench has already selected and claimed one decision. Work only on that decision and do not edit the map or decision tickets directly. Submit the proposed answer, graduated fog, new questions and dependencies, and invalidations using workbench_wayfinder_result. Do not invent human preferences: grilling or other human-in-the-loop work requires actual user input. Workbench integrates the result only after the user confirms and provides input. Report failures and leave the work unresolved. Never implement the destination.', 1, 0),
         step('parallel', 'Resolve independent decisions', 'mattpocock-skills:wayfinder',
-            'Use the linked local map. Work only on independent ready decisions, claim before starting, coordinate updates, and leave conflicted or failed work unresolved. Return for explicit user confirmation. Never implement the destination.', 1, 2)
+            'Workbench dispatches a separate session for each claimed independent decision. Work only on the ticket identified below; do not launch or delegate other tickets and never edit tracker Markdown. Use the actual user input supplied for human decisions and do not invent preferences. Submit your proposed answer through workbench_wayfinder_result with the exact ticketSource. Leave failures unresolved. Never implement the destination.', 1, 2)
     ],
     edges: [
         edge('chart', 'one', 'One decision at a time'),

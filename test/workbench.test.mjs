@@ -868,6 +868,43 @@ test('Wayfinder research reports conflicted saves, retains external edits, and r
     assert.doesNotMatch(await readFile(path.join(folder, 'map.md'), 'utf8'), /An answer/);
 });
 
+test('Wayfinder does not claim tickets when real parallel dispatch is unavailable', async t => {
+    const root = await mkdtemp(path.join(process.cwd(), '.wayfinder-parallel-test-'));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const folder = path.join(root, '.scratch', 'effort');
+    await mkdir(path.join(folder, 'issues'), { recursive: true });
+    await writeFile(path.join(folder, 'map.md'), [
+        '# Route', 'Workflow: wayfinder', 'Status: in progress', '',
+        '## Destination', 'A parallel decision route.', '',
+        '## Notes', '', '## Decisions so far', '', '## Fog', '', '## Out of scope', ''
+    ].join('\n'));
+    await writeFile(path.join(folder, 'issues', '01-first.md'), '# First\nType: task\nStatus: open\nBlocked by: None\n');
+    await writeFile(path.join(folder, 'issues', '02-second.md'), '# Second\nType: grilling\nStatus: open\nBlocked by: None\n');
+    await writeFile(path.join(folder, 'issues', '03-blocked.md'), '# Blocked\nType: task\nStatus: open\nBlocked by: 01\n');
+    let dispatch;
+    const board = createWorkbench(path.join(root, 'state.json'), async message => {
+        dispatch = message;
+        return { messageId: 'message', sessionId: message.acquireSessionId() };
+    }, { projectRoot: root });
+    await board.initialize();
+    let state = await board.createWork({
+        revision: (await board.getState()).revision, workflow: 'wayfinder', title: 'Route', context: 'Decide.'
+    });
+    const workId = state.createdId;
+    const input = stepId => ({ revision: state.revision, workId, stepId });
+    state = await board.startStep(input('chart'));
+    state = await board.completeStep({ ...input('chart'), confirmed: true, trackerFolder: '.scratch/effort' });
+    await assert.rejects(board.choosePath({ ...input('chart'), nextStepId: 'parallel' }), { code: 'PARALLEL_UNAVAILABLE' });
+    assert.equal(dispatch.generatedRequest.stepId, 'chart');
+    assert.match(await readFile(path.join(folder, 'issues', '01-first.md'), 'utf8'), /Status: open/);
+    assert.match(await readFile(path.join(folder, 'issues', '02-second.md'), 'utf8'), /Status: open/);
+    assert.match(await readFile(path.join(folder, 'issues', '03-blocked.md'), 'utf8'), /Status: open/);
+    state = await board.getState();
+    assert.equal(state.items.find(work => work.id === workId).status, 'choosing');
+    state = await board.choosePath({ ...input('chart'), nextStepId: 'one' });
+    assert.equal(state.items.find(work => work.id === workId).currentStepId, 'one');
+});
+
 test('Wayfinder claims a decision before dispatching its single-decision step', async t => {
     const root = await mkdtemp(path.join(process.cwd(), '.wayfinder-test-'));
     t.after(() => rm(root, { recursive: true, force: true }));
@@ -1834,8 +1871,7 @@ test('completed work and maps without tickets can close without being mistaken f
 test('all workflows traverse alternatives, ticket loops and review/fix merges with confirmed progress', async t => {
     const paths = {
         wayfinder: [
-            ['chart'],
-            ['chart', 'parallel', 'chart']
+            ['chart']
         ],
         feature: [
             ['shape', 'spec', 'tickets', 'implement', 'implement', 'review', 'fix', 'review'],

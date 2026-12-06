@@ -645,15 +645,27 @@ and symbolic links are refused when updating files.
 | Optimize performance | `diagnosing-bugs` (baseline/profile only) → `grilling` (approach/target) → small change: `tdd` (optimize/measure), OR larger change: `to-spec` → `to-tickets` → implementation choice. Both merge into code review. |
 | Simplify code | `codebase-design` (identify leverage) → `grilling` (scope) → small change: `tdd` (behavior-preserving refactor), OR larger change: `to-spec` → `to-tickets` → implementation choice. Both merge into code review. |
 | Improve architecture | `improve-codebase-architecture` → `grill-with-docs` → `to-spec` → `to-tickets` → implementation choice → `mattpocock-skills:code-review` |
-| Find a way | Chart a destination, then resolve one decision at a time or choose the independent-decisions path. |
+| Find a way | Chart a destination, resolve one or independent decisions, and hand off a clear route. |
 
 ### Wayfinder decision saves
 
+After charting, choose the single-decision path or the independent-decisions
+path. The parallel path starts a separate Workbench agent session for each
+independent, ready, unclaimed ticket. Human-decision tickets require your
+answers before the batch starts; agents cannot supply them. Review all proposed
+results and confirm the batch before Workbench saves them. After a confirmed
+run, Workbench returns to the chart so you can repeat either path or switch.
+
 Workbench claims a ready decision before starting its agent. The agent submits a
 proposed result; review it and enter your own input in Outcome notes before
-confirming. Do not edit the same tracker files externally while Workbench is
-saving. Workbench coordinates its own tracker operations and detects changes
-it observes, but an unrelated editor can still race a save.
+confirming. For parallel runs, each agent submits a result attributed to its
+claimed ticket and session. A failed or interrupted batch stays unfinished;
+successful results may be integrated while failed tickets remain unresolved.
+Do not edit the same tracker files externally while Workbench is saving.
+Workbench serializes its own tracker operations and checks for changes before
+replacing files, but external editors do not participate in that coordination
+and can race between a check and replacement. This is a bounded safeguard, not
+a guarantee against concurrent external edits.
 
 An interrupted claim or save requires recovery, not an automatic retry. Stop
 all sessions and close every Workbench instance using that tracker. Back up
@@ -665,6 +677,13 @@ Only after recovery, remove the recovery file and any stale
 `.workbench-wayfinder.lock` directory. A stale claim also requires reconciling
 its `Claimed by` owner and the dashboard's `wayfinderClaim` before retrying.
 If the correct state is unclear, leave the ticket unresolved.
+For a parallel batch, inspect every entry in the work item's
+`wayfinderParallelClaims` and `wayfinderParallelResults`: match each claimed
+ticket's `Claimed by` owner and saved contents, and verify its session is no
+longer active before changing either the ticket or dashboard state. Keep
+unverified results unresolved. Do not retry a batch while any claim is active
+or its ownership is uncertain; if a safe reconciliation is unclear, preserve
+the claim and leave the ticket unresolved.
 For a definite delivery rejection, after stopping all sessions and making the
 backups, locate the dashboard work item whose `wayfinderClaim.owner` matches
 the ticket's `Claimed by` line. Compare the ticket with the work item's

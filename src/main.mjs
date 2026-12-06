@@ -320,6 +320,7 @@ async function prepareProject(repository, server) {
                 ...prefs, workflowDelivery: { ...prefs.workflowDelivery, [repositoryKey]: mode }
             })),
             release: sessionId => hub.release(sessionId),
+            watchWayfinderSession: (sessionId, listener) => hub.subscribe(sessionId, listener, { workflowChat: true }),
             findStepDelivery: checkpoint => hub.findStepDelivery(checkpoint),
             summarize: (sessionId, prompt) => hub.summarize(sessionId, prompt)
         }

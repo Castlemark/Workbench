@@ -75,6 +75,16 @@ let completionRejection;
 let failCompletionStream = false;
 const setupSkill = 'mattpocock-skills:setup-matt-pocock-skills';
 const journey = process.argv[2];
+if (journey === 'wayfinder-parallel') {
+    Object.assign(work, {
+        workflow: 'wayfinder', currentStepId: 'parallel', status: 'ready', sessionId: null,
+        history: [{ stepId: 'chart', nextStepId: 'parallel', confirmedAt: new Date(0).toISOString() }],
+        project: { source: '.scratch/fixture/map.md', folder: '.scratch/fixture', tickets: [
+            { source: '.scratch/fixture/issues/01-agent.md', number: 1, title: 'Investigate', type: 'task', status: 'open', blockedBy: [] },
+            { source: '.scratch/fixture/issues/02-human.md', number: 2, title: 'Choose preference', type: 'grilling', status: 'open', blockedBy: [] }
+        ] }
+    });
+}
 if (journey === 'roadmap' || journey === 'dashboard') {
     app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
     app.commandLine.appendSwitch('disable-renderer-backgrounding');
@@ -185,7 +195,7 @@ const board = {
         },
         async finish() { setup = null; }
     },
-    async startStep({ workId, session, settings, note, workflowBranch }) {
+    async startStep({ workId, session, settings, note, workflowBranch, humanInputs }) {
         const item = queue.find(item => item.id === workId);
         if (workflowBranch) {
             if (workflowBranch === 'main') throw new WorkbenchError('INVALID_INPUT', 'That branch name is already in use locally.');
@@ -193,8 +203,13 @@ const board = {
             Object.assign(item, { workflowBranch, targetBranch: 'main' });
         }
         const { agent } = validateSettings(settings, catalog);
-        stepStarts.push({ session, agent, note, workflowBranch });
-        Object.assign(item, { status: 'awaiting-confirmation', sessionId: work.sessionId });
+        stepStarts.push({ session, agent, note, workflowBranch, ...(humanInputs ? { humanInputs } : {}) });
+        Object.assign(item, { status: 'awaiting-confirmation', sessionId: journey === 'wayfinder-parallel' ? 'fixture-session' : work.sessionId });
+        if (journey === 'wayfinder-parallel') {
+            item.wayfinderParallelClaims = item.project.tickets.map((ticket, index) => ({
+                source: ticket.source, status: 'running', sessionId: index ? 'decision-session-2' : 'fixture-session'
+            }));
+        }
         return getState();
     },
     async completeStep({ workId, stepId, notes, trackerFolder }) {
@@ -258,7 +273,7 @@ const board = {
         fixtureBranch = 'main';
         return { merged: true };
     },
-    ownsSession: async id => queue.some(item => item.sessionId === id),
+    ownsSession: async id => queue.some(item => item.sessionId === id || item.wayfinderParallelClaims?.some(claim => claim.sessionId === id)),
     async getProjectAttachment(file) {
         if (file === 'missing.txt') throw new WorkbenchError('NOT_FOUND', 'Project file not found.');
         if (file === 'README.md') {
@@ -282,6 +297,7 @@ Object.assign(queue.find(item => item.id === 'false-2'), {
     ...(journey === 'completion' ? { workflowBranch: 'workflow/fixture', targetBranch: 'main' } : {}),
     history: [{ stepId: 'review', nextStepId: 'fix' }, { stepId: 'fix', nextStepId: 'review' }]
 });
+if (journey === 'wayfinder-parallel') queue.splice(1);
 const event = (type, data) => ({ type, data, timestamp: new Date().toISOString() });
 const rows = [
     event('user.message', { content: 'A plain message.' }),
@@ -3056,8 +3072,8 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
             && closing > collapsed && closing < expanded && Math.abs(foldedAgain - collapsed) < 1
             && result.fixedRight, JSON.stringify(result));
     }
-    const emit = (type, data, timestamp = new Date().toISOString()) => {
-        const next = { type, data, timestamp };
+    const emit = (type, data, timestamp = new Date().toISOString(), agentId) => {
+        const next = { type, data, timestamp, ...(agentId ? { agentId } : {}) };
         rows.push(next);
         publish(next);
     };
@@ -3184,9 +3200,9 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
         .filter(time => [${JSON.stringify(userTimestamp)}, ${JSON.stringify(assistantTimestamp)}].includes(time.dateTime))
         .map(time => time.querySelector('.chat-timestamp-relative').textContent)`), ['a day ago', 'a month ago']);
 
-    const delegate = (id, assignment = id, result) => {
+    const delegate = (id, assignment = id, result, agentId) => {
         if (assignment) emit('tool.execution_start', { toolCallId: id, toolName: 'task', title: 'task', summary: assignment });
-        emit('subagent.started', { toolCallId: id, name: 'runtime-profile', displayName: 'Runtime profile' });
+        emit('subagent.started', { toolCallId: id, name: 'runtime-profile', displayName: 'Runtime profile' }, undefined, agentId);
         if (assignment) emit('tool.execution_complete', { toolCallId: id, success: true, result });
     };
     const activeDelegates = (count, names) => until(`(() => {
@@ -3209,7 +3225,7 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
         })()`);
         await until(`document.querySelector('#subagent-preview:popover-open .subagent-preview-body')?.textContent.includes('Partial result to retain')`);
     };
-    delegate('Finished assignment', null);
+    delegate('Finished assignment', null, undefined, 'resumed-agent');
     delegate('Cancelled assignment');
     delegate('Failed assignment');
     delegate('Interrupted assignment');
@@ -3218,6 +3234,15 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
     emit('subagent.completed', { toolCallId: 'Finished assignment' });
     emit('subagent.completed', { toolCallId: 'Cancelled assignment', cancelled: true });
     emit('subagent.failed', { toolCallId: 'Failed assignment', error: 'Fixture failure' });
+    await activeDelegates(1, ['Interrupted assignment']);
+    emit('tool.execution_start', { toolCallId: 'resume-message', toolName: 'write_agent',
+        title: 'Writing to subagent', targetAgentId: 'resumed-agent', summary: 'Please continue.' });
+    emit('tool.execution_complete', { toolCallId: 'resume-message', success: true });
+    emit('user.message', { content: 'Please continue.' }, undefined, 'resumed-agent');
+    emit('tool.execution_start', { toolCallId: 'resumed-tool', toolName: 'view', title: 'Reading file' },
+        undefined, 'resumed-agent');
+    await activeDelegates(2, ['Interrupted assignment', 'Subagent']);
+    emit('system.notification', { kind: 'agent_idle', agentId: 'resumed-agent' });
     await activeDelegates(1, ['Interrupted assignment']);
     assert.deepEqual(await contents.executeJavaScript(`Array.from(
         document.querySelectorAll('#chat-log [data-launch-state]'), row =>
@@ -3494,6 +3519,34 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
     await assertDispatchLayout();
     await escape();
     await until(`!document.querySelector('#subagent-preview:popover-open') && document.querySelector('#chat-dialog').open`);
+    emit('user.message', { content: 'Continue again.' }, undefined, 'resumed-agent');
+    await activeDelegates(1, ['Subagent']);
+    emit('session.idle', {});
+    await activeDelegates(1, ['Subagent']);
+    await contents.executeJavaScript(`document.querySelector('#chat-close').click()`);
+    await open();
+    await activeDelegates(1, ['Subagent']);
+    emit('system.notification', { kind: 'agent_idle', agentId: 'other-agent' });
+    await activeDelegates(1, ['Subagent']);
+    emit('system.notification', { kind: 'agent_completed', agentId: 'resumed-agent', status: 'failed' });
+    await activeDelegates(0, []);
+    assert.equal(await contents.executeJavaScript(`Array.from(document.querySelectorAll('#chat-log [data-launch-state]'))
+        .find(row => row.querySelector('.chat-tool-summary')?.textContent === 'Subagent')?.dataset.launchState`), 'failed');
+    emit('user.message', { content: 'Continue after failure.' }, undefined, 'resumed-agent');
+    await activeDelegates(1, ['Subagent']);
+    emit('session.resume', { interrupted: false });
+    await activeDelegates(1, ['Subagent']);
+    emit('session.resume', { interrupted: true });
+    await activeDelegates(0, []);
+    assert.equal(await contents.executeJavaScript(`Array.from(document.querySelectorAll('#chat-log [data-launch-state]'))
+        .find(row => row.querySelector('.chat-tool-summary')?.textContent === 'Subagent')?.dataset.launchState`), 'cancelled');
+    await contents.executeJavaScript(`document.querySelector('#chat-close').click()`);
+    await open();
+    await activeDelegates(0, []);
+    delegate('Replacement assignment', 'Replacement assignment', undefined, 'replacement-agent');
+    await activeDelegates(1, ['Replacement assignment']);
+    emit('subagent.completed', { toolCallId: 'Replacement assignment' }, undefined, 'replacement-agent');
+    await activeDelegates(0, []);
 
     const sdkOffer = { requestId: 'sdk-download', title: '.NET 10 SDK', reason: 'Roslyn needs an SDK.', source: 'Microsoft' };
     const sdkCard = '#chat-pending-requests .chat-card.download';
@@ -5629,9 +5682,31 @@ async function checkFreestyle(contents) {
     }
 }
 
+async function checkWayfinderParallel(contents) {
+    await contents.executeJavaScript(`document.querySelector('#active-content > .graph-viewport .step.current').click()`);
+    await until(`document.querySelector('#chat-dialog').open && !document.querySelector('#chat-start').hidden`);
+    const field = '#chat-wayfinder-human-inputs textarea';
+    await until(`document.querySelector(${JSON.stringify(field)})`);
+    assert.ok(await contents.executeJavaScript(`(() => {
+        const field = document.querySelector(${JSON.stringify(field)});
+        return field.required && field.labels.length === 1 && field.labels[0].textContent.includes('Choose preference');
+    })()`), 'Human decision input is labelled and required');
+    await contents.executeJavaScript(`document.querySelector('#chat-send').click()`);
+    await until(`document.querySelector('#chat-error').textContent.includes('Enter your answer')`);
+    assert.equal(stepStarts.length, 0);
+    await contents.executeJavaScript(`document.querySelector(${JSON.stringify(field)}).value = 'I prefer option B.'; document.querySelector('#chat-send').click()`);
+    await until(`document.querySelector('#chat-start').hidden`);
+    assert.equal(stepStarts[0].humanInputs['.scratch/fixture/issues/02-human.md'], 'I prefer option B.');
+    await contents.executeJavaScript(`document.querySelector('#refresh').click()`);
+    await until(`document.querySelectorAll('.ticket-session-button:not([hidden])').length === 2`);
+    assert.ok(await contents.executeJavaScript(`document.querySelector('.ticket-graph-node').textContent.includes('Decision agent: running')`));
+    assert.match(await contents.executeJavaScript(`document.querySelectorAll('.ticket-session-button')[1].getAttribute('aria-label')`), /Choose preference/);
+}
+
 app.whenReady().then(async () => {
     const check = { setup: checkSetup, dashboard: checkDashboard, roadmap: checkRoadmapPicker,
         freestyle: checkFreestyle, chat: checkChat, appearance: checkAppearance, links: checkLinkOpening, completion: checkCompletion,
+        'wayfinder-parallel': checkWayfinderParallel,
         'skill-recommendations': checkSkillRecommendations,
         'update-notifications': contents => checkUpdateNotifications(contents, { until, releaseNotifications, window, live, openedReleases }),
         'computer-use-download': contents => checkComputerUseDownload(contents, { until, acquisition }),

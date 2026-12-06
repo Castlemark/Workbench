@@ -659,6 +659,11 @@ transcript width without a background, border, or tail.
 The [chat transcript](src/chat-transcript.mjs) renders message, tool, and
 delegated events and owns their row identities and read-only previews. Chat
 still manages the session and handles requests that need a live answer.
+When a completed subagent receives a follow-up, its existing row becomes
+active again. Its idle or completion notification ends that activity; the
+parent chat becoming idle alone does not end a resumed subagent turn.
+When the SDK resumes an interrupted session without retained work, running
+subagents from its previous lifetime are marked cancelled during replay.
 
 Older history renders into its own view before its rows are prepended, without
 replacing the active view. The transcript owns bottom-following; preview

@@ -254,6 +254,198 @@ test('SDK chart trigger dispatches only ready research and streams its lifecycle
     assert.match(await readFile(path.join(folder, 'map.md'), 'utf8'), /Keep this decision/);
 });
 
+test('Wayfinder dispatches independent SDK sessions concurrently with real human input', async t => {
+    const root = await mkdtemp(path.join(process.cwd(), '.wayfinder-parallel-test-'));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const folder = path.join(root, '.scratch', 'effort');
+    await mkdir(path.join(folder, 'issues'), { recursive: true });
+    await writeFile(path.join(folder, 'map.md'), '# Route\nWorkflow: wayfinder\nStatus: in progress\n\n## Decisions so far\n\n## Fog\n');
+    const source1 = '.scratch/effort/issues/01-first.md';
+    const source2 = '.scratch/effort/issues/02-second.md';
+    await writeFile(path.join(folder, 'issues', '01-first.md'), '# First\nType: task\nStatus: open\nBlocked by: None\n');
+    await writeFile(path.join(folder, 'issues', '02-second.md'), '# Second\nType: grilling\nStatus: open\nBlocked by: None\n');
+    let board;
+    const { hub, client } = await hubFixture(t, {
+        repo: root, submitWayfinderResult: (sessionId, result) => board.submitWayfinderResult(sessionId, result)
+    });
+    const createSession = client.createSession;
+    let parallelDispatch = false;
+    let activeParallelSends = 0;
+    let peakParallelSends = 0;
+    let releaseParallelSends;
+    const parallelSendsStarted = new Promise(resolve => { releaseParallelSends = resolve; });
+    client.createSession = async config => {
+        const session = await createSession(config);
+        const send = session.send;
+        session.send = async options => {
+            const pending = send(options);
+            if (!parallelDispatch) return pending;
+            activeParallelSends++;
+            peakParallelSends = Math.max(peakParallelSends, activeParallelSends);
+            if (activeParallelSends === 2) releaseParallelSends();
+            await new Promise(resolve => {
+                const timeout = setTimeout(resolve, 500);
+                parallelSendsStarted.then(() => {
+                    clearTimeout(timeout);
+                    resolve();
+                });
+            });
+            activeParallelSends--;
+            return pending;
+        };
+        session.rpc.skills.list = async () => ({ skills: [{ name: 'wayfinder',
+            commandName: 'mattpocock-skills:wayfinder', enabled: true, userInvocable: true }] });
+        return session;
+    };
+    board = createWorkbench(path.join(root, 'state.json'), input => hub.start(input), {
+        projectRoot: root, release: id => hub.release(id),
+        watchWayfinderSession: (id, listener) => hub.subscribe(id, listener)
+    });
+    await board.initialize();
+    let state = await board.createWork({ revision: (await board.getState()).revision,
+        workflow: 'wayfinder', title: 'Route', context: 'Decide.' });
+    const workId = state.createdId;
+    const input = stepId => ({ revision: state.revision, workId, stepId });
+    state = await board.startStep(input('chart'));
+    state = await board.completeStep({ ...input('chart'), confirmed: true, trackerFolder: '.scratch/effort' });
+    state = await board.choosePath({ ...input('chart'), nextStepId: 'parallel' });
+    parallelDispatch = true;
+    try {
+        const request = { ...input('parallel'), humanInputs: { [source2]: 'I prefer option B.' } };
+        const attempts = await Promise.allSettled([board.startStep(request), board.startStep(request)]);
+        const started = attempts.filter(attempt => attempt.status === 'fulfilled');
+        assert.equal(started.length, 1, 'a concurrent duplicate start cannot claim or dispatch the same batch twice');
+        state = started[0].value;
+    } finally {
+        parallelDispatch = false;
+    }
+    assert.equal(peakParallelSends, 2, 'both independent SDK sessions overlap while starting');
+    const work = state.items.find(item => item.id === workId);
+    const claims = work.wayfinderParallelClaims;
+    assert.equal(claims.length, 2);
+    assert.notEqual(claims[0].sessionId, claims[1].sessionId);
+    const first = client.sessions.get(claims.find(claim => claim.source === source1).sessionId);
+    const second = client.sessions.get(claims.find(claim => claim.source === source2).sessionId);
+    assert.ok(first.calls.some(call => call[0] === 'send'));
+    assert.ok(second.calls.some(call => call[0] === 'send'));
+    assert.match(JSON.stringify(second.calls), /I prefer option B/);
+    assert.equal(work.project.tickets.filter(ticket => ticket.status === 'claimed').length, 2);
+    assert.deepEqual(claims.map(claim => claim.status), ['running', 'running']);
+    await assert.rejects(board.completeStep({ ...input('parallel'), confirmed: true, notes: '' }), { code: 'STEP_BUSY' });
+    await assert.rejects(first.config.tools.find(tool => tool.name === 'workbench_wayfinder_result').handler(
+        { ticketSource: source2, answer: 'Wrong session.' }, { sessionId: first.sessionId }), { code: 'INVALID_TICKET' });
+    await Promise.all([
+        first.config.tools.find(tool => tool.name === 'workbench_wayfinder_result').handler(
+            { ticketSource: source1, answer: 'Option A.' }, { sessionId: first.sessionId }),
+        second.config.tools.find(tool => tool.name === 'workbench_wayfinder_result').handler(
+            { ticketSource: source2, answer: 'Option B.' }, { sessionId: second.sessionId })
+    ]);
+    first.emit('session.idle', {});
+    second.emit('session.idle', {});
+    for (let attempt = 0; attempt < 100; attempt++) {
+        state = await board.getState();
+        if (state.items.find(item => item.id === workId).wayfinderParallelClaims.every(claim => claim.status === 'completed')) break;
+        await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    state = await board.completeStep({ ...input('parallel'), confirmed: true, notes: 'Confirmed.' });
+    assert.match(await readFile(path.join(folder, 'issues', '01-first.md'), 'utf8'), /Status: resolved/);
+    assert.match(await readFile(path.join(folder, 'issues', '02-second.md'), 'utf8'), /I prefer option B/);
+    const map = await readFile(path.join(folder, 'map.md'), 'utf8');
+    assert.match(map, /\[01: First\]\(issues\/01-first\.md\) — Option A\./);
+    assert.match(map, /\[02: Second\]\(issues\/02-second\.md\) — Option B\./);
+    await writeFile(path.join(folder, 'issues', '03-third.md'), '# Third\nType: task\nStatus: open\nBlocked by: None\n');
+    await writeFile(path.join(folder, 'issues', '04-fourth.md'), '# Fourth\nType: task\nStatus: open\nBlocked by: None\n');
+    await writeFile(path.join(folder, 'issues', '05-fifth.md'), '# Fifth\nType: task\nStatus: open\nBlocked by: None\n');
+    state = await board.startStep(input('chart'));
+    state = await board.completeStep({ ...input('chart'), confirmed: true, notes: 'Review.' });
+    state = await board.choosePath({ ...input('chart'), nextStepId: 'one' });
+    state = await board.startStep(input('one'));
+    const singleClaim = state.items.find(item => item.id === workId).wayfinderClaim;
+    const singleSession = client.sessions.get(singleClaim.sessionId);
+    await singleSession.config.tools.find(tool => tool.name === 'workbench_wayfinder_result').handler(
+        { ticketSource: singleClaim.source, answer: 'Use option C.' }, { sessionId: singleSession.sessionId });
+    state = await board.getState();
+    state = await board.completeStep({ ...input('one'), confirmed: true,
+        humanInput: 'I reviewed and agree.', notes: 'Confirmed.' });
+    assert.match(await readFile(path.join(folder, 'issues', '03-third.md'), 'utf8'), /Status: resolved/);
+    state = await board.startStep(input('chart'));
+    state = await board.completeStep({ ...input('chart'), confirmed: true, notes: 'Switch back to parallel.' });
+    state = await board.choosePath({ ...input('chart'), nextStepId: 'parallel' });
+    state = await board.startStep(input('parallel'));
+    const batch = state.items.find(item => item.id === workId).wayfinderParallelClaims;
+    const success = client.sessions.get(batch[0].sessionId);
+    const failure = client.sessions.get(batch[1].sessionId);
+    await success.config.tools.find(tool => tool.name === 'workbench_wayfinder_result').handler(
+        { ticketSource: batch[0].source, answer: 'Use option C.' }, { sessionId: success.sessionId });
+    success.emit('session.idle', {});
+    failure.emit('session.error', { message: 'Simulated failure' });
+    for (let attempt = 0; attempt < 100; attempt++) {
+        state = await board.getState();
+        if (state.items.find(item => item.id === workId).wayfinderParallelClaims.every(claim => !['pending', 'running'].includes(claim.status))) break;
+        await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    await assert.rejects(board.completeStep({ ...input('parallel'), confirmed: true, notes: 'Review.' }), { code: 'PARALLEL_INCOMPLETE' });
+    state = await board.getState();
+    assert.equal(state.items.find(item => item.id === workId).currentStepId, 'parallel');
+    assert.match(await readFile(path.join(folder, 'issues', '04-fourth.md'), 'utf8'), /Status: resolved/);
+    assert.match(await readFile(path.join(folder, 'issues', '05-fifth.md'), 'utf8'), /Status: claimed/);
+});
+
+test('Wayfinder parallel saves preserve observed external edits and leave conflicting tickets open', async t => {
+    const root = await mkdtemp(path.join(process.cwd(), '.wayfinder-parallel-conflict-test-'));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const folder = path.join(root, '.scratch', 'effort');
+    const ticketSource = '.scratch/effort/issues/01-decision.md';
+    const ticket = path.join(folder, 'issues', '01-decision.md');
+    await mkdir(path.dirname(ticket), { recursive: true });
+    await writeFile(path.join(folder, 'map.md'), '# Route\nWorkflow: wayfinder\nStatus: in progress\n\n## Decisions so far\n\n## Fog\n');
+    await writeFile(ticket, '# Decision\nType: task\nStatus: open\nBlocked by: None\n');
+    let board;
+    const { hub, client } = await hubFixture(t, {
+        repo: root, submitWayfinderResult: (sessionId, result) => board.submitWayfinderResult(sessionId, result)
+    });
+    const createSession = client.createSession;
+    client.createSession = async config => {
+        const session = await createSession(config);
+        session.rpc.skills.list = async () => ({ skills: [{ name: 'wayfinder',
+            commandName: 'mattpocock-skills:wayfinder', enabled: true, userInvocable: true }] });
+        return session;
+    };
+    board = createWorkbench(path.join(root, 'state.json'), input => hub.start(input), {
+        projectRoot: root, release: id => hub.release(id),
+        watchWayfinderSession: (id, listener) => hub.subscribe(id, listener)
+    });
+    await board.initialize();
+    let state = await board.createWork({ revision: (await board.getState()).revision,
+        workflow: 'wayfinder', title: 'Route', context: 'Decide.' });
+    const workId = state.createdId;
+    const input = stepId => ({ revision: state.revision, workId, stepId });
+    state = await board.startStep(input('chart'));
+    state = await board.completeStep({ ...input('chart'), confirmed: true, trackerFolder: '.scratch/effort' });
+    state = await board.choosePath({ ...input('chart'), nextStepId: 'parallel' });
+    state = await board.startStep(input('parallel'));
+    const claim = state.items.find(item => item.id === workId).wayfinderParallelClaims[0];
+    const session = client.sessions.get(claim.sessionId);
+    await session.config.tools.find(tool => tool.name === 'workbench_wayfinder_result').handler(
+        { ticketSource, answer: 'Use the proposed option.' }, { sessionId: session.sessionId });
+    session.emit('session.idle', {});
+    for (let attempt = 0; attempt < 100; attempt++) {
+        state = await board.getState();
+        if (state.items.find(item => item.id === workId).wayfinderParallelClaims[0].status === 'completed') break;
+        await new Promise(resolve => setTimeout(resolve, 10));
+    }
+
+    await writeFile(ticket, `${await readFile(ticket, 'utf8')}\nExternal note: preserve this edit.\n`);
+    await assert.rejects(board.completeStep({ ...input('parallel'), confirmed: true, notes: 'Review.' }),
+        { code: 'PARALLEL_INCOMPLETE' });
+    const contents = await readFile(ticket, 'utf8');
+    assert.match(contents, /Status: claimed/);
+    assert.match(contents, /External note: preserve this edit/);
+    state = await board.getState();
+    assert.equal(state.items.find(item => item.id === workId).currentStepId, 'parallel');
+    assert.match(state.items.find(item => item.id === workId).error, /changed or belongs to another decision run/);
+});
+
 test('Wayfinder dispatch and SDK result tool integrate only after human confirmation', async t => {
     const root = await mkdtemp(path.join(process.cwd(), '.wayfinder-test-'));
     t.after(() => rm(root, { recursive: true, force: true }));

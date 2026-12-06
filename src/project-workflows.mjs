@@ -412,7 +412,8 @@ export async function resolveWayfinderTicket(root, project, ticketSource, answer
     if (!original) throw new WorkbenchError('INVALID_TICKET', 'The ticket is not in the linked Wayfinder tracker.');
     if (original.status !== 'claimed') throw new WorkbenchError('INVALID_TICKET',
         'Only a ticket claimed by the current decision run can be resolved.');
-    if (typeof options.humanInput !== 'string' || !options.humanInput.trim() || options.humanInput.length > 12000) {
+    if ((options.humanInputRequired !== false || options.humanInput !== undefined)
+        && (typeof options.humanInput !== 'string' || !options.humanInput.trim() || options.humanInput.length > 12000)) {
         throw new WorkbenchError('HUMAN_INPUT_REQUIRED',
             'Human input is required and must be at most 12000 characters.');
     }
@@ -446,7 +447,7 @@ export async function resolveWayfinderTicket(root, project, ticketSource, answer
     }
     let ticketAfter = replaceHeaderStatus(ticketBefore, 'resolved', ticketSource)
         .replace(/^Claimed by:[^\r\n]*(?:\r?\n|$)/mi, '');
-    ticketAfter = answerSection(ticketAfter, `${answer.trim()}\n\nUser input: ${options.humanInput.trim()}`);
+    ticketAfter = answerSection(ticketAfter, `${answer.trim()}${options.humanInput ? `\n\nUser input: ${options.humanInput.trim()}` : ''}`);
 
     const mapSource = project.source;
     const mapTarget = await trackerFile(root, mapSource);
