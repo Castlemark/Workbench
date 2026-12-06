@@ -11,11 +11,6 @@ the reader, but keeps fetched rows mounted. Virtualization would limit renderer
 work and DOM memory as the transcript grows. It would not change how much
 history the server retains or how much the Copilot SDK reads on resume.
 
-## Show the project roadmap in Workbench
-
-Let users view the active project's roadmap in Workbench when the project
-provides one.
-
 ## Move Pick your path to the header
 
 Put the Pick your path entry point in the Workbench header and show its
