@@ -178,6 +178,13 @@ const eventPolicy = new Map([
     }), { agent: true })],
     ['subagent.completed', rule(subagentEnded, { agent: true })],
     ['subagent.failed', rule(subagentEnded, { agent: true })],
+    ['system.notification', rule(data => {
+        const { type, agentId, status } = data.kind ?? {};
+        if (typeof agentId !== 'string' || !agentId) return null;
+        if (type === 'agent_idle') return { kind: type, agentId };
+        if (type === 'agent_completed' && ['completed', 'failed'].includes(status)) return { kind: type, agentId, status };
+        return null;
+    })],
     ['subagent.selected', rule(data => ({ agent: data.agentName ?? null }), { agent: true })],
     ['subagent.deselected', rule(() => ({ agent: null }), { agent: true })],
     ['permission.requested', rule(permissionRequested, { agent: true, replay: data => !data.delegated })],

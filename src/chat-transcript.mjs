@@ -654,6 +654,16 @@ export function createTranscriptRenderer({ log, summaryIcon, delegation, loadMed
                         case 'subagent.completed':
                         case 'subagent.failed':
                             return renderSubagentEvent(event, transcript, agents);
+                        case 'system.notification': {
+                            const agent = agents.byId.get(event.data.agentId);
+                            if (!['agent_idle', 'agent_completed'].includes(event.data.kind)
+                                || !agent || agent.state !== 'running' || !agent.resumed) return false;
+                            agent.state = event.data.status === 'failed' ? 'failed' : 'done';
+                            agent.durationMs = Math.max(0, (Date.parse(event.timestamp) || Date.now()) - agent.startedAt);
+                            renderSubagent(agent, target);
+                            renderSubagentLaunch(agent, target, event.timestamp);
+                            return true;
+                        }
                     }
                 }
                 // Provisional history is a flat transcript until the full snapshot supplies delegation state.
@@ -670,10 +680,10 @@ export function createTranscriptRenderer({ log, summaryIcon, delegation, loadMed
                 }
                 return rendered;
             },
-            cancelRunningSubagents(timestamp) {
+            cancelRunningSubagents(timestamp, { preserveResumed = false } = {}) {
                 const endedAt = Date.parse(timestamp) || Date.now();
                 for (const agent of agents?.byCallId.values() ?? []) {
-                    if (agent.state !== 'running') continue;
+                    if (agent.state !== 'running' || (preserveResumed && agent.resumed)) continue;
                     agent.state = 'cancelled';
                     agent.durationMs = Math.max(0, endedAt - agent.startedAt);
                     renderSubagent(agent, target);
@@ -723,7 +733,7 @@ export function createTranscriptRenderer({ log, summaryIcon, delegation, loadMed
                 transcript: transcriptState(element('div', undefined, 'chat-log'))
             };
             Object.assign(agent, {
-                description: data.description ?? agent.description, state: 'running',
+                description: data.description ?? agent.description, state: 'running', resumed: false,
                 startedAt: Date.parse(timestamp) || Date.now(), durationMs: null, activity: '', intent: '', error: null
             });
             byCallId.set(data.toolCallId, agent);
@@ -749,6 +759,13 @@ export function createTranscriptRenderer({ log, summaryIcon, delegation, loadMed
         const { type, data, agentId } = event;
         const agent = byCallId.get(data?.parentToolCallId) ?? byId.get(agentId) ?? byCallId.get(agentId);
         if (!agent) return false;
+        if (type === 'user.message' && agent.state !== 'running') {
+            Object.assign(agent, { state: 'running', resumed: true, startedAt: Date.parse(event.timestamp) || Date.now(),
+                durationMs: null, activity: '', intent: '', error: null });
+            delete agent.launchRow?.dataset.finishedAt;
+            renderSubagent(agent, target);
+            renderSubagentLaunch(agent, target);
+        }
         if (type === 'assistant.intent') {
             agent.intent = agent.activity = data.intent;
             renderSubagent(agent, target);

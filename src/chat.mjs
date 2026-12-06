@@ -1593,7 +1593,9 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
                 }
                 syncPickers();
                 renderPendingRequests();
-                if (['idle', 'stopped', 'released'].includes(data.status)) view.cancelRunningSubagents();
+                if (['idle', 'stopped', 'released'].includes(data.status)) {
+                    view.cancelRunningSubagents(undefined, { preserveResumed: data.status === 'idle' });
+                }
                 setStatus(data.status);
                 break;
             case 'assistant.turn_start':
@@ -1620,6 +1622,7 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
             case 'subagent.started':
             case 'subagent.completed':
             case 'subagent.failed':
+            case 'system.notification':
                 if (target.renderEvent(event)) syncWorkingIndicator();
                 break;
             case 'permission.requested':
@@ -1692,7 +1695,7 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
                 flushQueuedTranscriptRenders();
                 if (!renderingOlderHistory) clearProgress();
                 if (event.type === 'abort') appendSessionAction('Session stopped', event.timestamp, target.log);
-                target.cancelRunningSubagents(event.timestamp);
+                target.cancelRunningSubagents(event.timestamp, { preserveResumed: event.type === 'session.idle' });
                 setStatus(sessionTurnStatus(target.status, event.type), target);
                 break;
             }
@@ -1726,7 +1729,10 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
                     projectHandoff(event);
                 }
                 if (mainEvent) renderMainTranscriptEvent(event);
-                else target.renderEvent(event);
+                else {
+                    target.renderEvent(event);
+                    if (event.type === 'user.message') syncWorkingIndicator();
+                }
                 if (mainEvent && event.type === 'tool.execution_complete' && data.turnDiff) renderTurnDiff(turnDiff, data.turnDiff);
                 break;
             }
