@@ -1,5 +1,5 @@
 import { hasStepDelivery } from './step-state.mjs';
-import { blockerText, isDoneStatus, ticketLabel, ticketStatuses } from './insights.mjs';
+import { blockerText, isDoneStatus, ticketLabel, ticketStatuses, wayfinderResearchIncomplete } from './insights.mjs';
 import { documentHref } from './markdown.mjs';
 import { createMotionVisibilityObserver, motionAllowed } from './motion.mjs';
 
@@ -524,7 +524,9 @@ export function projectGraph(workflow, work) {
     const open = Boolean(work && !work.closed);
     const sessionStepId = open && hasStepDelivery(work.status) ? work.currentStepId : null;
     const outgoing = open ? workflow.edges.filter(edge => edge.from === work.currentStepId
-        && !(workflow.id === 'wayfinder' && work.trackerFolder && edge.to === null)) : [];
+        && !(workflow.id === 'wayfinder' && edge.to === null
+            && (work.pendingOutcome?.inferred || wayfinderResearchIncomplete(work.wayfinderResearch)
+                || (work.trackerFolder || work.project ? !work.project?.wayfinderRouteClear : work.currentStepId !== 'chart')))) : [];
     const ready = open && work.status === 'ready' && work.currentStepId != null;
     const previousStepId = ready
         ? [...(work.inferredHistory ?? []), ...work.history].findLast(entry => entry.nextStepId === work.currentStepId)?.stepId
@@ -987,7 +989,8 @@ export function renderGraph(workflow, work, { onStart, onResume, onChoose, activ
     end.className = `graph-node graph-end${endNode.done ? ' done' : ''}${endChoice ? ' candidate' : ''}`;
     end.style.left = `${endPoint.x}px`;
     end.style.top = `${endPoint.y}px`;
-    end.textContent = work?.closed ? 'Workflow closed' : endChoice ? `Finish: ${endNode.choice}` : 'Workflow complete';
+    end.textContent = work?.closed ? (work.workflow === 'wayfinder' ? 'Workflow abandoned' : 'Workflow closed')
+        : endChoice ? `Finish: ${endNode.choice}` : 'Workflow complete';
     if (endChoice) {
         end.type = 'button';
         end.onclick = () => onChoose(null);

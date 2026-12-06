@@ -667,11 +667,13 @@ test('Wayfinder charts a destination, links confirmed maps, and finishes a clear
     assert.equal(chart.items[0].project.tickets[0].type, 'research');
     assert.deepEqual(chart.items[0].project.tickets[0].blockedBy, []);
     await assert.rejects(board.choosePath({ ...operationFor(chart, createdId), nextStepId: null }),
-        { code: 'INVALID_STEP' });
+        { code: 'WAYFINDER_ROUTE_BLOCKED' });
     chart = await board.choosePath({ ...operationFor(chart, createdId), nextStepId: 'one' });
     assert.equal(chart.items[0].currentStepId, 'one', 'A mapped route stays open while decisions or fog remain');
     assert.equal(chart.items[0].trackerFolder, '.scratch/wayfinder-example');
     assert.equal(messages.length, 2, 'Charting launches only the local research dispatch seam');
+    await assert.rejects(board.choosePath({ ...operationFor(chart, createdId), nextStepId: null }),
+        { code: 'INVALID_STEP' });
     const reopened = createWorkbench(file, async () => assert.fail('Reopening must not dispatch'), { projectRoot: root });
     assert.deepEqual(await reopened.initialize(), chart);
 
@@ -693,12 +695,236 @@ test('Wayfinder charts a destination, links confirmed maps, and finishes a clear
     clearWork = await resumed.choosePath({ ...operationFor(clearWork, clear.createdId), nextStepId: null });
     assert.equal(clearWork.items.find(item => item.id === clear.createdId).currentStepId, null);
     assert.equal(messages.length, 3, 'Finishing a clear route does not dispatch additional delivery work');
+    const finishedClear = clearWork.items.find(item => item.id === clear.createdId);
+    assert.equal(finishedClear.currentStepId, null);
+    assert.equal(finishedClear.completionSummary, undefined, 'A no-map handoff does not create a specification or goal implementation');
+    assert.equal(finishedClear.workflowBranch, undefined, 'A Wayfinder finish does not create or deliver a branch');
     const reopenedClear = await createWorkbench(file, async () => assert.fail('Reopening completed work must not dispatch'), { projectRoot: root }).initialize();
     const savedClear = reopenedClear.items.find(item => item.id === clear.createdId);
     assert.equal(savedClear.workflow, 'wayfinder');
     assert.equal(savedClear.currentStepId, null);
     assert.equal(savedClear.history.length, 1);
     assert.equal(savedClear.inferredHistory, undefined);
+});
+
+test('Wayfinder finishes a clear map with linked local handoff and abandons reopened unfinished work distinctly', async t => {
+    const root = await mkdtemp(path.join(process.cwd(), '.wayfinder-handoff-test-'));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const folder = path.join(root, '.scratch', 'clear-route');
+    await mkdir(path.join(folder, 'issues'), { recursive: true });
+    await mkdir(path.join(folder, 'findings'), { recursive: true });
+    await writeFile(path.join(folder, 'map.md'), [
+        '# Clear route',
+        'Workflow: wayfinder',
+        'Status: in progress',
+        '',
+        '## Destination',
+        'Choose the storage format.',
+        '',
+        '## Notes',
+        '',
+        '## Decisions so far',
+        '- [001: Storage](issues/001-storage.md)',
+        '',
+        '## Fog',
+        '',
+        '## Out of scope',
+        'Implementing storage.'
+    ].join('\n'));
+    await writeFile(path.join(folder, 'issues', '001-storage.md'), [
+        '# Storage',
+        'Type: research',
+        'Status: resolved',
+        'Blocked by: None',
+        '',
+        '## Answer',
+        'Use JSON Lines.',
+        '',
+        'Local artifact: [storage.md](../findings/storage.md)'
+    ].join('\n'));
+    await writeFile(path.join(folder, 'findings', 'storage.md'), '# Storage research\n\nUse JSON Lines.\n');
+    const file = path.join(root, 'state.json');
+    const board = createWorkbench(file, async message => ({
+        messageId: `message-${message.skill}`, sessionId: 'session-wayfinder'
+    }), { projectRoot: root });
+    await board.initialize();
+    let state = await board.createWork({
+        revision: (await board.getState()).revision, workflow: 'wayfinder',
+        title: 'Clear route', context: 'Choose a storage format.'
+    });
+    const workId = state.createdId;
+    const operation = stepId => ({ revision: state.revision, workId, stepId });
+    state = await board.startStep(operation('chart'));
+    state = await board.completeStep({
+        ...operation('chart'), confirmed: true,
+        notes: 'All decisions and fog are resolved.', trackerFolder: '.scratch/clear-route'
+    });
+    assert.equal(state.items.find(item => item.id === workId).status, 'choosing');
+    state = await board.finishWorkflow(operation('chart'));
+    let work = state.items.find(item => item.id === workId);
+    assert.equal(work.currentStepId, null);
+    assert.equal(work.abandoned, undefined);
+    assert.equal(work.completionSummary, '.scratch/clear-route/issues/workflow-handoff.md');
+    const handoff = await readFile(path.join(folder, 'issues', 'workflow-handoff.md'), 'utf8');
+    assert.match(handoff, /\[01: Storage\]/);
+    assert.match(handoff, /\[storage\.md\]/);
+    for (const [, target] of handoff.matchAll(/\]\(([^)]+\.md)\)/g)) {
+        assert.ok((await readFile(path.resolve(folder, 'issues', target), 'utf8')).trim(),
+            `Handoff link ${target} points to a readable local file`);
+    }
+    assert.match((await board.getDocument({ source: '.scratch/clear-route/findings/storage.md' })).contents, /Storage research/);
+    assert.doesNotMatch(handoff, /push|pull request|launch another workflow/i, 'The handoff must not imply publication or automatic delivery');
+
+    const reopened = await createWorkbench(file, () => assert.fail('Reopening completed handoff must not dispatch'), { projectRoot: root }).initialize();
+    work = reopened.items.find(item => item.id === workId);
+    assert.equal(work.workflow, 'wayfinder');
+    assert.equal(work.currentStepId, null);
+    assert.equal(work.completionSummary, '.scratch/clear-route/issues/workflow-handoff.md');
+
+    const abandonedRoot = await mkdtemp(path.join(process.cwd(), '.wayfinder-abandon-test-'));
+    t.after(() => rm(abandonedRoot, { recursive: true, force: true }));
+    const abandonedFolder = path.join(abandonedRoot, '.scratch', 'unfinished');
+    await mkdir(path.join(abandonedFolder, 'issues'), { recursive: true });
+    await writeFile(path.join(abandonedFolder, 'map.md'), [
+        '# Unfinished',
+        'Workflow: wayfinder',
+        'Status: in progress',
+        '',
+        '## Destination',
+        'Choose a route.',
+        '',
+        '## Notes',
+        '',
+        '## Decisions so far',
+        '',
+        '## Fog',
+        'The target is uncertain.',
+        '',
+        '## Out of scope',
+        'Implementation.'
+    ].join('\n'));
+    const decisionPath = path.join(abandonedFolder, 'issues', '01-recorded.md');
+    const decision = '# Recorded decision\nType: task\nStatus: resolved\nBlocked by: None\n\n## Answer\nKeep the evidence.\n';
+    await writeFile(decisionPath, decision);
+    const abandonedFile = path.join(abandonedRoot, 'state.json');
+    const abandonedBoard = createWorkbench(abandonedFile, async () => ({ messageId: 'm', sessionId: 's' }), { projectRoot: abandonedRoot });
+    await abandonedBoard.initialize();
+    let abandonedState = await abandonedBoard.createWork({
+        revision: (await abandonedBoard.getState()).revision, workflow: 'wayfinder',
+        title: 'Unfinished', context: 'Keep this route open.'
+    });
+    const abandonedId = abandonedState.createdId;
+    abandonedState = await abandonedBoard.startStep({ revision: abandonedState.revision, workId: abandonedId, stepId: 'chart' });
+    abandonedState = await abandonedBoard.completeStep({ revision: abandonedState.revision, workId: abandonedId,
+        stepId: 'chart', confirmed: true, trackerFolder: '.scratch/unfinished' });
+    abandonedState = await abandonedBoard.closeWork({ revision: (await abandonedBoard.getState()).revision,
+        workId: abandonedId, confirmed: true });
+    const abandoned = abandonedState.items.find(item => item.id === abandonedId)
+        ?? abandonedState.items.find(item => item.title === 'Unfinished');
+    assert.equal(abandoned.abandoned, true);
+    assert.equal(abandoned.closed, true);
+    assert.equal(abandoned.currentStepId, 'chart');
+    assert.equal(await readFile(decisionPath, 'utf8'), decision);
+    const reopenedAbandoned = await createWorkbench(abandonedFile, () => assert.fail('Abandoned work must not dispatch'), { projectRoot: abandonedRoot }).initialize();
+    assert.equal(reopenedAbandoned.items.find(item => item.id === abandonedId).closed, true);
+    assert.equal((await readFile(path.join(abandonedFolder, 'map.md'), 'utf8')).includes("Status: won't do"), true);
+    const rediscovered = await createWorkbench(path.join(abandonedRoot, 'new-state.json'),
+        () => assert.fail('Rediscovering abandonment must not dispatch'), { projectRoot: abandonedRoot }).initialize();
+    assert.equal(rediscovered.items.find(item => item.title === 'Unfinished').abandoned, true);
+    assert.equal(rediscovered.items.find(item => item.title === 'Unfinished').project.tickets[0].status, 'resolved');
+});
+
+test('Wayfinder finish validates live tracker evidence and preserves existing handoffs on failure', async t => {
+    const root = await mkdtemp(path.join(process.cwd(), '.wayfinder-finish-safety-'));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const folder = path.join(root, '.scratch', 'route');
+    await mkdir(path.join(folder, 'issues'), { recursive: true });
+    const mapPath = path.join(folder, 'map.md');
+    const map = fog => `# Route\nWorkflow: wayfinder\nStatus: in progress\n\n## Destination\nChoose.\n\n## Notes\n\n## Decisions so far\n\n## Fog\n${fog}\n\n## Out of scope\nDelivery.\n`;
+    await writeFile(mapPath, map('<!-- Future questions go here. -->'));
+    const ticketPath = path.join(folder, 'issues', '01-question.md');
+    const ticket = (status, blocked = 'None') => `# Question\nType: task\nStatus: ${status}\nBlocked by: ${blocked}\n\n## Answer\nEvidence.\n`;
+    await writeFile(ticketPath, ticket('resolved'));
+    const board = createWorkbench(path.join(root, 'state.json'), async ({ acquireSessionId }) => ({
+        messageId: 'message', sessionId: acquireSessionId()
+    }), { projectRoot: root });
+    await board.initialize();
+    let state = await board.createWork({ revision: (await board.getState()).revision,
+        workflow: 'wayfinder', title: 'Route', context: 'Decide.' });
+    const workId = state.createdId;
+    const input = () => ({ revision: state.revision, workId, stepId: 'chart' });
+    state = await board.startStep(input());
+    state = await board.completeStep({ ...input(), confirmed: true, trackerFolder: '.scratch/route' });
+    for (const status of ['open', 'claimed', 'failed', 'blocked', 'pending']) {
+        await writeFile(ticketPath, ticket(status));
+        await assert.rejects(board.choosePath({ ...input(), nextStepId: null }), { code: 'WAYFINDER_ROUTE_BLOCKED' });
+        assert.equal((await board.getState()).items.find(work => work.id === workId).currentStepId, 'chart');
+    }
+    await writeFile(ticketPath, ticket('resolved', '02'));
+    await writeFile(path.join(folder, 'issues', '02-dependency.md'), ticket('out-of-scope'));
+    await assert.rejects(board.finishWorkflow(input()), { code: 'WAYFINDER_ROUTE_BLOCKED' });
+    await rm(path.join(folder, 'issues', '02-dependency.md'));
+    await writeFile(ticketPath, ticket('resolved'));
+    await writeFile(mapPath, map('<!-- template -->\nStill unresolved.'));
+    await assert.rejects(board.finishWorkflow(input()), { code: 'WAYFINDER_ROUTE_BLOCKED' });
+    await writeFile(mapPath, map('<!-- template -->'));
+    await writeFile(ticketPath, '# Question\nType: research\nStatus: resolved\nBlocked by: None\n\n## Answer\n[Missing](../findings/missing.md)\n');
+    await assert.rejects(board.finishWorkflow(input()), /missing|ENOENT/i);
+    assert.equal((await board.getState()).items.find(work => work.id === workId).currentStepId, 'chart');
+    await writeFile(ticketPath, ticket('resolved'));
+    await mkdir(path.join(folder, '.workbench-wayfinder.lock'));
+    await assert.rejects(board.finishWorkflow(input()), { code: 'TRACKER_BUSY' });
+    await rm(path.join(folder, '.workbench-wayfinder.lock'), { recursive: true });
+    const handoffPath = path.join(folder, 'issues', 'workflow-handoff.md');
+    await writeFile(handoffPath, 'User-authored handoff.\n');
+    await assert.rejects(board.finishWorkflow(input()));
+    assert.equal(await readFile(handoffPath, 'utf8'), 'User-authored handoff.\n');
+    assert.equal((await board.getState()).items.find(work => work.id === workId).currentStepId, 'chart');
+    await rm(handoffPath);
+    const statePath = path.join(root, 'state.json');
+    const before = await readFile(statePath, 'utf8');
+    const saturated = JSON.parse(before);
+    saturated.revision = Number.MAX_SAFE_INTEGER;
+    await writeFile(statePath, `${JSON.stringify(saturated, null, 2)}\n`);
+    state = await board.getState();
+    await assert.rejects(board.finishWorkflow(input()), { code: 'CORRUPT_STATE' });
+    await assert.rejects(readFile(handoffPath, 'utf8'), { code: 'ENOENT' });
+    assert.equal(JSON.parse(await readFile(statePath, 'utf8')).revision, Number.MAX_SAFE_INTEGER);
+    await writeFile(statePath, before);
+    state = await board.getState();
+    state = await board.finishWorkflow(input());
+    assert.equal(state.items.find(work => work.id === workId).currentStepId, null);
+});
+
+test('Wayfinder running research blocks finish despite an externally resolved ticket', async t => {
+    const root = await mkdtemp(path.join(process.cwd(), '.wayfinder-finish-research-'));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const folder = path.join(root, '.scratch', 'route');
+    await mkdir(path.join(folder, 'issues'), { recursive: true });
+    await writeFile(path.join(folder, 'map.md'),
+        '# Route\nWorkflow: wayfinder\nStatus: in progress\n\n## Destination\nChoose.\n\n## Notes\n\n## Decisions so far\n\n## Fog\n\n## Out of scope\nDelivery.\n');
+    const ticketPath = path.join(folder, 'issues', '01-research.md');
+    await writeFile(ticketPath, '# Research\nType: research\nStatus: open\nBlocked by: None\n');
+    const board = createWorkbench(path.join(root, 'state.json'), async ({ acquireSessionId }) => ({
+        messageId: 'message', sessionId: acquireSessionId()
+    }), { projectRoot: root });
+    await board.initialize();
+    let state = await board.createWork({ revision: (await board.getState()).revision,
+        workflow: 'wayfinder', title: 'Route', context: 'Decide.' });
+    const workId = state.createdId;
+    const input = () => ({ revision: state.revision, workId, stepId: 'chart' });
+    state = await board.startStep(input());
+    const sessionId = state.items.find(work => work.id === workId).sessionId;
+    state = await board.chartWayfinderResearch(sessionId, { trackerFolder: '.scratch/route' });
+    const claim = await readFile(ticketPath, 'utf8');
+    await writeFile(ticketPath, claim.replace('Status: claimed', 'Status: resolved'));
+    state = await board.completeStep({ ...input(), confirmed: true, trackerFolder: '.scratch/route' });
+    await assert.rejects(board.choosePath({ ...input(), nextStepId: null }), { code: 'WAYFINDER_ROUTE_BLOCKED' });
+    assert.equal((await board.getState()).items.find(work => work.id === workId).currentStepId, 'chart');
+    const researchId = state.items.find(work => work.id === workId).wayfinderResearch[0].sessionId;
+    await board.interruptWayfinderResearch(researchId, 'Fixture failure', 'failed');
+    state = await board.getState();
+    await assert.rejects(board.finishWorkflow(input()), { code: 'WAYFINDER_ROUTE_BLOCKED' });
 });
 
 test('Wayfinder charting claims research, records a local finding, and never publishes', async t => {
@@ -991,6 +1217,11 @@ test('confirmed Wayfinder runs can repeat or switch modes without returning to c
         assert.ok(transitions.some(entry => entry.stepId === stepId && entry.nextStepId === nextStepId),
             `confirmed route records ${stepId} -> ${nextStepId}`);
     }
+    state = await board.choosePath({ ...input('one'), nextStepId: null });
+    const finished = state.items.find(item => item.id === workId);
+    assert.equal(finished.currentStepId, null);
+    assert.ok(finished.completionSummary, 'Finishing after a decision creates a handoff');
+    assert.match((await board.getDocument({ source: finished.completionSummary })).contents, /Decision 7/);
 });
 
 test('Wayfinder claims a decision before dispatching its single-decision step', async t => {

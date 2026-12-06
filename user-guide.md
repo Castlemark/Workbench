@@ -649,6 +649,13 @@ and symbolic links are refused when updating files.
 
 ### Wayfinder decision saves
 
+After confirming charting or a decision run, finish a mapped route only when
+all in-scope decisions and fog are resolved and research has completed. The
+local handoff links the map, resolved decisions, and research; it does not
+implement the destination. An existing `issues/workflow-handoff.md` is never
+overwritten: inspect and move it yourself before retrying. Abandoning marks
+the map as won't do but preserves decision tickets and their answers.
+
 After charting, choose the single-decision path or the independent-decisions
 path. The parallel path starts a separate Workbench agent session for each
 independent, ready, unclaimed ticket. Human-decision tickets require your

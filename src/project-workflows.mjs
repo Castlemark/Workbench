@@ -60,7 +60,7 @@ export function projectWorkItem(project) {
             context: `Map: ${project.source}\nRead its destination, fog, and decision tickets before acting.`,
             source: project.source, trackerFolder: project.folder, ...progress,
             history: [], messageId: null, error: null,
-            ...(project.closed ? { closed: true } : {}),
+            ...(project.closed ? { closed: true, abandoned: true } : {}),
             updatedAt: new Date(0).toISOString()
         };
     }
@@ -118,10 +118,17 @@ export async function scanProjectWorkflows(root) {
             .every(section => sections.has(section));
         const wayfinderCharted = Boolean(wayfinderSectionsPresent
             && ['destination', 'out of scope'].every(section => sections.get(section).trim()));
+        const wayfinderFog = sections?.get('fog') ?? '';
+        const route = { workflow, wayfinderCharted, wayfinderFog, tickets };
         return {
             id: source, ...summary, workflow, source, folder: `.scratch/${directory.name}`, tickets,
-            ...(workflow === 'wayfinder' ? { wayfinderCharted: Boolean(wayfinderCharted) } : {}),
-            closed: summary.status === "won't do" && tickets.every(ticket => ticket.status === "won't do"),
+            ...(workflow === 'wayfinder' ? {
+                wayfinderCharted: Boolean(wayfinderCharted),
+                wayfinderFog,
+                wayfinderRouteClear: wayfinderRouteClear(route)
+            } : {}),
+            closed: workflow === 'wayfinder' ? summary.status === "won't do"
+                : summary.status === "won't do" && tickets.every(ticket => ticket.status === "won't do"),
             completed: workflow !== 'wayfinder' && isDoneStatus(summary.status)
                 && tickets.length > 0 && tickets.every(ticket => isDoneStatus(ticket.status))
         };
@@ -152,7 +159,7 @@ function closedContents(contents, source) {
 }
 
 async function trackerFile(root, source) {
-    if (!/^\.scratch\/[^/]+\/(?:spec\.md|map\.md|findings\/[^/]+\.md|issues\/(?:\d+-[^/]+\.md|workflow-completion-summary\.md))$/i.test(source)
+    if (!/^\.scratch\/[^/]+\/(?:spec\.md|map\.md|findings\/[^/]+\.md|issues\/(?:\d+-[^/]+\.md|workflow-completion-summary\.md|workflow-handoff\.md))$/i.test(source)
         || /[\\:\x00-\x1f]/.test(source) || source.split('/').some(part => part === '.' || part === '..')) {
         throw new Error(`Unsafe tracker path: ${source}`);
     }
@@ -173,6 +180,22 @@ async function trackerFile(root, source) {
 export async function readProjectDocument(root, source) {
     const { file } = await trackerFile(root, source);
     return readFile(file, 'utf8');
+}
+
+const wayfinderDroppedStatuses = new Set(["won't do", 'wontfix', 'invalidated', 'out-of-scope', 'out of scope', 'closed']);
+const markdownPath = value => value.split('/').map(part => encodeURIComponent(part).replace(/[!'()*]/g,
+    character => `%${character.charCodeAt(0).toString(16).toUpperCase()}`)).join('/');
+
+export function wayfinderRouteClear(project) {
+    if (!project || project.workflow !== 'wayfinder' || !project.wayfinderCharted) return false;
+    if (typeof project.wayfinderFog !== 'string'
+        || project.wayfinderFog.replace(/<!--[\s\S]*?-->/g, '').trim()) return false;
+    const byNumber = new Map((project.tickets ?? []).filter(ticket => Number.isInteger(ticket.number)).map(ticket => [ticket.number, ticket]));
+    return (project.tickets ?? []).every(ticket => {
+        if (wayfinderDroppedStatuses.has(ticket.status)) return true;
+        if (ticket.status !== 'resolved') return false;
+        return (ticket.blockedBy ?? []).every(number => byNumber.get(number)?.status === 'resolved');
+    });
 }
 
 export function eligibleWayfinderTickets(project) {
@@ -367,12 +390,12 @@ export async function recordWayfinderResearchResult(root, folder, ticketSource, 
         let ticketAfter = replaceHeaderStatus(before, 'resolved', ticketSource)
             .replace(/^Claimed by:[^\r\n]*(?:\r?\n|$)/mi, '');
         ticketAfter = answerSection(ticketAfter,
-            `${findings.trim()}\n\nLocal artifact: [${path.posix.basename(artifactPath)}](../findings/${path.posix.basename(artifactPath)})`);
+            `${findings.trim()}\n\nLocal artifact: [${path.posix.basename(artifactPath)}](../findings/${markdownPath(path.posix.basename(artifactPath))})`);
 
         const mapTarget = await trackerFile(root, project.source);
         const mapBefore = await readFile(mapTarget.file, 'utf8');
-        const ticketLink = `[${String(original.number ?? 0).padStart(2, '0')}: ${original.title}](${ticketSource.replace(/^\.scratch\/[^/]+\//, '')})`;
-        const artifactLink = `[${path.posix.basename(artifactPath)}](findings/${path.posix.basename(artifactPath)})`;
+        const ticketLink = `[${String(original.number ?? 0).padStart(2, '0')}: ${original.title}](${markdownPath(ticketSource.replace(/^\.scratch\/[^/]+\//, ''))})`;
+        const artifactLink = `[${path.posix.basename(artifactPath)}](findings/${markdownPath(path.posix.basename(artifactPath))})`;
         const mapAfter = updateSection(mapBefore, 'Decisions so far', body =>
             `${body.trimEnd()}${body.trim() ? '\n' : ''}- ${ticketLink} — ${findings.trim()} (${artifactLink})\n\n`);
 
@@ -536,6 +559,87 @@ export async function resolveWayfinderTicket(root, project, ticketSource, answer
     return { ticketSource, answer: answer.trim() };
 }
 
+export async function createWayfinderHandoff(root, project, title) {
+    const source = `${project.folder}/issues/workflow-handoff.md`;
+    const mapTarget = await trackerFile(root, project.source);
+    const directory = path.join(path.dirname(mapTarget.file), 'issues');
+    await mkdir(directory).catch(error => { if (error.code !== 'EEXIST') throw error; });
+    const info = await lstat(directory);
+    if (!info.isDirectory() || info.isSymbolicLink()) throw new WorkbenchError('TRACKER_CONFLICT', 'Unsafe handoff directory.');
+    const file = path.join(directory, 'workflow-handoff.md');
+    const map = await readProjectDocument(root, project.source);
+    const sections = wayfinderSections(map);
+    const destination = sections.get('destination')?.trim();
+    const decisions = (project.tickets ?? [])
+        .filter(ticket => ticket.status === 'resolved')
+        .map(ticket => `- [${String(ticket.number ?? 0).padStart(2, '0')}: ${ticket.title}](${markdownPath(path.posix.basename(ticket.source))})`);
+    const researchLinks = [];
+    for (const ticket of (project.tickets ?? []).filter(ticket => ticket.status === 'resolved' && ticket.type === 'research')) {
+        const contents = await readProjectDocument(root, ticket.source);
+        for (const match of contents.matchAll(/\[([^\]]+)\]\(([^)]+\.md)\)/g)) {
+            if (/^(?:https?:)?\/\//i.test(match[2])) continue;
+            let link;
+            try { link = decodeURIComponent(match[2]); }
+            catch { throw new WorkbenchError('TRACKER_CONFLICT', `Invalid research link in ${ticket.source}: ${match[2]}`); }
+            const target = path.posix.normalize(path.posix.join(path.posix.dirname(ticket.source), link));
+            if (!target.startsWith(`${project.folder}/findings/`)) continue;
+            await trackerFile(root, target);
+            if (!researchLinks.includes(target)) researchLinks.push(target);
+        }
+    }
+    const lines = [
+        `# Wayfinder handoff: ${title}`,
+        'Status: done',
+        '',
+        '## Route',
+        destination ? destination : 'A clear route.',
+        '',
+        `Map: [${project.source}](${markdownPath(path.posix.relative(path.posix.dirname(source), project.source))})`,
+        '',
+        '## Decisions',
+        ...(decisions.length ? decisions : ['- No decision tickets remained unresolved.']),
+        '',
+        '## Research',
+        ...(researchLinks.length
+            ? researchLinks.map(link => `- [${path.posix.basename(link)}](${markdownPath(path.posix.relative(path.posix.dirname(source), link))})`)
+            : ['- No local research artifacts are linked.']),
+        '',
+        '## Next step',
+        'Continue in a later workflow only if the user chooses; this handoff does not implement the destination or open another workflow.'
+    ];
+    const contents = `${lines.join('\n').trimEnd()}\n`;
+    let handle;
+    try { handle = await open(file, 'wx'); }
+    catch (error) {
+        if (error.code === 'EEXIST') throw new WorkbenchError('TRACKER_CONFLICT',
+            `Handoff already exists at ${source}. Preserve or move it before retrying.`);
+        throw error;
+    }
+    try {
+        await handle.writeFile(contents);
+        await handle.close();
+    } catch (error) {
+        await handle.close().catch(() => {});
+        try {
+            const partial = await readFile(file, 'utf8');
+            if (!contents.startsWith(partial)) throw new Error('The partial handoff was changed externally and was preserved.');
+            await unlink(file);
+        }
+        catch (cleanup) {
+            throw new AggregateError([error, cleanup], `${error.message} Partial handoff cleanup failed: ${cleanup.message}`);
+        }
+        throw error;
+    }
+    return {
+        source,
+        async rollback() {
+            if (await readFile(file, 'utf8') !== contents)
+                throw new Error(`Handoff changed externally; preserve ${source} and recover manually.`);
+            await unlink(file);
+        }
+    };
+}
+
 export async function clearWayfinderJournal(root, folder) {
     const journal = path.join(root, ...folder.split('/'), '.workbench-wayfinder-recovery.json');
     try {
@@ -578,10 +682,10 @@ export async function readCompletionSummary(root, source) {
     }
 }
 
-export async function closeProjectWorkflow(root, project, commit) {
+export async function closeProjectWorkflow(root, project, commit, { preserveTickets = false } = {}) {
     const files = [];
     try {
-        for (const source of [project.source, ...project.tickets.map(ticket => ticket.source)]) {
+        for (const source of [project.source, ...(preserveTickets ? [] : project.tickets.map(ticket => ticket.source))]) {
             const { file, stat } = await trackerFile(root, source);
             const before = await readFile(file, 'utf8');
             files.push({

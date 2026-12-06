@@ -91,7 +91,7 @@ async function confirmWorkflowCompletion(work, step) {
     const cancel = actions.querySelector('button[type="button"]');
     const deliverLabel = finishAndDeliver.querySelector('span');
     const alreadyCompleted = work.currentStepId === null;
-    const hasSummary = Boolean(!alreadyCompleted && work.project && work.sessionId);
+    const hasSummary = Boolean(work.workflow !== 'wayfinder' && !alreadyCompleted && work.project && work.sessionId);
     const hasBranch = Boolean(work.workflowBranch);
     let deliveryMethod;
     let confirmationSize;
@@ -124,7 +124,9 @@ async function confirmWorkflowCompletion(work, step) {
     });
     $('#complete-workflow-heading').textContent = work.title;
     const needsCommit = completion.phase !== 'delivery';
-    description.textContent = alreadyCompleted ? needsCommit
+    description.textContent = work.workflow === 'wayfinder' && !alreadyCompleted
+        ? 'Confirm the route is clear. Workbench will save a local handoff for a mapped route without implementing the destination.'
+        : alreadyCompleted ? needsCommit
         ? 'The workflow is complete. Commit the completion records before delivering its branch.'
         : 'The workflow is complete and its records are committed. You can retry branch delivery.'
         : hasSummary
@@ -278,8 +280,11 @@ function renderCompletionSummary(work) {
 
 function confirmClose(work, explanation) {
     const dialog = $('#close-dialog');
-    $('#close-heading').textContent = `Close "${work.title}"?`;
+    const abandoning = work.workflow === 'wayfinder';
+    $('#close-heading').textContent = abandoning ? `Abandon "${work.title}"?` : `Close "${work.title}"?`;
     $('#close-description').textContent = explanation;
+    const closeButton = dialog.querySelector('[value="close"]');
+    closeButton.textContent = abandoning ? 'Abandon workflow' : 'Close workflow';
     dialog.returnValue = '';
     return new Promise(resolve => {
         dialog.addEventListener('close', () => resolve(dialog.returnValue === 'close'), { once: true });
@@ -301,12 +306,15 @@ function closeControl(work) {
         badge.append(tip);
         controls.append(badge);
     }
-    const toggle = element('button', work.closed ? 'Closed' : 'Close', 'close-toggle');
+    const abandoning = work.workflow === 'wayfinder';
+    const toggle = element('button', work.closed ? (abandoning ? 'Abandoned' : 'Closed') : (abandoning ? 'Abandon' : 'Close'), 'close-toggle');
     toggle.type = 'button';
     toggle.setAttribute('aria-pressed', String(Boolean(work.closed)));
     toggle.disabled = Boolean(work.closed);
-    toggle.setAttribute('aria-label', `Close ${work.title}`);
-    const explanation = work.project
+    toggle.setAttribute('aria-label', abandoning ? `Abandon ${work.title}` : `Close ${work.title}`);
+    const explanation = work.workflow === 'wayfinder'
+        ? 'Abandon this unfinished Wayfinder effort. The map will be marked won\'t do; all decision tickets and answers are preserved.'
+        : work.project
         ? 'This automatically sets the spec/map and every ticket, including done tickets, to won\'t do.'
         : 'No linked tracker files exist; this closes the dashboard item only.';
     toggle.title = work.closed ? 'Workflow closed' : explanation;

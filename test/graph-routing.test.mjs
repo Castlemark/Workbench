@@ -63,7 +63,7 @@ test('the resumed Wayfinder graph hides completion for mapped work but keeps the
     assert.deepEqual(unfinished.steps.filter(step => step.action === 'choose').map(({ step }) => step.id), ['one', 'parallel']);
     assert.equal(unfinished.end.choice, null, 'A mapped route cannot finish during charting');
 
-    const noMap = projectGraph(wayfinder, { ...work, trackerFolder: undefined, project: undefined });
+    const noMap = projectGraph(wayfinder, { ...work, trackerFolder: undefined, project: undefined, pendingOutcome: {} });
     assert.equal(noMap.end.choice, 'Clear route; no map needed');
 });
 

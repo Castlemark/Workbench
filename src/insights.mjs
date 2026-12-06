@@ -5,6 +5,12 @@ const failedStatuses = new Set(['failed', 'interrupted']);
 const droppedStatuses = new Set(["won't do", 'wontfix', 'invalidated', 'out-of-scope', 'out of scope', 'closed']);
 const waitingStatuses = new Set(['needs-triage', 'needs-info']);
 
+export function wayfinderResearchIncomplete(research = []) {
+    if (research.some(entry => entry.status === 'running')) return true;
+    const latest = new Map(research.map(entry => [entry.source, entry]));
+    return [...latest.values()].some(entry => entry.status !== 'completed');
+}
+
 export function ticketNumber(source) {
     const match = /\/issues\/(\d+)-[^/]+$/.exec(source);
     return match ? Number(match[1]) : null;

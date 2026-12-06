@@ -5,11 +5,11 @@ import { WorkbenchError, requireValue } from './errors.mjs';
 export { WorkbenchError } from './errors.mjs';
 import { acceptsStepSkillInput, catalogWorkflowFor, hasWorkflowSteps, isFreestyle, workflowFor, workflowCatalog, skillPrompt, transitionsFor } from './workflows.mjs';
 import { hasStepDelivery, isStepDeliveryRejected, needsDeliveryVerification, restorableChat } from './step-state.mjs';
-import { claimWayfinderTicket, claimWayfinderResearchTicket, eligibleWayfinderTickets, clearWayfinderJournal, closeProjectWorkflow, completionSummaryTarget, readCompletionSummary, resolveWayfinderTicket,
-    readProjectDocument, recordWayfinderResearchResult, failWayfinderResearch, scanProjectWorkflows, withWayfinderLock } from './project-workflows.mjs';
+import { claimWayfinderTicket, claimWayfinderResearchTicket, eligibleWayfinderTickets, clearWayfinderJournal, closeProjectWorkflow, completionSummaryTarget, createWayfinderHandoff, readCompletionSummary, resolveWayfinderTicket,
+    readProjectDocument, recordWayfinderResearchResult, failWayfinderResearch, scanProjectWorkflows, wayfinderRouteClear, withWayfinderLock } from './project-workflows.mjs';
 import { dashboardItems, isTrackerFolder, linkProjects } from './dashboard-projection.mjs';
 import { createDashboardStorage } from './dashboard-storage.mjs';
-import { evidenceFields } from './insights.mjs';
+import { evidenceFields, wayfinderResearchIncomplete } from './insights.mjs';
 import { commitRoadmapCreation, commitWorkflowRecords, createWorkflowBranch, currentWorkflowBranch, deliverWorkflowBranch, gitActivity,
     prepareRoadmapCreation, roadmapBranch, referencedPaths, repositoryWebUrl, workingTreeFiles } from './git.mjs';
 import { readRoadmapItems, removeRoadmapItem } from './roadmap.mjs';
@@ -83,8 +83,9 @@ function validate(state) {
             || !((work.workflowBranch === undefined && work.targetBranch === undefined)
                 || (text(work.workflowBranch, 200) && text(work.targetBranch, 200) && work.workflowBranch !== work.targetBranch))
             || !(work.completionSummary === undefined || (work.currentStepId === null
-                && isProjectFilePath(work.completionSummary) && /^\.scratch\/[^/]+\/issues\/workflow-completion-summary\.md$/.test(work.completionSummary)))
+                && isProjectFilePath(work.completionSummary) && /^(?:\.scratch\/[^/]+\/issues\/(?:workflow-completion-summary|workflow-handoff)\.md)$/.test(work.completionSummary)))
             || !(work.closed === undefined || typeof work.closed === 'boolean')
+            || !(work.abandoned === undefined || typeof work.abandoned === 'boolean')
             || !(work.trackerFolder === undefined || isTrackerFolder(work.trackerFolder))
             || !(work.wayfinderClaim === undefined || (work.workflow === 'wayfinder' && work.currentStepId === 'one'
                 && text(work.wayfinderClaim.source, 1000) && /^[a-f0-9-]{36}$/.test(work.wayfinderClaim.owner)
@@ -829,9 +830,6 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
         requireValue(!(work.workflow === 'wayfinder' && nextStepId === 'parallel' && !watchWayfinderSession),
             'Parallel decision dispatch is unavailable: Workbench cannot yet start and monitor the requested subagent batch. Choose the single-decision path instead.',
             'PARALLEL_UNAVAILABLE');
-        requireValue(!(work.workflow === 'wayfinder' && work.currentStepId === 'chart'
-            && nextStepId === null && work.trackerFolder),
-        'A Wayfinder map remains open after charting; choose a decision path instead of marking it complete.', 'INVALID_STEP');
         const transition = { stepId: work.currentStepId, nextStepId };
         if (outcome.inferred === true) work.inferredHistory.push(transition);
         else work.history.push({ ...transition, ...outcome });
@@ -872,6 +870,10 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
 
     async function finishStep(input, outcome, { nextStepId, deferChoice = false }) {
         requireValue(text(input.workId, 100), 'Work item not found.', 'NOT_FOUND');
+        if (nextStepId === null && (await getState()).items.find(work => work.id === input.workId)?.workflow === 'wayfinder') {
+            const confirmed = await finishStep(input, outcome, { deferChoice: true });
+            return finishWorkflow({ revision: confirmed.revision, workId: input.workId, stepId: input.stepId });
+        }
         return storage.deliver(input.workId, async () => {
             const state = await read();
             const work = state.items.find(item => item.id === input.workId);
@@ -1231,6 +1233,9 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
     async function choosePath(input) {
         object(input, ['revision', 'workId', 'stepId', 'nextStepId']);
         requireValue(input.nextStepId === null || text(input.nextStepId, 100), 'Choose a next step.');
+        if (input.nextStepId === null && (await getState()).items.find(work => work.id === input.workId)?.workflow === 'wayfinder') {
+            return finishWorkflow({ revision: input.revision, workId: input.workId, stepId: input.stepId });
+        }
         const choose = async onSaved => {
             await mutate(input, async state => {
                 const work = currentWork(state, input);
@@ -1247,6 +1252,60 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
     async function finishWorkflow(input) {
         object(input, ['revision', 'workId', 'stepId']);
         requireValue(text(input.workId, 100), 'A work item is required.');
+        const initial = await getState();
+        const initialWork = initial.items.find(work => work.id === input.workId);
+        if (initialWork?.workflow === 'wayfinder') {
+            return completeAcceptance(onSaved => storage.deliver(input.workId, async () => {
+                const finish = async project => locked(async () => {
+                    const state = await mutationState(input, { delivering: true });
+                    const work = state.items.find(candidate => candidate.id === input.workId);
+                    requireValue(work && work.workflow === 'wayfinder', 'Work item not found.', 'NOT_FOUND');
+                    requireValue(!work.closed, 'An abandoned Wayfinder effort is already closed.', 'INVALID_STEP');
+                    requireValue(work.currentStepId === input.stepId && work.status === 'choosing'
+                        && work.pendingOutcome?.inferred !== true,
+                    'Confirm the current Wayfinder step before finishing the route.', 'INVALID_STEP');
+                    requireValue(!work.wayfinderClaim && !work.wayfinderParallelClaims?.length,
+                        'Recover active decision claims before finishing the route.', 'TRACKER_CONFLICT');
+                    requireValue(!wayfinderResearchIncomplete(work.wayfinderResearch),
+                        'Failed, interrupted, or ongoing research prevents finishing the route.', 'WAYFINDER_ROUTE_BLOCKED');
+                    await requireWorkflowCheckout(work);
+                    const linked = linkProjects(state.items, await scan()).projectByWork.get(work.id);
+                    if (project || work.trackerFolder || linked) {
+                        requireValue(project && linked?.source === project.source
+                            && (!work.trackerFolder || project.folder === work.trackerFolder),
+                        'The linked Wayfinder tracker changed.', 'TRACKER_CONFLICT');
+                        requireValue(wayfinderRouteClear(project),
+                            'Finish is blocked: unresolved, pending, failed, blocked, or claimed decisions and remaining fog keep the route unfinished.',
+                            'WAYFINDER_ROUTE_BLOCKED');
+                        const handoff = await createWayfinderHandoff(projectRoot, project, work.title);
+                        let saved = false;
+                        try {
+                            advance(work, transitionsFor(workflowFor(work.workflow), work.currentStepId), null, work.pendingOutcome);
+                            work.trackerFolder = project.folder;
+                            work.completionSummary = handoff.source;
+                            delete work.chatRestore;
+                            await commit(state, () => { saved = true; onSaved(); });
+                        } catch (error) {
+                            if (!saved) {
+                                try { await handoff.rollback(); }
+                                catch (rollback) { throw new AggregateError([error, rollback], `${error.message} Handoff rollback failed: ${rollback.message}`); }
+                            }
+                            throw error;
+                        }
+                    } else {
+                        requireValue(work.currentStepId === 'chart',
+                            'Confirm a clear route with no map before finishing it.', 'INVALID_STEP');
+                        advance(work, transitionsFor(workflowFor(work.workflow), work.currentStepId), null, work.pendingOutcome);
+                        delete work.chatRestore;
+                        await commit(state, onSaved);
+                    }
+                });
+                if (initialWork.trackerFolder || initialWork.project?.folder)
+                    await withWayfinderLock(projectRoot, initialWork.trackerFolder ?? initialWork.project.folder, finish);
+                else await finish();
+                return getState();
+            }));
+        }
         function finishingWork(state) {
             const work = currentWork(state, input);
             requireValue(work.status === 'choosing' && transitionsFor(workflowFor(work.workflow), work.currentStepId)
@@ -1361,6 +1420,7 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
                 requireValue(!work.source || project, 'Linked tracker source is missing; restore it before closing.', 'NOT_FOUND');
                 const commitClose = async () => {
                     work.closed = true;
+                    if (work.workflow === 'wayfinder') work.abandoned = true;
                     delete work.chatRestore;
                     work.closeError = null;
                     work.updatedAt = new Date().toISOString();
@@ -1370,7 +1430,10 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
                     if (work.workflow === 'wayfinder') {
                         requireValue(!work.wayfinderClaim, 'Recover the active decision claim before closing the tracker.', 'TRACKER_CONFLICT');
                         requireValue(!work.wayfinderParallelClaims?.length, 'Recover the active parallel decision claims before closing the tracker.', 'TRACKER_CONFLICT');
-                        await withWayfinderLock(projectRoot, project.folder, current => closeProjectWorkflow(projectRoot, current, commitClose));
+                        requireValue(!(work.wayfinderResearch ?? []).some(research => research.status === 'running'),
+                            'Wait for ongoing research before abandoning the tracker.', 'TRACKER_CONFLICT');
+                        await withWayfinderLock(projectRoot, project.folder, current =>
+                            closeProjectWorkflow(projectRoot, current, commitClose, { preserveTickets: true }));
                     } else await closeProjectWorkflow(projectRoot, project, commitClose);
                 } else {
                     await commitClose();
@@ -1408,7 +1471,18 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
                 throw new WorkbenchError('DOCUMENT_READ_ERROR', `Cannot read workflow summary: ${error.message}`);
             }
         }
-        const document = (await scan()).flatMap(project => [project, ...project.tickets]).find(document => document.source === input.source);
+        const projects = await scan();
+        if (projects.some(project => project.workflow === 'wayfinder'
+            && input.source.startsWith(`${project.folder}/findings/`)
+            && /^\.scratch\/[^/]+\/findings\/[^/\\:]+\.md$/i.test(input.source))) {
+            try {
+                return { title: path.posix.basename(input.source), status: 'ready', source: input.source,
+                    contents: await readProjectDocument(projectRoot, input.source) };
+            } catch (error) {
+                throw new WorkbenchError('DOCUMENT_READ_ERROR', `Cannot read research document: ${error.message}`);
+            }
+        }
+        const document = projects.flatMap(project => [project, ...project.tickets]).find(document => document.source === input.source);
         requireValue(document, 'Document not found in the local tracker.', 'NOT_FOUND');
         try {
             return {
