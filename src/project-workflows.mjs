@@ -29,16 +29,30 @@ function metadata(contents, fallback) {
 function ticketMetadata(contents, fallback, source) {
     const header = contents.split(/^## /m, 1)[0];
     const worktree = header.match(/^(?:\*\*)?Worktree:(?:\*\*)?[ \t]*(.+?)[ \t]*$/mi)?.[1].trim();
+    const type = header.match(/^(?:\*\*)?Type:(?:\*\*)?\s*(.+?)\s*$/mi)?.[1].trim().toLowerCase();
     return {
         ...metadata(contents, fallback),
         number: ticketNumber(source),
         blockedBy: parseBlockers(header.match(/^(?:\*\*)?Blocked by:(?:\*\*)?\s*(.+?)\s*$/mi)?.[1]),
+        ...(type ? { type } : {}),
         ...(worktree ? { worktree } : {})
     };
 }
 
 export function projectWorkItem(project) {
     const workflow = workflowFor(project.workflow);
+    if (workflow.id === 'wayfinder') {
+        return {
+            id: `project-${createHash('sha256').update(project.source).digest('hex').slice(0, 32)}`,
+            workflow: workflow.id, title: project.title.slice(0, 160),
+            context: `Map: ${project.source}\nRead its destination, fog, and decision tickets before acting.`,
+            source: project.source, trackerFolder: project.folder,
+            ...inferWorkflowProgress(workflow, [], undefined),
+            history: [], messageId: null, error: null,
+            ...(project.closed ? { closed: true } : {}),
+            updatedAt: new Date(0).toISOString()
+        };
+    }
     const route = workflow.legacySteps.includes('tickets') ? workflow.legacySteps
         : [...workflow.legacySteps.slice(0, 2), 'spec', 'tickets', 'implement', 'review'];
     const allTicketsDone = project.tickets.length > 0 && project.tickets.every(ticket => isDoneStatus(ticket.status));
@@ -74,7 +88,7 @@ export async function scanProjectWorkflows(root) {
         const summary = metadata(contents, directory.name);
         const workflow = contents.split(/^## /m, 1)[0].match(/^(?:\*\*)?Workflow:(?:\*\*)?\s*(.+?)\s*$/mi)?.[1].trim().toLowerCase() ?? 'feature';
         if (!workflowFor(workflow)) {
-            throw new Error(`Unknown Workflow: ${workflow} in ${source}. Use feature, optimization, simplification, or architecture.`);
+            throw new Error(`Unknown Workflow: ${workflow} in ${source}. Use wayfinder, feature, optimization, simplification, or architecture.`);
         }
         const tickets = [];
         for (const issue of (await entries(path.join(folder, 'issues'), true)).sort((a, b) => a.name.localeCompare(b.name))) {
@@ -90,7 +104,8 @@ export async function scanProjectWorkflows(root) {
         return {
             id: source, ...summary, workflow, source, folder: `.scratch/${directory.name}`, tickets,
             closed: summary.status === "won't do" && tickets.every(ticket => ticket.status === "won't do"),
-            completed: isDoneStatus(summary.status) && tickets.length > 0 && tickets.every(ticket => isDoneStatus(ticket.status))
+            completed: workflow !== 'wayfinder' && isDoneStatus(summary.status)
+                && tickets.length > 0 && tickets.every(ticket => isDoneStatus(ticket.status))
         };
     }
     const workflows = [];

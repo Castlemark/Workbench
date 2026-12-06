@@ -446,7 +446,7 @@ test('side-tab shutdown waits for the last tab and survives reconnecting even wi
 test('home stays locked until Copilot is signed in and every required plugin skill is usable', async t => {
     let authenticated = false;
     const pluginSkills = ['code-review', 'codebase-design', 'diagnosing-bugs', 'grill-with-docs', 'grilling',
-        'implement', 'implement-spec', 'improve-codebase-architecture', 'setup-matt-pocock-skills', 'tdd', 'to-spec', 'to-tickets']
+        'implement', 'implement-spec', 'improve-codebase-architecture', 'setup-matt-pocock-skills', 'tdd', 'to-spec', 'to-tickets', 'wayfinder']
         .map(name => ({ name, commandName: `mattpocock-skills:${name}`, source: 'plugin', enabled: true, userInvocable: true }));
     pluginSkills.find(skill => skill.name === 'tdd').enabled = false;
     pluginSkills.find(skill => skill.name === 'code-review').userInvocable = false;

@@ -47,6 +47,37 @@ const reviewEdges = [
     edge('fix', 'review', 'Re-review')
 ];
 
+const wayfinderInstruction = [
+    'First agree on the destination with the user; it bounds this effort. Keep planning separate from doing the destination work.',
+    'Use the local Markdown tracker under .scratch/<effort>/. The map must contain Destination, Notes, Decisions so far, Fog, and Out of scope. Create numbered decision tickets under issues/ with Type: research, prototype, grilling, or task, a Status, Blocked by dependencies, and a precise question.',
+    'If the route is clear, do not create a map or tickets. Give the user a concise handoff and wait for confirmation; do not start implementation or another workflow.',
+    'If you create a map, put Workflow: wayfinder and Status: in progress in its header. Start the handoff block with its project-relative tracker folder so Workbench can link it.',
+    'Leave research questions visible and unresolved. Do not launch research agents or research workflows during charting; ticket 03 implements automatic research. These Workbench constraints supersede conflicting Wayfinder skill guidance, including its instruction to dispatch and push research.',
+    'Do not advance or report success based only on your own assertion. The user confirms the charting outcome in Workbench. A map with decisions or fog remains unfinished.',
+    'Keep all tracker artifacts local. Do not push, publish, or open a pull request.'
+].join(' ');
+
+const wayfinder = {
+    id: 'wayfinder', title: 'Find a way', accent: 'lavender',
+    description: 'Agree on a destination, chart decisions and fog, and hand off a clear route.',
+    start: 'chart', end: { column: 3, row: 1 },
+    legacySteps: ['chart'],
+    steps: [
+        step('chart', 'Chart the destination', 'mattpocock-skills:wayfinder', wayfinderInstruction, 0, 1),
+        step('one', 'Resolve one decision', 'mattpocock-skills:wayfinder',
+            'Use the linked local map. Work on one ready, unclaimed decision only; honor resolved dependencies and claim it before starting. Keep the map and ticket current, then return for explicit user confirmation. Never implement the destination.', 1, 0),
+        step('parallel', 'Resolve independent decisions', 'mattpocock-skills:wayfinder',
+            'Use the linked local map. Work only on independent ready decisions, claim before starting, coordinate updates, and leave conflicted or failed work unresolved. Return for explicit user confirmation. Never implement the destination.', 1, 2)
+    ],
+    edges: [
+        edge('chart', 'one', 'One decision at a time'),
+        edge('chart', 'parallel', 'Independent decisions in parallel'),
+        edge('chart', null, 'Clear route; no map needed'),
+        edge('one', 'chart', 'Confirm and review the route'),
+        edge('parallel', 'chart', 'Confirm and review the route')
+    ]
+};
+
 export const workflows = [
     {
         id: 'feature', title: 'Create a feature', accent: 'orange',
@@ -104,7 +135,8 @@ export const workflows = [
             spec(2, 1), tickets(3, 1), ...implementation(4, 0), ...review(5, 1)
         ],
         edges: [edge('survey', 'design'), edge('design', 'spec'), edge('spec', 'tickets'), ...implementationEdges, ...reviewEdges]
-    }
+    },
+    wayfinder
 ];
 
 export function workflowFor(id) {

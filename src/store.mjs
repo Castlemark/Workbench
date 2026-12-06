@@ -603,6 +603,9 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
     function advance(work, transitions, nextStepId, outcome) {
         requireValue(transitions.some(edge => edge.to === nextStepId),
             'Choose one of this step\'s available next paths.', 'INVALID_STEP');
+        requireValue(!(work.workflow === 'wayfinder' && work.currentStepId === 'chart'
+            && nextStepId === null && work.trackerFolder),
+        'A Wayfinder map remains open after charting; choose a decision path instead of marking it complete.', 'INVALID_STEP');
         const transition = { stepId: work.currentStepId, nextStepId };
         if (outcome.inferred === true) work.inferredHistory.push(transition);
         else work.history.push({ ...transition, ...outcome });

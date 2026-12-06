@@ -1118,6 +1118,21 @@ async function checkWorkflowPicker(contents) {
     await new Promise(resolve => setTimeout(resolve, 450));
     assert.ok(await contents.executeJavaScript(`document.querySelector('#workflow-preview').hidden`),
         'Freestyle has no graph preview');
+    await contents.executeJavaScript(`[...document.querySelectorAll('#workflow-menu .workflow-card')]
+        .find(card => card.querySelector('h3').textContent === 'Find a way').click()`);
+    assert.ok(await contents.executeJavaScript(`!document.querySelector('#workflow-menu').matches(':popover-open')
+        && document.querySelector('#new-work-dialog').open
+        && document.querySelector('#workflow').value === 'wayfinder'
+        && document.querySelector('#title').type === 'text'
+        && document.querySelector('#context').tagName === 'TEXTAREA'
+        && document.activeElement === document.querySelector('#title')`),
+    'Selecting Wayfinder opens the shared goal-and-context creation form');
+    await contents.executeJavaScript(`document.querySelector('#new-work-close').click()`);
+    assert.equal(createWorkCalls, callsBefore, 'Selecting and cancelling Wayfinder does not create work');
+    await contents.executeJavaScript(`document.querySelector('#workflow-button').click()`);
+    await until(`document.querySelector('#workflow-menu').matches(':popover-open')`);
+    await contents.executeJavaScript(`document.querySelector('#workflow-menu .workflow-card:last-child').focus()`);
+    await new Promise(resolve => setTimeout(resolve, 450));
     await contents.executeJavaScript(`
         document.querySelector('#workflow-menu .workflow-card:last-child').click()`);
     assert.ok(await contents.executeJavaScript(`!document.querySelector('#workflow-menu').matches(':popover-open')

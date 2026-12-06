@@ -593,6 +593,105 @@ async function add(board, workflow = 'feature', title = 'Example work') {
     return board.createWork({ revision: state.revision, workflow, title, context: 'Scope: preserve existing behavior.' });
 }
 
+test('Wayfinder charts a destination, links confirmed maps, and finishes a clear route without a map', async t => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'workbench-wayfinder-'));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const folder = path.join(root, '.scratch', 'wayfinder-example');
+    await mkdir(path.join(folder, 'issues'), { recursive: true });
+    await writeFile(path.join(folder, 'map.md'), [
+        '# Plan the migration',
+        'Workflow: wayfinder',
+        'Status: in progress',
+        '',
+        '## Destination',
+        'A decision-ready migration plan.',
+        '',
+        '## Notes',
+        'Use local evidence.',
+        '',
+        '## Decisions so far',
+        '',
+        '## Fog',
+        'Choose a compatible storage format.',
+        '',
+        '## Out of scope',
+        'Implementing the migration.'
+    ].join('\n'));
+    await writeFile(path.join(folder, 'issues', '01-storage-format.md'), [
+        '# Choose a storage format',
+        'Type: research',
+        'Status: open',
+        'Blocked by: None',
+        '',
+        '## Question',
+        'Which storage format meets the agreed requirements?'
+    ].join('\n'));
+    const messages = [];
+    const file = path.join(root, 'state.json');
+    const board = createWorkbench(file, async message => {
+        messages.push(message);
+        return { messageId: `message-${messages.length}`, sessionId: `session-${messages.length}` };
+    }, { projectRoot: root });
+    await board.initialize();
+    const state = await board.getState();
+    const created = await board.createWork({
+        revision: state.revision, workflow: 'wayfinder', title: 'Plan the migration',
+        context: 'Goal: choose a migration plan. Context: the current format is unsupported.'
+    });
+    const operationFor = (snapshot, workId, stepId = 'chart') => ({ revision: snapshot.revision, workId, stepId });
+    const createdId = created.createdId;
+    let work = created.items.find(item => item.id === createdId);
+    assert.equal(work.currentStepId, 'chart');
+    let chart = await board.startStep(operationFor(created, createdId));
+    assert.equal(messages[0].skill, 'mattpocock-skills:wayfinder');
+    assert.match(messages[0].prompt, /agree on the destination/);
+    assert.match(messages[0].prompt, /Type: research, prototype, grilling, or task/);
+    assert.match(messages[0].prompt, /Do not launch research agents or research workflows during charting/);
+    assert.match(messages[0].prompt, /Do not push, publish, or open a PR/);
+
+    chart = await board.completeStep({
+        ...operationFor(chart, createdId), confirmed: true, notes: 'Charted the open decision and fog.',
+        trackerFolder: '.scratch/wayfinder-example'
+    });
+    await writeFile(path.join(folder, 'map.md'), (await readFile(path.join(folder, 'map.md'), 'utf8'))
+        .replace('Status: in progress', 'Status: done'));
+    await writeFile(path.join(folder, 'issues', '01-storage-format.md'),
+        (await readFile(path.join(folder, 'issues', '01-storage-format.md'), 'utf8')).replace('Status: open', 'Status: resolved'));
+    chart = await board.getState();
+    assert.equal(chart.items[0].status, 'choosing');
+    assert.equal(chart.items[0].currentStepId, 'chart');
+    assert.equal(chart.projectWorkflows[0].completed, false, 'Remaining fog prevents a map from being inferred complete');
+    assert.equal(chart.items[0].project.tickets[0].type, 'research');
+    assert.deepEqual(chart.items[0].project.tickets[0].blockedBy, []);
+    await assert.rejects(board.choosePath({ ...operationFor(chart, createdId), nextStepId: null }),
+        { code: 'INVALID_STEP' });
+    chart = await board.choosePath({ ...operationFor(chart, createdId), nextStepId: 'one' });
+    assert.equal(chart.items[0].currentStepId, 'one', 'A mapped route stays open while decisions or fog remain');
+    assert.equal(chart.items[0].trackerFolder, '.scratch/wayfinder-example');
+    assert.equal(messages.length, 1, 'Charting does not automatically launch research');
+    const reopened = createWorkbench(file, async () => assert.fail('Reopening must not dispatch'), { projectRoot: root });
+    assert.deepEqual(await reopened.initialize(), chart);
+
+    const resumed = createWorkbench(file, async message => {
+        messages.push(message);
+        return { messageId: `message-${messages.length}`, sessionId: `session-${messages.length}` };
+    }, { projectRoot: root });
+    await resumed.initialize();
+    const clear = await resumed.createWork({
+        revision: chart.revision, workflow: 'wayfinder', title: 'A clear route',
+        context: 'Goal: confirm a decision that is already settled.'
+    });
+    let clearWork = await resumed.startStep(operationFor(clear, clear.createdId));
+    assert.match(messages.at(-1).prompt, /If the route is clear, do not create a map/);
+    clearWork = await resumed.completeStep({
+        ...operationFor(clearWork, clear.createdId), confirmed: true,
+        notes: 'The destination is already clear; no map or delivery work is needed.'
+    });
+    clearWork = await resumed.choosePath({ ...operationFor(clearWork, clear.createdId), nextStepId: null });
+    assert.equal(clearWork.items.find(item => item.id === clear.createdId).currentStepId, null);
+    assert.equal(messages.length, 2, 'Finishing a clear route does not dispatch delivery work');
+});
+
 function navigationBrowser(url = 'https://workbench.example/') {
     const entries = [{ url, state: null }];
     let index = 0;
@@ -1143,6 +1242,11 @@ test('completed work and maps without tickets can close without being mistaken f
 
 test('all workflows traverse alternatives, ticket loops and review/fix merges with confirmed progress', async t => {
     const paths = {
+        wayfinder: [
+            ['chart'],
+            ['chart', 'one', 'chart'],
+            ['chart', 'parallel', 'chart']
+        ],
         feature: [
             ['shape', 'spec', 'tickets', 'implement', 'implement', 'review', 'fix', 'review'],
             ['shape', 'spec', 'tickets', 'implement-spec', 'review']
