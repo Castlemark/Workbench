@@ -690,6 +690,12 @@ test('Wayfinder charts a destination, links confirmed maps, and finishes a clear
     clearWork = await resumed.choosePath({ ...operationFor(clearWork, clear.createdId), nextStepId: null });
     assert.equal(clearWork.items.find(item => item.id === clear.createdId).currentStepId, null);
     assert.equal(messages.length, 2, 'Finishing a clear route does not dispatch delivery work');
+    const reopenedClear = await createWorkbench(file, async () => assert.fail('Reopening completed work must not dispatch'), { projectRoot: root }).initialize();
+    const savedClear = reopenedClear.items.find(item => item.id === clear.createdId);
+    assert.equal(savedClear.workflow, 'wayfinder');
+    assert.equal(savedClear.currentStepId, null);
+    assert.equal(savedClear.history.length, 1);
+    assert.equal(savedClear.inferredHistory, undefined);
 });
 
 function navigationBrowser(url = 'https://workbench.example/') {
@@ -893,6 +899,129 @@ test('project workflows are rescanned without changing saved progress; completio
     assert.equal((await board.getState()).projectWorkflows[0].completed, false);
     assert.equal(await readFile(file, 'utf8'), before);
     assert.equal(await readFile(spec, 'utf8'), '# Existing feature\n\nStatus: done\n');
+});
+
+test('discovered Wayfinder maps resume from inferred charting without inventing a confirmed path', async t => {
+    const { file } = await fixture(t);
+    const root = path.dirname(file);
+    const folder = path.join(root, '.scratch', 'saved-route');
+    await mkdir(path.join(folder, 'issues'), { recursive: true });
+    await writeFile(path.join(folder, 'map.md'), [
+        '# Plan the migration',
+        'Workflow: wayfinder',
+        'Status: in progress',
+        '',
+        '## Destination',
+        'Choose a migration plan.',
+        '',
+        '## Notes',
+        'Use local evidence.',
+        '',
+        '## Decisions so far',
+        '',
+        '## Fog',
+        'Choose a compatible storage format.',
+        '',
+        '## Out of scope',
+        'Implementing the migration.'
+    ].join('\n'));
+    await writeFile(path.join(folder, 'issues', '01-storage.md'), [
+        '# Choose a storage format',
+        'Status: open',
+        'Blocked by: None',
+        '',
+        '## Question',
+        'Which storage format meets the requirements?'
+    ].join('\n'));
+    const board = createWorkbench(file, () => assert.fail('Discovering saved maps must not dispatch skills'), { projectRoot: root });
+
+    const state = await board.initialize();
+    const work = state.items[0];
+    assert.equal(work.workflow, 'wayfinder');
+    assert.equal(work.project.source, '.scratch/saved-route/map.md');
+    assert.equal(work.currentStepId, 'chart');
+    assert.equal(work.status, 'choosing');
+    assert.equal(work.pendingOutcome.inferred, true);
+    assert.deepEqual(work.history, [], 'Tracker state must not be presented as user-confirmed progress');
+    assert.equal(work.project.completed, false, 'Open decisions and fog keep the route unfinished');
+    assert.deepEqual(state.projectWorkflows[0].tickets.map(ticket => ticket.status), ['open']);
+});
+
+test('Wayfinder rediscovery does not infer completion from empty tickets, remaining fog, blocked tickets, or incomplete maps', async t => {
+    const { file } = await fixture(t);
+    const root = path.dirname(file);
+    const folder = name => path.join(root, '.scratch', name);
+    const fullMap = (name, status, fog = '') => [
+        `# ${name}`,
+        'Workflow: wayfinder',
+        `Status: ${status}`,
+        '',
+        '## Destination',
+        'Choose a route.',
+        '',
+        '## Notes',
+        'Evidence belongs here.',
+        '',
+        '## Decisions so far',
+        '',
+        '## Fog',
+        fog,
+        '',
+        '## Out of scope',
+        'Delivery.'
+    ].join('\n');
+    for (const name of ['empty', 'foggy', 'blocked', 'closed']) {
+        await mkdir(path.join(folder(name), 'issues'), { recursive: true });
+    }
+    await writeFile(path.join(folder('empty'), 'map.md'), fullMap('Empty route', 'done'));
+    await writeFile(path.join(folder('foggy'), 'map.md'), fullMap('Foggy route', 'done', 'Confirm the target platform.'));
+    await writeFile(path.join(folder('foggy'), 'issues', '01-first.md'), '# First\nStatus: resolved\n');
+    await writeFile(path.join(folder('blocked'), 'map.md'), fullMap('Blocked route', 'done'));
+    await writeFile(path.join(folder('blocked'), 'issues', '01-first.md'), '# First\nStatus: claimed\n');
+    await writeFile(path.join(folder('closed'), 'map.md'), fullMap('Closed route', "won't do"));
+    await writeFile(path.join(folder('closed'), 'issues', '01-first.md'), "# First\nStatus: won't do\n");
+    await mkdir(folder('incomplete'), { recursive: true });
+    await writeFile(path.join(folder('incomplete'), 'map.md'), [
+        '# Incomplete route',
+        'Workflow: wayfinder',
+        'Status: done',
+        '',
+        '## Destination',
+        'Choose a route.'
+    ].join('\n'));
+    await mkdir(path.join(folder('empty-record'), 'issues'), { recursive: true });
+    await writeFile(path.join(folder('empty-record'), 'map.md'), [
+        '# Empty record',
+        'Workflow: wayfinder',
+        'Status: done',
+        '',
+        '## Destination',
+        '',
+        '## Notes',
+        '',
+        '## Decisions so far',
+        '',
+        '## Fog',
+        '',
+        '## Out of scope'
+    ].join('\n'));
+
+    const state = await createWorkbench(file, () => assert.fail('Rediscovery must not dispatch skills'), { projectRoot: root }).initialize();
+    const projects = new Map(state.items.map(work => [work.title, work]));
+    for (const title of ['Empty route', 'Foggy route', 'Blocked route']) {
+        assert.equal(projects.get(title).workflow, 'wayfinder');
+        assert.equal(projects.get(title).currentStepId, 'chart');
+        assert.equal(projects.get(title).project.completed, false);
+        assert.equal(projects.get(title).pendingOutcome.inferred, true);
+    }
+    assert.equal(projects.get('Closed route').closed, true);
+    assert.equal(projects.get('Closed route').currentStepId, 'chart');
+    assert.equal(projects.get('Incomplete route').status, 'ready');
+    assert.equal(projects.get('Incomplete route').pendingOutcome, undefined);
+    assert.equal(projects.get('Empty record').status, 'ready');
+    assert.equal(projects.get('Empty record').pendingOutcome, undefined);
+    assert.deepEqual(projects.get('Foggy route').project.tickets.map(ticket => ticket.status), ['resolved']);
+    assert.deepEqual(projects.get('Blocked route').project.tickets.map(ticket => ticket.status), ['claimed']);
 });
 
 test('inferred completion defers other workflow forks, including an option to finish', () => {

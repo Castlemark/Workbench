@@ -39,15 +39,24 @@ function ticketMetadata(contents, fallback, source) {
     };
 }
 
+function wayfinderSections(contents) {
+    const headings = [...contents.matchAll(/^##[ \t]+(.+?)[ \t]*#*[ \t]*$/gm)];
+    return new Map(headings.map((heading, index) => [
+        heading[1].trim().toLowerCase().replace(/[-_]+/g, ' '),
+        contents.slice(heading.index + heading[0].length, headings[index + 1]?.index ?? contents.length).trim()
+    ]));
+}
+
 export function projectWorkItem(project) {
     const workflow = workflowFor(project.workflow);
     if (workflow.id === 'wayfinder') {
+        const progress = project.wayfinderCharted ? inferWorkflowProgress(workflow, ['chart'], undefined)
+            : inferWorkflowProgress(workflow, [], undefined);
         return {
             id: `project-${createHash('sha256').update(project.source).digest('hex').slice(0, 32)}`,
             workflow: workflow.id, title: project.title.slice(0, 160),
             context: `Map: ${project.source}\nRead its destination, fog, and decision tickets before acting.`,
-            source: project.source, trackerFolder: project.folder,
-            ...inferWorkflowProgress(workflow, [], undefined),
+            source: project.source, trackerFolder: project.folder, ...progress,
             history: [], messageId: null, error: null,
             ...(project.closed ? { closed: true } : {}),
             updatedAt: new Date(0).toISOString()
@@ -101,8 +110,14 @@ export async function scanProjectWorkflows(root) {
                 source: ticketSource
             });
         }
+        const sections = workflow === 'wayfinder' && document === 'map.md' ? wayfinderSections(contents) : null;
+        const wayfinderSectionsPresent = sections && ['destination', 'notes', 'decisions so far', 'fog', 'out of scope']
+            .every(section => sections.has(section));
+        const wayfinderCharted = Boolean(wayfinderSectionsPresent
+            && ['destination', 'out of scope'].every(section => sections.get(section).trim()));
         return {
             id: source, ...summary, workflow, source, folder: `.scratch/${directory.name}`, tickets,
+            ...(workflow === 'wayfinder' ? { wayfinderCharted: Boolean(wayfinderCharted) } : {}),
             closed: summary.status === "won't do" && tickets.every(ticket => ticket.status === "won't do"),
             completed: workflow !== 'wayfinder' && isDoneStatus(summary.status)
                 && tickets.length > 0 && tickets.every(ticket => isDoneStatus(ticket.status))
