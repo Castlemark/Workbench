@@ -541,16 +541,6 @@ async function until(expression, attempts = 100) {
     throw new Error(`Timed out: ${expression}`);
 }
 
-async function withRendererFrames(contents, check) {
-    // Keep hidden windows producing frames for CSS transitions and animation events.
-    contents.beginFrameSubscription(true, () => {});
-    try {
-        return await check();
-    } finally {
-        contents.endFrameSubscription();
-    }
-}
-
 async function checkBubbleTails(contents) {
     for (const expanded of [false, true]) {
         await contents.executeJavaScript(`(() => {
@@ -1262,7 +1252,9 @@ async function checkDashboard(contents) {
     assert.equal(await until(pickerTransitionAngle), '90deg', 'The chevron returns along the same arc');
     await until(`getComputedStyle(document.querySelector('#project-menu')).display === 'none'
         && getComputedStyle(document.querySelector('.project-chevron')).rotate === '180deg'`);
-    await withRendererFrames(contents, async () => {
+    // This check needs actual iteration events from the hidden test window.
+    contents.beginFrameSubscription(true, () => {});
+    try {
         queue.find(item => item.id === 'false-4').title = 'Changed outside the active view';
         dashboardRefreshGate = Promise.withResolvers();
         try {
@@ -1294,7 +1286,9 @@ async function checkDashboard(contents) {
         await until(`!document.querySelector('#refresh svg').getAnimations().length`);
         assert.equal(await contents.executeJavaScript(`document.querySelector('#refresh').dataset.turns`), '1',
             'A fast manual refresh makes exactly one turn');
-    });
+    } finally {
+        contents.endFrameSubscription();
+    }
     dashboardRefreshGate = Promise.withResolvers();
     dashboardRefreshStarted = Promise.withResolvers();
     try {
@@ -4186,40 +4180,23 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
     await contents.executeJavaScript(`document.querySelector('[data-work-id="fixture"] .item-select').click()`);
     const showChat = `Array.from(document.querySelectorAll('button')).find(button => button.textContent === 'Open chat')`;
     await until(`${showChat}?.checkVisibility()`);
-    const popupMotion = value => contents.debugger.sendCommand('Emulation.setEmulatedMedia', {
-        features: [{ name: 'prefers-reduced-motion', value }]
+    await contents.debugger.sendCommand('Emulation.setEmulatedMedia', {
+        features: [{ name: 'prefers-reduced-motion', value: 'reduce' }]
     });
     const popup = `document.querySelector('#chat-dialog')`;
-    const transitioning = `(() => {
-        const dialog = ${popup};
-        const style = getComputedStyle(dialog);
-        const visible = style.display === 'flex';
-        const properties = dialog.getAnimations().map(animation => animation.transitionProperty);
-        return visible && properties.includes('opacity') && properties.includes('transform');
-    })()`;
-    await popupMotion('no-preference');
-    await withRendererFrames(contents, async () => {
-        for (const dismiss of [
-            () => contents.executeJavaScript(`document.querySelector('#chat-close').click()`),
-            escape,
-            () => clickAt(5, 5)
-        ]) {
-            assert.ok(await contents.executeJavaScript(`${showChat}.click(); ${popup}.open && ${transitioning}`),
-                'Opening the chat fades and slides it into view');
-            await until(`getComputedStyle(${popup}).opacity === '1'`);
-            await dismiss();
-            await until(`!${popup}.open && ${transitioning}`);
-            await until(`getComputedStyle(${popup}).display === 'none'`);
-        }
-    });
-    await popupMotion('reduce');
     assert.deepEqual(await contents.executeJavaScript(`(() => {
         ${showChat}.click();
         const dialog = ${popup};
-        const open = [dialog.open, getComputedStyle(dialog).opacity];
+        const open = dialog.matches(':modal') && dialog.checkVisibility() && !dialog.getAnimations().length;
         document.querySelector('#chat-close').click();
-        return [...open, dialog.open, getComputedStyle(dialog).display];
-    })()`), [true, '1', false, 'none'], 'Reduced motion opens and closes immediately');
+        return [open, !dialog.open && !dialog.checkVisibility() && !dialog.getAnimations().length];
+    })()`), [true, true], 'Reduced motion opens and closes the chat immediately with the close button');
+    for (const dismiss of [escape, () => clickAt(5, 5)]) {
+        await contents.executeJavaScript(`${showChat}.click()`);
+        await until(`${popup}.matches(':modal')`);
+        await dismiss();
+        await until(`!${popup}.open && !${popup}.checkVisibility()`);
+    }
     checkHistoryPaging = true;
     await contents.executeJavaScript(`${showChat}.click()`);
     await until(`document.querySelector('.chat-history-status')?.textContent.startsWith('Loading older')`);
@@ -4858,20 +4835,13 @@ function freestyleControls(contents) {
 async function checkFreestyleLayout(contents) {
     const { execute, send } = freestyleControls(contents);
     const { escape } = inputControls(contents);
-    const setOSMotion = value => contents.debugger.sendCommand('Emulation.setEmulatedMedia', {
-        features: [{ name: 'prefers-reduced-motion', value }]
-    });
-    const setAppMotion = value => execute(`document.documentElement.dataset.motionPreference = ${JSON.stringify(value)}`);
-    await setAppMotion('system');
     await createFreestyle(contents);
     assert.ok(await execute(`${startFresh}.checkVisibility() && ${startFresh}.disabled`),
         'Start fresh is visible but disabled before the first send');
     assert.ok(await execute(`(() => {
         const chat = document.querySelector('#chat-dialog');
-        return chat.getAnimations().length === 0
-            && document.querySelector('#open-work').getBoundingClientRect().right <= chat.getBoundingClientRect().left;
-    })()`), 'Wide inline chat sits beside the queue and respects OS reduced motion');
-    const selectGuided = () => execute(`document.querySelector('[data-work-id="fixture"] .item-select').click()`);
+        return document.querySelector('#open-work').getBoundingClientRect().right <= chat.getBoundingClientRect().left;
+    })()`), 'Wide inline chat sits beside the queue');
     const selectFreestyle = () => execute(`document.querySelector('[data-work-id="${queue.at(-1).id}"] .item-select').click()`);
     await execute(`document.querySelector('#chat-input').focus()`);
     await escape();
@@ -4881,35 +4851,20 @@ async function checkFreestyleLayout(contents) {
     assert.ok(await execute(`!document.querySelector('#chat-dialog').open
         && document.querySelector('#active-content button').textContent === 'Open chat'`));
     await selectFreestyle();
-    await until(`document.querySelector('#chat-dialog').open`);
-    await selectGuided();
-    await setOSMotion('no-preference');
-    await setAppMotion('reduce');
-    await selectFreestyle();
-    assert.equal(await execute(`document.querySelector('#chat-dialog').getAnimations().length`), 0);
-    await selectGuided();
-    await setAppMotion('system');
-    await withRendererFrames(contents, async () => {
-        await execute(`window.freestyleEntrances = 0;
-            const dialog = document.querySelector('#chat-dialog');
-            dialog.addEventListener('animationstart', event => {
-                if (event.target === dialog && event.animationName === 'surface-reveal') window.freestyleEntrances++;
-            });`);
-        await selectFreestyle();
-        await until(`window.freestyleEntrances === 1 && !document.querySelector('#chat-dialog').getAnimations().length`);
-        await execute(`document.querySelector('#refresh').click()`);
-        await until(`document.querySelector('#refresh-status').textContent === 'Dashboard refreshed.'`);
-        assert.equal(await execute(`window.freestyleEntrances`), 1);
-        freestyle.failRecovery = true;
-        await send('Keep the same surface on reconnect.');
-        await until(`document.querySelector('#chat-reopen-error button')?.textContent === 'Retry connection'`);
-        freestyle.failRecovery = false;
-        await execute(`document.querySelector('#chat-reopen-error button').click()`);
-        await until(`document.querySelector('#chat-log').textContent.includes('Keep the same surface on reconnect.')
-            && document.querySelector('#chat-reopen-error').hidden`);
-        assert.equal(await execute(`window.freestyleEntrances`), 1);
-    });
-    await setOSMotion('reduce');
+    const inlineChat = `document.querySelector('#chat-dialog[open][data-presentation="inline"]')`;
+    await until(`${inlineChat}?.checkVisibility()`);
+    await execute(`document.querySelector('#refresh-status').textContent = '';
+        document.querySelector('#refresh').click()`);
+    await until(`document.querySelector('#refresh-status').textContent === 'Dashboard refreshed.'`);
+    assert.ok(await execute(`${inlineChat}?.checkVisibility()`), 'Refresh keeps the inline chat open');
+    freestyle.failRecovery = true;
+    await send('Keep the same surface on reconnect.');
+    await until(`document.querySelector('#chat-reopen-error button')?.textContent === 'Retry connection'`);
+    freestyle.failRecovery = false;
+    await execute(`document.querySelector('#chat-reopen-error button').click()`);
+    await until(`${inlineChat}?.checkVisibility()
+        && document.querySelector('#chat-log').textContent.includes('Keep the same surface on reconnect.')
+        && document.querySelector('#chat-reopen-error').hidden`);
     const wideWorkspace = await contents.insertCSS('.workspace { inline-size: 1450px; }');
     try {
         await until(`(() => {

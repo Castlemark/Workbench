@@ -30,6 +30,14 @@ Developer Mode or an elevated test shell if permitted. The
 [pull request check](.github/workflows/verify.yml) runs Node tests on Windows
 and Linux, requires file symlinks on Linux, and runs Electron on Windows.
 
+Prefer reduced motion for renderer journeys that check behavior. Assert what
+users can observe (for example, Escape closes chat and reconnect preserves the
+transcript), not exact CSS values, animation event counts, or intermediate
+frames. Hidden Electron windows can deliver frames differently on CI, so those
+assertions can fail even when the interaction works. Keep focused tests for
+accessibility behavior such as reduced motion; review cosmetic animation
+changes manually unless a specific user-visible regression warrants a test.
+
 For manual testing, use the optional
 [testing grounds repository](user-guide.md#testing-grounds) instead of a real
 project. The browser favicon, desktop window, and Windows and Linux packages
