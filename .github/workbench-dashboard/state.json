@@ -1,7 +1,7 @@
 {
   "format": "workbench-dashboard",
   "version": 2,
-  "revision": 298,
+  "revision": 317,
   "items": [
     {
       "id": "6507286d-4dbe-4813-af45-c872ca1dee2e",
@@ -618,9 +618,9 @@
       "id": "988d316c-b35e-4733-838d-ab151f32abba",
       "workflow": "feature",
       "title": "Move Pick your path to the header",
-      "updatedAt": "2026-12-06T16:56:32.333Z",
+      "updatedAt": "2026-12-06T17:32:16.456Z",
       "context": "Put the Pick your path entry point in the Workbench header and show its\nworkflow choices in a panel.\n\n",
-      "currentStepId": "implement-spec",
+      "currentStepId": null,
       "history": [
         {
           "stepId": "shape",
@@ -639,15 +639,52 @@
           "nextStepId": "implement-spec",
           "confirmedAt": "2026-12-06T16:23:42.356Z",
           "notes": "# Tickets handoff: Move Pick your path to the header\n\nThe approved implementation ticket is [01: Move the workflow catalog into a responsive header picker](.scratch/pick-your-path/issues/01-header-workflow-picker.md). It is ready-for-agent and has no blockers. The complete agreed requirements and test approach are in [spec.md](.scratch/pick-your-path/spec.md); rationale is in [map.md](.scratch/pick-your-path/map.md).\n\nUser approved one integrated vertical slice, with no additional tickets to merge or split. The ticket covers header placement, full live catalog, responsive popover, existing create flow, project/setup visibility, keyboard/motion behavior, runtime parity, and Electron renderer verification. No tests were run during this ticketing step.\n\nCommit: `863615fef28cdd043262e81ab933b894a622eb56` on `pick-your-path`. Only the ticket file was committed. `.github/workbench-dashboard/state.json` has a pre-existing modification and remains uncommitted and untouched."
+        },
+        {
+          "stepId": "implement-spec",
+          "nextStepId": "review",
+          "confirmedAt": "2026-12-06T17:06:18.036Z",
+          "notes": "# Implementation handoff: Move Pick your path to the header\n\nImplementation and renderer coverage are in the current `pick-your-path` worktree. The approved requirements are in [spec.md](.scratch/pick-your-path/spec.md) and [ticket 01](.scratch/pick-your-path/issues/01-header-workflow-picker.md); design rationale is in [map.md](.scratch/pick-your-path/map.md).\n\nThe workflow picker is in the shared header and reuses the anchored popover and live catalog. It preserves the existing creation flow, adapts the panel for narrow viewports, follows project/setup availability, and is verified in desktop and side-tab modes in the Electron renderer harness. No live VS Code host was launched.\n\n**Verification passed:** `npm run test:renderer -- dashboard setup` (dashboard includes desktop and side-tab modes); `node --test --test-name-pattern=\"all workflows traverse|create work\" test\\workbench.test.mjs` (11 tests); `git diff --check`.\n\nCode review found one standards issue in renderer assertions; it was fixed. The spec review reported no gaps or scope creep.\n\nNo implementation commit was made because separate explicit commit approval is required. Ticket 01 remains `claimed` until its implementation is committed and landed. `.github/workbench-dashboard/state.json` has a pre-existing modification and was not touched. No temporary worktrees were created."
+        },
+        {
+          "stepId": "review",
+          "nextStepId": "fix",
+          "confirmedAt": "2026-12-06T17:14:12.395Z",
+          "notes": "# Review handoff: Move Pick your path to the header\n\nFixed point: `main` (`ba92fb4571d0a90ded6907d6fa4159a92dc8fe01`); reviewed committed diff `main...HEAD`.\n\nThe picker implementation is committed as `baad6b5`; ticket resolution is in `00e921a`. Requirements and constraints are in [spec.md](.scratch/pick-your-path/spec.md), and implementation status is in [ticket 01](.scratch/pick-your-path/issues/01-header-workflow-picker.md).\n\nStandards review: no remaining findings; the prior CSS/animation assertion finding was fixed.\n\nSpec review:\n- The user explicitly accepted retaining commit `29a498c`, which changes workflow commit-policy prompts and documentation outside the picker scope.\n- The accepted policy change leaves workflow-route expectations stale. `node --test --test-name-pattern=\"all workflows traverse alternatives\" test\\workbench.test.mjs` fails 10 route cases at `test/workbench.test.mjs:1185`. The user chose to keep the policy change, update its test, and re-review.\n- Dashboard/setup renderer journeys passed, including desktop and side-tab-style renderer modes. A live VS Code host was not exercised.\n\nNo edits or commits were made during this review. The uncommitted dashboard artifact remains untouched. Separate uncommitted workflow-policy edits, if present, were not reviewed."
+        },
+        {
+          "stepId": "fix",
+          "nextStepId": "review",
+          "confirmedAt": "2026-12-06T17:14:47.819Z",
+          "notes": "# Review-fix handoff: workflow prompt expectations\n\nThe code-review regression is fixed in commit `975c850a53f4b1d5bc1af620b47b82bd21ec83df` on `pick-your-path`.\n\nCause: the traversal test expected implementation steps to prohibit local commits, but the retained policy change applies permission-scoped local commits consistently. Updated the existing workflow traversal test to verify permission guidance and the no-push/publish/PR boundary for every route.\n\nVerification: `node --test --test-name-pattern=\"all workflows traverse alternatives|specs, tickets, and review fixes use the chat permission mode|workflow steps without a specific commit rule\" test\\workbench.test.mjs` passed all 13 tests; `git diff --check` passed.\n\nThe unrelated policy change remains as accepted by the user. `.github/workbench-dashboard/state.json` has a pre-existing modification and remains uncommitted and untouched. No push was made."
+        },
+        {
+          "stepId": "review",
+          "nextStepId": "fix",
+          "confirmedAt": "2026-12-06T17:19:08.297Z",
+          "notes": "# Re-review handoff: Move Pick your path to the header\n\nReviewed `main...HEAD` using the original base `main` (`ba92fb4571d0a90ded6907d6fa4159a92dc8fe01`).\n\nThe previous workflow traversal assertion failure is resolved in commit `975c850a53f4b1d5bc1af620b47b82bd21ec83df`. Focused regression tests passed all 13 cases; the full `node --test test/workbench.test.mjs` suite was also reported passing. Standards review found no violations or actionable smells.\n\nNo blocking spec findings. The renderer verifies desktop and side-tab-like Electron modes, but no live VS Code host was tested. The separate workflow commit-policy change in `29a498c` was explicitly accepted by the user.\n\nNo files changed during this review; no commit was made. `.github/workbench-dashboard/state.json` has a separate uncommitted modification and remains outside the review."
+        },
+        {
+          "stepId": "fix",
+          "nextStepId": "review",
+          "confirmedAt": "2026-12-06T17:26:44.545Z",
+          "notes": "The workflow panel inherited the Settings anchor. It now anchors to its own trigger while remaining viewport-bounded. Dashboard and setup renderer journeys passed, including narrow-screen placement.\n\nCommit: 1158705e96dcee26db7c8157461bf595a95cd086 on pick-your-path. The unrelated dashboard state remains uncommitted. No push was made."
+        },
+        {
+          "stepId": "review",
+          "nextStepId": null,
+          "confirmedAt": "2026-12-06T17:31:33.418Z",
+          "notes": "Re-reviewed against `main` (`ba92fb4571d0a90ded6907d6fa4159a92dc8fe01`), starting with changes since prior review commit `975c850`. No blocking findings. The previous workflow-traversal test failure is resolved; the latest placement fix anchors the panel beneath “Pick your path.”\n\nApproved scope and constraints remain in [spec.md](.scratch/pick-your-path/spec.md), design rationale in [map.md](.scratch/pick-your-path/map.md), and implementation record in [ticket 01](.scratch/pick-your-path/issues/01-header-workflow-picker.md). Dashboard and setup renderer journeys passed, covering desktop and side-tab-like Electron modes. No live VS Code host was tested; this was previously disclosed and is not a blocker under the agreed test seam. No open scope questions.\n\nReview point: `1158705e96dcee26db7c8157461bf595a95cd086` on `pick-your-path`. No files changed or committed during this review. The unrelated dashboard state remains uncommitted."
         }
       ],
-      "status": "awaiting-confirmation",
-      "messageId": "5d79d5e3-ab25-40be-9aa0-2e0e85cd899d",
+      "status": "ready",
+      "messageId": null,
       "error": null,
       "targetBranch": "main",
       "workflowBranch": "pick-your-path",
       "sessionId": "723f8b48-2380-45a3-b04c-d8d16c0a1d0b",
-      "trackerFolder": ".scratch/pick-your-path"
+      "trackerFolder": ".scratch/pick-your-path",
+      "completionSummary": ".scratch/pick-your-path/issues/workflow-completion-summary.md"
     }
   ]
 }
