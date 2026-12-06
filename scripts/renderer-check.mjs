@@ -3532,6 +3532,21 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
     await activeDelegates(0, []);
     assert.equal(await contents.executeJavaScript(`Array.from(document.querySelectorAll('#chat-log [data-launch-state]'))
         .find(row => row.querySelector('.chat-tool-summary')?.textContent === 'Subagent')?.dataset.launchState`), 'failed');
+    emit('user.message', { content: 'Continue after failure.' }, undefined, 'resumed-agent');
+    await activeDelegates(1, ['Subagent']);
+    emit('session.resume', { interrupted: false });
+    await activeDelegates(1, ['Subagent']);
+    emit('session.resume', { interrupted: true });
+    await activeDelegates(0, []);
+    assert.equal(await contents.executeJavaScript(`Array.from(document.querySelectorAll('#chat-log [data-launch-state]'))
+        .find(row => row.querySelector('.chat-tool-summary')?.textContent === 'Subagent')?.dataset.launchState`), 'cancelled');
+    await contents.executeJavaScript(`document.querySelector('#chat-close').click()`);
+    await open();
+    await activeDelegates(0, []);
+    delegate('Replacement assignment', 'Replacement assignment', undefined, 'replacement-agent');
+    await activeDelegates(1, ['Replacement assignment']);
+    emit('subagent.completed', { toolCallId: 'Replacement assignment' }, undefined, 'replacement-agent');
+    await activeDelegates(0, []);
 
     const sdkOffer = { requestId: 'sdk-download', title: '.NET 10 SDK', reason: 'Roslyn needs an SDK.', source: 'Microsoft' };
     const sdkCard = '#chat-pending-requests .chat-card.download';

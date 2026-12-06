@@ -203,6 +203,9 @@ const eventPolicy = new Map([
     }))],
     ['session.mode_changed', rule(data => ({ mode: data.newMode }))],
     ['session.permissions_changed', rule(data => data.mode ? { permissionMode: data.mode } : null)],
+    ['session.resume', rule(data => ({
+        interrupted: data.sessionWasActive !== true && data.continuePendingWork !== true
+    }))],
     ['session.title_changed', rule(data => ({ title: data.title }))],
     ['assistant.turn_end', rule(empty, { mainOnly: true })],
     ['assistant.turn_start', rule(empty)],

@@ -1631,6 +1631,12 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
             case 'system.notification':
                 if (target.renderEvent(event)) syncWorkingIndicator();
                 break;
+            case 'session.resume':
+                if (data.interrupted) {
+                    target.cancelRunningSubagents(event.timestamp);
+                    syncWorkingIndicator();
+                }
+                break;
             case 'permission.requested':
                 if (data.assisted?.recommendation === 'approve') {
                     if (!data.delegated) {

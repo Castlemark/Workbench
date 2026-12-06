@@ -4459,6 +4459,14 @@ test('agent lifecycle notifications preserve only lifecycle metadata', () => {
     assert.equal(normalize({ type: 'shell_completed', shellId: 'shell' }), null);
 });
 
+test('session resume distinguishes interrupted work from retained live work', () => {
+    const normalize = data => normalizeEvent({ type: 'session.resume', data }).data;
+    assert.deepEqual(normalize({ sessionWasActive: false }), { interrupted: true });
+    assert.deepEqual(normalize({ sessionWasActive: true }), { interrupted: false });
+    assert.deepEqual(normalize({ continuePendingWork: true }), { interrupted: false });
+    assert.deepEqual(normalize({}), { interrupted: true });
+});
+
 test('subagent chat retains scoped prompts, summaries, bounded replies, and tool results', () => {
     const prompt = normalizeEvent({ type: 'user.message', agentId: 'sub', data: { content: 'Check the patch' } });
     assert.equal(prompt.agentId, 'sub');
