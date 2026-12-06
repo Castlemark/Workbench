@@ -6,8 +6,6 @@
 
 **Status:** resolved
 
-**Worktree:** C:\Users\Marc\Git\workbench-wayfinder-03
-
 - [x] Charting automatically launches research identified in the map, using the existing claim and safe-update behavior.
 - [x] Completed findings are saved locally, linked from their tickets, and reflected in the map; the ticket is resolved only after its result is safely recorded.
 - [x] Pending, failed, or interrupted research remains unresolved and visible, with errors reported rather than treated as answers.
