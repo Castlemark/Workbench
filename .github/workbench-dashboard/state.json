@@ -1,7 +1,7 @@
 {
   "format": "workbench-dashboard",
   "version": 2,
-  "revision": 283,
+  "revision": 284,
   "items": [
     {
       "id": "6507286d-4dbe-4813-af45-c872ca1dee2e",
@@ -613,6 +613,18 @@
       "sessionId": "868b5aa1-9167-4d05-a194-4ed5f2da086d",
       "trackerFolder": ".scratch/commit-convention",
       "completionSummary": ".scratch/commit-convention/issues/workflow-completion-summary.md"
+    },
+    {
+      "id": "988d316c-b35e-4733-838d-ab151f32abba",
+      "workflow": "feature",
+      "title": "Move Pick your path to the header",
+      "updatedAt": "2026-12-06T16:15:09.659Z",
+      "context": "Put the Pick your path entry point in the Workbench header and show its\nworkflow choices in a panel.\n\n",
+      "currentStepId": "shape",
+      "history": [],
+      "status": "ready",
+      "messageId": null,
+      "error": null
     }
   ]
 }
