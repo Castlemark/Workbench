@@ -4058,6 +4058,93 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
         return [tickets.open, graph.querySelectorAll('.ticket-graph-node').length, Boolean(edge),
             ${firstTicket}.dataset.state];
     })()`), [true, 10, true, 'ready'], 'Implementation opens the dependency graph with every ticket');
+    const arrowGeometry = await contents.executeJavaScript(`(async () => {
+        const { createTicketGraph } = await import('/graph.mjs');
+        const tickets = document.querySelector('#chat-tickets');
+        const panel = tickets.cloneNode(false);
+        panel.open = true;
+        panel.append(tickets.querySelector('summary').cloneNode(true));
+        tickets.after(panel);
+        const previousMotion = document.documentElement.dataset.motionPreference;
+        document.documentElement.dataset.motionPreference = 'reduce';
+        try {
+            const blockers = [[], [1], [1, 2], [2], [1], [2, 3, 4, 5]];
+            const fixtureTickets = blockers.map((blockedBy, index) => ({
+                source: String(index + 1), number: index + 1, title: 'Ticket', status: 'ready', blockedBy
+            }));
+            const paint = createTicketGraph(panel, () => {});
+            paint(fixtureTickets);
+            const graph = panel.querySelector('.workflow-graph');
+            const cards = [...graph.querySelectorAll('.ticket-graph-node')];
+            const occupied = new Map();
+            const visibleCrossings = new Set();
+            for (const edge of graph.querySelectorAll('.graph-edge')) {
+                const path = edge.querySelector('path');
+                for (let distance = 0; distance <= path.getTotalLength(); distance++) {
+                    const point = path.getPointAtLength(distance);
+                    const pixel = Math.round(point.x) + ',' + Math.round(point.y);
+                    const previous = occupied.get(pixel);
+                    const name = edge.dataset.from + '->' + edge.dataset.to;
+                    if (previous && previous !== name) visibleCrossings.add(previous + ' and ' + name);
+                    occupied.set(pixel, name);
+                    for (const card of cards) {
+                        if ([edge.dataset.from, edge.dataset.to].includes(card.dataset.ticketSource)) continue;
+                        if (point.x > card.offsetLeft && point.x < card.offsetLeft + card.offsetWidth
+                            && point.y > card.offsetTop && point.y < card.offsetTop + card.offsetHeight) {
+                            return { crossing: edge.dataset.from + ' -> ' + edge.dataset.to + ' crosses ' + card.dataset.ticketSource };
+                        }
+                    }
+                }
+            }
+            const straight = [['2', '3'], ['3', '6']].map(([from, to]) =>
+                !graph.querySelector('.graph-edge[data-from="' + from + '"][data-to="' + to + '"] path').getAttribute('d').includes('Q'));
+            const shortShafts = [...graph.querySelectorAll('.graph-edge > path')].flatMap(path => {
+                const commands = [...path.getAttribute('d').matchAll(/([MLQ]) ([^MLQ]+)/g)]
+                    .map(([, command, value]) => ({ command, point: value.trim().split(/\\s+/).map(Number).slice(-2) }));
+                const before = commands.at(-2);
+                const end = commands.at(-1).point;
+                const shaft = Math.hypot(end[0] - before.point[0], end[1] - before.point[1]);
+                return before.command === 'Q' && (!Number.isFinite(shaft) || shaft < 10)
+                    ? [path.parentElement.dataset.from + ' -> ' + path.parentElement.dataset.to] : [];
+            });
+            const node = source => cards.find(card => card.dataset.ticketSource === source);
+            const highlighted = () => [...graph.querySelectorAll('.ticket-edge-highlight')]
+                .map(edge => edge.dataset.from + '->' + edge.dataset.to).sort();
+            node('1').querySelector('a').focus();
+            const focused = highlighted();
+            node('3').dispatchEvent(new PointerEvent('pointerenter', { pointerType: 'mouse' }));
+            const hovered = highlighted();
+            const faded = getComputedStyle(graph.querySelector('.graph-edge[data-from="1"][data-to="2"]')).opacity;
+            const reducedMotion = getComputedStyle(graph.querySelector('.graph-edge')).transitionDuration;
+            node('3').dispatchEvent(new PointerEvent('pointerleave', { pointerType: 'mouse' }));
+            const restored = highlighted();
+            node('3').querySelector('a').focus();
+            paint(fixtureTickets.map(ticket => ticket.source === '3' ? { ...ticket, status: 'in-progress' } : ticket));
+            const updated = highlighted();
+            node('3').querySelector('a').blur();
+            const cleared = [graph.classList.contains('has-ticket-highlight'), highlighted()];
+            node('3').dispatchEvent(new PointerEvent('pointerenter', { pointerType: 'touch' }));
+            const touch = graph.classList.contains('has-ticket-highlight');
+            return { crossing: null, visibleCrossings: [...visibleCrossings], straight, shortShafts,
+                focused, hovered, faded, reducedMotion, restored, updated, cleared, touch };
+        } finally {
+            if (previousMotion === undefined) delete document.documentElement.dataset.motionPreference;
+            else document.documentElement.dataset.motionPreference = previousMotion;
+            panel.remove();
+        }
+    })()`);
+    assert.equal(arrowGeometry.crossing, null, 'Rendered ticket connectors do not pass behind unrelated cards');
+    assert.deepEqual(arrowGeometry.visibleCrossings, [], 'Rendered ticket connectors do not cross in the Wayfinder graph');
+    assert.deepEqual(arrowGeometry.straight, [true, true], 'Aligned ticket connectors use straight lanes');
+    assert.deepEqual(arrowGeometry.shortShafts, [], 'Ticket connectors leave room before their arrowheads');
+    assert.deepEqual(arrowGeometry.focused, ['1->2', '1->3', '1->5'], 'Keyboard focus highlights a ticket’s connections');
+    assert.deepEqual(arrowGeometry.hovered, ['1->3', '2->3', '3->6'], 'Pointer hover highlights only the hovered ticket’s connections');
+    assert.equal(arrowGeometry.faded, '0.16', 'Unrelated connections are de-emphasized');
+    assert.equal(arrowGeometry.reducedMotion, '0s', 'Reduced motion removes the highlight transition');
+    assert.deepEqual(arrowGeometry.restored, arrowGeometry.focused, 'Leaving a ticket restores keyboard focus highlighting');
+    assert.deepEqual(arrowGeometry.updated, arrowGeometry.hovered, 'Status refresh preserves the highlighted connections');
+    assert.deepEqual(arrowGeometry.cleared, [false, []], 'Leaving and blurring clears the highlight');
+    assert.equal(arrowGeometry.touch, false, 'Touch pointer entry does not leave a hover highlight behind');
     const ticketArrowEnds = await contents.executeJavaScript(`(() => {
         const path = document.querySelector('#chat-tickets .graph-edge[data-to=".scratch/fixture/issues/4-ticket.md"] > path');
         return (${arrowEndLengths})(path);

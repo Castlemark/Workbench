@@ -9,10 +9,13 @@
 .graph-edge > path { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .graph-edge.taken > path { stroke-width: 3; }
 .graph-edge.skipped > path { stroke-dasharray: 0 5; }
+.has-ticket-highlight .graph-edge:not(.ticket-edge-highlight) { opacity: .16; }
+.ticket-edge-highlight > path { stroke-width: 3; }
 .graph-edge > .graph-transition-flow { stroke: oklch(from currentColor 0.42 0.13 calc(h + 180)); stroke-width: 2; stroke-dasharray: 8 20; }
 @container workbench-motion style(--motion: full) {
     .graph-transition-flow { animation: graph-transition-flow 1s linear infinite; }
     .graph-transition-flow[data-motion-offscreen] { animation-play-state: paused; }
+    .ticket-graph-viewport .graph-edge { transition: opacity var(--fold-duration) var(--fold-easing); }
 }
 @keyframes graph-transition-flow { to { stroke-dashoffset: -28; } }
 .graph-arrow > path { fill: currentColor; }

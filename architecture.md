@@ -139,6 +139,12 @@ and auxiliary transcripts still render synchronously.
 
 Backward workflow arrows run below cards within their horizontal span, so
 an expanded ticket list elsewhere does not push a review loop down.
+Ticket and workflow connectors share card-avoiding routing, with separate
+ports and lanes where practical to keep dependencies distinguishable. The
+router prefers fewer crossings and can connect on different card sides.
+Aligned connectors use straight lanes when available, and bends leave space
+before arrowheads. Hovering a ticket or focusing its link highlights its direct
+connections; unrelated connections fade, without motion in reduced-motion mode.
 Attachment previews use the transcript disclosure. An opened image preview
 reserves its frame before loading the bytes, so decoding does not resize the row.
 

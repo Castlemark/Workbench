@@ -1,7 +1,7 @@
 {
   "format": "workbench-dashboard",
   "version": 2,
-  "revision": 318,
+  "revision": 327,
   "items": [
     {
       "id": "6507286d-4dbe-4813-af45-c872ca1dee2e",
@@ -690,13 +690,42 @@
       "id": "77c53f74-278d-404e-9f5e-bda64ff14eb4",
       "workflow": "feature",
       "title": "Add a Wayfinder workflow",
-      "updatedAt": "2026-12-06T17:46:25.717Z",
+      "updatedAt": "2026-12-06T17:59:09.071Z",
       "context": "\nOffer Wayfinder as a workflow users can select in Workbench. Make a proposal that i have to accept as to how the loop will look. My intention is that users should use this workflow when they need to define what needs to be accomplished to reach a goal. You may look online for resources, official and unnoficial\n\n",
-      "currentStepId": "shape",
-      "history": [],
-      "status": "ready",
+      "currentStepId": "tickets",
+      "history": [
+        {
+          "stepId": "shape",
+          "nextStepId": "spec",
+          "confirmedAt": "2026-12-06T17:56:30.388Z",
+          "notes": "## Agreed scope\n\nAdd Wayfinder to the workflow catalog. Each effort defines its own destination; Wayfinder resolves decisions needed to reach it, rather than doing the destination work.\n\n- Chart the destination, decision tickets, dependencies, and fog. If the route is already clear, finish without a map.\n- Automatically run research identified during charting. Keep findings local and linked; unfinished or failed research remains open. Do not automatically push research branches.\n- Offer two alternative states: resolve one ready decision, or resolve independent ready decisions in parallel. Either can repeat or switch to the other. The single-ticket default is the lowest-numbered ready, unclaimed ticket; the user may request another ready ticket.\n- Parallel agents claim tickets before work and coordinate shared-map updates without losing changes. Human-in-the-loop decisions require the user's actual input.\n- Finish only when no in-scope decisions or fog remain. Report blocked or unfinished work honestly; abandoning is not completion. Provide a linked handoff without automatically starting implementation or another workflow.\n- Reuse the existing ticket graph and live activity display. Saved Wayfinder plans must reopen as Wayfinder workflows. Maintain desktop and VS Code runtime parity.\n\nThe parallel-state decision supersedes the earlier one-ordinary-decision-per-step proposal.\n\n## References and next step\n\n- Existing workflow definitions: `src\\workflows.mjs`; tracker conventions: `docs\\agents\\issue-tracker.md`.\n- Existing ticket display: `src\\chat.mjs`; tracker discovery: `src\\project-workflows.mjs`.\n- Upstream [Wayfinder skill](https://github.com/mattpocock/skills/blob/main/skills/engineering/wayfinder/SKILL.md); its automatic research branch-pushing behavior is explicitly excluded.\n- Define safe parallel claims and map updates, blocked/failure handling, reopening, no-map completion, and user-confirmed transitions in the spec. Verify these alongside catalog selection, ticket display, local research persistence, and runtime parity.\n- No tracker was created for this work item. No implementation was performed.\n- Glossary change committed on `wayfinder`: `b3ef37ab57c553331e8178b7617da395731878e0`."
+        },
+        {
+          "stepId": "spec",
+          "nextStepId": "tickets",
+          "confirmedAt": "2026-12-06T17:57:58.877Z",
+          "notes": "Approved spec: .scratch/wayfinder/spec.md. Slice it into tickets next; it records the accepted loop, exclusions, concurrency constraints, reopening behavior, and testing seams.\n\nCommit on wayfinder: f50c52e4edbd3f921290460b8723bc1164807535. No implementation was performed."
+        }
+      ],
+      "status": "choosing",
       "messageId": null,
-      "error": null
+      "error": null,
+      "targetBranch": "main",
+      "workflowBranch": "wayfinder",
+      "sessionId": "71f653e1-8b3d-426c-8253-71f3bb25efe2",
+      "trackerFolder": ".scratch/wayfinder",
+      "chatRestore": {
+        "id": "86458830-84c2-4fc9-9020-a9280120cab0",
+        "sessionId": "71f653e1-8b3d-426c-8253-71f3bb25efe2",
+        "stepId": "tickets",
+        "status": "awaiting-confirmation",
+        "messageId": "c1c78b82-04ea-46a2-92c5-f44a65c21ef0",
+        "error": null
+      },
+      "pendingOutcome": {
+        "confirmedAt": "2026-12-06T17:59:09.035Z",
+        "notes": "Approved scope and testing seams: .scratch/wayfinder/spec.md. Tickets: .scratch/wayfinder/issues/. Ticket 01 is the initial unblocked frontier; follow each ticket's blocking edges.\n\nNo implementation was performed. Tickets committed on wayfinder: 093a1d2468e081976dd793855a70a95babe5f728."
+      }
     }
   ]
 }
