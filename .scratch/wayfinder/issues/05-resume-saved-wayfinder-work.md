@@ -6,8 +6,6 @@
 
 **Status:** resolved
 
-**Worktree:** C:\Users\Marc\Git\workbench-wayfinder-05
-
 - [x] Saved Wayfinder maps are discovered and presented as Wayfinder rather than as another workflow, and saved dashboard work resumes after reopening Workbench.
 - [x] Reconstructed progress is supported by saved evidence and distinguishes inferred transitions from user-confirmed transitions; reopening does not invent confirmation.
 - [x] Empty ticket lists, resolved tickets with remaining fog, blocked work, and incomplete or uncertain records are not inferred to be successfully complete.
