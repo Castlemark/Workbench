@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately).
 
-**Status:** claimed
+**Status:** resolved
 
 - [ ] Group `feat`, `fix`, and `perf` commits under Features, Fixes, and Performance. Omit recognized routine types `docs`, `test`, `refactor`, `build`, `ci`, `chore`, and `style`, except when marked as breaking.
 - [ ] Place unrecognized subjects and `revert` commits under Other changes. Until ticket 02 provides the dedicated section, retain all header- or footer-marked breaking commits under Other changes, including their footer explanation where present, rather than hiding or duplicating them.

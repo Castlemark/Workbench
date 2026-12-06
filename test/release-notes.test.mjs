@@ -69,6 +69,29 @@ test('desktop release notes group conventional commits and preserve fallbacks', 
     }
 });
 
+test('desktop release notes place header and footer breaking changes in one dedicated section', async () => {
+    const { root, git } = await createRepository();
+    try {
+        await commit(git, root, 'feat!: remove legacy login');
+        await commit(git, root, 'chore(core): replace storage\n\nBREAKING CHANGE: local data moves to a new directory\nBack up the old directory.');
+        await commit(git, root, 'fix(api)!: change response format\n\nBREAKING-CHANGE: clients must use the versioned endpoint\nMigrate integrations within 30 days.');
+        await commit(git, root, 'docs: update guide');
+
+        const notes = await generate(root);
+        assert.match(notes, /### Breaking changes\n/);
+        assert.match(notes, /- remove legacy login \(`[^`]+`\)/);
+        assert.match(notes, /- replace storage \(core\) \(`[^`]+`\) — BREAKING CHANGE: local data moves to a new directory\n  Back up the old directory\./);
+        assert.match(notes, /- change response format \(api\) \(`[^`]+`\) — BREAKING CHANGE: clients must use the versioned endpoint\n  Migrate integrations within 30 days\./);
+        assert.doesNotMatch(notes, /update guide/);
+        assert.doesNotMatch(notes, /- remove legacy login.*— BREAKING CHANGE:/);
+        assert.equal((notes.match(/replace storage/g) || []).length, 1);
+        assert.equal((notes.match(/change response format/g) || []).length, 1);
+        assert.equal((notes.match(/remove legacy login/g) || []).length, 1);
+    } finally {
+        await rm(root, { recursive: true, force: true });
+    }
+});
+
 test('desktop release notes use the latest stable tag and exclude merge commits', async () => {
     const { root, git } = await createRepository();
     try {

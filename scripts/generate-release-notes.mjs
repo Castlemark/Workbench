@@ -21,6 +21,7 @@ const range = previousTag ? `${previousTag}..HEAD` : 'HEAD';
 const log = git(['log', '--no-merges', '--format=%H%x1f%h%x1f%B%x1e', range]);
 
 const sections = {
+    'Breaking changes': [],
     Features: [],
     Fixes: [],
     Performance: [],
@@ -41,11 +42,14 @@ for (const record of log.split('\x1e').filter(record => record.trim())) {
     const type = commit.type?.toLowerCase() ?? null;
     const scope = commit.scope ? ` (${commit.scope})` : '';
     const subject = commit.subject ?? message.split(/\r?\n/, 1)[0];
-    const breakingNotes = commit.notes.filter(note => /^BREAKING(?: CHANGE|-CHANGE)$/i.test(note.title));
+    const hasBreakingFooter = /^BREAKING(?: CHANGE|-CHANGE):/mi.test(message);
+    const breakingNotes = hasBreakingFooter
+        ? commit.notes.filter(note => /^BREAKING(?: CHANGE|-CHANGE)$/i.test(note.title))
+        : [];
 
     let section = null;
     if (breaking) {
-        section = 'Other changes';
+        section = 'Breaking changes';
     } else if (type === 'feat') {
         section = 'Features';
     } else if (type === 'fix') {

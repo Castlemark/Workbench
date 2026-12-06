@@ -4,7 +4,7 @@
 
 **Blocked by:** 01: Group traceable desktop release notes.
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] Place commits marked breaking by a header `!` or a `BREAKING CHANGE:` footer in a dedicated Breaking changes section, including otherwise omitted internal types.
 - [ ] Include the footer explanation and migration guidance when present. A header marker without a footer remains visible.
