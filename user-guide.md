@@ -409,10 +409,9 @@ with a small margin above and below. It fades and slides in and out unless
 reduced motion is enabled. Closing the popup itself does not change session
 status. Only starting the selected next step or reopening its active session
 enables chat interaction.
-The dashboard never commits, pushes, or opens PRs on its own. In **Fix review
-findings**, the agent follows the chat's permission mode for the local fix
-commit. Other workflow step prompts require separate approval for commits,
-pushes, publishing, and PR creation.
+Step prompts tell the agent to commit approved, in-scope changes locally on the
+workflow branch under the chat's permission mode. They do not authorize pushes,
+publishing, or PR creation; delivery is a separate action.
 
 The skills must be available to the Copilot CLI (for example through the
 `mattpocock-skills` plugin). If a skill is unavailable, the agent is instructed to
@@ -735,11 +734,11 @@ handoff records the commit SHA or reports what remains uncommitted and why.
 Steps without a specific commit rule follow the same local-only default when
 they produce user-approved changes within their scope. For example, shaping
 can commit a glossary update or a decision record; a discussion with no file
-changes skips the commit. Code review remains read-only. These steps do not
-push, publish, or open a PR. Implementation steps still require separate
-explicit approval for commits and those delivery actions.
-`implement-spec` normally uses integration branches, worktrees, commits, and merges;
-its prompt requires approval for those operations rather than bypassing that policy.
+changes skips the commit. Code review remains read-only. Implementation steps
+use the same local commit policy: no separate chat approval is needed unless
+the active permission mode requires it. Step prompts do not authorize pushing,
+publishing, or opening a PR. The whole-spec step still asks for any required
+approval for branch and merge operations.
 
 ## Progress and persistence
 

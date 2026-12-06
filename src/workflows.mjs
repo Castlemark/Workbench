@@ -1,7 +1,6 @@
 import { outcomeLines } from './insights.mjs';
 
 const stepSkillsWithInput = new Set(['grill-me', 'grill-with-docs']);
-const implementationSteps = new Set(['implement', 'implement-spec', 'optimize', 'simplify']);
 
 export function acceptsStepSkillInput(skill) {
     return stepSkillsWithInput.has(skill?.split(':').at(-1));
@@ -18,7 +17,7 @@ const implementation = (column, row) => [
     step('implement', 'Implement one ticket', 'implement',
         'Implement exactly one ready, unblocked ticket using TDD and verification. Record the ticket reference and remaining frontier. Stop after that ticket; the user chooses whether to repeat for another ticket or proceed to review once all tickets are implemented.', column, row),
     step('implement-spec', 'Implement whole spec', 'implement-spec',
-        'Implement the entire approved spec and its ticket dependency graph. This is the whole-spec orchestration path, not a one-ticket run. Ask for any missing approval required for branches, commits, merges or PR operations before performing those operations.', column, row + 2)
+        'Implement the entire approved spec and its ticket dependency graph. This is the whole-spec orchestration path, not a one-ticket run. Follow the local commit policy below and ask for any missing approval required for branch or merge operations before performing them.', column, row + 2)
 ];
 const review = (column, row) => [
     step('review', 'Code review', 'mattpocock-skills:code-review',
@@ -141,7 +140,6 @@ export function inferWorkflowProgress(workflow, completedSteps, knownNext) {
 export function skillPrompt(work, current, artifact) {
     const artifactStep = current.id === 'spec' || current.id === 'tickets';
     const commitScope = artifactStep ? 'approved artifacts' : current.id === 'fix' ? 'review fixes' : undefined;
-    const defaultCommit = !commitScope && !implementationSteps.has(current.id);
     const localCommitPolicy = 'For the local commit, follow the active chat permission mode and its tool approval prompts. Do not ask for separate approval in chat unless the permission policy requires it. Do not push, publish, or open a PR as part of this step.';
     return [
         `The user clicked "${current.title}" in Workbench, which invoked the "${current.skill}" skill for this work item. Follow that skill's instructions.`,
@@ -177,16 +175,14 @@ export function skillPrompt(work, current, artifact) {
         'If this step created or identified the workflow tracker, put its project-relative folder on the first line inside the handoff block as `Tracker folder: .scratch/<folder>`. Use the actual folder containing the spec or map, not an issues subdirectory or a file path.',
         'Record the decisions and rationale the next step needs: agreed scope and exclusions, constraints and edge cases, open questions, testing approach or verification results, and relevant artifact paths. Distinguish agreed decisions from proposals and say when a decision supersedes an earlier one. Link to specs, tickets, or ADRs rather than repeating them; do not rely on details that only exist in chat.',
         'Run this step only. Stop at its completion boundary; the user confirms completion in the dashboard. Do not update dashboard progress yourself.',
-        ...(defaultCommit ? [
+        ...(!commitScope ? [
             'If this step produced user-approved changes within its allowed scope, commit only those changes locally before handing off. This does not authorize file edits beyond the step instructions. Exclude the dashboard artifact and unrelated changes, including already-staged files. If nothing changed, skip the commit.',
             work.workflowBranch
                 ? `Make that local commit on ${JSON.stringify(work.workflowBranch)}, the workflow branch. Do not commit on a different branch.`
                 : 'If there are changes to commit but no workflow branch is recorded, report that as a blocker instead of committing on the current branch.',
             'Record the commit SHA in the handoff, or explain what remains uncommitted and why.'
         ] : []),
-        commitScope || defaultCommit
-            ? localCommitPolicy
-            : 'Do not commit, push, publish, or open a PR without separate explicit user approval, even if a skill normally includes that action.',
+        localCommitPolicy,
         ...(work.history.some(entry => entry.notes || entry.evidence) ? [
             'Outcomes confirmed by the user in earlier steps:',
             outcomeLines(work, workflowFor(work.workflow)).join('\n')
