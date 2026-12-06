@@ -219,7 +219,13 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
             loadMedia: ({ sessionId, id }) => request(`agent/media?${new URLSearchParams({ sessionId, id })}`, undefined, { blob: true })
         });
     const ticketPanel = $('#chat-tickets');
-    const renderTickets = createTicketGraph(ticketPanel, attachTicketPreview);
+    const renderTickets = createTicketGraph(ticketPanel, attachTicketPreview, sessionId => {
+        const work = context?.latestWork;
+        if (!work || !context.batchStep || !context.batchWorkflow || !sessionId) return;
+        const parent = context.batchParent ?? { work, step: context.batchStep,
+            workflow: context.batchWorkflow, finish, presentation: context.presentation };
+        void openLive({ ...parent, work: { ...work, sessionId }, finish: null, batchParent: parent });
+    });
     const pendingRequests = $('#chat-pending-requests');
     const updatePendingRequests = createPendingRequests($('#chat-pending-reveal'), pendingRequests, {
         getView: () => view,
@@ -1943,6 +1949,10 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
         session.reset();
         $('#chat-eyebrow').textContent = `${workflow.title.toUpperCase()} / ${step ? `${step.title.toUpperCase()} \u00b7 /${step.skill}` : 'CHAT'}`;
         $('#chat-title').textContent = work.title;
+        context.latestWork = work;
+        context.batchStep = step;
+        context.batchWorkflow = workflow;
+        $('#chat-wayfinder-return').hidden = !context.batchParent;
         dialog.dataset.presentation = presentation;
         dialog.className = `chat-dialog chat-frame ${workflow.accent}`;
         dialog.setAttribute('closedby', presentation === 'inline' ? 'none' : 'any');
@@ -1972,11 +1982,16 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
     function updateTickets(items) {
         if (!dialog.open || !context || context.setup) return;
         const work = items.find(item => item.id === context.workId);
+        if (work) context.latestWork = work;
         syncRestore(work);
         const live = isTicketImplementation() && !work?.closed && (context.starting || work?.currentStepId === context.stepId);
         if (context.liveTickets !== live) ticketPanel.open = live;
         context.liveTickets = live;
-        renderTickets(work?.project?.tickets ?? [], live);
+        const claims = work?.wayfinderParallelClaims ?? [];
+        renderTickets((work?.project?.tickets ?? []).map(ticket => {
+            const claim = claims.find(item => item.source === ticket.source);
+            return claim ? { ...ticket, parallelActivity: { status: claim.status, error: claim.error, sessionId: claim.sessionId } } : ticket;
+        }), live);
         renderTrackerFolder(currentActions().panel === 'complete');
         placeSubagentPreview();
     }
@@ -2058,7 +2073,7 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
         context = {
             workId: work.id, workflowId: workflow.id, stepId: step.id, sessionId: null, previousSessionId: work.sessionId ?? null,
             previousStepTitle: workflow.steps.find(candidate => candidate.id === previousStepId)?.title,
-            sessionChoice: work.sessionId ? 'continue' : 'new', start, checkSession, skill: step.skill,
+            sessionChoice: workflow.id === 'wayfinder' && step.id === 'parallel' ? 'new' : work.sessionId ? 'continue' : 'new', start, checkSession, skill: step.skill,
             starting: true, setup, presentation, needsBranch, readOnly: !setup && !canStartChat(work, step, workflow)
         };
         finish = !context.readOnly && onFinish ? { ...onFinish, status: 'awaiting-confirmation' } : null;
@@ -2066,6 +2081,10 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
         $('#chat-start').hidden = false;
         const ticketRow = $('#chat-wayfinder-ticket');
         const ticketChoice = $('#chat-wayfinder-ticket-choice');
+        const humanInputs = $('#chat-wayfinder-human-inputs');
+        const humanFields = humanInputs.querySelector('div');
+        humanFields.replaceChildren();
+        humanInputs.hidden = true;
         ticketRow.hidden = workflow.id !== 'wayfinder' || step.id !== 'one';
         ticketChoice.replaceChildren(new Option('Lowest-numbered ready decision', ''));
         if (!ticketRow.hidden) {
@@ -2076,7 +2095,24 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
                 ticketChoice.add(new Option(`${ticket.number}: ${ticket.title}`, ticket.source));
             }
         }
-        $('#chat-session-choice').hidden = !context.previousSessionId;
+        if (workflow.id === 'wayfinder' && step.id === 'parallel') {
+            const tickets = work.project?.tickets ?? [];
+            for (const ticket of tickets.filter(ticket => (['grilling', 'prototype'].includes(ticket.type) || ticket.status === 'ready-for-human')
+                && ['open', 'ready', 'ready-for-agent', 'ready-for-human'].includes(ticket.status)
+                && (ticket.blockedBy ?? []).every(number => tickets.find(candidate => candidate.number === number)?.status === 'resolved'))) {
+                const label = element('label', `${ticket.number}: ${ticket.title}`);
+                const field = element('textarea');
+                field.id = `chat-wayfinder-human-${ticket.number}`;
+                field.dataset.ticketSource = ticket.source;
+                field.rows = 3;
+                field.maxLength = 12000;
+                field.required = true;
+                label.htmlFor = field.id;
+                humanFields.append(label, field);
+            }
+            humanInputs.hidden = !humanFields.childElementCount;
+        }
+        $('#chat-session-choice').hidden = !context.previousSessionId || (workflow.id === 'wayfinder' && step.id === 'parallel');
         renderSessionChoice();
         $('#chat-prompt').textContent = prompt;
         setSendAction(`/${step.skill}`);
@@ -2096,13 +2132,13 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
         }
     }
 
-    async function openLive({ work, step, workflow, finish: onFinish, readOnly = false, setup = false, presentation = 'modal' }) {
+    async function openLive({ work, step, workflow, finish: onFinish, readOnly = false, setup = false, presentation = 'modal', batchParent }) {
         readOnly = readOnly || (!setup && !canEditLiveChat(work, step));
         if (context?.sessionId === work.sessionId && !context.starting && context.readOnly === readOnly
             && context.presentation === presentation && dialog.open) {
             return;
         }
-        context = { workId: work.id, workflowId: workflow.id, stepId: step?.id, sessionId: work.sessionId, starting: false, readOnly, setup, presentation };
+        context = { workId: work.id, workflowId: workflow.id, stepId: step?.id, sessionId: work.sessionId, starting: false, readOnly, setup, presentation, batchParent };
         finish = readOnly ? null : onFinish ?? null;
         prepare(work, step, workflow);
         syncRestore(work);
@@ -2280,6 +2316,15 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
             askWorkflowBranch(opening);
             return;
         }
+        if (opening.starting && opening.workflowId === 'wayfinder' && opening.stepId === 'parallel') {
+            const missing = [...$('#chat-wayfinder-human-inputs').querySelectorAll('textarea')]
+                .find(field => !field.value.trim());
+            if (missing) {
+                missing.focus();
+                showError('Enter your answer for each human decision before starting.');
+                return;
+            }
+        }
         if ((opening.sessionId || opening.freestyle) && leadingSlash(draft) &&
             skillLookup && skillLookup.sessionId === opening.sessionId && !skillLookup.entries) {
             showError('Wait for slash suggestions to finish loading, then try again.');
@@ -2318,6 +2363,9 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
             if (pendingSkill) {
                 const sessionId = await opening.start({ session: opening.sessionChoice, settings, note: message || undefined,
                     attachments: payload, workflowBranch,
+                    ...(opening.workflowId === 'wayfinder' && opening.stepId === 'parallel'
+                        ? { humanInputs: Object.fromEntries([...$('#chat-wayfinder-human-inputs').querySelectorAll('textarea')]
+                            .map(field => [field.dataset.ticketSource, field.value.trim()])) } : {}),
                     ...(!$('#chat-wayfinder-ticket').hidden && $('#chat-wayfinder-ticket-choice').value
                         ? { ticketSource: $('#chat-wayfinder-ticket-choice').value } : {}) });
                 if (context !== opening || !dialog.open) return;
@@ -2715,6 +2763,12 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
     dialog.addEventListener('animationend', clearEntrance);
     dialog.addEventListener('animationcancel', clearEntrance);
     $('#chat-close').onclick = () => { if (!context?.setup) close(); };
+    $('#chat-wayfinder-return').onclick = () => {
+        const parent = context?.batchParent;
+        if (!parent) return;
+        const work = context.latestWork ?? parent.work;
+        void openLive({ ...parent, work: { ...work, sessionId: parent.work.sessionId } });
+    };
     restoreButton.onclick = async () => {
         const opening = context;
         if (restoreButton.hidden || restoreButton.disabled || !opening?.restoreId) return;

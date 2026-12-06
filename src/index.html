@@ -116,6 +116,7 @@
             <span id="chat-turn-diff" class="chat-turn-diff" hidden></span>
             <span id="chat-status" class="chat-status" role="status" aria-live="polite"></span>
             <button id="chat-freestyle-restart" type="button" class="quiet" hidden>Start fresh</button>
+            <button id="chat-wayfinder-return" type="button" class="quiet" hidden>Return to batch chat</button>
             <button id="chat-close" type="button" class="dialog-close" aria-label="Close chat" autofocus><span class="icon-plus icon-close" aria-hidden="true"></span></button>
         </div>
         <div id="chat-start" class="chat-start" hidden>
@@ -124,6 +125,11 @@
                 <select id="chat-wayfinder-ticket-choice"></select>
                 <p class="hint">Workbench claims the selected decision before starting. Do not edit the same tracker files externally while Workbench saves them.</p>
             </div>
+            <fieldset id="chat-wayfinder-human-inputs" hidden>
+                <legend>Your answers for human decisions</legend>
+                <p class="hint">Provide your answer for each decision before its agent starts. Open the ticket for its question. Do not edit tracker files externally while Workbench saves them.</p>
+                <div></div>
+            </fieldset>
             <details class="chat-prompt-preview">
                 <summary>Skill request that will be sent</summary>
                 <pre id="chat-prompt"></pre>

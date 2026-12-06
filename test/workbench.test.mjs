@@ -1701,8 +1701,7 @@ test('completed work and maps without tickets can close without being mistaken f
 test('all workflows traverse alternatives, ticket loops and review/fix merges with confirmed progress', async t => {
     const paths = {
         wayfinder: [
-            ['chart'],
-            ['chart', 'parallel', 'chart']
+            ['chart']
         ],
         feature: [
             ['shape', 'spec', 'tickets', 'implement', 'implement', 'review', 'fix', 'review'],

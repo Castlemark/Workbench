@@ -93,8 +93,13 @@ function validate(state) {
             || !(work.wayfinderParallelClaims === undefined || (work.workflow === 'wayfinder' && work.currentStepId === 'parallel'
                 && Array.isArray(work.wayfinderParallelClaims) && work.wayfinderParallelClaims.length <= 50
                 && work.wayfinderParallelClaims.every(claim => claim && text(claim.source, 1000)
-                    && text(claim.owner, 100) && text(claim.sessionId, 200)
-                    && typeof claim.contents === 'string')))
+                    && /^[a-f0-9-]{36}$/.test(claim.owner) && /^[\w.-]{1,200}$/.test(claim.sessionId)
+                    && text(claim.contents, 100000, true)
+                    && (claim.status === undefined || ['pending', 'running', 'completed', 'failed', 'interrupted'].includes(claim.status))
+                    && (claim.humanRequired === undefined || typeof claim.humanRequired === 'boolean')
+                    && (claim.humanInput === undefined || text(claim.humanInput, 12000))
+                    && (claim.messageId === undefined || text(claim.messageId, 500))
+                    && (claim.error === undefined || text(claim.error, 4000)))))
             || !(work.wayfinderParallelResults === undefined || (work.workflow === 'wayfinder'
                 && work.currentStepId === 'parallel' && typeof work.wayfinderParallelResults === 'object'
                 && !Array.isArray(work.wayfinderParallelResults)))
@@ -168,7 +173,7 @@ function migrate(state) {
 }
 
 export function createWorkbench(file, send, { projectRoot, jiraBase = null, lockWaitMs = 2000, release = async () => {}, summarize,
-    findStepDelivery, manageWorkflowBranches = false, loadDeliveryMode, saveDeliveryMode } = {}) {
+    findStepDelivery, watchWayfinderSession, manageWorkflowBranches = false, loadDeliveryMode, saveDeliveryMode } = {}) {
     const storage = createDashboardStorage(file, { format: stateFormat, validate, migrate, lockWaitMs });
     const { read, locked, commit } = storage;
 
@@ -262,6 +267,22 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
 
     async function initialize() {
         await storage.initialize();
+        if (watchWayfinderSession) {
+            const state = await read();
+            for (const work of state.items) {
+                for (const claim of work.wayfinderParallelClaims ?? []) {
+                    if (claim.status === 'running' && claim.messageId) {
+                        try {
+                            await observeParallelSession(claim.sessionId, claim.messageId);
+                        } catch (error) {
+                            await recordParallelEvent(claim.sessionId, { type: 'session.error', data: { message: error.message } });
+                        }
+                    } else if (claim.status === 'pending') {
+                        await recordParallelEvent(claim.sessionId, { type: 'abort', data: { message: 'Dispatch interrupted before acknowledgment.' } });
+                    }
+                }
+            }
+        }
         return getState();
     }
 
@@ -494,7 +515,7 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
             const state = await mutationState(input, { delivering: true });
             const work = currentWork(state, input);
             requireValue(work.status === 'ready', 'This step has already been sent or needs delivery recovery.', 'STEP_BUSY');
-            requireValue(!(work.workflow === 'wayfinder' && work.currentStepId === 'parallel'),
+            requireValue(!(work.workflow === 'wayfinder' && work.currentStepId === 'parallel' && !watchWayfinderSession),
                 'Parallel decision dispatch is unavailable: Workbench cannot yet start and monitor the requested subagent batch. Choose the single-decision path instead.',
                 'PARALLEL_UNAVAILABLE');
             requireValue(input.session !== 'continue' || work.sessionId, 'There is no earlier session to continue.');
@@ -513,7 +534,7 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
             }
             work.status = 'sending';
             work.deliveryAttemptId = randomUUID();
-            work.deliverySessionId = input.session === 'continue' ? work.sessionId : randomUUID();
+            work.deliverySessionId = input.session === 'continue' && step.id !== 'parallel' ? work.sessionId : randomUUID();
             if (work.workflow === 'wayfinder' && step.id === 'one') {
                 const project = linkProjects(state.items, await scan()).projectByWork.get(work.id);
                 requireValue(project, 'Link a Wayfinder tracker before starting a decision.', 'INVALID_STEP');
@@ -531,14 +552,24 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
                 work.trackerFolder = project.folder;
                 const eligible = eligibleWayfinderTickets(project);
                 requireValue(eligible.length, 'There are no ready, unblocked, unclaimed Wayfinder tickets.', 'INVALID_STEP');
+                requireValue(eligible.length <= 50, 'At most 50 decisions can be dispatched in a batch.', 'INVALID_STEP');
                 const claims = [];
                 const failures = [];
                 await withWayfinderLock(projectRoot, project.folder, async current => {
                     for (const { ticket } of eligibleWayfinderTickets(current)) {
+                        if (['grilling', 'prototype'].includes(ticket.type) || ticket.status === 'ready-for-human') {
+                            requireValue(input.humanInputs?.[ticket.source]?.trim(),
+                                `Enter your answer for ${ticket.source} before starting this batch.`, 'HUMAN_INPUT_REQUIRED');
+                        }
+                    }
+                    for (const { ticket } of eligibleWayfinderTickets(current)) {
+                        const humanInput = input.humanInputs?.[ticket.source];
+                        const humanRequired = ['grilling', 'prototype'].includes(ticket.type) || ticket.status === 'ready-for-human';
                         try {
                             const claimed = await claimWayfinderTicket(projectRoot, current, ticket.source, work.deliveryAttemptId);
                             claims.push({ source: claimed.source, owner: work.deliveryAttemptId,
-                                sessionId: work.deliverySessionId, contents: claimed.contents });
+                                sessionId: claims.length ? randomUUID() : work.deliverySessionId, contents: claimed.contents,
+                                status: 'pending', ...(humanInput ? { humanInput } : {}), humanRequired });
                         } catch (error) {
                             failures.push({ source: ticket.source,
                                 message: String(error?.message || error).slice(0, 4000) });
@@ -579,7 +610,7 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
 
     async function deliver(work, step, input) {
         const prompt = `${skillPrompt(work, step, file)}${work.wayfinderClaim
-            ? `\n\nWorkbench claimed decision: ${work.wayfinderClaim.source}. Work only on this ticket. Do not edit the map or decision tickets directly. Submit a structured result using workbench_wayfinder_result. Do not edit tracker files externally while Workbench saves them.`
+            ? `\n\nWorkbench claimed decision: ${work.wayfinderClaim.source}. Work only on this ticket. Do not edit the map or decision tickets directly. Submit a structured result using workbench_wayfinder_result. Do not edit tracker files externally while Workbench saves them.${work.wayfinderClaim.humanInput ? `\n\nActual user input for this decision:\n${work.wayfinderClaim.humanInput}` : ''}`
             : work.wayfinderParallelClaims
             ? `\n\nWorkbench claimed these independent decisions safely: ${work.wayfinderParallelClaims.map(claim => claim.source).join(', ')}.`
                 + ` Dispatch a separate subagent task for each claimed ticket, include the exact Ticket: path in each task prompt, and keep the tasks working concurrently.`
@@ -620,7 +651,7 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
                 if (work.wayfinderClaim && result.sessionId !== work.wayfinderClaim.sessionId) {
                     throw new WorkbenchError('TRACKER_CONFLICT', 'The agent session differs from the claimed decision session. Inspect the claim before retrying.');
                 }
-                if (work.wayfinderParallelClaims?.some(claim => claim.sessionId !== result.sessionId)) {
+                if (work.wayfinderParallelClaims?.length && !work.wayfinderParallelClaims.some(claim => claim.sessionId === result.sessionId)) {
                     throw new WorkbenchError('TRACKER_CONFLICT', 'The agent session differs from the claimed parallel decision sessions. Inspect the claims before retrying.');
                 }
                 delete work.chatRestore;
@@ -652,12 +683,47 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
     }
 
     async function startStep(input) {
-        object(input, ['revision', 'workId', 'stepId', 'session', 'settings', 'note', 'attachments', 'workflowBranch', 'ticketSource']);
+        object(input, ['revision', 'workId', 'stepId', 'session', 'settings', 'note', 'attachments', 'workflowBranch', 'ticketSource', 'humanInputs']);
+        requireValue(input.humanInputs === undefined || (input.humanInputs && typeof input.humanInputs === 'object'
+            && !Array.isArray(input.humanInputs) && Object.keys(input.humanInputs).length <= 50
+            && Object.values(input.humanInputs).every(value => text(value, 12000))), 'Invalid human decision inputs.');
         requireValue(['new', 'continue'].includes(input.session ?? 'new'), 'Choose a new or continued session.');
         requireValue(input.note === undefined || text(input.note, 12000, true), 'The message must be text of at most 12000 characters.');
         requireValue(text(input.workId, 100), 'Work item not found.', 'NOT_FOUND');
         await storage.deliver(input.workId, async () => {
             const { work: checkpoint, step } = await checkpointDelivery(input);
+            if (checkpoint.wayfinderParallelClaims) {
+                const deliveries = await Promise.all(checkpoint.wayfinderParallelClaims.map(async claim => {
+                    const child = { ...checkpoint, wayfinderClaim: claim, deliverySessionId: claim.sessionId, sessionId: null };
+                    const result = await deliver(child, step, { ...input, session: 'new' });
+                    await locked(async () => {
+                        const state = await read();
+                        const work = state.items.find(item => item.id === checkpoint.id);
+                        const active = work?.wayfinderParallelClaims?.find(item => item.sessionId === claim.sessionId);
+                        if (!active) return;
+                        if (result.failure || result.result?.sessionId !== claim.sessionId) {
+                            active.status = 'failed';
+                            active.error = String(result.failure?.message ?? 'Session identity mismatch.').slice(0, 4000);
+                        } else {
+                            active.status = 'running';
+                            active.messageId = result.result.messageId;
+                        }
+                        await commit(state);
+                    });
+                    if (!result.failure && result.result?.sessionId === claim.sessionId) {
+                        try {
+                            await observeParallelSession(claim.sessionId, result.result.messageId);
+                        } catch (error) {
+                            await recordParallelEvent(claim.sessionId, { type: 'session.error', data: { message: error.message } });
+                        }
+                    }
+                    return result;
+                }));
+                const delivered = deliveries.find(item => item.result);
+                await recordDelivery(checkpoint, delivered ?? deliveries[0], false);
+                if (!delivered) throw new WorkbenchError('DELIVERY_FAILED', 'No parallel decision sessions could be started. Claims remain unresolved; recover them before retrying.');
+                return;
+            }
             const delivery = await deliver(checkpoint, step, input);
             await recordDelivery(checkpoint, delivery, input.session === 'continue');
             const { failure } = delivery;
@@ -671,6 +737,39 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
             }
         });
         return getState();
+    }
+
+    async function observeParallelSession(sessionId, messageId) {
+        await watchWayfinderSession(sessionId, event => {
+            let events = [event];
+            if (event.type === 'workbench.snapshot') {
+                const history = event.data.events ?? [];
+                const index = history.findIndex(item => item.type === 'user.message' && item.id === messageId);
+                events = index < 0 ? [] : history.slice(index + 1);
+            }
+            for (const item of events) {
+                if (!item.agentId && !item.data?.parentToolCallId && ['session.idle', 'session.error', 'abort'].includes(item.type)) {
+                    void recordParallelEvent(sessionId, item).catch(() => {});
+                }
+            }
+        });
+    }
+
+    async function recordParallelEvent(sessionId, event) {
+        await locked(async () => {
+            const state = await read();
+            const work = state.items.find(item => item.wayfinderParallelClaims?.some(claim => claim.sessionId === sessionId));
+            const claim = work?.wayfinderParallelClaims?.find(item => item.sessionId === sessionId);
+            if (!claim || !['pending', 'running'].includes(claim.status)) return;
+            if (event.type === 'session.idle') {
+                claim.status = work.wayfinderParallelResults?.[claim.source] ? 'completed' : 'failed';
+                if (claim.status === 'failed') claim.error = 'Session finished without submitting a decision result.';
+            } else {
+                claim.status = event.type === 'abort' ? 'interrupted' : 'failed';
+                claim.error = String(event.data?.message || event.type).slice(0, 4000);
+            }
+            await commit(state);
+        });
     }
 
     function outcomeOf(input) {
@@ -695,7 +794,7 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
     function advance(work, transitions, nextStepId, outcome) {
         requireValue(transitions.some(edge => edge.to === nextStepId),
             'Choose one of this step\'s available next paths.', 'INVALID_STEP');
-        requireValue(!(work.workflow === 'wayfinder' && nextStepId === 'parallel'),
+        requireValue(!(work.workflow === 'wayfinder' && nextStepId === 'parallel' && !watchWayfinderSession),
             'Parallel decision dispatch is unavailable: Workbench cannot yet start and monitor the requested subagent batch. Choose the single-decision path instead.',
             'PARALLEL_UNAVAILABLE');
         requireValue(!(work.workflow === 'wayfinder' && work.currentStepId === 'chart'
@@ -763,6 +862,7 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
     async function completeAndRelease(input, outcome, { nextStepId, deferChoice, project: wayfinderProject }) {
         let sessionId;
         let delivery;
+        let partialError;
         if (findStepDelivery) {
             const state = await read();
             if (state.revision === input.revision) {
@@ -776,7 +876,7 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
         }
         await mutate(input, async state => {
             const work = currentWork(state, input);
-            requireValue(!(work.workflow === 'wayfinder' && work.currentStepId === 'parallel'),
+            requireValue(!(work.workflow === 'wayfinder' && work.currentStepId === 'parallel' && !watchWayfinderSession),
                 'This parallel batch cannot be confirmed because dispatch and completion were not verified. Leave claimed tickets unresolved and recover them before continuing.',
                 'PARALLEL_UNAVAILABLE');
             if (delivery) {
@@ -804,24 +904,19 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
             }
             if (work.workflow === 'wayfinder' && work.currentStepId === 'parallel') {
                 requireValue(work.wayfinderParallelClaims?.length, 'No parallel decision claims are available.', 'TRACKER_CONFLICT');
-                requireValue(input.humanInput && (typeof input.humanInput === 'string'
-                    ? input.humanInput.trim() : Object.values(input.humanInput).some(value => typeof value === 'string' && value.trim())),
-                    'Enter your own confirmation and any human decision input before integrating parallel answers.', 'HUMAN_INPUT_REQUIRED');
+                requireValue(!work.wayfinderParallelClaims.some(claim => ['pending', 'running'].includes(claim.status)),
+                    'Wait for all parallel decisions to finish before confirming.', 'STEP_BUSY');
                 requireValue(wayfinderProject, 'A linked Wayfinder tracker is required.', 'INVALID_STEP');
                 const failures = [...(work.wayfinderParallelFailures ?? [])];
-                const remainingClaims = [];
-                for (const claim of work.wayfinderParallelClaims) {
+                for (const claim of [...work.wayfinderParallelClaims]) {
                     const result = work.wayfinderParallelResults?.[claim.source];
-                    if (!result) {
-                        failures.push({ source: claim.source, message: 'No structured subagent result was submitted before confirmation.' });
-                        remainingClaims.push(claim);
+                    if (!result || claim.status !== 'completed') {
+                        failures.push({ source: claim.source, message: claim.error || 'Decision did not complete successfully.' });
                         continue;
                     }
-                    const humanInput = typeof input.humanInput === 'object'
-                        ? input.humanInput[claim.source] : undefined;
-                    if (typeof humanInput !== 'string' || !humanInput.trim()) {
+                    const humanInput = claim.humanInput;
+                    if (claim.humanRequired && (typeof humanInput !== 'string' || !humanInput.trim())) {
                         failures.push({ source: claim.source, message: 'Actual human input is required for this decision.' });
-                        remainingClaims.push(claim);
                         continue;
                     }
                     try {
@@ -830,19 +925,25 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
                         requireValue(current, 'The Wayfinder tracker changed during the parallel save.', 'TRACKER_CONFLICT');
                         await resolveWayfinderTicket(projectRoot, current, claim.source, result.answer, {
                             ...result, owner: claim.owner, expectedContents: claim.contents,
-                            humanInput
+                            humanInput, humanInputRequired: Boolean(claim.humanRequired), deferJournalCleanup: true
                         });
                     } catch (error) {
                         failures.push({ source: claim.source, message: String(error?.message || error).slice(0, 4000) });
-                        remainingClaims.push(claim);
+                        break;
                     }
+                    work.wayfinderParallelClaims = work.wayfinderParallelClaims.filter(item => item.source !== claim.source);
+                    delete work.wayfinderParallelResults[claim.source];
+                    await commit(state);
+                    await clearWayfinderJournal(projectRoot, wayfinderProject.folder);
                 }
                 if (failures.length) {
-                    work.wayfinderParallelClaims = remainingClaims;
+                    const remainingClaims = work.wayfinderParallelClaims;
                     work.wayfinderParallelFailures = failures;
-                    work.wayfinderParallelResults = {};
-                    work.status = 'ready';
-                    work.error = `Parallel batch incomplete. Unresolved claims: ${remainingClaims.map(claim => claim.source).join(', ')}. ${failures.map(failure => `${failure.source}: ${failure.message}`).join(' ')}`.slice(0, 2000);
+                    work.wayfinderParallelResults = Object.fromEntries(remainingClaims
+                        .filter(claim => work.wayfinderParallelResults[claim.source])
+                        .map(claim => [claim.source, work.wayfinderParallelResults[claim.source]]));
+                    work.error = `Parallel batch incomplete. Unresolved claims: ${remainingClaims.map(claim => claim.source).join(', ')}. ${failures.map(failure => `${failure.source}: ${failure.message}`).join(' ')} Close all sessions and recover claims as described in user-guide.md.`.slice(0, 2000);
+                    partialError = work.error;
                     work.updatedAt = new Date().toISOString();
                     delete work.deliveryAttemptId;
                     delete work.deliverySessionId;
@@ -884,6 +985,7 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
             work.messageId = null;
             work.updatedAt = new Date().toISOString();
         }, { delivering: true });
+        if (partialError) throw new WorkbenchError('PARALLEL_INCOMPLETE', partialError);
         if (sessionId) {
             await release(sessionId);
         }
@@ -919,7 +1021,7 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
                 const source = input.ticketSource
                     ?? (work.wayfinderParallelClaims.length === 1 ? work.wayfinderParallelClaims[0].source : undefined);
                 requireValue(source, 'A ticketSource is required for a parallel decision result.', 'INVALID_INPUT');
-                requireValue(work.wayfinderParallelClaims.some(claim => claim.source === source),
+                requireValue(work.wayfinderParallelClaims.some(claim => claim.source === source && claim.sessionId === sessionId),
                     'The result ticket is not claimed by this parallel session.', 'INVALID_TICKET');
                 requireValue(!work.wayfinderParallelResults[source], 'A decision result is already awaiting user confirmation for this ticket.', 'INVALID_STEP');
                 work.wayfinderParallelResults[source] = input;
@@ -1258,7 +1360,8 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
 
     async function ownsSession(sessionId) {
         return (await read()).items.some(work => !work.closed && (work.sessionId === sessionId
-            || (work.status === 'sending' && work.deliverySessionId === sessionId)));
+            || (work.status === 'sending' && work.deliverySessionId === sessionId)
+            || work.wayfinderParallelClaims?.some(claim => claim.sessionId === sessionId)));
     }
 
     return { initialize, ownsSession, getState, getRoadmapItems, roadmapCreationRestriction, createWork, freestyleConversation, restartFreestyle, sendFreestyle, startStep, confirmStep, completeStep, submitWayfinderResult,

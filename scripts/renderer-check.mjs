@@ -75,6 +75,16 @@ let completionRejection;
 let failCompletionStream = false;
 const setupSkill = 'mattpocock-skills:setup-matt-pocock-skills';
 const journey = process.argv[2];
+if (journey === 'wayfinder-parallel') {
+    Object.assign(work, {
+        workflow: 'wayfinder', currentStepId: 'parallel', status: 'ready', sessionId: null,
+        history: [{ stepId: 'chart', nextStepId: 'parallel', confirmedAt: new Date(0).toISOString() }],
+        project: { source: '.scratch/fixture/map.md', folder: '.scratch/fixture', tickets: [
+            { source: '.scratch/fixture/issues/01-agent.md', number: 1, title: 'Investigate', type: 'task', status: 'open', blockedBy: [] },
+            { source: '.scratch/fixture/issues/02-human.md', number: 2, title: 'Choose preference', type: 'grilling', status: 'open', blockedBy: [] }
+        ] }
+    });
+}
 if (journey === 'roadmap' || journey === 'dashboard') {
     app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
     app.commandLine.appendSwitch('disable-renderer-backgrounding');
@@ -185,7 +195,7 @@ const board = {
         },
         async finish() { setup = null; }
     },
-    async startStep({ workId, session, settings, note, workflowBranch }) {
+    async startStep({ workId, session, settings, note, workflowBranch, humanInputs }) {
         const item = queue.find(item => item.id === workId);
         if (workflowBranch) {
             if (workflowBranch === 'main') throw new WorkbenchError('INVALID_INPUT', 'That branch name is already in use locally.');
@@ -193,8 +203,13 @@ const board = {
             Object.assign(item, { workflowBranch, targetBranch: 'main' });
         }
         const { agent } = validateSettings(settings, catalog);
-        stepStarts.push({ session, agent, note, workflowBranch });
-        Object.assign(item, { status: 'awaiting-confirmation', sessionId: work.sessionId });
+        stepStarts.push({ session, agent, note, workflowBranch, ...(humanInputs ? { humanInputs } : {}) });
+        Object.assign(item, { status: 'awaiting-confirmation', sessionId: journey === 'wayfinder-parallel' ? 'fixture-session' : work.sessionId });
+        if (journey === 'wayfinder-parallel') {
+            item.wayfinderParallelClaims = item.project.tickets.map((ticket, index) => ({
+                source: ticket.source, status: 'running', sessionId: index ? 'decision-session-2' : 'fixture-session'
+            }));
+        }
         return getState();
     },
     async completeStep({ workId, stepId, notes, trackerFolder }) {
@@ -258,7 +273,7 @@ const board = {
         fixtureBranch = 'main';
         return { merged: true };
     },
-    ownsSession: async id => queue.some(item => item.sessionId === id),
+    ownsSession: async id => queue.some(item => item.sessionId === id || item.wayfinderParallelClaims?.some(claim => claim.sessionId === id)),
     async getProjectAttachment(file) {
         if (file === 'missing.txt') throw new WorkbenchError('NOT_FOUND', 'Project file not found.');
         if (file === 'README.md') {
@@ -282,6 +297,7 @@ Object.assign(queue.find(item => item.id === 'false-2'), {
     ...(journey === 'completion' ? { workflowBranch: 'workflow/fixture', targetBranch: 'main' } : {}),
     history: [{ stepId: 'review', nextStepId: 'fix' }, { stepId: 'fix', nextStepId: 'review' }]
 });
+if (journey === 'wayfinder-parallel') queue.splice(1);
 const event = (type, data) => ({ type, data, timestamp: new Date().toISOString() });
 const rows = [
     event('user.message', { content: 'A plain message.' }),
@@ -5629,9 +5645,31 @@ async function checkFreestyle(contents) {
     }
 }
 
+async function checkWayfinderParallel(contents) {
+    await contents.executeJavaScript(`document.querySelector('#active-content > .graph-viewport .step.current').click()`);
+    await until(`document.querySelector('#chat-dialog').open && !document.querySelector('#chat-start').hidden`);
+    const field = '#chat-wayfinder-human-inputs textarea';
+    await until(`document.querySelector(${JSON.stringify(field)})`);
+    assert.ok(await contents.executeJavaScript(`(() => {
+        const field = document.querySelector(${JSON.stringify(field)});
+        return field.required && field.labels.length === 1 && field.labels[0].textContent.includes('Choose preference');
+    })()`), 'Human decision input is labelled and required');
+    await contents.executeJavaScript(`document.querySelector('#chat-send').click()`);
+    await until(`document.querySelector('#chat-error').textContent.includes('Enter your answer')`);
+    assert.equal(stepStarts.length, 0);
+    await contents.executeJavaScript(`document.querySelector(${JSON.stringify(field)}).value = 'I prefer option B.'; document.querySelector('#chat-send').click()`);
+    await until(`document.querySelector('#chat-start').hidden`);
+    assert.equal(stepStarts[0].humanInputs['.scratch/fixture/issues/02-human.md'], 'I prefer option B.');
+    await contents.executeJavaScript(`document.querySelector('#refresh').click()`);
+    await until(`document.querySelectorAll('.ticket-session-button:not([hidden])').length === 2`);
+    assert.ok(await contents.executeJavaScript(`document.querySelector('.ticket-graph-node').textContent.includes('Decision agent: running')`));
+    assert.match(await contents.executeJavaScript(`document.querySelectorAll('.ticket-session-button')[1].getAttribute('aria-label')`), /Choose preference/);
+}
+
 app.whenReady().then(async () => {
     const check = { setup: checkSetup, dashboard: checkDashboard, roadmap: checkRoadmapPicker,
         freestyle: checkFreestyle, chat: checkChat, appearance: checkAppearance, links: checkLinkOpening, completion: checkCompletion,
+        'wayfinder-parallel': checkWayfinderParallel,
         'skill-recommendations': checkSkillRecommendations,
         'update-notifications': contents => checkUpdateNotifications(contents, { until, releaseNotifications, window, live, openedReleases }),
         'computer-use-download': contents => checkComputerUseDownload(contents, { until, acquisition }),
