@@ -905,6 +905,94 @@ test('Wayfinder does not claim tickets when real parallel dispatch is unavailabl
     assert.equal(state.items.find(work => work.id === workId).currentStepId, 'one');
 });
 
+test('confirmed Wayfinder runs can repeat or switch modes without returning to charting', async t => {
+    const root = await mkdtemp(path.join(process.cwd(), '.wayfinder-routing-'));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const folder = '.scratch/wayfinder-routing';
+    const tracker = path.join(root, ...folder.split('/'));
+    await mkdir(path.join(tracker, 'issues'), { recursive: true });
+    await writeFile(path.join(tracker, 'map.md'), [
+        '# Route', 'Workflow: wayfinder', 'Status: in progress', '',
+        '## Destination', 'A decision-ready plan.', '',
+        '## Notes', '', '## Decisions so far', '', '## Fog', '',
+        '## Out of scope', 'Implementation.'
+    ].join('\n'));
+    const addTicket = async number => writeFile(
+        path.join(tracker, 'issues', `${String(number).padStart(2, '0')}-decision.md`),
+        `# Decision ${number}\nType: task\nStatus: open\nBlocked by: None\n`
+    );
+    await addTicket(1);
+    await addTicket(2);
+    let message = 0;
+    const watchers = new Map();
+    const board = createWorkbench(path.join(root, 'state.json'), async ({ acquireSessionId }) => ({
+        messageId: `message-${++message}`, sessionId: acquireSessionId()
+    }), {
+        projectRoot: root,
+        watchWayfinderSession: async (sessionId, listener) => watchers.set(sessionId, listener)
+    });
+    await board.initialize();
+    let state = await board.createWork({
+        revision: (await board.getState()).revision, workflow: 'wayfinder', title: 'Route', context: 'Decide.'
+    });
+    const workId = state.createdId;
+    const input = stepId => ({ revision: state.revision, workId, stepId });
+    state = await board.startStep(input('chart'));
+    state = await board.completeStep({ ...input('chart'), confirmed: true, notes: 'Chart confirmed.', trackerFolder: folder });
+    state = await board.choosePath({ ...input('chart'), nextStepId: 'one' });
+
+    async function runSingle(answer) {
+        state = await board.startStep(input('one'));
+        const claim = state.items.find(item => item.id === workId).wayfinderClaim;
+        await board.submitWayfinderResult(claim.sessionId, { ticketSource: claim.source, answer });
+        state = await board.getState();
+        state = await board.completeStep({
+            ...input('one'), confirmed: true, notes: 'Reviewed.', humanInput: 'I confirm this answer.'
+        });
+        assert.equal(state.items.find(item => item.id === workId).currentStepId, 'one');
+        assert.equal(state.items.find(item => item.id === workId).status, 'choosing');
+    }
+
+    async function runParallel(answerFor) {
+        state = await board.startStep(input('parallel'));
+        const claims = state.items.find(item => item.id === workId).wayfinderParallelClaims;
+        await Promise.all(claims.map(claim =>
+            board.submitWayfinderResult(claim.sessionId, { ticketSource: claim.source, answer: answerFor(claim.source) })));
+        for (const claim of claims) watchers.get(claim.sessionId)({ type: 'session.idle', data: {} });
+        for (let attempt = 0; attempt < 100; attempt++) {
+            state = await board.getState();
+            if (state.items.find(item => item.id === workId).wayfinderParallelClaims.every(claim => claim.status === 'completed')) break;
+            await new Promise(resolve => setTimeout(resolve, 10));
+        }
+        state = await board.completeStep({ ...input('parallel'), confirmed: true, notes: 'Batch reviewed.' });
+        assert.equal(state.items.find(item => item.id === workId).currentStepId, 'parallel');
+        assert.equal(state.items.find(item => item.id === workId).status, 'choosing');
+    }
+
+    await runSingle('Answer 1.');
+    state = await board.choosePath({ ...input('one'), nextStepId: 'one' });
+    await addTicket(3);
+    await runSingle('Answer 2.');
+    state = await board.choosePath({ ...input('one'), nextStepId: 'parallel' });
+    await addTicket(4);
+    await runParallel(source => `Parallel answer for ${source}.`);
+    state = await board.choosePath({ ...input('parallel'), nextStepId: 'parallel' });
+    await addTicket(5);
+    await addTicket(6);
+    await runParallel(source => `Second batch answer for ${source}.`);
+    state = await board.choosePath({ ...input('parallel'), nextStepId: 'one' });
+    await addTicket(7);
+    await runSingle('Answer 7.');
+
+    const transitions = state.items.find(item => item.id === workId).history;
+    for (const [stepId, nextStepId] of [
+        ['one', 'one'], ['one', 'parallel'], ['parallel', 'one'], ['parallel', 'parallel']
+    ]) {
+        assert.ok(transitions.some(entry => entry.stepId === stepId && entry.nextStepId === nextStepId),
+            `confirmed route records ${stepId} -> ${nextStepId}`);
+    }
+});
+
 test('Wayfinder claims a decision before dispatching its single-decision step', async t => {
     const root = await mkdtemp(path.join(process.cwd(), '.wayfinder-test-'));
     t.after(() => rm(root, { recursive: true, force: true }));
