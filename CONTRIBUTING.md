@@ -38,14 +38,16 @@ ICNS size requirement. Update both PNGs from the
 
 ## Release the desktop app
 
+On a branch, run `npm version 0.2.0 --no-git-tag-version --ignore-scripts`
+with a stable version higher than the latest desktop tag. Commit the manifest
+and lockfile changes and merge them into `main` through a pull request.
+
 In GitHub, go to **Actions > Release Workbench Desktop > Run workflow**.
-Select `main` and enter a stable version higher than the current one, such as
-`0.2.0` (without the `v`). The version appears in the Actions run name and
-release title. If you enter an optional release name, it appears alongside the
-version in both places. When verification and all three builds pass, the
-[release workflow](.github/workflows/release-desktop.yml) commits the version
-in the desktop manifest and lockfile, pushes that commit and its `v` tag
-together, then publishes a GitHub Release with:
+Select `main` and enter the version that was merged, without the `v`.
+The version and optional release name appear in the Actions run name and
+release title. When verification and all three builds pass, the
+[release workflow](.github/workflows/release-desktop.yml) tags the verified
+commit without pushing to `main`, then publishes a GitHub Release with:
 
 - Windows x64 setup `.exe` (installs for the current user without administrator access).
 - Windows x64 portable ZIP (extract before launching `Workbench.exe`).
@@ -57,10 +59,10 @@ including direct pushes to `main`. The first release lists all non-merge commits
 
 Windows packages are unsigned and macOS packages are ad-hoc signed, not
 Developer ID signed or notarized. OS trust warnings may apply.
-The workflow uses the GitHub Actions token; repository and branch or tag rules
-must allow it to write the release commit and tag. If `main` advances during
-the builds, the push fails without overwriting the newer commits. Dispatch
-again from the updated branch. If publishing fails **after** the tag is pushed,
+The workflow uses the GitHub Actions token. Tag rules must allow it to create
+the new `v` tag, but it needs no bypass for `main`. If `main` advances during
+the builds, the tag still points to the commit the workflow verified and built.
+If publishing fails **after** the tag is pushed,
 use the workflow's build artifacts to finish the draft (or create a release for
 the existing tag) rather than bumping the version again.
 

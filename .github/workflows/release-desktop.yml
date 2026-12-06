@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: Stable desktop version (for example 0.2.0, without the v)
+        description: Stable desktop version already merged to main (for example 0.2.0)
         required: true
         type: string
       release_name:
@@ -27,6 +27,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@v5
         with:
@@ -35,13 +36,23 @@ jobs:
         run: |
           test "$GITHUB_REF" = refs/heads/main || { echo "::error::Release from main."; exit 1; }
           node <<'NODE'
-          const current = require('./package.json').version;
-          const next = process.env.VERSION;
-          if (next !== next.trim() || !/^(0|[1-9]\d*)(\.(0|[1-9]\d*)){2}$/.test(next)) throw new Error('Use a stable version such as 0.2.0.');
-          const nextParts = next.split('.').map(Number);
-          if (nextParts.some(part => !Number.isSafeInteger(part))) throw new Error('Version components must be safe integers.');
-          const differences = nextParts.map((part, index) => part - Number(current.split('.')[index]));
-          if (!(differences.find(part => part !== 0) > 0)) throw new Error(`Version must be higher than ${current}.`);
+          const { execFileSync } = require('node:child_process');
+          const version = process.env.VERSION;
+          const stable = /^(0|[1-9]\d*)(\.(0|[1-9]\d*)){2}$/;
+          if (version !== version.trim() || !stable.test(version)) throw new Error('Use a stable version such as 0.2.0.');
+          const parts = version.split('.').map(Number);
+          if (parts.some(part => !Number.isSafeInteger(part))) throw new Error('Version components must be safe integers.');
+          const lock = require('./package-lock.json');
+          if ([require('./package.json').version, lock.version, lock.packages['']?.version].some(value => value !== version)) {
+            throw new Error(`Merge the version bump to ${version} in package.json and package-lock.json before releasing.`);
+          }
+          const tags = execFileSync('git', ['tag', '--sort=-version:refname'], { encoding: 'utf8' });
+          const previous = tags.split(/\r?\n/).find(tag => tag.startsWith('v') && stable.test(tag.slice(1)));
+          if (previous) {
+            const previousParts = previous.slice(1).split('.').map(Number);
+            const differences = parts.map((part, index) => part - previousParts[index]);
+            if (!(differences.find(part => part !== 0) > 0)) throw new Error(`Version must be higher than ${previous}.`);
+          }
           NODE
 
   verify:
@@ -66,8 +77,6 @@ jobs:
             arch: x64
             target: linux-x64
     runs-on: ${{ matrix.runner }}
-    env:
-      VERSION: ${{ inputs.version }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -77,9 +86,6 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      - name: Set package version
-        shell: bash
-        run: npm version "$VERSION" --no-git-tag-version --ignore-scripts
       - name: Package desktop app
         run: npm run package -- --${{ matrix.platform }} --${{ matrix.arch }}
       - name: Verify and stage desktop assets
@@ -124,15 +130,10 @@ jobs:
             printf '## Changelog\n\n'
             git log --no-merges --format='- %s (`%h`)' "$range"
           } > "$RUNNER_TEMP/workbench-release-notes.md"
-      - name: Commit and tag the release
+      - name: Tag the verified commit
         run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          npm version "$VERSION" --no-git-tag-version --ignore-scripts
-          git add package.json package-lock.json
-          git commit -m "Release Workbench v$VERSION"
-          git tag "v$VERSION"
-          git push --atomic origin HEAD:refs/heads/main "refs/tags/v$VERSION"
+          git tag "v$VERSION" "$GITHUB_SHA"
+          git push origin "refs/tags/v$VERSION"
       - name: Publish GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
