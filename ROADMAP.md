@@ -49,11 +49,6 @@ until the current turn ends instead of sending it as a steering message.
 Add Markdown rendering to the chat composer and verify whether Mermaid
 diagrams render correctly in the chat transcript.
 
-## Adopt a commit message convention
-
-Define a commit message convention that makes generated release notes more
-useful.
-
 ## Check for dependency updates
 
 Let Workbench check for newer versions of its dependencies, including the

@@ -1,7 +1,7 @@
 {
   "format": "workbench-dashboard",
   "version": 2,
-  "revision": 265,
+  "revision": 266,
   "items": [
     {
       "id": "6507286d-4dbe-4813-af45-c872ca1dee2e",
@@ -565,6 +565,18 @@
       "sessionId": "72784d2c-8fc9-4928-9fef-1f60ce9fcf17",
       "trackerFolder": ".scratch/add-roadmap-visualization",
       "completionSummary": ".scratch/add-roadmap-visualization/issues/workflow-completion-summary.md"
+    },
+    {
+      "id": "5a51985e-1a1c-4775-a9b5-50f2de32defc",
+      "workflow": "feature",
+      "title": "Adopt a commit message convention",
+      "updatedAt": "2026-12-06T00:09:57.354Z",
+      "context": "\nDefine a commit message convention that makes generated release notes more\nuseful.\n\n",
+      "currentStepId": "shape",
+      "history": [],
+      "status": "ready",
+      "messageId": null,
+      "error": null
     }
   ]
 }
