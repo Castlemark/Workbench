@@ -645,7 +645,7 @@ and symbolic links are refused when updating files.
 | Optimize performance | `diagnosing-bugs` (baseline/profile only) → `grilling` (approach/target) → small change: `tdd` (optimize/measure), OR larger change: `to-spec` → `to-tickets` → implementation choice. Both merge into code review. |
 | Simplify code | `codebase-design` (identify leverage) → `grilling` (scope) → small change: `tdd` (behavior-preserving refactor), OR larger change: `to-spec` → `to-tickets` → implementation choice. Both merge into code review. |
 | Improve architecture | `improve-codebase-architecture` → `grill-with-docs` → `to-spec` → `to-tickets` → implementation choice → `mattpocock-skills:code-review` |
-| Find a way | Chart a destination, then resolve one decision at a time. |
+| Find a way | Chart a destination, resolve one or independent decisions, and hand off a clear route. |
 
 ### Wayfinder decision saves
 
@@ -653,7 +653,8 @@ After charting, choose the single-decision path or the independent-decisions
 path. The parallel path starts a separate Workbench agent session for each
 independent, ready, unclaimed ticket. Human-decision tickets require your
 answers before the batch starts; agents cannot supply them. Review all proposed
-results and confirm the batch before Workbench saves them.
+results and confirm the batch before Workbench saves them. After a confirmed
+run, Workbench returns to the chart so you can repeat either path or switch.
 
 Workbench claims a ready decision before starting its agent. The agent submits a
 proposed result; review it and enter your own input in Outcome notes before

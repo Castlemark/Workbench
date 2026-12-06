@@ -587,6 +587,8 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
             } catch (error) {
                 if (work.wayfinderClaim) throw new WorkbenchError('TRACKER_CONFLICT',
                     `The decision was claimed, but its dashboard checkpoint failed. No agent was sent. Inspect ${work.wayfinderClaim.source} and recover claim ${work.wayfinderClaim.owner}. ${error.message}`);
+                if (work.wayfinderParallelClaims?.length) throw new WorkbenchError('TRACKER_CONFLICT',
+                    `The decisions were claimed, but the dashboard checkpoint failed. No agents were sent. ${parallelClaimRecoveryMessage(work.wayfinderParallelClaims)} ${error.message}`);
                 if (!createdBranch) throw error;
                 throw new WorkbenchError('STORAGE_ERROR', `Git switched to ${work.workflowBranch}, but the dashboard could not save the branch. No skill was sent. Check the checkout and dashboard before retrying. ${error.message}`);
             }
@@ -606,6 +608,15 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
             + 'For recovery, close all Workbench instances and sessions using this tracker, back up the tracker and dashboard, '
             + 'then reconcile the ticket claim and dashboard wayfinderClaim as described in user-guide.md#wayfinder-decision-saves. '
             + 'Do not remove a claim if its owner is active.';
+    }
+
+    function parallelClaimRecoveryMessage(claims) {
+        const owners = [...new Set(claims.map(claim => claim.owner))];
+        const tickets = claims.map(claim => `${claim.source} (owner ${claim.owner})`).join(', ');
+        return `Parallel decisions remain claimed: ${tickets}. Owners: ${owners.join(', ')}. `
+            + 'For recovery, close all Workbench instances and sessions using this tracker, back up the tracker and dashboard, '
+            + 'then reconcile every ticket with the work item wayfinderParallelClaims as described in user-guide.md#wayfinder-decision-saves. '
+            + 'Do not remove a claim if its owner is active or uncertain.';
     }
 
     async function deliver(work, step, input) {
@@ -667,7 +678,7 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
                     work.status = 'ready';
                     work.error = work.wayfinderClaim ? claimRecoveryMessage(work.wayfinderClaim)
                         : work.wayfinderParallelClaims
-                            ? `Parallel decision delivery was rejected. Claimed tickets remain unresolved: ${work.wayfinderParallelClaims.map(claim => claim.source).join(', ')}. Recover or retry after confirming active sessions.`
+                            ? `Parallel decision delivery was rejected. No agents were started. ${parallelClaimRecoveryMessage(work.wayfinderParallelClaims)}`
                             : null;
                 } else {
                     delete work.chatRestore;
