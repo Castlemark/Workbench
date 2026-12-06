@@ -4,6 +4,12 @@ Workbench guides agents and users through engineering workflows in local project
 
 ## Workflows
 
+**Guided workflow**:
+A prescribed sequence of steps for shaping and delivering a work item.
+
+**Workflow catalog**:
+The available ways to start work in Workbench, including guided workflows and Freestyle.
+
 **Freestyle workflow**:
 A Work queue item with one resumable agent conversation and no prescribed workflow steps.
 
