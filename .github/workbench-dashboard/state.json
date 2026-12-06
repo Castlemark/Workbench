@@ -1,7 +1,7 @@
 {
   "format": "workbench-dashboard",
   "version": 2,
-  "revision": 266,
+  "revision": 283,
   "items": [
     {
       "id": "6507286d-4dbe-4813-af45-c872ca1dee2e",
@@ -570,13 +570,49 @@
       "id": "5a51985e-1a1c-4775-a9b5-50f2de32defc",
       "workflow": "feature",
       "title": "Adopt a commit message convention",
-      "updatedAt": "2026-12-06T00:09:57.354Z",
+      "updatedAt": "2026-12-06T16:13:43.044Z",
       "context": "\nDefine a commit message convention that makes generated release notes more\nuseful.\n\n",
-      "currentStepId": "shape",
-      "history": [],
+      "currentStepId": null,
+      "history": [
+        {
+          "stepId": "shape",
+          "nextStepId": "spec",
+          "confirmedAt": "2026-12-06T15:55:44.125Z",
+          "notes": "Agreed: Adopt Conventional Commits as guidance, without CI enforcement. Extend `.github/workflows/release-desktop.yml` to group feat, fix, and perf; highlight breaking changes once with footer explanations; omit routine internal types; and place unrecognized commits and reverts under Other changes. Keep individual entries, scopes, hashes, existing release boundaries, and manual versioning. Use chore for release-version and Dependabot commits. Show an explicit message when there are no user-facing changes.\n\nPreserve legacy commits and first-release behavior; do not rewrite history. Test grouping, breaking footers, fallback, bot messages, empty results, merge exclusion, and release ranges. Before implementation, research external reuse options per `architecture.md#external-reuse`.\n\nNo tracker or commit was created. Dashboard state remains untouched."
+        },
+        {
+          "stepId": "spec",
+          "nextStepId": "tickets",
+          "confirmedAt": "2026-12-06T15:56:59.727Z",
+          "notes": "Approved spec: .scratch/commit-convention/spec.md\nCommit: 93f7e07b9beafd2a72cce2efa64922d67e458643\n\nThe spec records agreed scope, exclusions, edge cases, and the approved temporary-Git-repository testing seam. Research external reuse options before implementation. No implementation was performed; dashboard state remains untouched."
+        },
+        {
+          "stepId": "tickets",
+          "nextStepId": "implement-spec",
+          "confirmedAt": "2026-12-06T15:58:12.187Z",
+          "notes": "Approved spec: .scratch/commit-convention/spec.md\nTickets: .scratch/commit-convention/issues/\nCommit: c8a98671503fa503f8b91efb2dc773b6c78f02fa\n\nStart with ticket 01; tickets 02 and 03 have explicit blockers. Ticket 01 temporarily retains breaking commits under Other changes until ticket 02 adds their dedicated section. Research external reuse before implementation. No implementation was performed; dashboard state remains untouched."
+        },
+        {
+          "stepId": "implement-spec",
+          "nextStepId": "review",
+          "confirmedAt": "2026-12-06T16:11:59.665Z",
+          "notes": "Implementation commit: 5465a7f5ed39428372a1cb3d890978fb260d6546\nSpec and resolved tickets: .scratch/commit-convention/\n\nNode suite: 369 passed, 2 skipped. The implementation review found one revert-formatting issue, which was fixed. No temporary worktrees were created; dashboard state remains untouched. Nothing was pushed."
+        },
+        {
+          "stepId": "review",
+          "nextStepId": null,
+          "confirmedAt": "2026-12-06T16:13:18.809Z",
+          "notes": "Review base: main (`4cbee69b46fd82b39cf233c730875d8f879bc980`)\nPrior review point and HEAD: `5465a7f5ed39428372a1cb3d890978fb260d6546`; no changes since.\nResult: No blocking findings. Prior revert-prefix finding is resolved; release-note tests report 5 passing.\nNo files changed or committed. Dashboard state was not modified by this review."
+        }
+      ],
       "status": "ready",
       "messageId": null,
-      "error": null
+      "error": null,
+      "targetBranch": "main",
+      "workflowBranch": "commit-convention",
+      "sessionId": "868b5aa1-9167-4d05-a194-4ed5f2da086d",
+      "trackerFolder": ".scratch/commit-convention",
+      "completionSummary": ".scratch/commit-convention/issues/workflow-completion-summary.md"
     }
   ]
 }
