@@ -149,6 +149,7 @@ body:has(> #dashboard:not([hidden])) #refresh { display: grid; }
 #project-button { min-width: 180px; max-width: 320px; }
 header:has(#workflow-picker:not([hidden])) #project-button { flex: 0 1 auto; min-width: 42px; }
 #workflow-picker { flex: none; }
+#workflow-button { anchor-name: --workflow-button; }
 :is(#project-button, #workflow-button):disabled { background-color: var(--line); }
 :is(#project-button, #workflow-button):enabled { --wipe-image: linear-gradient(45deg, transparent 50%, var(--line) 50%); }
 :is(#project-button, #workflow-button):enabled:hover, #project-button:has(~ #project-menu:popover-open), #workflow-button:has(~ #workflow-menu:popover-open) { border-color: var(--pink); }
@@ -157,7 +158,15 @@ header:has(#workflow-picker:not([hidden])) #project-button { flex: 0 1 auto; min
 .project-chevron { grid-column: 2; grid-row: 1 / span 2; width: 12px; height: 8px; background: var(--muted); clip-path: polygon(0 0, 50% 65%, 100% 0, 100% 35%, 50% 100%, 0 35%); rotate: 180deg; }
 :is(#project-button:has(~ #project-menu:popover-open), #workflow-button:has(~ #workflow-menu:popover-open)) .project-chevron { rotate: 0deg; }
 :is(#project-menu, #settings-menu, #workflow-menu) { --picker-popover-offset: -4px; inset: calc(anchor(--workbench-header bottom) + 8px) anchor(--settings-button right) auto 16px; margin: 0 0 0 auto; width: auto; max-width: 420px; padding: 0; overflow: visible; color: inherit; background: var(--popover-surface); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 18px 40px #0009; }
-#workflow-menu { max-width: 680px; max-height: min(600px, calc(100dvh - anchor-size(--workbench-header height) - 24px)); }
+#workflow-menu {
+    position-anchor: --workflow-button;
+    position-area: bottom span-right;
+    inset: auto;
+    margin: 8px 16px 0 0;
+    width: auto;
+    max-width: min(680px, calc(100vw - 32px));
+    max-height: min(600px, calc(100dvh - anchor-size(--workbench-header height) - 24px));
+}
 #workflow-menu:popover-open { display: flex; flex-direction: column; }
 #workflow-menu > .scroll-popover-body { min-height: 0; padding: 14px; }
 .scroll-popover-body { overflow: auto; border-radius: inherit; }

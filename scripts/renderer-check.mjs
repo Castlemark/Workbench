@@ -1013,6 +1013,14 @@ async function checkWorkflowPicker(contents) {
     await contents.executeJavaScript(`document.querySelector('#workflow-button').focus()`);
     await key(' ', 'Space', 32);
     await until(`document.querySelector('#workflow-menu').matches(':popover-open')`);
+    const pickerPosition = await contents.executeJavaScript(`(() => {
+        const button = document.querySelector('#workflow-button').getBoundingClientRect();
+        const menu = document.querySelector('#workflow-menu').getBoundingClientRect();
+        return { buttonLeft: button.left, buttonBottom: button.bottom, menuLeft: menu.left, menuTop: menu.top };
+    })()`);
+    assert.ok(Math.abs(pickerPosition.menuLeft - pickerPosition.buttonLeft) <= 1
+        && pickerPosition.menuTop >= pickerPosition.buttonBottom,
+    `The workflow panel opens below and aligned with its trigger: ${JSON.stringify(pickerPosition)}`);
     assert.deepEqual(await contents.executeJavaScript(`(() => {
         const menu = document.querySelector('#workflow-menu');
         const cards = [...menu.querySelectorAll('.workflow-card')];
@@ -1074,11 +1082,14 @@ async function checkWorkflowPicker(contents) {
         const cards = [...menu.querySelectorAll('.workflow-card')];
         const cardRects = cards.map(card => card.getBoundingClientRect());
         const rect = menu.getBoundingClientRect();
+        const button = document.querySelector('#workflow-button').getBoundingClientRect();
         return menu.matches(':popover-open') && rect.left >= 0 && rect.right <= innerWidth
             && rect.top >= 0 && rect.bottom <= innerHeight && scroll.scrollHeight > scroll.clientHeight
+            && rect.top >= button.bottom && rect.left < button.right && rect.right > button.left
+            && scroll.scrollWidth <= scroll.clientWidth
             && cardRects.length > 1 && cardRects[1].top > cardRects[0].top
             && Math.abs(cardRects[0].left - cardRects[1].left) < 1;
-    })()`), 'The narrow picker stays within the viewport and scrolls a single column');
+    })()`), 'The narrow picker stays below its trigger within the viewport and scrolls a single column');
     await contents.executeJavaScript(`document.querySelector('#workflow-menu .scroll-popover-body').scrollTop = 10000`);
     assert.ok(await contents.executeJavaScript(`document.querySelector('#workflow-menu .scroll-popover-body').scrollTop > 0`),
         'The last choices are reachable by scrolling');
