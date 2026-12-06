@@ -6,8 +6,6 @@
 
 **Status:** resolved
 
-**Worktree:** C:\Users\Marc\Git\workbench-wayfinder-04
-
 - [x] After charting or a confirmed decision run, the user can choose the parallel path, and can repeat it or switch between single and parallel paths after confirming a run.
 - [x] Only independent ready, unclaimed tickets are dispatched; each is safely claimed before work starts and unresolved dependencies wait.
 - [x] Agents coordinate cooperating concurrent ticket and map updates without duplicate claims or silent lost updates. Detect external changes where possible and warn users not to edit the same tracker files externally during a save; non-cooperating edits between checks and replacement cannot be guaranteed safe. Failed claims, conflicting results, and interrupted work are reported and affected tickets remain unresolved.
