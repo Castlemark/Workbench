@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately).
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] A user can select Wayfinder, provide a goal and context, and agree on a destination that bounds the effort.
 - [ ] Charting a foggy route produces a local map with destination, notes, decisions so far, fog, and out-of-scope work, plus numbered decision tickets with types and dependencies.
