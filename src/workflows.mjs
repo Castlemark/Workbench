@@ -74,7 +74,11 @@ const wayfinder = {
         edge('chart', 'parallel', 'Independent decisions in parallel'),
         edge('chart', null, 'Clear route; no map needed'),
         edge('one', 'chart', 'Confirm and review the route'),
-        edge('parallel', 'chart', 'Confirm and review the route')
+        edge('one', 'one', 'Another single decision'),
+        edge('one', 'parallel', 'Switch to parallel decisions'),
+        edge('parallel', 'chart', 'Confirm and review the route'),
+        edge('parallel', 'one', 'Switch to one decision'),
+        edge('parallel', 'parallel', 'Another parallel batch')
     ]
 };
 

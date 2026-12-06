@@ -85,6 +85,14 @@ if (journey === 'wayfinder-parallel') {
         ] }
     });
 }
+if (journey === 'wayfinder-routing') {
+    Object.assign(work, {
+        workflow: 'wayfinder', currentStepId: 'one', status: 'choosing', sessionId: null,
+        pendingOutcome: { confirmedAt: new Date(0).toISOString(), notes: 'Confirmed decision run.' },
+        history: [{ stepId: 'chart', nextStepId: 'one', confirmedAt: new Date(0).toISOString() }],
+        project: { source: '.scratch/fixture/map.md', folder: '.scratch/fixture', tickets: [] }
+    });
+}
 if (journey === 'roadmap' || journey === 'dashboard') {
     app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
     app.commandLine.appendSwitch('disable-renderer-backgrounding');
@@ -297,7 +305,7 @@ Object.assign(queue.find(item => item.id === 'false-2'), {
     ...(journey === 'completion' ? { workflowBranch: 'workflow/fixture', targetBranch: 'main' } : {}),
     history: [{ stepId: 'review', nextStepId: 'fix' }, { stepId: 'fix', nextStepId: 'review' }]
 });
-if (journey === 'wayfinder-parallel') queue.splice(1);
+if (journey === 'wayfinder-parallel' || journey === 'wayfinder-routing') queue.splice(1);
 const event = (type, data) => ({ type, data, timestamp: new Date().toISOString() });
 const rows = [
     event('user.message', { content: 'A plain message.' }),
@@ -5703,10 +5711,38 @@ async function checkWayfinderParallel(contents) {
     assert.match(await contents.executeJavaScript(`document.querySelectorAll('.ticket-session-button')[1].getAttribute('aria-label')`), /Choose preference/);
 }
 
+async function checkWayfinderRouting(contents) {
+    const routes = [
+        ['one', 'one', 'Workbench has already selected and claimed one decision'],
+        ['one', 'parallel', 'Workbench dispatches a separate session for each'],
+        ['parallel', 'one', 'Workbench has already selected and claimed one decision'],
+        ['parallel', 'parallel', 'Workbench dispatches a separate session for each']
+    ];
+    for (const [from, to, promptText] of routes) {
+        Object.assign(work, {
+            currentStepId: from,
+            status: 'choosing',
+            pendingOutcome: { confirmedAt: new Date(0).toISOString(), notes: `Confirmed ${from} decision run.` },
+            history: [{ stepId: 'chart', nextStepId: from, confirmedAt: new Date(0).toISOString() }]
+        });
+        await contents.executeJavaScript(`document.querySelector('#refresh').click()`);
+        const candidate = `.workflow-graph .step.candidate[data-step-id="${to}"]`;
+        await until(`document.querySelector(${JSON.stringify(candidate)})`);
+        assert.ok(await contents.executeJavaScript(`!document.querySelector(${JSON.stringify(candidate)}).disabled`),
+            `${from} exposes ${to} directly after a confirmed run`);
+        await contents.executeJavaScript(`document.querySelector(${JSON.stringify(candidate)}).click()`);
+        await until(`document.querySelector('#chat-dialog').open && !document.querySelector('#chat-start').hidden`);
+        assert.ok(await contents.executeJavaScript(`document.querySelector('#chat-prompt').textContent.includes(${JSON.stringify(promptText)})`),
+            `${from} -> ${to} opens the selected decision path without charting`);
+        await contents.executeJavaScript(`document.querySelector('#chat-close').click()`);
+        await until(`!document.querySelector('#chat-dialog').open`);
+    }
+}
+
 app.whenReady().then(async () => {
     const check = { setup: checkSetup, dashboard: checkDashboard, roadmap: checkRoadmapPicker,
         freestyle: checkFreestyle, chat: checkChat, appearance: checkAppearance, links: checkLinkOpening, completion: checkCompletion,
-        'wayfinder-parallel': checkWayfinderParallel,
+        'wayfinder-parallel': checkWayfinderParallel, 'wayfinder-routing': checkWayfinderRouting,
         'skill-recommendations': checkSkillRecommendations,
         'update-notifications': contents => checkUpdateNotifications(contents, { until, releaseNotifications, window, live, openedReleases }),
         'computer-use-download': contents => checkComputerUseDownload(contents, { until, acquisition }),

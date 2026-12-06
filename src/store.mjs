@@ -900,8 +900,10 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
             await requireWorkflowCheckout(work);
             if (work.workflow === 'wayfinder' && work.currentStepId === 'one') {
                 const available = transitionsFor(workflowFor(work.workflow), work.currentStepId);
-                const next = nextStepId === undefined && available.length === 1 ? available[0].to : nextStepId;
-                requireValue(available.some(edge => edge.to === next), 'Choose one of this step\'s available next paths.', 'INVALID_STEP');
+                if (!deferChoice || nextStepId !== undefined || available.length === 1) {
+                    const next = nextStepId === undefined ? available[0].to : nextStepId;
+                    requireValue(available.some(edge => edge.to === next), 'Choose one of this step\'s available next paths.', 'INVALID_STEP');
+                }
                 requireValue(work.wayfinderClaim && work.wayfinderResult, 'The agent must submit a structured decision result before confirmation.', 'INVALID_STEP');
                 requireValue(input.humanInput?.trim(), 'Enter your own confirmation and any human decision input before integrating the answer.', 'HUMAN_INPUT_REQUIRED');
                 const claim = work.wayfinderClaim;

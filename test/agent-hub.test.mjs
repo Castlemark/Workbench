@@ -274,6 +274,7 @@ test('Wayfinder dispatches independent SDK sessions concurrently with real human
     await writeFile(path.join(folder, 'issues', '03-third.md'), '# Third\nType: task\nStatus: open\nBlocked by: None\n');
     await writeFile(path.join(folder, 'issues', '04-fourth.md'), '# Fourth\nType: task\nStatus: open\nBlocked by: None\n');
     await writeFile(path.join(folder, 'issues', '05-fifth.md'), '# Fifth\nType: task\nStatus: open\nBlocked by: None\n');
+    state = await board.choosePath({ ...input('parallel'), nextStepId: 'chart' });
     state = await board.startStep(input('chart'));
     state = await board.completeStep({ ...input('chart'), confirmed: true, notes: 'Review.' });
     state = await board.choosePath({ ...input('chart'), nextStepId: 'one' });
@@ -286,6 +287,7 @@ test('Wayfinder dispatches independent SDK sessions concurrently with real human
     state = await board.completeStep({ ...input('one'), confirmed: true,
         humanInput: 'I reviewed and agree.', notes: 'Confirmed.' });
     assert.match(await readFile(path.join(folder, 'issues', '03-third.md'), 'utf8'), /Status: resolved/);
+    state = await board.choosePath({ ...input('one'), nextStepId: 'chart' });
     state = await board.startStep(input('chart'));
     state = await board.completeStep({ ...input('chart'), confirmed: true, notes: 'Switch back to parallel.' });
     state = await board.choosePath({ ...input('chart'), nextStepId: 'parallel' });
