@@ -286,6 +286,7 @@ async function prepareProject(repository, server) {
         desktopProfile: server.desktopProfile,
         isWorkflowChat: sessionId => !board.skillSetup.ownsSession(sessionId),
         submitWayfinderResult: (sessionId, result) => board.submitWayfinderResult(sessionId, result),
+        submitWayfinderResearchResult: (sessionId, result) => board.submitWayfinderResearchResult(sessionId, result),
         languageAdapters: languageAdapters.load,
         roslynDirectory: path.join(app.getPath('userData'), 'roslyn'),
         dotnetScopeFile: path.join(app.getPath('userData'), 'dotnet-scopes', `${repositoryKey}.json`),

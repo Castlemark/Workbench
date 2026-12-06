@@ -1,6 +1,7 @@
 const doneStatuses = new Set(['done', 'resolved', 'complete', 'completed']);
 export const isDoneStatus = status => doneStatuses.has(status);
-const activeStatuses = new Set(['in-progress', 'in progress', 'claimed']);
+const activeStatuses = new Set(['in-progress', 'in progress', 'claimed', 'pending']);
+const failedStatuses = new Set(['failed', 'interrupted']);
 const droppedStatuses = new Set(["won't do", 'wontfix', 'invalidated', 'out-of-scope', 'out of scope', 'closed']);
 const waitingStatuses = new Set(['needs-triage', 'needs-info']);
 
@@ -36,6 +37,9 @@ export function ticketStatuses(tickets) {
         if (activeStatuses.has(ticket.status)) {
             return { ticket, status: 'active', waitingOn: [] };
         }
+        if (failedStatuses.has(ticket.status)) {
+            return { ticket, status: 'failed', waitingOn: [] };
+        }
         const waitingOn = (ticket.blockedBy ?? []).filter(number => ticket.wayfinder
             ? byNumber.get(number)?.status !== 'resolved' : !isDoneStatus(byNumber.get(number)?.status));
         return { ticket, status: waitingOn.length || waitingStatuses.has(ticket.status)
@@ -45,7 +49,7 @@ export function ticketStatuses(tickets) {
 }
 
 export function ticketGroups(tickets = []) {
-    const groups = { ready: [], active: [], blocked: [], done: [], dropped: [] };
+    const groups = { ready: [], active: [], blocked: [], failed: [], done: [], dropped: [] };
     for (const { ticket, status, waitingOn } of ticketStatuses(tickets)) {
         groups[status].push(status === 'blocked' ? { ...ticket, waitingOn } : ticket);
     }

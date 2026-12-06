@@ -149,7 +149,7 @@ function modelListNotices(model) {
     };
 }
 
-export function createAgentHub({ repo, attachmentDirectory, createClient, agentBrowser, languageAdapters, loadTypeScript, roslynDirectory, dotnetScopeFile, dotnetHost, readSavedHistory = savedSessionHistory, preferences = { load: async () => ({}), save: async () => {} }, computerUse, desktopProfile, isWorkflowChat, submitWayfinderResult, log = () => {} }) {
+export function createAgentHub({ repo, attachmentDirectory, createClient, agentBrowser, languageAdapters, loadTypeScript, roslynDirectory, dotnetScopeFile, dotnetHost, readSavedHistory = savedSessionHistory, preferences = { load: async () => ({}), save: async () => {} }, computerUse, desktopProfile, isWorkflowChat, submitWayfinderResult, submitWayfinderResearchResult, log = () => {} }) {
     const chatMedia = createChatMediaStore();
     const languageTool = createLanguageTool({ repo, languageAdapters, loadTypeScript, roslynDirectory, dotnetScopeFile,
         chooseDotnetScope, approveLargerPage, dotnetHost, runDownload, log });
@@ -541,6 +541,19 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
                     }
                 },
                 handler: async (args, invocation) => JSON.stringify(await submitWayfinderResult(invocation.sessionId, args))
+            }] : []), ...(submitWayfinderResearchResult ? [{
+                name: 'workbench_wayfinder_research_result',
+                description: 'Record completed, failed, or interrupted local Wayfinder charting research for this claimed ticket. Never push or publish.',
+                parameters: {
+                    type: 'object', additionalProperties: false, required: ['status'],
+                    properties: {
+                        status: { type: 'string', enum: ['completed', 'failed', 'interrupted'] },
+                        findings: { type: 'string' },
+                        artifactPath: { type: 'string' },
+                        error: { type: 'string' }
+                    }
+                },
+                handler: async (args, invocation) => JSON.stringify(await submitWayfinderResearchResult(invocation.sessionId, args))
             }] : [])],
             onUserInputRequest, onExitPlanModeRequest,
             // Registering a handler tells the runtime someone can approve; without it every request is denied.

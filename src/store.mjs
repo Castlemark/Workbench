@@ -5,8 +5,8 @@ import { WorkbenchError, requireValue } from './errors.mjs';
 export { WorkbenchError } from './errors.mjs';
 import { acceptsStepSkillInput, catalogWorkflowFor, hasWorkflowSteps, isFreestyle, workflowFor, workflowCatalog, skillPrompt, transitionsFor } from './workflows.mjs';
 import { hasStepDelivery, isStepDeliveryRejected, needsDeliveryVerification, restorableChat } from './step-state.mjs';
-import { claimWayfinderTicket, clearWayfinderJournal, closeProjectWorkflow, completionSummaryTarget, readCompletionSummary, resolveWayfinderTicket,
-    readProjectDocument, scanProjectWorkflows, withWayfinderLock } from './project-workflows.mjs';
+import { claimWayfinderTicket, claimWayfinderResearchTicket, clearWayfinderJournal, closeProjectWorkflow, completionSummaryTarget, readCompletionSummary, resolveWayfinderTicket,
+    readProjectDocument, recordWayfinderResearchResult, failWayfinderResearch, scanProjectWorkflows, withWayfinderLock } from './project-workflows.mjs';
 import { dashboardItems, isTrackerFolder, linkProjects } from './dashboard-projection.mjs';
 import { createDashboardStorage } from './dashboard-storage.mjs';
 import { evidenceFields } from './insights.mjs';
@@ -90,6 +90,12 @@ function validate(state) {
                 && text(work.wayfinderClaim.source, 1000) && /^[a-f0-9-]{36}$/.test(work.wayfinderClaim.owner)
                 && /^[\w.-]{1,200}$/.test(work.wayfinderClaim.sessionId)
                 && text(work.wayfinderClaim.contents, 100000, true)))
+            || !(work.wayfinderResearch === undefined || (work.workflow === 'wayfinder'
+                && Array.isArray(work.wayfinderResearch) && work.wayfinderResearch.every(research =>
+                    text(research.source, 1000) && /^[a-f0-9-]{36}$/.test(research.owner)
+                    && /^[\w.-]{1,200}$/.test(research.sessionId) && text(research.contents, 100000, true)
+                    && ['running', 'completed', 'failed', 'interrupted'].includes(research.status)
+                    && (research.error === undefined || text(research.error, 4000)))))
             || !(work.closeError === undefined || work.closeError === null || text(work.closeError, 4000))
             || !(work.error === null || text(work.error, 2000))) {
             throw invalid();
@@ -686,6 +692,7 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
     async function completeAndRelease(input, outcome, { nextStepId, deferChoice, project: wayfinderProject }) {
         let sessionId;
         let delivery;
+        const researchDispatches = [];
         if (findStepDelivery) {
             const state = await read();
             if (state.revision === input.revision) {
@@ -732,6 +739,30 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
                 requireValue(!Array.from(projectByWork).some(([id, linked]) => id !== work.id && linked === project),
                     'That tracker folder is already linked to another workflow.');
                 work.trackerFolder = project.folder;
+                if (work.workflow === 'wayfinder' && work.currentStepId === 'chart') {
+                    const researches = await withWayfinderLock(projectRoot, project.folder, async current => {
+                        const claimed = [];
+                        for (const ticket of current.tickets
+                            .filter(ticket => ticket.type === 'research'
+                                && ['open', 'ready', 'ready-for-agent', 'ready-for-human'].includes(ticket.status))) {
+                            const owner = randomUUID();
+                            const researchSessionId = randomUUID();
+                            const result = await claimWayfinderResearchTicket(projectRoot, current, ticket.source, owner);
+                            claimed.push({
+                                source: result.source,
+                                owner,
+                                sessionId: researchSessionId,
+                                contents: result.contents,
+                                status: 'running'
+                            });
+                        }
+                        return claimed;
+                    });
+                    if (researches.length) {
+                        work.wayfinderResearch = [...(work.wayfinderResearch ?? []), ...researches];
+                        researchDispatches.push(...researches);
+                    }
+                }
             }
             sessionId = work.sessionId;
             const transitions = transitionsFor(workflowFor(work.workflow), work.currentStepId);
@@ -753,10 +784,81 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
             work.messageId = null;
             work.updatedAt = new Date().toISOString();
         }, { delivering: true });
+        for (const research of researchDispatches) {
+            const researchFolder = research.source.replace(/\/issues\/.+$/, '');
+            const prompt = `Workbench claimed research: ${research.source}. Investigate the ticket question using the available research and local tools. `
+                + `Create a linked local finding under ${researchFolder}/findings/ and report it with `
+                + `workbench_wayfinder_research_result. Never edit the ticket or map directly; Workbench will integrate only after the local artifact and result are safely saved. `
+                + `On failure or interruption, report the error and leave the ticket unresolved. Do not push, publish, or open a pull request.`;
+            try {
+                const result = await send({
+                    prompt,
+                    generatedRequest: { kind: 'wayfinder-research', title: 'Automatic Wayfinder research',
+                        workId: input.workId, ticketSource: research.source, promptLength: prompt.length },
+                    skill: 'mattpocock-skills:research',
+                    acquireSessionId: () => research.sessionId,
+                    settings: {},
+                    attachments: undefined
+                });
+                requireValue(text(result?.messageId, 500) && text(result?.sessionId, 200),
+                    'The research session did not acknowledge the message.', 'DELIVERY_FAILED');
+                await locked(async () => {
+                    const state = await read();
+                    const work = state.items.find(item => item.id === input.workId);
+                    const entry = work?.wayfinderResearch?.find(item => item.owner === research.owner);
+                    if (entry) entry.status = 'running';
+                    await commit(state);
+                });
+            } catch (error) {
+                const message = error instanceof Error ? error.message : String(error);
+                try {
+                    await failWayfinderResearch(projectRoot, researchFolder, research.source,
+                        research.owner, 'failed', message);
+                } catch (trackerError) {
+                    // Preserve the delivery failure if the tracker cannot be updated.
+                }
+                await locked(async () => {
+                    const state = await read();
+                    const work = state.items.find(item => item.id === input.workId);
+                    const entry = work?.wayfinderResearch?.find(item => item.owner === research.owner);
+                    if (entry) {
+                        entry.status = 'failed';
+                        entry.error = message.slice(0, 4000);
+                    }
+                    work.error = message.slice(0, 2000);
+                    await commit(state);
+                });
+            }
+        }
         if (sessionId) {
             await release(sessionId);
         }
         return getState();
+    }
+
+    async function submitWayfinderResearchResult(sessionId, input) {
+        requireValue(typeof sessionId === 'string' && /^[\w.-]{1,200}$/.test(sessionId),
+            'An active research session is required.', 'INVALID_INPUT');
+        object(input, ['status', 'findings', 'artifactPath', 'error']);
+        requireValue(['completed', 'failed', 'interrupted'].includes(input.status),
+            'Research status must be completed, failed, or interrupted.');
+        return locked(async () => {
+            const state = await read();
+            const matches = state.items.flatMap(work => (work.wayfinderResearch ?? [])
+                .filter(research => research.sessionId === sessionId && research.status === 'running')
+                .map(research => ({ work, research })));
+            requireValue(matches.length === 1, 'No active Wayfinder research claim belongs to this session.', 'INVALID_STEP');
+            const { work, research } = matches[0];
+            const folder = research.source.replace(/\/issues\/.+$/, '');
+            const result = await recordWayfinderResearchResult(projectRoot, folder, research.source,
+                research.owner, research.contents, input);
+            research.status = result.status;
+            if (input.status !== 'completed') research.error = String(input.error || input.status).slice(0, 4000);
+            work.updatedAt = new Date().toISOString();
+            await commit(state);
+            return { status: result.status, ticketSource: research.source,
+                ...(result.artifactPath ? { artifactPath: result.artifactPath } : {}) };
+        });
     }
 
     async function submitWayfinderResult(sessionId, input) {
@@ -1113,7 +1215,7 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
             || (work.status === 'sending' && work.deliverySessionId === sessionId)));
     }
 
-    return { initialize, ownsSession, getState, getRoadmapItems, roadmapCreationRestriction, createWork, freestyleConversation, restartFreestyle, sendFreestyle, startStep, confirmStep, completeStep, submitWayfinderResult,
+    return { initialize, ownsSession, getState, getRoadmapItems, roadmapCreationRestriction, createWork, freestyleConversation, restartFreestyle, sendFreestyle, startStep, confirmStep, completeStep, submitWayfinderResult, submitWayfinderResearchResult,
         restoreChat, choosePath, finishWorkflow,
         workflowDelivery, workflowDeliveryMode: loadDeliveryMode, setWorkflowDeliveryMode, allowRetry, closeWork, getDocument,
         updateContext, updateOutcomeNotes, getGitActivity, listProjectFiles, getProjectAttachment };

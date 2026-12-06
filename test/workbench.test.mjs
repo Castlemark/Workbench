@@ -646,7 +646,7 @@ test('Wayfinder charts a destination, links confirmed maps, and finishes a clear
     assert.equal(messages[0].skill, 'mattpocock-skills:wayfinder');
     assert.match(messages[0].prompt, /agree on the destination/);
     assert.match(messages[0].prompt, /Type: research, prototype, grilling, or task/);
-    assert.match(messages[0].prompt, /Do not launch research agents or research workflows during charting/);
+    assert.match(messages[0].prompt, /automatically claims and dispatches research tickets/);
     assert.match(messages[0].prompt, /Do not push, publish, or open a PR/);
 
     chart = await board.completeStep({
@@ -668,7 +668,7 @@ test('Wayfinder charts a destination, links confirmed maps, and finishes a clear
     chart = await board.choosePath({ ...operationFor(chart, createdId), nextStepId: 'one' });
     assert.equal(chart.items[0].currentStepId, 'one', 'A mapped route stays open while decisions or fog remain');
     assert.equal(chart.items[0].trackerFolder, '.scratch/wayfinder-example');
-    assert.equal(messages.length, 1, 'Charting does not automatically launch research');
+    assert.equal(messages.length, 2, 'Charting launches only the local research dispatch seam');
     const reopened = createWorkbench(file, async () => assert.fail('Reopening must not dispatch'), { projectRoot: root });
     assert.deepEqual(await reopened.initialize(), chart);
 
@@ -689,13 +689,126 @@ test('Wayfinder charts a destination, links confirmed maps, and finishes a clear
     });
     clearWork = await resumed.choosePath({ ...operationFor(clearWork, clear.createdId), nextStepId: null });
     assert.equal(clearWork.items.find(item => item.id === clear.createdId).currentStepId, null);
-    assert.equal(messages.length, 2, 'Finishing a clear route does not dispatch delivery work');
+    assert.equal(messages.length, 3, 'Finishing a clear route does not dispatch additional delivery work');
     const reopenedClear = await createWorkbench(file, async () => assert.fail('Reopening completed work must not dispatch'), { projectRoot: root }).initialize();
     const savedClear = reopenedClear.items.find(item => item.id === clear.createdId);
     assert.equal(savedClear.workflow, 'wayfinder');
     assert.equal(savedClear.currentStepId, null);
     assert.equal(savedClear.history.length, 1);
     assert.equal(savedClear.inferredHistory, undefined);
+});
+
+test('Wayfinder charting claims research, records a local finding, and never publishes', async t => {
+    const root = await mkdtemp(path.join(process.cwd(), '.wayfinder-research-test-'));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const folder = path.join(root, '.scratch', 'research-effort');
+    await mkdir(path.join(folder, 'issues'), { recursive: true });
+    await writeFile(path.join(folder, 'map.md'), [
+        '# Choose storage',
+        'Workflow: wayfinder',
+        'Status: in progress',
+        '',
+        '## Destination',
+        'A storage decision.',
+        '',
+        '## Notes',
+        '',
+        '## Decisions so far',
+        '',
+        '## Fog',
+        'Which format is compatible?',
+        '',
+        '## Out of scope',
+        'Implementing storage.'
+    ].join('\n'));
+    await writeFile(path.join(folder, 'issues', '01-storage.md'), [
+        '# Research storage',
+        'Type: research',
+        'Status: open',
+        'Blocked by: None',
+        '',
+        '## Question',
+        'Which storage format is compatible?'
+    ].join('\n'));
+    const dispatched = [];
+    const board = createWorkbench(path.join(root, 'state.json'), async message => {
+        dispatched.push(message);
+        return { messageId: `research-${dispatched.length}`, sessionId: message.acquireSessionId() };
+    }, { projectRoot: root });
+    await board.initialize();
+    let state = await board.createWork({
+        revision: (await board.getState()).revision, workflow: 'wayfinder',
+        title: 'Choose storage', context: 'Chart storage options.'
+    });
+    const workId = state.createdId;
+    const operation = stepId => ({ revision: state.revision, workId, stepId });
+    state = await board.startStep(operation('chart'));
+    state = await board.completeStep({
+        ...operation('chart'), confirmed: true, notes: 'Charted storage.',
+        trackerFolder: '.scratch/research-effort'
+    });
+    assert.equal(dispatched.length, 2, 'chart delivery and automatic research dispatch use real store seams');
+    assert.equal(dispatched[1].skill, 'mattpocock-skills:research');
+    assert.match(dispatched[1].prompt, /Workbench claimed research/);
+    assert.match(dispatched[1].prompt, /Do not push, publish, or open a pull request/);
+    assert.match(await readFile(path.join(folder, 'issues', '01-storage.md'), 'utf8'), /Status: claimed/);
+    const researchSession = dispatched[1].acquireSessionId();
+    await assert.rejects(board.submitWayfinderResearchResult('wrong-session', {
+        status: 'completed', findings: 'Use JSON Lines.', artifactPath: '.scratch/research-effort/findings/01-storage.md'
+    }), { code: 'INVALID_STEP' });
+    await mkdir(path.join(folder, 'findings'), { recursive: true });
+    await writeFile(path.join(folder, 'findings', '01-storage.md'), '# Storage research\n\nUse JSON Lines.\n');
+    await board.submitWayfinderResearchResult(researchSession, {
+        status: 'completed', findings: 'Use JSON Lines.', artifactPath: '.scratch/research-effort/findings/01-storage.md'
+    });
+    state = await board.getState();
+    const ticket = await readFile(path.join(folder, 'issues', '01-storage.md'), 'utf8');
+    assert.match(ticket, /Status: resolved/);
+    assert.match(ticket, /Use JSON Lines/);
+    const map = await readFile(path.join(folder, 'map.md'), 'utf8');
+    assert.match(map, /01-storage\.md/);
+    assert.match(map, /findings\/01-storage\.md/);
+    assert.doesNotMatch(map, /pull request|push|publish/i);
+    assert.equal(state.items.find(item => item.id === workId).wayfinderResearch[0].status, 'completed');
+});
+
+test('Wayfinder charting keeps failed research unresolved and reports the failure', async t => {
+    const root = await mkdtemp(path.join(process.cwd(), '.wayfinder-research-failure-'));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const folder = path.join(root, '.scratch', 'failed-research');
+    await mkdir(path.join(folder, 'issues'), { recursive: true });
+    await writeFile(path.join(folder, 'map.md'), '# Failed research\nWorkflow: wayfinder\nStatus: in progress\n');
+    await writeFile(path.join(folder, 'issues', '01-source.md'), [
+        '# Research source',
+        'Type: research',
+        'Status: open',
+        'Blocked by: None',
+        '',
+        '## Question',
+        'Is an API available?'
+    ].join('\n'));
+    const dispatched = [];
+    const board = createWorkbench(path.join(root, 'state.json'), async message => {
+        dispatched.push(message);
+        if (dispatched.length === 1) return { messageId: 'chart', sessionId: message.acquireSessionId() };
+        throw Object.assign(new Error('Research service unavailable'), { code: 'DELIVERY_FAILED' });
+    }, { projectRoot: root });
+    await board.initialize();
+    let state = await board.createWork({
+        revision: (await board.getState()).revision, workflow: 'wayfinder',
+        title: 'Failed research', context: 'Chart a source question.'
+    });
+    const workId = state.createdId;
+    const operation = stepId => ({ revision: state.revision, workId, stepId });
+    state = await board.startStep(operation('chart'));
+    state = await board.completeStep({
+        ...operation('chart'), confirmed: true, notes: 'Charted.',
+        trackerFolder: '.scratch/failed-research'
+    });
+    assert.match(await readFile(path.join(folder, 'issues', '01-source.md'), 'utf8'), /Status: failed/);
+    const work = state.items.find(item => item.id === workId);
+    assert.equal(work.wayfinderResearch[0].status, 'failed');
+    assert.match(work.wayfinderResearch[0].error, /Research service unavailable/);
 });
 
 test('Wayfinder claims a decision before dispatching its single-decision step', async t => {

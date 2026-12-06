@@ -289,6 +289,108 @@ export async function claimWayfinderTicket(root, project, ticketSource, owner) {
     return { ...ticket, status: 'claimed', contents };
 }
 
+export async function claimWayfinderResearchTicket(root, project, ticketSource, owner) {
+    const ticket = project.tickets.find(candidate => candidate.source === ticketSource);
+    if (!ticket || ticket.type !== 'research') {
+        throw new WorkbenchError('INVALID_TICKET', 'The requested Wayfinder ticket is not a research ticket.');
+    }
+    return claimWayfinderTicket(root, project, ticketSource, owner);
+}
+
+async function researchOutcomeSection(contents, status, detail) {
+    const newline = contents.includes('\r\n') ? '\r\n' : '\n';
+    const heading = '## Research Outcome';
+    const section = `${heading}${newline}Status: ${status}${newline}${detail.trim()}${newline}`;
+    if (/^## Research Outcome\s*$/mi.test(contents)) {
+        return contents.replace(/^## Research Outcome\s*\r?\n[\s\S]*?(?=^##[ \t]+|\s*$)/mi, section);
+    }
+    return `${contents.trimEnd()}${newline}${newline}${section}`;
+}
+
+export async function failWayfinderResearch(root, folder, ticketSource, owner, status, error) {
+    return withWayfinderLock(root, folder, async project => {
+        const original = project.tickets.find(ticket => ticket.source === ticketSource);
+        if (!original) throw new WorkbenchError('INVALID_TICKET', 'The Wayfinder research ticket is missing.');
+        const target = await trackerFile(root, ticketSource);
+        const before = await readFile(target.file, 'utf8');
+        if (!before.split(/^## /m, 1)[0].includes(`Claimed by: ${owner}`)) {
+            throw new WorkbenchError('TRACKER_CONFLICT', 'The research ticket belongs to another run.');
+        }
+        let after = replaceHeaderStatus(before, status, ticketSource);
+        after = after.replace(/^Claimed by:[^\r\n]*(?:\r?\n|$)/mi, '');
+        after = await researchOutcomeSection(after, status,
+            `Research did not complete safely.\n\nError: ${String(error || 'Unknown research failure').slice(0, 4000)}`);
+        await replaceFileAtomically(target.file, after, { expectedContents: before });
+        return { ticketSource, status };
+    });
+}
+
+export async function recordWayfinderResearchResult(root, folder, ticketSource, owner, expectedContents,
+    { status, findings, artifactPath, error } = {}) {
+    return withWayfinderLock(root, folder, async project => {
+        const original = project.tickets.find(ticket => ticket.source === ticketSource);
+        if (!original) throw new WorkbenchError('INVALID_TICKET', 'The Wayfinder research ticket is missing.');
+        const target = await trackerFile(root, ticketSource);
+        const before = await readFile(target.file, 'utf8');
+        if (!owner || !before.split(/^## /m, 1)[0].includes(`Claimed by: ${owner}`)
+            || expectedContents !== before) {
+            throw new WorkbenchError('TRACKER_CONFLICT', 'The research ticket changed or belongs to another run.');
+        }
+        if (status === 'failed' || status === 'interrupted') {
+            let ticketAfter = replaceHeaderStatus(before, status, ticketSource)
+                .replace(/^Claimed by:[^\r\n]*(?:\r?\n|$)/mi, '');
+            ticketAfter = await researchOutcomeSection(ticketAfter, status,
+                `Research did not complete safely.\n\nError: ${String(error || (status === 'interrupted'
+                    ? 'Research was interrupted.' : 'Research failed.')).slice(0, 4000)}`);
+            await replaceFileAtomically(target.file, ticketAfter, { expectedContents: before });
+            return { ticketSource, status };
+        }
+        if (status !== 'completed')
+            throw new WorkbenchError('INVALID_INPUT', 'Research status must be completed, failed, or interrupted.');
+        if (typeof findings !== 'string' || !findings.trim() || findings.length > 12000)
+            throw new WorkbenchError('INVALID_INPUT', 'Completed research requires findings of at most 12000 characters.');
+        if (typeof artifactPath !== 'string'
+            || !/^\.scratch\/[^/]+\/findings\/[^/\\:\x00-\x1f]+\.md$/i.test(artifactPath)
+            || artifactPath !== `${project.folder}/findings/${path.posix.basename(artifactPath)}`) {
+            throw new WorkbenchError('INVALID_INPUT',
+                'Completed research requires a local Markdown artifact under the tracker findings directory.');
+        }
+        const artifactFile = path.join(root, ...artifactPath.split('/'));
+        if ((await lstat(artifactFile)).isSymbolicLink())
+            throw new WorkbenchError('TRACKER_CONFLICT', 'The research artifact cannot be a symbolic link.');
+        const artifactStat = await lstat(artifactFile);
+        if (!artifactStat.isFile())
+            throw new WorkbenchError('INVALID_INPUT', 'The linked research artifact is not a regular file.');
+        await readFile(artifactFile, 'utf8');
+
+        let ticketAfter = replaceHeaderStatus(before, 'resolved', ticketSource)
+            .replace(/^Claimed by:[^\r\n]*(?:\r?\n|$)/mi, '');
+        ticketAfter = answerSection(ticketAfter,
+            `${findings.trim()}\n\nLocal artifact: [${path.posix.basename(artifactPath)}](../findings/${path.posix.basename(artifactPath)})`);
+
+        const mapTarget = await trackerFile(root, project.source);
+        const mapBefore = await readFile(mapTarget.file, 'utf8');
+        const ticketLink = `[${String(original.number ?? 0).padStart(2, '0')}: ${original.title}](${ticketSource.replace(/^\.scratch\/[^/]+\//, '')})`;
+        const artifactLink = `[${path.posix.basename(artifactPath)}](findings/${path.posix.basename(artifactPath)})`;
+        const mapAfter = updateSection(mapBefore, 'Decisions so far', body =>
+            `${body.trimEnd()}${body.trim() ? '\n' : ''}- ${ticketLink} — ${findings.trim()} (${artifactLink})\n\n`);
+
+        await replaceFileAtomically(target.file, ticketAfter, { expectedContents: before });
+        try {
+            await replaceFileAtomically(mapTarget.file, mapAfter, { expectedContents: mapBefore });
+        } catch (error) {
+            try {
+                await replaceFileAtomically(target.file, before, { expectedContents: ticketAfter });
+            } catch (rollbackError) {
+                throw new WorkbenchError('TRACKER_CONFLICT',
+                    `Research result update conflicted and the ticket rollback also failed: ${rollbackError.message}`);
+            }
+            throw new WorkbenchError('TRACKER_CONFLICT', `Research result could not be indexed safely: ${error.message}`);
+        }
+        return { ticketSource, status: 'completed', artifactPath };
+    });
+}
+
 export async function resolveWayfinderTicket(root, project, ticketSource, answer, options = {}) {
     const original = project.tickets.find(ticket => ticket.source === ticketSource);
     if (!original) throw new WorkbenchError('INVALID_TICKET', 'The ticket is not in the linked Wayfinder tracker.');
