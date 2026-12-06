@@ -541,6 +541,16 @@ async function until(expression, attempts = 100) {
     throw new Error(`Timed out: ${expression}`);
 }
 
+async function withRendererFrames(contents, check) {
+    // Keep hidden windows producing frames for CSS transitions and animation events.
+    contents.beginFrameSubscription(true, () => {});
+    try {
+        return await check();
+    } finally {
+        contents.endFrameSubscription();
+    }
+}
+
 async function checkBubbleTails(contents) {
     for (const expanded of [false, true]) {
         await contents.executeJavaScript(`(() => {
@@ -1252,9 +1262,7 @@ async function checkDashboard(contents) {
     assert.equal(await until(pickerTransitionAngle), '90deg', 'The chevron returns along the same arc');
     await until(`getComputedStyle(document.querySelector('#project-menu')).display === 'none'
         && getComputedStyle(document.querySelector('.project-chevron')).rotate === '180deg'`);
-    // Keep the hidden window producing frames so Chromium delivers the actual iteration events.
-    contents.beginFrameSubscription(true, () => {});
-    try {
+    await withRendererFrames(contents, async () => {
         queue.find(item => item.id === 'false-4').title = 'Changed outside the active view';
         dashboardRefreshGate = Promise.withResolvers();
         try {
@@ -1286,9 +1294,7 @@ async function checkDashboard(contents) {
         await until(`!document.querySelector('#refresh svg').getAnimations().length`);
         assert.equal(await contents.executeJavaScript(`document.querySelector('#refresh').dataset.turns`), '1',
             'A fast manual refresh makes exactly one turn');
-    } finally {
-        contents.endFrameSubscription();
-    }
+    });
     dashboardRefreshGate = Promise.withResolvers();
     dashboardRefreshStarted = Promise.withResolvers();
     try {
@@ -4192,18 +4198,20 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
         return visible && properties.includes('opacity') && properties.includes('transform');
     })()`;
     await popupMotion('no-preference');
-    for (const dismiss of [
-        () => contents.executeJavaScript(`document.querySelector('#chat-close').click()`),
-        escape,
-        () => clickAt(5, 5)
-    ]) {
-        assert.ok(await contents.executeJavaScript(`${showChat}.click(); ${popup}.open && ${transitioning}`),
-            'Opening the chat fades and slides it into view');
-        await until(`getComputedStyle(${popup}).opacity === '1'`);
-        await dismiss();
-        await until(`!${popup}.open && ${transitioning}`);
-        await until(`getComputedStyle(${popup}).display === 'none'`);
-    }
+    await withRendererFrames(contents, async () => {
+        for (const dismiss of [
+            () => contents.executeJavaScript(`document.querySelector('#chat-close').click()`),
+            escape,
+            () => clickAt(5, 5)
+        ]) {
+            assert.ok(await contents.executeJavaScript(`${showChat}.click(); ${popup}.open && ${transitioning}`),
+                'Opening the chat fades and slides it into view');
+            await until(`getComputedStyle(${popup}).opacity === '1'`);
+            await dismiss();
+            await until(`!${popup}.open && ${transitioning}`);
+            await until(`getComputedStyle(${popup}).display === 'none'`);
+        }
+    });
     await popupMotion('reduce');
     assert.deepEqual(await contents.executeJavaScript(`(() => {
         ${showChat}.click();
@@ -4881,24 +4889,26 @@ async function checkFreestyleLayout(contents) {
     assert.equal(await execute(`document.querySelector('#chat-dialog').getAnimations().length`), 0);
     await selectGuided();
     await setAppMotion('system');
-    await execute(`window.freestyleEntrances = 0;
-        const dialog = document.querySelector('#chat-dialog');
-        dialog.addEventListener('animationstart', event => {
-            if (event.target === dialog && event.animationName === 'surface-reveal') window.freestyleEntrances++;
-        });`);
-    await selectFreestyle();
-    await until(`window.freestyleEntrances === 1 && !document.querySelector('#chat-dialog').getAnimations().length`);
-    await execute(`document.querySelector('#refresh').click()`);
-    await until(`document.querySelector('#refresh-status').textContent === 'Dashboard refreshed.'`);
-    assert.equal(await execute(`window.freestyleEntrances`), 1);
-    freestyle.failRecovery = true;
-    await send('Keep the same surface on reconnect.');
-    await until(`document.querySelector('#chat-reopen-error button')?.textContent === 'Retry connection'`);
-    freestyle.failRecovery = false;
-    await execute(`document.querySelector('#chat-reopen-error button').click()`);
-    await until(`document.querySelector('#chat-log').textContent.includes('Keep the same surface on reconnect.')
-        && document.querySelector('#chat-reopen-error').hidden`);
-    assert.equal(await execute(`window.freestyleEntrances`), 1);
+    await withRendererFrames(contents, async () => {
+        await execute(`window.freestyleEntrances = 0;
+            const dialog = document.querySelector('#chat-dialog');
+            dialog.addEventListener('animationstart', event => {
+                if (event.target === dialog && event.animationName === 'surface-reveal') window.freestyleEntrances++;
+            });`);
+        await selectFreestyle();
+        await until(`window.freestyleEntrances === 1 && !document.querySelector('#chat-dialog').getAnimations().length`);
+        await execute(`document.querySelector('#refresh').click()`);
+        await until(`document.querySelector('#refresh-status').textContent === 'Dashboard refreshed.'`);
+        assert.equal(await execute(`window.freestyleEntrances`), 1);
+        freestyle.failRecovery = true;
+        await send('Keep the same surface on reconnect.');
+        await until(`document.querySelector('#chat-reopen-error button')?.textContent === 'Retry connection'`);
+        freestyle.failRecovery = false;
+        await execute(`document.querySelector('#chat-reopen-error button').click()`);
+        await until(`document.querySelector('#chat-log').textContent.includes('Keep the same surface on reconnect.')
+            && document.querySelector('#chat-reopen-error').hidden`);
+        assert.equal(await execute(`window.freestyleEntrances`), 1);
+    });
     await setOSMotion('reduce');
     const wideWorkspace = await contents.insertCSS('.workspace { inline-size: 1450px; }');
     try {
