@@ -1252,37 +1252,43 @@ async function checkDashboard(contents) {
     assert.equal(await until(pickerTransitionAngle), '90deg', 'The chevron returns along the same arc');
     await until(`getComputedStyle(document.querySelector('#project-menu')).display === 'none'
         && getComputedStyle(document.querySelector('.project-chevron')).rotate === '180deg'`);
-    queue.find(item => item.id === 'false-4').title = 'Changed outside the active view';
-    dashboardRefreshGate = Promise.withResolvers();
+    // Keep the hidden window producing frames so Chromium delivers the actual iteration events.
+    contents.beginFrameSubscription(true, () => {});
     try {
-        await contents.executeJavaScript(`document.querySelector('#refresh').click()`);
-        await until(`document.querySelector('#refresh[aria-busy="true"] svg')?.getAnimations().length`);
-        await until(`document.querySelector('#refresh[aria-busy="true"] svg')
-            ?.getAnimations()[0]?.effect.getComputedTiming().currentIteration >= 1`);
-        assert.ok(await contents.executeJavaScript(`(() => {
-            const button = document.querySelector('header #project-button + #refresh');
-            const { width, height } = button.getBoundingClientRect();
-            return width > 0 && width === height && !document.querySelector('.status-row');
-        })()`), 'Refresh is a square header icon and the status row is removed');
+        queue.find(item => item.id === 'false-4').title = 'Changed outside the active view';
+        dashboardRefreshGate = Promise.withResolvers();
+        try {
+            await contents.executeJavaScript(`document.querySelector('#refresh').click()`);
+            await until(`document.querySelector('#refresh[aria-busy="true"] svg')?.getAnimations().length`);
+            await until(`document.querySelector('#refresh[aria-busy="true"] svg')
+                ?.getAnimations()[0]?.effect.getComputedTiming().currentIteration >= 1`);
+            assert.ok(await contents.executeJavaScript(`(() => {
+                const button = document.querySelector('header #project-button + #refresh');
+                const { width, height } = button.getBoundingClientRect();
+                return width > 0 && width === height && !document.querySelector('.status-row');
+            })()`), 'Refresh is a square header icon and the status row is removed');
+        } finally {
+            dashboardRefreshGate.resolve();
+            dashboardRefreshGate = undefined;
+        }
+        await until(`document.querySelector('[data-work-id="false-4"] .item-select').textContent === 'Changed outside the active view'`);
+        await until(`!document.querySelector('#refresh svg').getAnimations().length`);
+        await contents.executeJavaScript(`(() => {
+            const button = document.querySelector('#refresh');
+            button.dataset.turns = '0';
+            button.querySelector('svg').addEventListener('animationiteration', () => {
+                button.dataset.turns = String(Number(button.dataset.turns) + 1);
+            });
+            document.querySelector('#refresh-status').textContent = '';
+            button.click();
+        })()`);
+        await until(`document.querySelector('#refresh-status').textContent === 'Dashboard refreshed.'`);
+        await until(`!document.querySelector('#refresh svg').getAnimations().length`);
+        assert.equal(await contents.executeJavaScript(`document.querySelector('#refresh').dataset.turns`), '1',
+            'A fast manual refresh makes exactly one turn');
     } finally {
-        dashboardRefreshGate.resolve();
-        dashboardRefreshGate = undefined;
+        contents.endFrameSubscription();
     }
-    await until(`document.querySelector('[data-work-id="false-4"] .item-select').textContent === 'Changed outside the active view'`);
-    await until(`!document.querySelector('#refresh svg').getAnimations().length`);
-    await contents.executeJavaScript(`(() => {
-        const button = document.querySelector('#refresh');
-        button.dataset.turns = '0';
-        button.querySelector('svg').addEventListener('animationiteration', () => {
-            button.dataset.turns = String(Number(button.dataset.turns) + 1);
-        });
-        document.querySelector('#refresh-status').textContent = '';
-        button.click();
-    })()`);
-    await until(`document.querySelector('#refresh-status').textContent === 'Dashboard refreshed.'`);
-    await until(`!document.querySelector('#refresh svg').getAnimations().length`);
-    assert.equal(await contents.executeJavaScript(`document.querySelector('#refresh').dataset.turns`), '1',
-        'A fast manual refresh makes exactly one turn');
     dashboardRefreshGate = Promise.withResolvers();
     dashboardRefreshStarted = Promise.withResolvers();
     try {
@@ -1518,7 +1524,6 @@ async function checkDashboard(contents) {
     await until(`window.readyPulse.playState === 'running' && window.readyPulse.currentTime > ${pausedAt}`);
     assert.ok(await contents.executeJavaScript(`${readyNode}.getAnimations().includes(window.readyPulse)`),
         'Returning to view resumes the same animation');
-    await checkRoadmapPicker(contents);
     await contents.debugger.sendCommand('Emulation.setDeviceMetricsOverride', {
         width: 1600, height: 1000, deviceScaleFactor: 1, mobile: false
     });
@@ -1628,10 +1633,6 @@ async function checkRoadmapPicker(contents) {
     });
     await contents.executeJavaScript(`(() => {
         document.documentElement.dataset.motionPreference = 'system';
-        window.roadmapPanelEntrances = 0;
-        document.querySelector('.roadmap-preview-panel').addEventListener('animationstart', event => {
-            if (event.animationName === 'surface-reveal') window.roadmapPanelEntrances++;
-        });
         document.querySelector('#title').value = 'Keep this draft';
         document.querySelector('#context').value = 'Keep this context';
         document.querySelector('#new-work-button').click();
@@ -1640,14 +1641,18 @@ async function checkRoadmapPicker(contents) {
         && document.querySelectorAll('#roadmap-items .roadmap-item').length === 2`);
     await checkRoadmapFold(contents);
     await checkRoadmapScrollFades(contents);
+    const previewPanel = `document.querySelector('.roadmap-preview-panel')`;
+    const previewReveal = `${previewPanel}.getAnimations().find(animation => animation.animationName === 'surface-reveal')`;
+    await until(previewReveal + ' !== undefined');
+    await contents.executeJavaScript(`window.roadmapPreviewReveal = ${previewReveal}`);
     const items = roadmapItems;
     roadmapItems = [];
     await contents.executeJavaScript(`document.querySelector('#roadmap-refresh').click()`);
-    await until(`document.querySelector('.roadmap-preview-panel').hidden`);
-    await contents.executeJavaScript(`new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))`);
+    await until(`${previewPanel}.hidden && getComputedStyle(${previewPanel}).display === 'none'
+        && !${previewPanel}.getAnimations().includes(window.roadmapPreviewReveal)`);
     roadmapItems = items;
-    await contents.executeJavaScript(`window.roadmapPanelEntrances = 0; document.querySelector('#roadmap-refresh').click()`);
-    await until(`window.roadmapPanelEntrances >= 1`);
+    await contents.executeJavaScript(`document.querySelector('#roadmap-refresh').click()`);
+    await until(`Boolean(${previewReveal}) && (${previewReveal}) !== window.roadmapPreviewReveal`);
     const refreshAlongsideHint = `(() => {
         const hint = document.querySelector('.roadmap-items-heading .hint').getBoundingClientRect();
         const refresh = document.querySelector('#roadmap-refresh').getBoundingClientRect();
@@ -4677,7 +4682,7 @@ async function checkCompletion(contents) {
     await until(`document.querySelector('#project-branch:not([hidden]) #project-branch-name')?.textContent === 'main'`);
     fixtureBranch = null;
     await contents.executeJavaScript(`document.querySelector('#refresh').click()`);
-    await until(`document.querySelector('#project-branch-name').textContent === 'Detached HEAD'`);
+    await until(`document.querySelector('#project-branch:not([hidden]) #project-branch-name')?.textContent === 'Detached HEAD or Git unavailable'`);
     const reopenCompletion = async () => {
         const completed = queue.find(item => item.id === 'false-2');
         Object.assign(completed, { currentStepId: 'review', status: 'choosing', completionSummary: undefined });
@@ -5425,18 +5430,13 @@ app.whenReady().then(async () => {
                 await rm(directory, { recursive: true, force: true });
             }
         }
-    } else if (['dashboard', 'roadmap', 'update-notifications', 'freestyle', 'links'].includes(journey)) {
+    } else if (['roadmap', 'update-notifications', 'freestyle', 'links'].includes(journey)) {
         app.on('window-all-closed', () => {});
-        const surfaces = ['dashboard', 'roadmap'].includes(journey) ? [true, false] : [false, true];
+        const surfaces = journey === 'roadmap' ? [true, false] : [false, true];
         for (const desktopWindow of surfaces) {
             const contents = await openDashboard(desktopWindow);
             await until(`document.querySelector('.workflow-graph .step.current')`);
-            if (journey === 'roadmap') {
-                await checkRoadmapPicker(contents);
-            } else {
-                await check(contents, desktopWindow);
-                if (journey === 'dashboard') await checkRoadmapPicker(contents);
-            }
+            await check(contents, desktopWindow);
             window.destroy();
             await live.close();
             window = live = undefined;

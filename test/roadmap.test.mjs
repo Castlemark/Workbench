@@ -37,7 +37,7 @@ test('roadmap discovery leaves manual creation available when ROADMAP.md is miss
 test('creating guided work from a roadmap item removes it and commits only both target files', async t => {
     const root = await mkdtemp(path.join(process.cwd(), '.scratch', 'roadmap-create-'));
     t.after(() => rm(root, { recursive: true, force: true }));
-    const git = (...args) => promisify(execFile)('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', ...args], { cwd: root });
+    const git = (...args) => promisify(execFile)('git', args, { cwd: root });
     const file = path.join(root, '.github', 'workbench-dashboard', 'state.json');
     const roadmapFile = path.join(root, 'ROADMAP.md');
     const roadmap = '# Project\n\nIntro stays.\n\n## Selected idea\n\nKeep the first duplicate.\n\n## Selected idea\n\nRemove only this duplicate.\n\n## Keep this idea\n\nKeep this context.\n';
@@ -47,6 +47,8 @@ test('creating guided work from a roadmap item removes it and commits only both 
     const board = createWorkbench(file, assert.fail, { projectRoot: root });
     await board.initialize();
     await git('init', '-q', '-b', 'main');
+    await git('config', '--local', 'user.name', 'Test');
+    await git('config', '--local', 'user.email', 'test@example.com');
     await git('add', '.');
     await git('commit', '-qm', 'Base');
     await writeFile(path.join(root, 'unrelated-staged.txt'), 'Keep this staged.\n');
@@ -77,7 +79,7 @@ test('creating guided work from a roadmap item removes it and commits only both 
 async function roadmapRepository(t, contents = '## Repeat\n\nFirst section.\n\n## Repeat\n\nSecond section.\n') {
     const root = await mkdtemp(path.join(process.cwd(), '.scratch', 'roadmap-create-'));
     t.after(() => rm(root, { recursive: true, force: true }));
-    const git = (...args) => promisify(execFile)('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', ...args], { cwd: root });
+    const git = (...args) => promisify(execFile)('git', args, { cwd: root });
     const file = path.join(root, '.github', 'workbench-dashboard', 'state.json');
     const roadmapFile = path.join(root, 'ROADMAP.md');
     await mkdir(path.dirname(file), { recursive: true });
@@ -85,6 +87,8 @@ async function roadmapRepository(t, contents = '## Repeat\n\nFirst section.\n\n#
     const board = createWorkbench(file, assert.fail, { projectRoot: root });
     await board.initialize();
     await git('init', '-q', '-b', 'main');
+    await git('config', '--local', 'user.name', 'Test');
+    await git('config', '--local', 'user.email', 'test@example.com');
     await git('add', '.');
     await git('commit', '-qm', 'Base');
     return { board, file, git, roadmapFile, root };
