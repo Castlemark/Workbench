@@ -1,7 +1,7 @@
 {
   "format": "workbench-dashboard",
   "version": 2,
-  "revision": 253,
+  "revision": 265,
   "items": [
     {
       "id": "6507286d-4dbe-4813-af45-c872ca1dee2e",
@@ -486,9 +486,9 @@
       "id": "38fc4b9c-5153-4efd-889f-243ae952abad",
       "workflow": "feature",
       "title": "Add roadmap visualization",
-      "updatedAt": "2026-12-05T23:25:06.631Z",
+      "updatedAt": "2026-12-06T00:08:05.544Z",
       "context": "I'd like to add a roadmap visualization when creating a new workflow. If you choose an item from the roadmap, it automatically fills the name and the context. It also removes the item from the roadmap",
-      "currentStepId": "fix",
+      "currentStepId": null,
       "history": [
         {
           "stepId": "shape",
@@ -531,15 +531,40 @@
           "nextStepId": "fix",
           "confirmedAt": "2026-12-05T23:17:52.463Z",
           "notes": "Re-reviewed `d44517d` against `fba9b69`. One standards finding: the newly hidden roadmap preview panel is shown without a reveal transition, contrary to the UI motion guidance in `architecture.md`. No new blocking spec finding. The earlier optional duplicated Git error-handling smell was consolidated.\n\nThe roadmap renderer journey passed, including desktop and automated side-tab modes, narrow layout, and reduced-motion checks. The dashboard journey timed out earlier in its existing refresh-animation check, before reaching the newly added responsive assertion. Actual VS Code side-tab verification remains outstanding by prior agreement.\n\nNo files changed and no commit was made during review."
+        },
+        {
+          "stepId": "fix",
+          "nextStepId": "review",
+          "confirmedAt": "2026-12-05T23:50:51.511Z",
+          "notes": "- Review fix: the roadmap preview panel appeared without the reveal motion required by `architecture.md`.\n- Added the existing `surface-reveal surface-fade` classes when roadmap items are available; remove them when the roadmap is unavailable or empty. The renderer journey now verifies the panel emits the reveal animation and respects reduced motion.\n- Verification: `node scripts/renderer-suite.mjs roadmap` passed; `git diff --check` passed.\n- Committed on `roadmap`: `c96539e460c85bc3d11c111b143a7f8398d60f51` (`Animate roadmap preview reveal`).\n- The existing `.github/workbench-dashboard/state.json` modification was preserved and remains uncommitted. No push.\n- Actual VS Code side-tab verification remains outstanding; the renderer journey’s simulated side-tab coverage is not a substitute for manual verification.\n- Spec and resolved tickets: `.scratch/add-roadmap-visualization/spec.md` and `.scratch/add-roadmap-visualization/issues/`."
+        },
+        {
+          "stepId": "review",
+          "nextStepId": "fix",
+          "confirmedAt": "2026-12-05T23:58:38.183Z",
+          "notes": "- Re-review fixed point: `fba9b69`; reviewed changes since prior review point `d44517d` through HEAD `0649d608661b17561551d299bac529b12b8ffa36`.\n- No blocking findings. The prior preview reveal-motion finding is resolved using the shared `surface-reveal` animation with reduced-motion support.\n- Actual VS Code side-tab verification remains outstanding; automated renderer tests do not establish this criterion.\n- Spec and resolved tickets: `.scratch/add-roadmap-visualization/spec.md` and `.scratch/add-roadmap-visualization/issues/`.\n- No files changed or commit created during this review. Existing dashboard state modification remains uncommitted and untouched."
+        },
+        {
+          "stepId": "fix",
+          "nextStepId": "review",
+          "confirmedAt": "2026-12-06T00:01:49.401Z",
+          "notes": "The roadmap list and preview lacked the shared scroll-edge fade. Both now reuse it; the preview scroll body is separate from its reveal animation.\n\nThe roadmap renderer journey and 20 roadmap store tests passed. Actual VS Code side-tab verification remains outstanding.\n\nCommitted on roadmap: 5add539dce32376fca53272efffe99433086678a. Dashboard state remains uncommitted; nothing was pushed."
+        },
+        {
+          "stepId": "review",
+          "nextStepId": null,
+          "confirmedAt": "2026-12-06T00:07:39.184Z",
+          "notes": "Re-reviewed 5add539 against fixed base fba9b69, starting with changes since 0649d60. No blocking findings; the missing roadmap scroll fades are addressed.\n\nActual VS Code side-tab verification remains outstanding. The approved scope and concurrency limitation are recorded in .scratch/add-roadmap-visualization/spec.md.\n\nNo files changed or commit created during review. Dashboard state remains modified and untouched."
         }
       ],
-      "status": "awaiting-confirmation",
-      "messageId": "a2920356-661d-484e-b4c3-29141e71cb2a",
+      "status": "ready",
+      "messageId": null,
       "error": null,
       "targetBranch": "main",
       "workflowBranch": "roadmap",
       "sessionId": "72784d2c-8fc9-4928-9fef-1f60ce9fcf17",
-      "trackerFolder": ".scratch/add-roadmap-visualization"
+      "trackerFolder": ".scratch/add-roadmap-visualization",
+      "completionSummary": ".scratch/add-roadmap-visualization/issues/workflow-completion-summary.md"
     }
   ]
 }
