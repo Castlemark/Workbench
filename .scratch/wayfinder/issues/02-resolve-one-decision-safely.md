@@ -6,8 +6,6 @@
 
 **Status:** resolved
 
-**Worktree:** C:\Users\Marc\Git\workbench-wayfinder-02
-
 - [x] After charting is confirmed, the user can choose the single-decision path. The default is the lowest-numbered ready, unclaimed ticket; the user may request another eligible ticket.
 - [x] A blocked, already-claimed, closed, or out-of-scope ticket cannot be started, and a dependency is satisfied only when resolved.
 - [x] Claim a ticket before work begins and prevent competing sessions from claiming it twice. Handle research, prototype, grilling, and prerequisite-task tickets according to their type; human-in-the-loop work requires actual user input.
