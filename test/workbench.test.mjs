@@ -1182,9 +1182,8 @@ test('all workflows traverse alternatives, ticket loops and review/fix merges wi
                     assert.equal(messages.at(-1).previousSessionId, index === 0 ? null : 'session-1');
                     assert.equal(state.items[0].sessionId, 'session-1');
                     assert.ok(messages.at(-1).prompt.includes(`"${current.skill}" skill`));
-                    assert.ok(messages.at(-1).prompt.includes(['implement', 'implement-spec', 'optimize', 'simplify'].includes(stepId)
-                        ? 'Do not commit, push'
-                        : 'follow the active chat permission mode'));
+                    assert.ok(messages.at(-1).prompt.includes('follow the active chat permission mode and its tool approval prompts'));
+                    assert.ok(messages.at(-1).prompt.includes('Do not push, publish, or open a PR as part of this step'));
                     assert.equal(state.items[0].history.length, index);
                     assert.equal(state.items[0].status, 'awaiting-confirmation');
                     await assert.rejects(board.startStep(operation(state)), { code: 'STEP_BUSY' });
