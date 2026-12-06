@@ -38,16 +38,12 @@ ICNS size requirement. Update both PNGs from the
 
 ## Release the desktop app
 
-On a branch, run `npm version 0.2.0 --no-git-tag-version --ignore-scripts`
-with a stable version higher than the latest desktop tag. Commit the manifest
-and lockfile changes and merge them into `main` through a pull request.
-
 In GitHub, go to **Actions > Release Workbench Desktop > Run workflow**.
-Select `main` and enter the version that was merged, without the `v`.
+Select `main` and enter a higher stable version, such as `0.2.0` (without the `v`).
 The version and optional release name appear in the Actions run name and
 release title. When verification and all three builds pass, the
-[release workflow](.github/workflows/release-desktop.yml) tags the verified
-commit without pushing to `main`, then publishes a GitHub Release with:
+[release workflow](.github/workflows/release-desktop.yml) tags a commit with
+the same version bump used to build the packages, then publishes a GitHub Release with:
 
 - Windows x64 setup `.exe` (installs for the current user without administrator access).
 - Windows x64 portable ZIP (extract before launching `Workbench.exe`).
@@ -59,12 +55,20 @@ including direct pushes to `main`. The first release lists all non-merge commits
 
 Windows packages are unsigned and macOS packages are ad-hoc signed, not
 Developer ID signed or notarized. OS trust warnings may apply.
-The workflow uses the GitHub Actions token. Tag rules must allow it to create
-the new `v` tag, but it needs no bypass for `main`. If `main` advances during
-the builds, the tag still points to the commit the workflow verified and built.
-If publishing fails **after** the tag is pushed,
-use the workflow's build artifacts to finish the draft (or create a release for
-the existing tag) rather than bumping the version again.
+After publishing, the workflow opens a PR from `release/v<version>` into
+`main` with the manifest and lockfile bump. Merge it before starting the next
+release.
+
+Enable **Settings > Actions > General > Allow GitHub Actions to create and
+approve pull requests**. The workflow creates the PR but does not approve or
+merge it. If GitHub asks, select **Approve workflows to run** on the PR.
+Branch and tag rules must allow the release branch and tag to be created.
+The workflow never pushes to `main` and needs no bypass for it.
+
+If publishing fails after the tag is pushed, use the build artifacts to
+finish the draft or publish from the existing tag. If the release is live but
+the PR step fails, create the release branch from the existing tag if needed
+and open the version-bump PR manually. Do not create a second tag or release.
 
 To package locally without publishing, run `npm ci` and then `npm run package`
 on the target OS. Output goes to `dist/`.
