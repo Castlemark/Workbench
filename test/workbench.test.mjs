@@ -698,7 +698,33 @@ test('Wayfinder charts a destination, links confirmed maps, and finishes a clear
     assert.equal(savedClear.inferredHistory, undefined);
 });
 
-test('Wayfinder single-decision claims and integrates answers without unsafe tracker races', async t => {
+test('Wayfinder claims a decision before dispatching its single-decision step', async t => {
+    const root = await mkdtemp(path.join(process.cwd(), '.wayfinder-test-'));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const folder = path.join(root, '.scratch', 'effort');
+    await mkdir(path.join(folder, 'issues'), { recursive: true });
+    await writeFile(path.join(folder, 'map.md'), '# Route\nWorkflow: wayfinder\nStatus: in progress\n');
+    const ticket = path.join(folder, 'issues', '01-first.md');
+    await writeFile(ticket, '# First\nType: task\nStatus: open\nBlocked by: None\n');
+    let statusAtDispatch;
+    const board = createWorkbench(path.join(root, 'state.json'), async ({ generatedRequest }) => {
+        if (generatedRequest.stepId === 'one') statusAtDispatch = await readFile(ticket, 'utf8');
+        return { messageId: 'message', sessionId: 'session' };
+    }, { projectRoot: root });
+    await board.initialize();
+    let state = await board.createWork({
+        revision: (await board.getState()).revision, workflow: 'wayfinder', title: 'Route', context: 'Decide.'
+    });
+    const workId = state.createdId;
+    const input = stepId => ({ revision: state.revision, workId, stepId });
+    state = await board.startStep(input('chart'));
+    state = await board.completeStep({ ...input('chart'), confirmed: true, trackerFolder: '.scratch/effort' });
+    state = await board.choosePath({ ...input('chart'), nextStepId: 'one' });
+    await board.startStep(input('one'));
+    assert.match(statusAtDispatch, /^Status: claimed$/m);
+});
+
+test('Wayfinder indexes answers without dropping existing decisions or unrelated fog text', async t => {
     const root = await mkdtemp(path.join(os.tmpdir(), 'workbench-wayfinder-ticket-'));
     t.after(() => rm(root, { recursive: true, force: true }));
     const folder = path.join(root, '.scratch', 'wayfinder-ticket');
@@ -712,8 +738,12 @@ test('Wayfinder single-decision claims and integrates answers without unsafe tra
         'A decision-ready implementation plan.',
         '',
         '## Notes',
+        'Which cache boundary should be used?',
         '',
         '## Decisions so far',
+        '- First decision remains.',
+        '',
+        '- Second decision remains.',
         '',
         '## Fog',
         'Which cache boundary should be used?',
@@ -766,18 +796,33 @@ test('Wayfinder single-decision claims and integrates answers without unsafe tra
         ...operationForOne(), ticketSource: selected.ticket.source
     }), { code: 'CLAIM_FAILED' });
 
-    state = await board.resolveWayfinderTicket({
+    const outcome = {
         ...operationForOne(), ticketSource: selected.ticket.source,
         answer: 'Keep the cache behind the service boundary.',
-        resolvedFog: ['Which cache boundary should be used?']
-    });
+        resolvedFog: ['Which cache boundary should be used?'],
+        newTickets: [{ title: 'Select eviction policy', type: 'research', question: 'Which policy?', blockedBy: [1] }]
+    };
+    const collision = path.join(folder, 'issues', '03-select-eviction-policy.md');
+    await mkdir(collision);
+    await assert.rejects(board.resolveWayfinderTicket(outcome), { code: 'TRACKER_CONFLICT' });
+    assert.match(await readFile(path.join(folder, 'issues', '01-cache.md'), 'utf8'), /Status: claimed/);
+    assert.doesNotMatch(await readFile(path.join(folder, 'map.md'), 'utf8'), /Keep the cache behind/);
+    await rmdir(collision);
+    state = await board.resolveWayfinderTicket(outcome);
     assert.equal(state.items[0].project.tickets[0].status, 'resolved');
     const resolvedTicket = await readFile(path.join(folder, 'issues', '01-cache.md'), 'utf8');
     assert.match(resolvedTicket, /Status: resolved/);
     assert.match(resolvedTicket, /## Answer[\s\S]*Keep the cache behind the service boundary/);
     const resolvedMap = await readFile(path.join(folder, 'map.md'), 'utf8');
     assert.match(resolvedMap, /01-cache.md/);
-    assert.doesNotMatch(resolvedMap, /Which cache boundary should be used\?/);
+    assert.match(resolvedMap, /First decision remains\./);
+    assert.match(resolvedMap, /Second decision remains\./);
+    assert.match(resolvedMap, /## Notes\nWhich cache boundary should be used\?/);
+    assert.doesNotMatch(resolvedMap.match(/## Fog\n([\s\S]*?)(?=## |$)/)[1], /Which cache boundary should be used\?/);
+    assert.doesNotMatch(resolvedMap.match(/## Decisions so far\n([\s\S]*?)(?=## |$)/)[1], /Select eviction policy/);
+    const newTicket = await readFile(path.join(folder, 'issues', '03-select-eviction-policy.md'), 'utf8');
+    assert.match(newTicket, /Status: open/);
+    assert.match(newTicket, /Blocked by: 1/);
 
     await writeFile(path.join(folder, 'issues', '02-option-b.md'),
         (await readFile(path.join(folder, 'issues', '02-option-b.md'), 'utf8')).replace('Status: open', 'Status: resolved'));

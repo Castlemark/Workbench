@@ -215,17 +215,16 @@ function answerSection(contents, answer) {
     return `${contents.trimEnd()}${newline}${newline}## Answer${newline}${answer.trim()}${newline}`;
 }
 
-function sectionReplace(contents, heading, replacement) {
-    const pattern = new RegExp(`^## ${heading}\\s*$`, 'mi');
-    const start = contents.search(pattern);
-    if (start < 0) return contents;
-    const tail = contents.slice(start);
-    const endMatch = tail.slice(tail.search(/\r?\n|$/)).search(/^## /m);
-    const bodyStart = tail.indexOf('\n');
-    if (bodyStart < 0) return contents;
-    const sectionStart = start;
-    const sectionEnd = endMatch >= 0 ? start + tail.indexOf('\n') + 1 + endMatch : contents.length;
-    return `${contents.slice(0, sectionStart)}## ${heading}\n${replacement}${replacement ? '\n' : ''}${contents.slice(sectionEnd)}`;
+function updateSection(contents, heading, update) {
+    const pattern = new RegExp(`^## ${heading}[ \\t]*\\r?\\n`, 'gmi');
+    const matches = [...contents.matchAll(pattern)];
+    if (matches.length !== 1) throw new WorkbenchError('TRACKER_CONFLICT',
+        `Expected exactly one ${heading} section in the map.`);
+    const start = matches[0].index + matches[0][0].length;
+    const remainder = contents.slice(start);
+    const next = remainder.search(/^##[ \t]+/m);
+    const end = next < 0 ? contents.length : start + next;
+    return contents.slice(0, start) + update(contents.slice(start, end)) + contents.slice(end);
 }
 
 export async function claimWayfinderTicket(root, project, ticketSource, sessionId) {
@@ -274,23 +273,6 @@ export async function resolveWayfinderTicket(root, project, ticketSource, answer
         const status = (options.outOfScopeTicketSources ?? []).includes(source) ? 'out-of-scope' : 'invalidated';
         invalidatedChanges.push({ target, before, after: replaceHeaderStatus(before, status, source) });
     }
-    for (const change of invalidatedChanges) {
-        try {
-            await replaceFileAtomically(change.target.file, change.after, { expectedContents: change.before });
-        } catch (error) {
-            throw new WorkbenchError('TRACKER_CONFLICT',
-                `Ticket status changed externally or could not be updated safely: ${error.message}`);
-        }
-    }
-    const rollbackInvalidated = async () => {
-        for (const change of [...invalidatedChanges].reverse()) {
-            try {
-                await replaceFileAtomically(change.target.file, change.before, { expectedContents: change.after });
-            } catch {
-                // Leave the conflict visible; do not claim that an integration was safe.
-            }
-        }
-    };
     const ticketTarget = await trackerFile(root, ticketSource);
     const ticketBefore = await readFile(ticketTarget.file, 'utf8');
     if (!/(^|\r?\n)(?:\*\*)?Status:(?:\*\*)?[ \t]*claimed\s*(?:\r?\n|$)/mi.test(ticketBefore)) {
@@ -306,16 +288,16 @@ export async function resolveWayfinderTicket(root, project, ticketSource, answer
     let mapAfter = mapBefore;
     const resolvedFog = Array.isArray(options.resolvedFog) ? options.resolvedFog
         : options.resolvedFog ? [options.resolvedFog] : [];
-    for (const fog of resolvedFog) {
-        const escaped = fog.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        mapAfter = mapAfter.replace(new RegExp(`^\\s*(?:[-*]\\s*)?${escaped}\\s*$`, 'gm'), '');
-    }
+    if (resolvedFog.length) mapAfter = updateSection(mapAfter, 'Fog', body => {
+        for (const fog of resolvedFog) {
+            const escaped = fog.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+            body = body.replace(new RegExp(`^[ \\t]*(?:[-*][ \\t]*)?${escaped}[ \\t]*(?:\\r?\\n|$)`, 'gm'), '');
+        }
+        return body;
+    });
     const decision = `- [${String(original.number ?? 0).padStart(2, '0')}: ${original.title}](${ticketSource.replace(/^\.scratch\/[^/]+\//, '')}) — ${answer.trim()}`;
-    mapAfter = sectionReplace(mapAfter, 'Decisions so far', (() => {
-        const pattern = /^## Decisions so far\s*\n([\s\S]*?)(?=^## |\s*$)/mi;
-        const existing = mapAfter.match(pattern)?.[1].trim() ?? '';
-        return existing ? `${existing}\n${decision}` : decision;
-    })());
+    mapAfter = updateSection(mapAfter, 'Decisions so far', body =>
+        `${body.trimEnd()}${body.trim() ? '\n' : ''}${decision}\n\n`);
     const newTickets = options.newTickets ?? options.newQuestions ?? [];
     const newLinks = [];
     if (Array.isArray(newTickets) && newTickets.length) {
@@ -332,43 +314,39 @@ export async function resolveWayfinderTicket(root, project, ticketSource, answer
                 blockers: Array.isArray(entry.blockedBy) ? entry.blockedBy.join(', ') : 'None',
                 question: String(entry.question ?? entry.title).trim() });
         }
-        const existingPattern = /^## Decisions so far\s*\n([\s\S]*?)(?=^## |\s*$)/mi;
-        const existing = mapAfter.match(existingPattern)?.[1].trim() ?? '';
-        const additions = newLinks.map(link => `- [${String(link.number).padStart(2, '0')}: ${link.title}](${link.source})`);
-        mapAfter = sectionReplace(mapAfter, 'Decisions so far', [existing, ...additions].filter(Boolean).join('\n'));
     }
 
+    const changes = [
+        ...newLinks.map(link => ({
+            file: path.join(root, ...link.sourceAbsolute.split('/')), source: link.sourceAbsolute, before: null,
+            after: [`# ${link.title}`, `Type: ${link.type}`, 'Status: open',
+                `Blocked by: ${link.blockers}`, '', '## Question', link.question].join('\n')
+        })),
+        ...invalidatedChanges.map(change => ({ file: change.target.file, source: change.target.file, before: change.before, after: change.after })),
+        { file: mapTarget.file, source: mapSource, before: mapBefore, after: mapAfter },
+        { file: ticketTarget.file, source: ticketSource, before: ticketBefore, after: ticketAfter }
+    ];
+    const written = [];
     try {
-        await replaceFileAtomically(ticketTarget.file, ticketAfter, { expectedContents: ticketBefore });
-        try {
-            await replaceFileAtomically(mapTarget.file, mapAfter, { expectedContents: mapBefore });
-        } catch (error) {
-            await replaceFileAtomically(ticketTarget.file, ticketBefore, { expectedContents: ticketAfter });
-            await rollbackInvalidated();
-            if (error.code === 'FILE_CHANGED') throw new WorkbenchError('TRACKER_CONFLICT',
-                `Map ${mapSource} changed externally during resolution. The ticket was restored unresolved.`);
-            throw new WorkbenchError('TRACKER_CONFLICT',
-                `Could not safely update map ${mapSource}: ${error.message}`);
+        for (const change of changes) {
+            if (change.before === null) await writeFile(change.file, change.after, { flag: 'wx' });
+            else await replaceFileAtomically(change.file, change.after, { expectedContents: change.before });
+            written.push(change);
         }
     } catch (error) {
-        if (error instanceof WorkbenchError) throw error;
-        await rollbackInvalidated();
-        if (error.code === 'FILE_CHANGED') throw new WorkbenchError('TRACKER_CONFLICT',
-            `Ticket ${ticketSource} changed externally during resolution.`);
-        throw new WorkbenchError('TRACKER_CONFLICT',
-            `Could not update tracker safely: ${error.message}`);
-    }
-    for (const link of newLinks) {
-        const contents = [
-            `# ${link.title}`, `Type: ${link.type}`, 'Status: open',
-            `Blocked by: ${link.blockers}`, '', '## Question', link.question
-        ].join('\n');
-        const target = path.join(root, ...link.sourceAbsolute.split('/'));
-        try {
-            await writeFile(target, contents, { flag: 'wx' });
-        } catch (error) {
-            throw new WorkbenchError('TRACKER_CONFLICT', `Could not create new decision ticket safely: ${error.message}`);
+        const rollbackErrors = [];
+        for (const change of written.reverse()) {
+            try {
+                if (change.before === null) {
+                    if (await readFile(change.file, 'utf8') !== change.after) throw new Error('Changed externally; not removed');
+                    await unlink(change.file);
+                } else await replaceFileAtomically(change.file, change.before, { expectedContents: change.after });
+            } catch (rollbackError) {
+                rollbackErrors.push(`${change.source}: ${rollbackError.message}`);
+            }
         }
+        throw new WorkbenchError('TRACKER_CONFLICT',
+            `Tracker update failed: ${error.message}.${rollbackErrors.length ? ` Rollback needs attention: ${rollbackErrors.join('; ')}` : ' Written changes were rolled back.'}`);
     }
     return { ticketSource, answer: answer.trim() };
 }
