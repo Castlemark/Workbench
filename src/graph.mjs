@@ -941,7 +941,9 @@ export function renderGraph(workflow, work, { onStart, onResume, onChoose, activ
             summary.className = 'ticket-summary';
             summary.textContent = !tickets.length ? 'No linked tickets yet'
                 : step.id === 'tickets' ? `${tickets.length} ${tickets.length === 1 ? 'ticket' : 'tickets'} created`
-                : `${tickets.filter(ticket => isDoneStatus(ticket.status)).length}/${tickets.length} done / ${tickets.filter(ticket => ticket.status === "won't do").length} won't do`;
+                : tickets.some(ticket => ticket.wayfinder)
+                    ? `${ticketStatuses(tickets).filter(entry => entry.status === 'done').length}/${tickets.length} done / ${ticketStatuses(tickets).filter(entry => entry.status === 'dropped').length} closed`
+                    : `${tickets.filter(ticket => isDoneStatus(ticket.status)).length}/${tickets.length} done / ${tickets.filter(ticket => ticket.status === "won't do").length} won't do`;
             node.append(summary);
             if (tickets.length) {
                 const list = document.createElement('ul');

@@ -707,9 +707,9 @@ test('Wayfinder claims a decision before dispatching its single-decision step', 
     const ticket = path.join(folder, 'issues', '01-first.md');
     await writeFile(ticket, '# First\nType: task\nStatus: open\nBlocked by: None\n');
     let statusAtDispatch;
-    const board = createWorkbench(path.join(root, 'state.json'), async ({ generatedRequest }) => {
+    const board = createWorkbench(path.join(root, 'state.json'), async ({ generatedRequest, acquireSessionId }) => {
         if (generatedRequest.stepId === 'one') statusAtDispatch = await readFile(ticket, 'utf8');
-        return { messageId: 'message', sessionId: 'session' };
+        return { messageId: 'message', sessionId: acquireSessionId() };
     }, { projectRoot: root });
     await board.initialize();
     let state = await board.createWork({
@@ -725,7 +725,7 @@ test('Wayfinder claims a decision before dispatching its single-decision step', 
 });
 
 test('Wayfinder indexes answers without dropping existing decisions or unrelated fog text', async t => {
-    const root = await mkdtemp(path.join(os.tmpdir(), 'workbench-wayfinder-ticket-'));
+    const root = await mkdtemp(path.join(process.cwd(), '.wayfinder-test-'));
     t.after(() => rm(root, { recursive: true, force: true }));
     const folder = path.join(root, '.scratch', 'wayfinder-ticket');
     await mkdir(path.join(folder, 'issues'), { recursive: true });
@@ -770,7 +770,7 @@ test('Wayfinder indexes answers without dropping existing decisions or unrelated
         'Does option B match the user preference?'
     ].join('\n'));
 
-    const board = createWorkbench(path.join(root, 'state.json'), async () => ({ messageId: 'message', sessionId: 'session' }),
+    const board = createWorkbench(path.join(root, 'state.json'), async ({ acquireSessionId }) => ({ messageId: 'message', sessionId: acquireSessionId() }),
         { projectRoot: root });
     await board.initialize();
     let state = await board.createWork({
@@ -786,29 +786,35 @@ test('Wayfinder indexes answers without dropping existing decisions or unrelated
     });
     state = await board.choosePath({ ...operation(), nextStepId: 'one' });
     const operationForOne = () => ({ revision: state.revision, workId, stepId: 'one' });
-    let selected = await board.selectWayfinderTicket(operationForOne());
-    assert.equal(selected.ticket.source, '.scratch/wayfinder-ticket/issues/01-cache.md');
-
-    state = await board.claimWayfinderTicket(operationForOne());
-    selected = state;
-    assert.equal(selected.ticket.status, 'claimed');
-    await assert.rejects(board.claimWayfinderTicket({
-        ...operationForOne(), ticketSource: selected.ticket.source
-    }), { code: 'CLAIM_FAILED' });
-
+    state = await board.startStep(operationForOne());
+    const sessionId = state.items.find(item => item.id === workId).sessionId;
+    assert.equal(state.items.find(item => item.id === workId).project.tickets[0].status, 'claimed');
     const outcome = {
-        ...operationForOne(), ticketSource: selected.ticket.source,
         answer: 'Keep the cache behind the service boundary.',
         resolvedFog: ['Which cache boundary should be used?'],
-        newTickets: [{ title: 'Select eviction policy', type: 'research', question: 'Which policy?', blockedBy: [1] }]
+        newTickets: [
+            { title: 'Select eviction policy', type: 'research', question: 'Which policy?', blockedBy: [1] },
+            { title: 'Measure capacity', type: 'task', question: 'What capacity?', blockedBy: [3] }
+        ]
     };
-    const collision = path.join(folder, 'issues', '03-select-eviction-policy.md');
+    await assert.rejects(board.submitWayfinderResult('other-session', outcome), { code: 'INVALID_STEP' });
+    await board.submitWayfinderResult(sessionId, outcome);
+    state = await board.getState();
+    const claimedPath = path.join(folder, 'issues', '01-cache.md');
+    const claimContents = await readFile(claimedPath, 'utf8');
+    await writeFile(claimedPath, `${claimContents}\nExternal note.\n`);
+    await assert.rejects(board.completeStep({ ...operationForOne(), confirmed: true, notes: 'I agree.', humanInput: 'I agree.' }), { code: 'TRACKER_CONFLICT' });
+    assert.match(await readFile(claimedPath, 'utf8'), /External note/);
+    await writeFile(claimedPath, claimContents);
+    const collision = path.join(folder, 'issues', '04-measure-capacity.md');
     await mkdir(collision);
-    await assert.rejects(board.resolveWayfinderTicket(outcome), { code: 'TRACKER_CONFLICT' });
+    await assert.rejects(board.completeStep({ ...operationForOne(), confirmed: true, notes: 'I agree.', humanInput: 'I agree.' }), { code: 'TRACKER_CONFLICT' });
     assert.match(await readFile(path.join(folder, 'issues', '01-cache.md'), 'utf8'), /Status: claimed/);
     assert.doesNotMatch(await readFile(path.join(folder, 'map.md'), 'utf8'), /Keep the cache behind/);
+    await assert.rejects(readFile(path.join(folder, 'issues', '03-select-eviction-policy.md')), { code: 'ENOENT' });
     await rmdir(collision);
-    state = await board.resolveWayfinderTicket(outcome);
+    await assert.rejects(board.completeStep({ ...operationForOne(), confirmed: true, notes: '' }), { code: 'HUMAN_INPUT_REQUIRED' });
+    state = await board.completeStep({ ...operationForOne(), confirmed: true, notes: 'I agree.', humanInput: 'I agree.' });
     assert.equal(state.items[0].project.tickets[0].status, 'resolved');
     const resolvedTicket = await readFile(path.join(folder, 'issues', '01-cache.md'), 'utf8');
     assert.match(resolvedTicket, /Status: resolved/);
@@ -824,22 +830,87 @@ test('Wayfinder indexes answers without dropping existing decisions or unrelated
     assert.match(newTicket, /Status: open/);
     assert.match(newTicket, /Blocked by: 1/);
 
-    await writeFile(path.join(folder, 'issues', '02-option-b.md'),
-        (await readFile(path.join(folder, 'issues', '02-option-b.md'), 'utf8')).replace('Status: open', 'Status: resolved'));
-    await assert.rejects(board.resolveWayfinderTicket({
-        ...operationForOne(), ticketSource: '.scratch/wayfinder-ticket/issues/02-option-b.md',
-        answer: 'Invented human preference'
-    }), { code: 'INVALID_TICKET' });
+});
 
-    await writeFile(path.join(folder, 'issues', '02-option-b.md'),
-        (await readFile(path.join(folder, 'issues', '02-option-b.md'), 'utf8')).replace('Status: resolved', 'Status: open'));
-    state = await board.claimWayfinderTicket({
-        ...operationForOne(), ticketSource: '.scratch/wayfinder-ticket/issues/02-option-b.md'
-    });
-    await assert.rejects(board.resolveWayfinderTicket({
-        ...operationForOne(), ticketSource: '.scratch/wayfinder-ticket/issues/02-option-b.md',
-        answer: 'Invented human preference'
-    }), { code: 'HUMAN_INPUT_REQUIRED' });
+test('independent Workbench processes cannot dispatch the same claimed decision', async t => {
+    const root = await mkdtemp(path.join(process.cwd(), '.wayfinder-test-'));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const folder = path.join(root, '.scratch', 'effort');
+    await mkdir(path.join(folder, 'issues'), { recursive: true });
+    await writeFile(path.join(folder, 'map.md'), '# Route\nWorkflow: wayfinder\nStatus: in progress\n');
+    await writeFile(path.join(folder, 'issues', '01-first.md'), '# First\nType: task\nStatus: open\nBlocked by: None\n');
+    async function prepare(name) {
+        const board = createWorkbench(path.join(root, `${name}.json`), async message => {
+            return { messageId: 'message', sessionId: message.acquireSessionId() };
+        }, { projectRoot: root });
+        await board.initialize();
+        let state = await board.createWork({ revision: (await board.getState()).revision,
+            workflow: 'wayfinder', title: name, context: 'Decide.' });
+        const workId = state.createdId;
+        const input = stepId => ({ revision: state.revision, workId, stepId });
+        state = await board.startStep(input('chart'));
+        state = await board.completeStep({ ...input('chart'), confirmed: true, trackerFolder: '.scratch/effort' });
+        state = await board.choosePath({ ...input('chart'), nextStepId: 'one' });
+        return { file: path.join(root, `${name}.json`), input: input('one') };
+    }
+    const first = await prepare('first');
+    const second = await prepare('second');
+    const script = `
+        import { createWorkbench } from './src/store.mjs';
+        const [root, file, input] = process.argv.slice(1);
+        const board = createWorkbench(file, async message => {
+            console.log(JSON.stringify({ dispatched: true, prompt: message.prompt }));
+            return { messageId: 'message', sessionId: message.acquireSessionId() };
+        }, { projectRoot: root });
+        try { await board.startStep(JSON.parse(input)); }
+        catch (error) { console.log(JSON.stringify({ error: error.code })); }
+    `;
+    const run = entry => promisify(execFile)(process.execPath, ['--input-type=module', '-e', script,
+        root, entry.file, JSON.stringify(entry.input)], { cwd: process.cwd() });
+    const results = (await Promise.all([run(first), run(second)])).flatMap(result =>
+        result.stdout.trim().split('\n').filter(Boolean).map(line => JSON.parse(line)));
+    assert.equal(results.filter(result => result.dispatched).length, 1);
+    assert.equal(results.filter(result => result.error).length, 1);
+    assert.match(results.find(result => result.dispatched).prompt, /Workbench claimed decision: \.scratch\/effort\/issues\/01-first\.md/);
+});
+
+test('Wayfinder rejects blocked overrides and honors an eligible override', async t => {
+    const root = await mkdtemp(path.join(process.cwd(), '.wayfinder-test-'));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const folder = path.join(root, '.scratch', 'effort');
+    await mkdir(path.join(folder, 'issues'), { recursive: true });
+    await writeFile(path.join(folder, 'map.md'), '# Route\nWorkflow: wayfinder\nStatus: in progress\n');
+    for (const [name, status, blockedBy] of [
+        ['01-first.md', 'open', 'None'], ['02-blocked.md', 'open', '01'],
+        ['03-other.md', 'open', 'None'], ['04-closed.md', 'out-of-scope', 'None'],
+        ['05-not-resolved.md', 'done', 'None'], ['06-still-blocked.md', 'open', '05']
+    ]) await writeFile(path.join(folder, 'issues', name), `# ${name}\nType: task\nStatus: ${status}\nBlocked by: ${blockedBy}\n`);
+    const sent = [];
+    const board = createWorkbench(path.join(root, 'state.json'), async message => {
+        sent.push(message);
+        return { messageId: 'message', sessionId: message.acquireSessionId() };
+    }, { projectRoot: root });
+    await board.initialize();
+    let state = await board.createWork({ revision: (await board.getState()).revision,
+        workflow: 'wayfinder', title: 'Route', context: 'Decide.' });
+    const workId = state.createdId;
+    const input = stepId => ({ revision: state.revision, workId, stepId });
+    state = await board.startStep(input('chart'));
+    state = await board.completeStep({ ...input('chart'), confirmed: true, trackerFolder: '.scratch/effort' });
+    state = await board.choosePath({ ...input('chart'), nextStepId: 'one' });
+    const journal = path.join(folder, '.workbench-wayfinder-recovery.json');
+    await writeFile(journal, '{"version":1,"changes":[]}');
+    await assert.rejects(board.startStep(input('one')), { code: 'TRACKER_CONFLICT' });
+    assert.equal(sent.length, 1, 'Recovery must be resolved before dispatch');
+    await rm(journal);
+    for (const source of ['02-blocked.md', '04-closed.md', '06-still-blocked.md']) {
+        await assert.rejects(board.startStep({ ...input('one'), ticketSource: `.scratch/effort/issues/${source}` }), { code: 'INVALID_TICKET' });
+    }
+    assert.equal(sent.length, 1);
+    state = await board.startStep({ ...input('one'), ticketSource: '.scratch/effort/issues/03-other.md' });
+    assert.match(sent.at(-1).prompt, /03-other\.md/);
+    assert.match(await readFile(path.join(folder, 'issues', '01-first.md'), 'utf8'), /Status: open/);
+    assert.match(await readFile(path.join(folder, 'issues', '03-other.md'), 'utf8'), /Status: claimed/);
 });
 
 function navigationBrowser(url = 'https://workbench.example/') {
@@ -1517,7 +1588,6 @@ test('all workflows traverse alternatives, ticket loops and review/fix merges wi
     const paths = {
         wayfinder: [
             ['chart'],
-            ['chart', 'one', 'chart'],
             ['chart', 'parallel', 'chart']
         ],
         feature: [

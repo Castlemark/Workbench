@@ -403,8 +403,8 @@ function finishFor(work, step, workflow) {
                     folders: state.projectWorkflows.filter(project => project.folder).map(project => project.folder)
                 };
             } : undefined,
-        complete: ({ notes, evidence, trackerFolder, requireDeliveryAcknowledgment }) => update('complete', {
-            ...operation(work, step), confirmed: true, notes, evidence, trackerFolder, requireDeliveryAcknowledgment
+        complete: ({ notes, evidence, trackerFolder, requireDeliveryAcknowledgment, humanInput }) => update('complete', {
+            ...operation(work, step), confirmed: true, notes, evidence, trackerFolder, requireDeliveryAcknowledgment, humanInput
         }, { throwOnFailure: true }),
         retry: () => update('retry', { ...operation(work, step), confirmed: true })
     };

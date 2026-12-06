@@ -156,6 +156,65 @@ async function hubFixture(t, options) {
 
 const settings = { agent: 'planner', mode: 'plan', permissionMode: 'manual', model: 'smart', effort: 'high' };
 
+test('Wayfinder result tool forwards the actual SDK session identity', async t => {
+    const calls = [];
+    const { hub, client } = await hubFixture(t, {
+        submitWayfinderResult: async (sessionId, result) => {
+            calls.push({ sessionId, result });
+            return { status: 'awaiting-user-confirmation' };
+        }
+    });
+    const { sessionId } = await hub.start({ settings, prompt: 'Resolve a decision' });
+    const tool = client.sessions.get(sessionId).config.tools.find(item => item.name === 'workbench_wayfinder_result');
+    assert.ok(tool);
+    assert.deepEqual(JSON.parse(await tool.handler({ answer: 'Use option A.' }, { sessionId })),
+        { status: 'awaiting-user-confirmation' });
+    assert.deepEqual(calls, [{ sessionId, result: { answer: 'Use option A.' } }]);
+});
+
+test('Wayfinder dispatch and SDK result tool integrate only after human confirmation', async t => {
+    const root = await mkdtemp(path.join(process.cwd(), '.wayfinder-test-'));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const folder = path.join(root, '.scratch', 'effort');
+    await mkdir(path.join(folder, 'issues'), { recursive: true });
+    await writeFile(path.join(folder, 'map.md'), '# Route\nWorkflow: wayfinder\nStatus: in progress\n\n## Decisions so far\n\n## Fog\n');
+    const ticket = path.join(folder, 'issues', '01-first.md');
+    await writeFile(ticket, '# First\nType: grilling\nStatus: open\nBlocked by: None\n');
+    let board;
+    const { hub, client } = await hubFixture(t, {
+        repo: root, submitWayfinderResult: (sessionId, result) => board.submitWayfinderResult(sessionId, result)
+    });
+    const createSession = client.createSession;
+    client.createSession = async config => {
+        const session = await createSession(config);
+        session.rpc.skills.list = async () => ({ skills: [{ name: 'wayfinder',
+            commandName: 'mattpocock-skills:wayfinder', enabled: true, userInvocable: true }] });
+        return session;
+    };
+    board = createWorkbench(path.join(root, 'state.json'), input => hub.start(input),
+        { projectRoot: root, release: sessionId => hub.release(sessionId) });
+    await board.initialize();
+    let state = await board.createWork({ revision: (await board.getState()).revision,
+        workflow: 'wayfinder', title: 'Route', context: 'Decide.' });
+    const workId = state.createdId;
+    const input = stepId => ({ revision: state.revision, workId, stepId });
+    state = await board.startStep(input('chart'));
+    state = await board.completeStep({ ...input('chart'), confirmed: true, trackerFolder: '.scratch/effort' });
+    state = await board.choosePath({ ...input('chart'), nextStepId: 'one' });
+    state = await board.startStep(input('one'));
+    const sessionId = state.items.find(work => work.id === workId).sessionId;
+    assert.match(await readFile(ticket, 'utf8'), /Status: claimed/);
+    const tool = client.sessions.get(sessionId).config.tools.find(item => item.name === 'workbench_wayfinder_result');
+    assert.equal(JSON.parse(await tool.handler({ answer: 'Option A is preferred.' }, { sessionId })).status,
+        'awaiting-user-confirmation');
+    assert.match(await readFile(ticket, 'utf8'), /Status: claimed/);
+    state = await board.getState();
+    await assert.rejects(board.completeStep({ ...input('one'), confirmed: true, notes: 'Agent draft' }), { code: 'HUMAN_INPUT_REQUIRED' });
+    state = await board.completeStep({ ...input('one'), confirmed: true, notes: 'I prefer option A.', humanInput: 'I prefer option A.' });
+    assert.match(await readFile(ticket, 'utf8'), /Status: resolved/);
+    assert.match(await readFile(ticket, 'utf8'), /User input: I prefer option A\./);
+});
+
 test('Freestyle reopens the saved conversation after a delivery process exits abruptly', async t => {
     const { post, input, configure, restart, client, artifact } = await freestyleFixture(t);
     await configure();

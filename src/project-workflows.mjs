@@ -1,4 +1,4 @@
-import { lstat, mkdir, open, readdir, readFile, writeFile, rename, unlink } from 'node:fs/promises';
+import { lstat, mkdir, open, readdir, readFile, writeFile, rename, unlink, rmdir } from 'node:fs/promises';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { inferWorkflowProgress, workflowFor } from './workflows.mjs';
@@ -109,6 +109,7 @@ export async function scanProjectWorkflows(root) {
             const ticketSource = `.scratch/${directory.name}/issues/${issue.name}`;
             tickets.push({
                 ...ticketMetadata(await readFile(path.join(folder, 'issues', issue.name), 'utf8'), issue.name, ticketSource),
+                ...(workflow === 'wayfinder' ? { wayfinder: true } : {}),
                 source: ticketSource
             });
         }
@@ -175,9 +176,45 @@ export async function readProjectDocument(root, source) {
 }
 
 export function eligibleWayfinderTickets(project) {
-    return ticketStatuses(project?.tickets ?? [])
-        .filter(({ status }) => status === 'ready')
+    const tickets = project?.tickets ?? [];
+    return ticketStatuses(tickets)
+        .filter(({ ticket }) => ['open', 'ready', 'ready-for-agent', 'ready-for-human'].includes(ticket.status)
+            && (ticket.blockedBy ?? []).every(number =>
+                tickets.find(candidate => candidate.number === number)?.status === 'resolved'))
         .sort((left, right) => (left.ticket.number ?? Infinity) - (right.ticket.number ?? Infinity));
+}
+
+export async function withWayfinderLock(root, folder, operation) {
+    if (typeof folder !== 'string' || !/^\.scratch\/[^/\\:\x00-\x1f]+$/.test(folder)
+        || ['.', '..', '.git'].includes(folder.slice('.scratch/'.length).toLowerCase()))
+        throw new WorkbenchError('TRACKER_CONFLICT', 'Invalid Wayfinder tracker folder.');
+    const directory = path.join(root, ...folder.split('/'));
+    if ((await lstat(directory)).isSymbolicLink()) throw new WorkbenchError('TRACKER_CONFLICT', 'Tracker folder is a symbolic link.');
+    const lock = path.join(directory, '.workbench-wayfinder.lock');
+    try {
+        await mkdir(lock);
+    } catch (error) {
+        if (error.code === 'EEXIST') throw new WorkbenchError('TRACKER_BUSY',
+            'Another Workbench operation is saving this tracker. Retry; if it crashed, close all Workbench instances before removing .workbench-wayfinder.lock.');
+        throw error;
+    }
+    try {
+        try {
+            await lstat(path.join(directory, '.workbench-wayfinder-recovery.json'));
+            throw new WorkbenchError('TRACKER_CONFLICT', 'An interrupted tracker update needs manual recovery; inspect .workbench-wayfinder-recovery.json before retrying.');
+        } catch (error) {
+            if (error.code !== 'ENOENT') throw error;
+        }
+        const project = (await scanProjectWorkflows(root)).find(item => item.folder === folder && item.workflow === 'wayfinder');
+        if (!project || project.closed) throw new WorkbenchError('TRACKER_CONFLICT', 'The Wayfinder tracker is missing or closed.');
+        return await operation(project);
+    } finally {
+        try {
+            await rmdir(lock);
+        } catch (error) {
+            throw new WorkbenchError('TRACKER_CONFLICT', `Could not release tracker lock; inspect ${lock}: ${error.message}`);
+        }
+    }
 }
 
 export function selectWayfinderTicket(project, ticketSource) {
@@ -227,19 +264,19 @@ function updateSection(contents, heading, update) {
     return contents.slice(0, start) + update(contents.slice(start, end)) + contents.slice(end);
 }
 
-export async function claimWayfinderTicket(root, project, ticketSource, sessionId) {
+export async function claimWayfinderTicket(root, project, ticketSource, owner) {
     const ticket = selectWayfinderTicket(project, ticketSource);
     const { file } = await trackerFile(root, ticket.source);
     const before = await readFile(file, 'utf8');
     if (!/(^|\r?\n)(?:\*\*)?Status:(?:\*\*)?[ \t]*open\s*(?:\r?\n|$)/mi.test(before)
-        && !/(^|\r?\n)(?:\*\*)?Status:(?:\*\*)?[ \t]*(?:ready|ready-for-agent)\s*(?:\r?\n|$)/mi.test(before)) {
+        && !/(^|\r?\n)(?:\*\*)?Status:(?:\*\*)?[ \t]*(?:ready|ready-for-agent|ready-for-human)\s*(?:\r?\n|$)/mi.test(before)) {
         throw new WorkbenchError('CLAIM_FAILED',
             `Ticket ${ticket.source} could not be claimed because it changed or is already claimed, resolved, blocked, or closed.`);
     }
     let after = replaceHeaderStatus(before, 'claimed', ticket.source);
-    if (sessionId && !/^Claimed by:/mi.test(after.split(/^## /m, 1)[0])) {
-        after = after.replace(/^(Status:[^\r\n]*)(\r?\n)/mi, `$1\r\nClaimed by: ${sessionId}${'\n'}`);
-    }
+    if (!owner || /^Claimed by:/mi.test(after.split(/^## /m, 1)[0]))
+        throw new WorkbenchError('CLAIM_FAILED', 'The ticket has an existing or invalid claim owner.');
+    after = after.replace(/^((?:\*\*)?Status:(?:\*\*)?[^\r\n]*)(\r?\n)/mi, `$1$2Claimed by: ${owner}$2`);
     try {
         await replaceFileAtomically(file, after, { expectedContents: before });
     } catch (error) {
@@ -257,17 +294,21 @@ export async function resolveWayfinderTicket(root, project, ticketSource, answer
     if (!original) throw new WorkbenchError('INVALID_TICKET', 'The ticket is not in the linked Wayfinder tracker.');
     if (original.status !== 'claimed') throw new WorkbenchError('INVALID_TICKET',
         'Only a ticket claimed by the current decision run can be resolved.');
-    if (original.type === 'grilling' && options.humanConfirmed !== true) {
+    if (options.humanConfirmed !== true) {
         throw new WorkbenchError('HUMAN_INPUT_REQUIRED',
-            'Grilling tickets require actual confirmed user input; an agent answer is not sufficient.');
+            'An explicit human confirmation with input is required before recording a decision.');
     }
     if (typeof answer !== 'string' || !answer.trim() || answer.length > 12000) {
         throw new WorkbenchError('INVALID_INPUT', 'A non-empty answer of at most 12000 characters is required.');
     }
     const invalidatedChanges = [];
+    if ((options.invalidatedTicketSources ?? []).some(source => (options.outOfScopeTicketSources ?? []).includes(source)))
+        throw new WorkbenchError('INVALID_TICKET', 'A ticket cannot be both invalidated and out of scope.');
     for (const source of [...new Set([...(options.invalidatedTicketSources ?? []), ...(options.outOfScopeTicketSources ?? [])])]) {
         const ticket = project.tickets.find(candidate => candidate.source === source);
         if (!ticket) throw new WorkbenchError('INVALID_TICKET', `Ticket ${source} is not in the linked tracker.`);
+        if (source === ticketSource || ['claimed', 'in-progress', 'in progress', 'resolved'].includes(ticket.status))
+            throw new WorkbenchError('INVALID_TICKET', `Ticket ${source} is active or resolved and cannot be changed by this decision.`);
         const target = await trackerFile(root, source);
         const before = await readFile(target.file, 'utf8');
         const status = (options.outOfScopeTicketSources ?? []).includes(source) ? 'out-of-scope' : 'invalidated';
@@ -275,11 +316,18 @@ export async function resolveWayfinderTicket(root, project, ticketSource, answer
     }
     const ticketTarget = await trackerFile(root, ticketSource);
     const ticketBefore = await readFile(ticketTarget.file, 'utf8');
+    if (!options.owner || !ticketBefore.split(/^## /m, 1)[0].split(/\r?\n/).includes(`Claimed by: ${options.owner}`)
+        || options.expectedContents !== ticketBefore)
+        throw new WorkbenchError('TRACKER_CONFLICT', `Ticket ${ticketSource} changed or belongs to another decision run.`);
+    const byNumber = new Map(project.tickets.map(ticket => [ticket.number, ticket]));
+    if ((original.blockedBy ?? []).some(number => byNumber.get(number)?.status !== 'resolved'))
+        throw new WorkbenchError('TRACKER_CONFLICT', 'A prerequisite is no longer resolved.');
     if (!/(^|\r?\n)(?:\*\*)?Status:(?:\*\*)?[ \t]*claimed\s*(?:\r?\n|$)/mi.test(ticketBefore)) {
         throw new WorkbenchError('TRACKER_CONFLICT',
             `Ticket ${ticketSource} changed externally; recheck it before resolving.`);
     }
-    let ticketAfter = replaceHeaderStatus(ticketBefore, 'resolved', ticketSource);
+    let ticketAfter = replaceHeaderStatus(ticketBefore, 'resolved', ticketSource)
+        .replace(/^Claimed by:[^\r\n]*(?:\r?\n|$)/mi, '');
     ticketAfter = answerSection(ticketAfter, answer);
 
     const mapSource = project.source;
@@ -302,11 +350,16 @@ export async function resolveWayfinderTicket(root, project, ticketSource, answer
     const newLinks = [];
     if (Array.isArray(newTickets) && newTickets.length) {
         let nextNumber = Math.max(0, ...project.tickets.map(ticket => ticket.number ?? 0)) + 1;
+        const validNumbers = new Set([...project.tickets.map(ticket => ticket.number),
+            ...newTickets.map((_, index) => nextNumber + index)]);
         for (const [index, entry] of newTickets.entries()) {
-            if (!entry || typeof entry.question !== 'string' && typeof entry.title !== 'string') continue;
+            if (!entry || typeof entry.question !== 'string' || typeof entry.title !== 'string')
+                throw new WorkbenchError('INVALID_INPUT', 'Each new decision needs a title and question.');
             const title = String(entry.title ?? entry.question).trim().slice(0, 160);
             const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60) || `decision-${index + 1}`;
             const number = nextNumber++;
+            if (entry.blockedBy.some(blocker => !validNumbers.has(blocker) || blocker === number))
+                throw new WorkbenchError('INVALID_INPUT', `Invalid dependency for new ticket ${number}.`);
             const source = `.scratch/${project.folder.split('/').pop()}/issues/${String(number).padStart(2, '0')}-${slug}.md`;
             newLinks.push({ source: source.replace(/^\.scratch\/[^/]+\//, ''), title, number, sourceAbsolute: source,
                 type: ['research', 'prototype', 'grilling', 'task'].includes(String(entry.type).toLowerCase())
@@ -327,6 +380,8 @@ export async function resolveWayfinderTicket(root, project, ticketSource, answer
         { file: ticketTarget.file, source: ticketSource, before: ticketBefore, after: ticketAfter }
     ];
     const written = [];
+    const journal = path.join(root, ...project.folder.split('/'), '.workbench-wayfinder-recovery.json');
+    await writeFile(journal, JSON.stringify({ version: 1, changes }), { flag: 'wx' });
     try {
         for (const change of changes) {
             if (change.before === null) await writeFile(change.file, change.after, { flag: 'wx' });
@@ -345,10 +400,21 @@ export async function resolveWayfinderTicket(root, project, ticketSource, answer
                 rollbackErrors.push(`${change.source}: ${rollbackError.message}`);
             }
         }
+        if (!rollbackErrors.length) await unlink(journal);
         throw new WorkbenchError('TRACKER_CONFLICT',
             `Tracker update failed: ${error.message}.${rollbackErrors.length ? ` Rollback needs attention: ${rollbackErrors.join('; ')}` : ' Written changes were rolled back.'}`);
     }
+    if (!options.deferJournalCleanup) await clearWayfinderJournal(root, project.folder);
     return { ticketSource, answer: answer.trim() };
+}
+
+export async function clearWayfinderJournal(root, folder) {
+    const journal = path.join(root, ...folder.split('/'), '.workbench-wayfinder-recovery.json');
+    try {
+        await unlink(journal);
+    } catch (error) {
+        throw new WorkbenchError('TRACKER_CONFLICT', `Update was written but recovery journal could not be removed: ${error.message}. Inspect ${journal} before retrying.`);
+    }
 }
 
 export async function completionSummaryTarget(root, source) {

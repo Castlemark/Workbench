@@ -645,6 +645,26 @@ and symbolic links are refused when updating files.
 | Optimize performance | `diagnosing-bugs` (baseline/profile only) → `grilling` (approach/target) → small change: `tdd` (optimize/measure), OR larger change: `to-spec` → `to-tickets` → implementation choice. Both merge into code review. |
 | Simplify code | `codebase-design` (identify leverage) → `grilling` (scope) → small change: `tdd` (behavior-preserving refactor), OR larger change: `to-spec` → `to-tickets` → implementation choice. Both merge into code review. |
 | Improve architecture | `improve-codebase-architecture` → `grill-with-docs` → `to-spec` → `to-tickets` → implementation choice → `mattpocock-skills:code-review` |
+| Find a way | Chart a destination, then resolve one decision at a time or choose the independent-decisions path. |
+
+### Wayfinder decision saves
+
+Workbench claims a ready decision before starting its agent. The agent submits a
+proposed result; review it and enter your own input in Outcome notes before
+confirming. Do not edit the same tracker files externally while Workbench is
+saving. Workbench coordinates its own tracker operations and detects changes
+it observes, but an unrelated editor can still race a save.
+
+An interrupted claim or save requires recovery, not an automatic retry. Stop
+all sessions and close every Workbench instance using that tracker. Back up
+the map, tickets, dashboard state and any
+`.workbench-wayfinder-recovery.json` file. Inspect the recovery file's
+`before` and `after` values and compare them with the current files and
+dashboard progress; reconcile them manually without discarding other edits.
+Only after recovery, remove the recovery file and any stale
+`.workbench-wayfinder.lock` directory. A stale claim also requires reconciling
+its `Claimed by` owner and the dashboard's `wayfinderClaim` before retrying.
+If the correct state is unclear, leave the ticket unresolved.
 
 When you first send a workflow skill, Workbench asks for a new branch name.
 It creates and checks out that branch from your current branch, which becomes

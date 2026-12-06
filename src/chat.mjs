@@ -2056,7 +2056,7 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
         presentation = 'modal', needsBranch = false }) {
         const previousStepId = work.status === 'choosing' ? work.currentStepId : work.history?.at(-1)?.stepId;
         context = {
-            workId: work.id, stepId: step.id, sessionId: null, previousSessionId: work.sessionId ?? null,
+            workId: work.id, workflowId: workflow.id, stepId: step.id, sessionId: null, previousSessionId: work.sessionId ?? null,
             previousStepTitle: workflow.steps.find(candidate => candidate.id === previousStepId)?.title,
             sessionChoice: work.sessionId ? 'continue' : 'new', start, checkSession, skill: step.skill,
             starting: true, setup, presentation, needsBranch, readOnly: !setup && !canStartChat(work, step, workflow)
@@ -2064,6 +2064,18 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
         finish = !context.readOnly && onFinish ? { ...onFinish, status: 'awaiting-confirmation' } : null;
         prepare(work, step, workflow);
         $('#chat-start').hidden = false;
+        const ticketRow = $('#chat-wayfinder-ticket');
+        const ticketChoice = $('#chat-wayfinder-ticket-choice');
+        ticketRow.hidden = workflow.id !== 'wayfinder' || step.id !== 'one';
+        ticketChoice.replaceChildren(new Option('Lowest-numbered ready decision', ''));
+        if (!ticketRow.hidden) {
+            const tickets = work.project?.tickets ?? [];
+            for (const ticket of tickets.filter(ticket => ['open', 'ready', 'ready-for-agent', 'ready-for-human'].includes(ticket.status)
+                && (ticket.blockedBy ?? []).every(number => tickets.find(candidate => candidate.number === number)?.status === 'resolved'))
+                .sort((a, b) => a.number - b.number)) {
+                ticketChoice.add(new Option(`${ticket.number}: ${ticket.title}`, ticket.source));
+            }
+        }
         $('#chat-session-choice').hidden = !context.previousSessionId;
         renderSessionChoice();
         $('#chat-prompt').textContent = prompt;
@@ -2090,7 +2102,7 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
             && context.presentation === presentation && dialog.open) {
             return;
         }
-        context = { workId: work.id, stepId: step?.id, sessionId: work.sessionId, starting: false, readOnly, setup, presentation };
+        context = { workId: work.id, workflowId: workflow.id, stepId: step?.id, sessionId: work.sessionId, starting: false, readOnly, setup, presentation };
         finish = readOnly ? null : onFinish ?? null;
         prepare(work, step, workflow);
         syncRestore(work);
@@ -2305,7 +2317,9 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
         async function deliverSubmission() {
             if (pendingSkill) {
                 const sessionId = await opening.start({ session: opening.sessionChoice, settings, note: message || undefined,
-                    attachments: payload, workflowBranch });
+                    attachments: payload, workflowBranch,
+                    ...(!$('#chat-wayfinder-ticket').hidden && $('#chat-wayfinder-ticket-choice').value
+                        ? { ticketSource: $('#chat-wayfinder-ticket-choice').value } : {}) });
                 if (context !== opening || !dialog.open) return;
                 pendingSkill.status.textContent = 'Loading session\u2026';
                 connectStartedSession(sessionId, pendingSkill);
@@ -2737,6 +2751,12 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
         }
         const completing = context;
         const notes = outcomeNotes.value;
+        if (context.workflowId === 'wayfinder' && context.stepId === 'one' && !notes.trim()) {
+            setFoldable($('#chat-finish-more'), $('#chat-finish-details'), true);
+            outcomeNotes.focus();
+            showError('Enter your own decision input or confirmation in Outcome notes. Do not edit the same tracker files externally while Workbench saves them.');
+            return;
+        }
         const requireDeliveryAcknowledgment = needsDeliveryVerification(finish.status) && !notes.trim();
         const completion = { released: false };
         completing.completing = completion;
@@ -2748,6 +2768,7 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
             const savedNotes = [draft, notes.trim()].filter(Boolean).join('\n\n');
             const trackerFolder = trackerSelect.value || undefined;
             if (await finish.complete({ notes: savedNotes, evidence: evidence.value(), trackerFolder,
+                ...(context.workflowId === 'wayfinder' && context.stepId === 'one' ? { humanInput: notes.trim() } : {}),
                 requireDeliveryAcknowledgment: requireDeliveryAcknowledgment || undefined }) && context === completing && dialog.open) {
                 animateCompletedChat();
                 dropToolEvents();

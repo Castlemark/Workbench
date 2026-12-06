@@ -5,8 +5,8 @@ import { WorkbenchError, requireValue } from './errors.mjs';
 export { WorkbenchError } from './errors.mjs';
 import { acceptsStepSkillInput, catalogWorkflowFor, hasWorkflowSteps, isFreestyle, workflowFor, workflowCatalog, skillPrompt, transitionsFor } from './workflows.mjs';
 import { hasStepDelivery, isStepDeliveryRejected, needsDeliveryVerification, restorableChat } from './step-state.mjs';
-import { claimWayfinderTicket, closeProjectWorkflow, completionSummaryTarget, readCompletionSummary, resolveWayfinderTicket,
-    readProjectDocument, selectWayfinderTicket, scanProjectWorkflows } from './project-workflows.mjs';
+import { claimWayfinderTicket, clearWayfinderJournal, closeProjectWorkflow, completionSummaryTarget, readCompletionSummary, resolveWayfinderTicket,
+    readProjectDocument, scanProjectWorkflows, withWayfinderLock } from './project-workflows.mjs';
 import { dashboardItems, isTrackerFolder, linkProjects } from './dashboard-projection.mjs';
 import { createDashboardStorage } from './dashboard-storage.mjs';
 import { evidenceFields } from './insights.mjs';
@@ -86,6 +86,10 @@ function validate(state) {
                 && isProjectFilePath(work.completionSummary) && /^\.scratch\/[^/]+\/issues\/workflow-completion-summary\.md$/.test(work.completionSummary)))
             || !(work.closed === undefined || typeof work.closed === 'boolean')
             || !(work.trackerFolder === undefined || isTrackerFolder(work.trackerFolder))
+            || !(work.wayfinderClaim === undefined || (work.workflow === 'wayfinder' && work.currentStepId === 'one'
+                && text(work.wayfinderClaim.source, 1000) && /^[a-f0-9-]{36}$/.test(work.wayfinderClaim.owner)
+                && /^[\w.-]{1,200}$/.test(work.wayfinderClaim.sessionId)
+                && text(work.wayfinderClaim.contents, 100000, true)))
             || !(work.closeError === undefined || work.closeError === null || text(work.closeError, 4000))
             || !(work.error === null || text(work.error, 2000))) {
             throw invalid();
@@ -494,10 +498,22 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
             work.status = 'sending';
             work.deliveryAttemptId = randomUUID();
             work.deliverySessionId = input.session === 'continue' ? work.sessionId : randomUUID();
+            if (work.workflow === 'wayfinder' && step.id === 'one') {
+                const project = linkProjects(state.items, await scan()).projectByWork.get(work.id);
+                requireValue(project, 'Link a Wayfinder tracker before starting a decision.', 'INVALID_STEP');
+                requireValue(!work.wayfinderClaim, 'An earlier decision claim requires recovery before starting again.', 'TRACKER_CONFLICT');
+                const claimed = await withWayfinderLock(projectRoot, project.folder, current =>
+                    claimWayfinderTicket(projectRoot, current, input.ticketSource, work.deliveryAttemptId));
+                work.trackerFolder = project.folder;
+                work.wayfinderClaim = { source: claimed.source, owner: work.deliveryAttemptId,
+                    sessionId: work.deliverySessionId, contents: claimed.contents };
+            }
             work.updatedAt = new Date().toISOString();
             try {
                 await commit(state);
             } catch (error) {
+                if (work.wayfinderClaim) throw new WorkbenchError('TRACKER_CONFLICT',
+                    `The decision was claimed, but its dashboard checkpoint failed. No agent was sent. Inspect ${work.wayfinderClaim.source} and recover claim ${work.wayfinderClaim.owner}. ${error.message}`);
                 if (!createdBranch) throw error;
                 throw new WorkbenchError('STORAGE_ERROR', `Git switched to ${work.workflowBranch}, but the dashboard could not save the branch. No skill was sent. Check the checkout and dashboard before retrying. ${error.message}`);
             }
@@ -513,7 +529,9 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
     }
 
     async function deliver(work, step, input) {
-        const prompt = skillPrompt(work, step, file);
+        const prompt = `${skillPrompt(work, step, file)}${work.wayfinderClaim
+            ? `\n\nWorkbench claimed decision: ${work.wayfinderClaim.source}. Work only on this ticket. Do not edit the map or decision tickets directly. Submit a structured result using workbench_wayfinder_result. Do not edit tracker files externally while Workbench saves them.`
+            : ''}`;
         const note = input.note?.trim();
         try {
             const result = await send({
@@ -540,6 +558,9 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
                 && work.updatedAt === checkpoint.updatedAt && work.deliveryAttemptId === checkpoint.deliveryAttemptId && !work.closed,
                 'The delivery checkpoint changed before acknowledgment. Check the chat before retrying.', 'STALE_STATE');
             if (result) {
+                if (work.wayfinderClaim && result.sessionId !== work.wayfinderClaim.sessionId) {
+                    throw new WorkbenchError('TRACKER_CONFLICT', 'The agent session differs from the claimed decision session. Inspect the claim before retrying.');
+                }
                 delete work.chatRestore;
                 work.messageId = result.messageId;
                 work.sessionId = result.sessionId;
@@ -565,7 +586,7 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
     }
 
     async function startStep(input) {
-        object(input, ['revision', 'workId', 'stepId', 'session', 'settings', 'note', 'attachments', 'workflowBranch']);
+        object(input, ['revision', 'workId', 'stepId', 'session', 'settings', 'note', 'attachments', 'workflowBranch', 'ticketSource']);
         requireValue(['new', 'continue'].includes(input.session ?? 'new'), 'Choose a new or continued session.');
         requireValue(input.note === undefined || text(input.note, 12000, true), 'The message must be text of at most 12000 characters.');
         requireValue(text(input.workId, 100), 'Work item not found.', 'NOT_FOUND');
@@ -621,14 +642,16 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
     }
 
     async function confirmStep(input) {
-        object(input, ['revision', 'workId', 'stepId', 'confirmed', 'notes', 'nextStepId', 'evidence', 'trackerFolder']);
+        object(input, ['revision', 'workId', 'stepId', 'confirmed', 'notes', 'nextStepId', 'evidence', 'trackerFolder', 'humanInput']);
+        requireValue(input.humanInput === undefined || text(input.humanInput, 12000, true), 'Human input must be text of at most 12000 characters.');
         const outcome = outcomeOf(input);
         return finishStep(input, outcome, { nextStepId: input.nextStepId });
     }
 
     // Completes the step without picking a path; with several next steps the user then picks one in the chart.
     async function completeStep(input) {
-        object(input, ['revision', 'workId', 'stepId', 'confirmed', 'notes', 'evidence', 'trackerFolder', 'requireDeliveryAcknowledgment']);
+        object(input, ['revision', 'workId', 'stepId', 'confirmed', 'notes', 'evidence', 'trackerFolder', 'requireDeliveryAcknowledgment', 'humanInput']);
+        requireValue(input.humanInput === undefined || text(input.humanInput, 12000, true), 'Human input must be text of at most 12000 characters.');
         requireValue(input.requireDeliveryAcknowledgment === undefined || typeof input.requireDeliveryAcknowledgment === 'boolean',
             'Invalid delivery verification preference.');
         const outcome = outcomeOf({ notes: '', ...input });
@@ -637,10 +660,21 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
 
     async function finishStep(input, outcome, { nextStepId, deferChoice = false }) {
         requireValue(text(input.workId, 100), 'Work item not found.', 'NOT_FOUND');
-        return storage.deliver(input.workId, () => completeAndRelease(input, outcome, { nextStepId, deferChoice }));
+        return storage.deliver(input.workId, async () => {
+            const state = await read();
+            const work = state.items.find(item => item.id === input.workId);
+            if (work?.workflow === 'wayfinder' && work.currentStepId === 'one' && work.trackerFolder) {
+                return withWayfinderLock(projectRoot, work.trackerFolder, async project => {
+                    const result = await completeAndRelease(input, outcome, { nextStepId, deferChoice, project });
+                    await clearWayfinderJournal(projectRoot, project.folder);
+                    return result;
+                });
+            }
+            return completeAndRelease(input, outcome, { nextStepId, deferChoice });
+        });
     }
 
-    async function completeAndRelease(input, outcome, { nextStepId, deferChoice }) {
+    async function completeAndRelease(input, outcome, { nextStepId, deferChoice, project: wayfinderProject }) {
         let sessionId;
         let delivery;
         if (findStepDelivery) {
@@ -664,6 +698,20 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
             }
             requireInvoked(work, outcome, input.requireDeliveryAcknowledgment);
             await requireWorkflowCheckout(work);
+            if (work.workflow === 'wayfinder' && work.currentStepId === 'one') {
+                const available = transitionsFor(workflowFor(work.workflow), work.currentStepId);
+                const next = nextStepId === undefined && available.length === 1 ? available[0].to : nextStepId;
+                requireValue(available.some(edge => edge.to === next), 'Choose one of this step\'s available next paths.', 'INVALID_STEP');
+                requireValue(work.wayfinderClaim && work.wayfinderResult, 'The agent must submit a structured decision result before confirmation.', 'INVALID_STEP');
+                requireValue(input.humanInput?.trim(), 'Enter your own confirmation and any human decision input before integrating the answer.', 'HUMAN_INPUT_REQUIRED');
+                const claim = work.wayfinderClaim;
+                requireValue(wayfinderProject, 'A linked Wayfinder tracker is required.', 'INVALID_STEP');
+                await resolveWayfinderTicket(projectRoot, wayfinderProject, claim.source, `${work.wayfinderResult.answer}\n\nUser input: ${input.humanInput.trim()}`, {
+                    ...work.wayfinderResult, owner: claim.owner, expectedContents: claim.contents, humanConfirmed: true, deferJournalCleanup: true
+                });
+                delete work.wayfinderClaim;
+                delete work.wayfinderResult;
+            }
             if (input.trackerFolder !== undefined) {
                 requireValue(isTrackerFolder(input.trackerFolder), 'Choose a project-relative tracker folder under .scratch.');
                 requireValue(!work.trackerFolder || work.trackerFolder === input.trackerFolder, 'This workflow already has a tracker folder.');
@@ -701,74 +749,32 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
         return getState();
     }
 
-    async function selectWayfinderDecision(input) {
-        object(input, ['revision', 'workId', 'stepId', 'ticketSource', 'ticketId', 'source']);
-        requireValue(text(input.workId, 100), 'A work item is required.', 'NOT_FOUND');
-        const state = await read();
-        requireValue(Number.isSafeInteger(input.revision) && input.revision === state.revision,
-            'Dashboard changed elsewhere. Refresh before trying again.', 'STALE_STATE');
-        const work = state.items.find(item => item.id === input.workId);
-        requireValue(work && !work.closed, 'This workflow is closed.', 'INVALID_STEP');
-        requireValue(work.workflow === 'wayfinder' && work.currentStepId === 'one',
-            'The single-decision path is not active.', 'INVALID_STEP');
-        const project = linkProjects(state.items, await scan()).projectByWork.get(work.id);
-        requireValue(project, 'Link a Wayfinder map before selecting a decision.', 'INVALID_STEP');
-        const source = input.ticketSource ?? input.ticketId ?? input.source;
-        const ticket = selectWayfinderTicket(project, source);
-        return { ...await getState(), ticket };
-    }
-
-    async function claimWayfinderDecision(input) {
-        object(input, ['revision', 'workId', 'stepId', 'ticketSource', 'ticketId', 'source']);
-        requireValue(text(input.workId, 100), 'A work item is required.', 'NOT_FOUND');
-        let claimed;
-        await mutate(input, async state => {
-            const work = currentWork(state, input);
-            requireValue(work.workflow === 'wayfinder' && work.currentStepId === 'one',
-                'The single-decision path is not active.', 'INVALID_STEP');
-            const project = linkProjects(state.items, await scan()).projectByWork.get(work.id);
-            requireValue(project, 'Link a Wayfinder map before claiming a decision.', 'INVALID_STEP');
-            const source = input.ticketSource ?? input.ticketId ?? input.source;
-            try {
-                claimed = await claimWayfinderTicket(projectRoot, project, source, work.sessionId);
-            } catch (error) {
-                if (error instanceof WorkbenchError) {
-                    throw error.code === 'INVALID_TICKET'
-                        ? new WorkbenchError('CLAIM_FAILED', 'The requested ticket is not eligible to claim.')
-                        : error;
-                }
-                throw error;
-            }
+    async function submitWayfinderResult(sessionId, input) {
+        requireValue(typeof sessionId === 'string' && /^[\w.-]{1,200}$/.test(sessionId), 'An active session is required.', 'INVALID_INPUT');
+        object(input, ['answer', 'resolvedFog', 'newTickets', 'invalidatedTicketSources', 'outOfScopeTicketSources']);
+        requireValue(text(input.answer, 12000), 'A nonempty decision answer is required.');
+        for (const key of ['resolvedFog', 'invalidatedTicketSources', 'outOfScopeTicketSources']) {
+            requireValue(input[key] === undefined || (Array.isArray(input[key]) && input[key].length <= 50
+                && input[key].every(value => text(value, 1000))), `Invalid ${key}.`);
+        }
+        requireValue(input.newTickets === undefined || (Array.isArray(input.newTickets) && input.newTickets.length <= 50
+            && input.newTickets.every(ticket => ticket && typeof ticket === 'object'
+                && Object.keys(ticket).every(key => ['title', 'question', 'type', 'blockedBy'].includes(key))
+                && text(ticket.title, 160) && !/[\r\n\x00-\x1f]/.test(ticket.title) && text(ticket.question, 4000)
+                && ['research', 'prototype', 'grilling', 'task'].includes(ticket.type)
+                && Array.isArray(ticket.blockedBy) && ticket.blockedBy.length <= 50
+                && ticket.blockedBy.every(number => Number.isSafeInteger(number) && number > 0))), 'Invalid new decision tickets.');
+        return locked(async () => {
+            const state = await read();
+            const matches = state.items.filter(work => work.workflow === 'wayfinder' && work.currentStepId === 'one'
+                && work.wayfinderClaim?.sessionId === sessionId && ['sending', 'awaiting-confirmation'].includes(work.status));
+            requireValue(matches.length === 1, 'No active decision claim belongs to this session.', 'INVALID_STEP');
+            const work = matches[0];
+            requireValue(!work.wayfinderResult, 'A decision result is already awaiting user confirmation.', 'INVALID_STEP');
+            work.wayfinderResult = input;
+            await commit(state);
+            return { status: 'awaiting-user-confirmation', ticketSource: work.wayfinderClaim.source };
         });
-        return { ...await getState(), ticket: claimed };
-    }
-
-    async function resolveWayfinderDecision(input) {
-        object(input, ['revision', 'workId', 'stepId', 'ticketSource', 'ticketId', 'source',
-            'answer', 'resolvedFog', 'humanConfirmed', 'confirmedByUser', 'answerSource',
-            'newTickets', 'newQuestions', 'invalidatedTicketSources', 'outOfScopeTicketSources']);
-        requireValue(text(input.workId, 100), 'A work item is required.', 'NOT_FOUND');
-        requireValue(input.answerSource === undefined || input.answerSource === 'user',
-            'A human answer source is required for human-in-the-loop decisions.', 'HUMAN_INPUT_REQUIRED');
-        let resolved;
-        await mutate(input, async state => {
-            const work = currentWork(state, input);
-            requireValue(work.workflow === 'wayfinder' && work.currentStepId === 'one',
-                'The single-decision path is not active.', 'INVALID_STEP');
-            const project = linkProjects(state.items, await scan()).projectByWork.get(work.id);
-            requireValue(project, 'Link a Wayfinder map before resolving a decision.', 'INVALID_STEP');
-            const source = input.ticketSource ?? input.ticketId ?? input.source;
-            requireValue(typeof source === 'string', 'A ticket source is required.', 'INVALID_TICKET');
-            resolved = await resolveWayfinderTicket(projectRoot, project, source, input.answer, {
-                resolvedFog: input.resolvedFog,
-                humanConfirmed: input.humanConfirmed === true || input.confirmedByUser === true,
-                newTickets: input.newTickets,
-                newQuestions: input.newQuestions,
-                invalidatedTicketSources: input.invalidatedTicketSources,
-                outOfScopeTicketSources: input.outOfScopeTicketSources
-            });
-        });
-        return getState();
     }
 
     async function restoreChat(input) {
@@ -940,7 +946,10 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
                     await commit(state);
                 };
                 if (project) {
-                    await closeProjectWorkflow(projectRoot, project, commitClose);
+                    if (work.workflow === 'wayfinder') {
+                        requireValue(!work.wayfinderClaim, 'Recover the active decision claim before closing the tracker.', 'TRACKER_CONFLICT');
+                        await withWayfinderLock(projectRoot, project.folder, current => closeProjectWorkflow(projectRoot, current, commitClose));
+                    } else await closeProjectWorkflow(projectRoot, project, commitClose);
                 } else {
                     await commitClose();
                 }
@@ -1094,9 +1103,7 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
             || (work.status === 'sending' && work.deliverySessionId === sessionId)));
     }
 
-    return { initialize, ownsSession, getState, getRoadmapItems, roadmapCreationRestriction, createWork, freestyleConversation, restartFreestyle, sendFreestyle, startStep, confirmStep, completeStep,
-        selectWayfinderTicket: selectWayfinderDecision, claimWayfinderTicket: claimWayfinderDecision, resolveWayfinderTicket: resolveWayfinderDecision,
-        selectTicket: selectWayfinderDecision, claimTicket: claimWayfinderDecision, resolveTicket: resolveWayfinderDecision,
+    return { initialize, ownsSession, getState, getRoadmapItems, roadmapCreationRestriction, createWork, freestyleConversation, restartFreestyle, sendFreestyle, startStep, confirmStep, completeStep, submitWayfinderResult,
         restoreChat, choosePath, finishWorkflow,
         workflowDelivery, workflowDeliveryMode: loadDeliveryMode, setWorkflowDeliveryMode, allowRetry, closeWork, getDocument,
         updateContext, updateOutcomeNotes, getGitActivity, listProjectFiles, getProjectAttachment };

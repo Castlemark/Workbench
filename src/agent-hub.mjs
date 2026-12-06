@@ -149,7 +149,7 @@ function modelListNotices(model) {
     };
 }
 
-export function createAgentHub({ repo, attachmentDirectory, createClient, agentBrowser, languageAdapters, loadTypeScript, roslynDirectory, dotnetScopeFile, dotnetHost, readSavedHistory = savedSessionHistory, preferences = { load: async () => ({}), save: async () => {} }, computerUse, desktopProfile, isWorkflowChat, log = () => {} }) {
+export function createAgentHub({ repo, attachmentDirectory, createClient, agentBrowser, languageAdapters, loadTypeScript, roslynDirectory, dotnetScopeFile, dotnetHost, readSavedHistory = savedSessionHistory, preferences = { load: async () => ({}), save: async () => {} }, computerUse, desktopProfile, isWorkflowChat, submitWayfinderResult, log = () => {} }) {
     const chatMedia = createChatMediaStore();
     const languageTool = createLanguageTool({ repo, languageAdapters, loadTypeScript, roslynDirectory, dotnetScopeFile,
         chooseDotnetScope, approveLargerPage, dotnetHost, runDownload, log });
@@ -522,7 +522,26 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
         return {
             workingDirectory: repo, enableConfigDiscovery: true, streaming: true, interactiveUser: true,
             clientName: 'workbench', reasoningSummary, includeSubAgentStreamingEvents: true,
-            tools: [...(agentBrowser?.tools ?? []), languageTool],
+            tools: [...(agentBrowser?.tools ?? []), languageTool, ...(submitWayfinderResult ? [{
+                name: 'workbench_wayfinder_result',
+                description: 'Submit a proposed result for the Wayfinder decision claimed by this session. This does not resolve it; the user must confirm. Never edit tracker files directly.',
+                parameters: {
+                    type: 'object', additionalProperties: false, required: ['answer'],
+                    properties: {
+                        answer: { type: 'string' },
+                        resolvedFog: { type: 'array', items: { type: 'string' } },
+                        newTickets: { type: 'array', items: { type: 'object', additionalProperties: false,
+                            required: ['title', 'question', 'type', 'blockedBy'], properties: {
+                                title: { type: 'string' }, question: { type: 'string' },
+                                type: { type: 'string', enum: ['research', 'prototype', 'grilling', 'task'] },
+                                blockedBy: { type: 'array', items: { type: 'integer' } }
+                            } } },
+                        invalidatedTicketSources: { type: 'array', items: { type: 'string' } },
+                        outOfScopeTicketSources: { type: 'array', items: { type: 'string' } }
+                    }
+                },
+                handler: async (args, invocation) => JSON.stringify(await submitWayfinderResult(invocation.sessionId, args))
+            }] : [])],
             onUserInputRequest, onExitPlanModeRequest,
             // Registering a handler tells the runtime someone can approve; without it every request is denied.
             // "no-result" leaves the request pending so the chat's permission card answers it.

@@ -518,9 +518,6 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
                 '/api/outcome-notes': jsonRoute(board.updateOutcomeNotes),
                 '/api/confirm': jsonRoute(board.confirmStep), '/api/retry': jsonRoute(board.allowRetry),
                 '/api/complete': jsonRoute(board.completeStep), '/api/restore-chat': jsonRoute(board.restoreChat), '/api/choose': jsonRoute(board.choosePath),
-                '/api/wayfinder/select-ticket': jsonRoute(board.selectWayfinderTicket),
-                '/api/wayfinder/claim-ticket': jsonRoute(board.claimWayfinderTicket),
-                '/api/wayfinder/resolve-ticket': jsonRoute(board.resolveWayfinderTicket),
                 '/api/finish-workflow': jsonRoute(board.finishWorkflow),
                 '/api/workflow-delivery': jsonRoute(async input => {
                     assertActive();

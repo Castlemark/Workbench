@@ -119,6 +119,11 @@
             <button id="chat-close" type="button" class="dialog-close" aria-label="Close chat" autofocus><span class="icon-plus icon-close" aria-hidden="true"></span></button>
         </div>
         <div id="chat-start" class="chat-start" hidden>
+            <div id="chat-wayfinder-ticket" hidden>
+                <label for="chat-wayfinder-ticket-choice">Decision to resolve</label>
+                <select id="chat-wayfinder-ticket-choice"></select>
+                <p class="hint">Workbench claims the selected decision before starting. Do not edit the same tracker files externally while Workbench saves them.</p>
+            </div>
             <details class="chat-prompt-preview">
                 <summary>Skill request that will be sent</summary>
                 <pre id="chat-prompt"></pre>
