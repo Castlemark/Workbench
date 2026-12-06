@@ -1,7 +1,7 @@
 {
   "format": "workbench-dashboard",
   "version": 2,
-  "revision": 317,
+  "revision": 318,
   "items": [
     {
       "id": "6507286d-4dbe-4813-af45-c872ca1dee2e",
@@ -685,6 +685,18 @@
       "sessionId": "723f8b48-2380-45a3-b04c-d8d16c0a1d0b",
       "trackerFolder": ".scratch/pick-your-path",
       "completionSummary": ".scratch/pick-your-path/issues/workflow-completion-summary.md"
+    },
+    {
+      "id": "77c53f74-278d-404e-9f5e-bda64ff14eb4",
+      "workflow": "feature",
+      "title": "Add a Wayfinder workflow",
+      "updatedAt": "2026-12-06T17:46:25.717Z",
+      "context": "\nOffer Wayfinder as a workflow users can select in Workbench. Make a proposal that i have to accept as to how the loop will look. My intention is that users should use this workflow when they need to define what needs to be accomplished to reach a goal. You may look online for resources, official and unnoficial\n\n",
+      "currentStepId": "shape",
+      "history": [],
+      "status": "ready",
+      "messageId": null,
+      "error": null
     }
   ]
 }

@@ -11,10 +11,6 @@ the reader, but keeps fetched rows mounted. Virtualization would limit renderer
 work and DOM memory as the transcript grows. It would not change how much
 history the server retains or how much the Copilot SDK reads on resume.
 
-## Add a Wayfinder workflow
-
-Offer Wayfinder as a workflow users can select in Workbench.
-
 ## Split dashboard state into multiple files
 
 Separate the dashboard's `state.json` into smaller files organized by concern.
