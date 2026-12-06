@@ -65,7 +65,7 @@ for (const record of log.split('\x1e').filter(record => record.trim())) {
     if (!section) continue;
 
     let text = subject;
-    if (section === 'Other changes' && (!commit.subject || type === 'revert')) {
+    if (section === 'Other changes' && !commit.subject) {
         text = message.split(/\r?\n/, 1)[0];
     }
     const entry = `- ${text}${scope} (\`${shortHash}\`)`;

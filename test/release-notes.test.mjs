@@ -38,8 +38,8 @@ test('desktop release notes group conventional commits and preserve fallbacks', 
         await commit(git, root, 'perf(search): reduce startup time');
         await commit(git, root, 'docs: update guide');
         await commit(git, root, 'chore: bump generated files');
-        await commit(git, root, 'Legacy change without a type');
-        await commit(git, root, 'revert: feat(chat): add reconnect');
+        const legacy = await commit(git, root, 'Legacy change without a type');
+        const revert = await commit(git, root, 'revert(chat): restore reconnect behavior');
         await commit(git, root, 'feat!: remove legacy login');
         await commit(git, root, 'chore(core): change storage');
         const footer = await commit(git, root, 'fix(api): change response format\n\nBREAKING CHANGE: clients must use the versioned endpoint\nMigrate existing integrations.');
@@ -55,8 +55,9 @@ test('desktop release notes group conventional commits and preserve fallbacks', 
         assert.match(notes, /### Fixes\n- preserve drafts \(`[^`]+`\)/);
         assert.match(notes, /### Performance\n- reduce startup time \(search\) \(`[^`]+`\)/);
         assert.match(notes, /### Other changes\n/);
-        assert.match(notes, /Legacy change without a type \(`[^`]+`\)/);
-        assert.match(notes, /revert: feat\(chat\): add reconnect \(`[^`]+`\)/);
+        assert.ok(notes.includes('- Legacy change without a type (`' + legacy + '`)'));
+        assert.ok(notes.includes('- restore reconnect behavior (chat) (`' + revert + '`)'));
+        assert.doesNotMatch(notes, /revert: restore reconnect behavior/);
         assert.match(notes, /remove legacy login \(`[^`]+`\)/);
         assert.match(notes, /change response format \(api\) \(`[^`]+`\) — BREAKING CHANGE: clients must use the versioned endpoint/);
         assert.match(notes, /Migrate existing integrations\./);
