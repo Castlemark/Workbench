@@ -1573,6 +1573,49 @@ async function checkRoadmapFold(contents) {
     await until(`getComputedStyle(document.querySelector('#roadmap-browser'), '::details-content').contentVisibility === 'visible'`);
 }
 
+async function checkRoadmapScrollFades(contents) {
+    const items = roadmapItems;
+    roadmapItems = Array.from({ length: 12 }, (_, index) => ({
+        id: `scroll-${index}`,
+        title: `Roadmap item ${index + 1}`,
+        context: Array.from({ length: 20 }, (_, line) => `Paragraph ${line + 1}: roadmap details.`).join('\n\n')
+    }));
+    await contents.executeJavaScript(`document.querySelector('#roadmap-refresh').click()`);
+    await until(`document.querySelectorAll('#roadmap-items .roadmap-item').length === 12`);
+    await contents.executeJavaScript(`document.querySelector('#roadmap-items .roadmap-item').click()`);
+    const panels = {
+        items: `document.querySelector('#roadmap-items')`,
+        preview: `document.querySelector('#roadmap-preview').parentElement`
+    };
+    await until(`!document.querySelector('#roadmap-preview').hidden
+        && [${panels.items}, ${panels.preview}].every(panel => {
+            return panel.scrollHeight - panel.clientHeight > 64;
+        })`);
+    const fades = {};
+    for (const [name, expression] of Object.entries(panels)) {
+        const samples = [];
+        for (const position of [0, 0.5, 1]) {
+            samples.push(await contents.executeJavaScript(`(async () => {
+                const panel = ${expression};
+                panel.scrollTop = (panel.scrollHeight - panel.clientHeight) * ${position};
+                await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+                return (${edgeFades})(panel);
+            })()`));
+        }
+        fades[name] = {
+            masked: await contents.executeJavaScript(`getComputedStyle(${expression}).maskImage !== 'none'`),
+            samples
+        };
+    }
+    assert.deepEqual(fades, {
+        items: { masked: true, samples: [[0, 16], [16, 16], [16, 0]] },
+        preview: { masked: true, samples: [[0, 16], [16, 16], [16, 0]] }
+    }, 'Both roadmap scroll surfaces fade at the edges with more content');
+    roadmapItems = items;
+    await contents.executeJavaScript(`document.querySelector('#roadmap-refresh').click()`);
+    await until(`document.querySelectorAll('#roadmap-items .roadmap-item').length === 2`);
+}
+
 async function checkRoadmapPicker(contents) {
     roadmapItems = [
         { id: 'first', title: 'Repeat', context: 'First item details.' },
@@ -1596,6 +1639,7 @@ async function checkRoadmapPicker(contents) {
     await until(`document.querySelector('#new-work-dialog').matches(':modal')
         && document.querySelectorAll('#roadmap-items .roadmap-item').length === 2`);
     await checkRoadmapFold(contents);
+    await checkRoadmapScrollFades(contents);
     const items = roadmapItems;
     roadmapItems = [];
     await contents.executeJavaScript(`document.querySelector('#roadmap-refresh').click()`);

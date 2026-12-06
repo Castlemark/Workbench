@@ -89,12 +89,14 @@
                             <button id="roadmap-refresh" type="button" class="quiet" hidden>Refresh roadmap</button>
                         </div>
                         <p id="roadmap-status" class="roadmap-status" role="status">Loading roadmap&hellip;</p>
-                        <ul id="roadmap-items" class="roadmap-items"></ul>
+                        <ul id="roadmap-items" class="roadmap-items scroll-edge-fade"></ul>
                     </div>
                     <div class="roadmap-preview-panel surface-reveal surface-fade" hidden>
-                        <p id="roadmap-preview-empty" class="hint" role="status">Choose an item to preview its details.</p>
-                        <h3 id="roadmap-preview-title" hidden></h3>
-                        <article id="roadmap-preview" class="markdown-body roadmap-preview" hidden></article>
+                        <div class="roadmap-preview-scroll scroll-edge-fade">
+                            <p id="roadmap-preview-empty" class="hint" role="status">Choose an item to preview its details.</p>
+                            <h3 id="roadmap-preview-title" hidden></h3>
+                            <article id="roadmap-preview" class="markdown-body roadmap-preview" hidden></article>
+                        </div>
                     </div>
                 </div>
             </details>
