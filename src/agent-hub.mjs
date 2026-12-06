@@ -530,7 +530,6 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
                     properties: {
                         answer: { type: 'string' },
                         ticketSource: { type: 'string' },
-                        humanInput: { type: 'string' },
                         resolvedFog: { type: 'array', items: { type: 'string' } },
                         newTickets: { type: 'array', items: { type: 'object', additionalProperties: false,
                             required: ['title', 'question', 'type', 'blockedBy'], properties: {

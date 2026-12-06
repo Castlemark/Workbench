@@ -205,6 +205,8 @@ test('Wayfinder dispatch and SDK result tool integrate only after human confirma
     const sessionId = state.items.find(work => work.id === workId).sessionId;
     assert.match(await readFile(ticket, 'utf8'), /Status: claimed/);
     const tool = client.sessions.get(sessionId).config.tools.find(item => item.name === 'workbench_wayfinder_result');
+    await assert.rejects(tool.handler({ answer: 'Option A is preferred.', humanInput: 'I prefer A.' }, { sessionId }),
+        { code: 'INVALID_INPUT' });
     assert.equal(JSON.parse(await tool.handler({ answer: 'Option A is preferred.' }, { sessionId })).status,
         'awaiting-user-confirmation');
     assert.match(await readFile(ticket, 'utf8'), /Status: claimed/);

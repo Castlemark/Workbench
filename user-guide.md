@@ -645,9 +645,12 @@ and symbolic links are refused when updating files.
 | Optimize performance | `diagnosing-bugs` (baseline/profile only) → `grilling` (approach/target) → small change: `tdd` (optimize/measure), OR larger change: `to-spec` → `to-tickets` → implementation choice. Both merge into code review. |
 | Simplify code | `codebase-design` (identify leverage) → `grilling` (scope) → small change: `tdd` (behavior-preserving refactor), OR larger change: `to-spec` → `to-tickets` → implementation choice. Both merge into code review. |
 | Improve architecture | `improve-codebase-architecture` → `grill-with-docs` → `to-spec` → `to-tickets` → implementation choice → `mattpocock-skills:code-review` |
-| Find a way | Chart a destination, then resolve one decision at a time or choose the independent-decisions path. |
+| Find a way | Chart a destination, then resolve one decision at a time. |
 
 ### Wayfinder decision saves
+
+The independent-decisions path is unavailable until Workbench can dispatch and
+monitor the batch safely. Choose the single-decision path instead.
 
 Workbench claims a ready decision before starting its agent. The agent submits a
 proposed result; review it and enter your own input in Outcome notes before

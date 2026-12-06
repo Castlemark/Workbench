@@ -494,6 +494,9 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
             const state = await mutationState(input, { delivering: true });
             const work = currentWork(state, input);
             requireValue(work.status === 'ready', 'This step has already been sent or needs delivery recovery.', 'STEP_BUSY');
+            requireValue(!(work.workflow === 'wayfinder' && work.currentStepId === 'parallel'),
+                'Parallel decision dispatch is unavailable: Workbench cannot yet start and monitor the requested subagent batch. Choose the single-decision path instead.',
+                'PARALLEL_UNAVAILABLE');
             requireValue(input.session !== 'continue' || work.sessionId, 'There is no earlier session to continue.');
             const step = workflowFor(work.workflow).steps.find(item => item.id === work.currentStepId);
             requireValue(!input.note?.trim() || acceptsStepSkillInput(step.skill), `/${step.skill} does not accept a message before starting.`);
@@ -692,6 +695,9 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
     function advance(work, transitions, nextStepId, outcome) {
         requireValue(transitions.some(edge => edge.to === nextStepId),
             'Choose one of this step\'s available next paths.', 'INVALID_STEP');
+        requireValue(!(work.workflow === 'wayfinder' && nextStepId === 'parallel'),
+            'Parallel decision dispatch is unavailable: Workbench cannot yet start and monitor the requested subagent batch. Choose the single-decision path instead.',
+            'PARALLEL_UNAVAILABLE');
         requireValue(!(work.workflow === 'wayfinder' && work.currentStepId === 'chart'
             && nextStepId === null && work.trackerFolder),
         'A Wayfinder map remains open after charting; choose a decision path instead of marking it complete.', 'INVALID_STEP');
@@ -770,6 +776,9 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
         }
         await mutate(input, async state => {
             const work = currentWork(state, input);
+            requireValue(!(work.workflow === 'wayfinder' && work.currentStepId === 'parallel'),
+                'This parallel batch cannot be confirmed because dispatch and completion were not verified. Leave claimed tickets unresolved and recover them before continuing.',
+                'PARALLEL_UNAVAILABLE');
             if (delivery) {
                 work.status = 'awaiting-confirmation';
                 Object.assign(work, delivery);
@@ -808,9 +817,8 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
                         remainingClaims.push(claim);
                         continue;
                     }
-                    const humanInput = typeof input.humanInput === 'string'
-                        ? input.humanInput
-                        : (input.humanInput[claim.source] ?? result.humanInput);
+                    const humanInput = typeof input.humanInput === 'object'
+                        ? input.humanInput[claim.source] : undefined;
                     if (typeof humanInput !== 'string' || !humanInput.trim()) {
                         failures.push({ source: claim.source, message: 'Actual human input is required for this decision.' });
                         remainingClaims.push(claim);
@@ -884,10 +892,9 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
 
     async function submitWayfinderResult(sessionId, input) {
         requireValue(typeof sessionId === 'string' && /^[\w.-]{1,200}$/.test(sessionId), 'An active session is required.', 'INVALID_INPUT');
-        object(input, ['answer', 'ticketSource', 'humanInput', 'resolvedFog', 'newTickets', 'invalidatedTicketSources', 'outOfScopeTicketSources']);
+        object(input, ['answer', 'ticketSource', 'resolvedFog', 'newTickets', 'invalidatedTicketSources', 'outOfScopeTicketSources']);
         requireValue(text(input.answer, 12000), 'A nonempty decision answer is required.');
         requireValue(input.ticketSource === undefined || text(input.ticketSource, 1000), 'A valid ticket source is required.');
-        requireValue(input.humanInput === undefined || text(input.humanInput, 12000), 'Human input must be text of at most 12000 characters.');
         for (const key of ['resolvedFog', 'invalidatedTicketSources', 'outOfScopeTicketSources']) {
             requireValue(input[key] === undefined || (Array.isArray(input[key]) && input[key].length <= 50
                 && input[key].every(value => text(value, 1000))), `Invalid ${key}.`);

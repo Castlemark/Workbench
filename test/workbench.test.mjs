@@ -698,7 +698,7 @@ test('Wayfinder charts a destination, links confirmed maps, and finishes a clear
     assert.equal(savedClear.inferredHistory, undefined);
 });
 
-test('Wayfinder parallel dispatch claims ready decisions and integrates only confirmed results', async t => {
+test('Wayfinder does not claim tickets when real parallel dispatch is unavailable', async t => {
     const root = await mkdtemp(path.join(process.cwd(), '.wayfinder-parallel-test-'));
     t.after(() => rm(root, { recursive: true, force: true }));
     const folder = path.join(root, '.scratch', 'effort');
@@ -709,7 +709,7 @@ test('Wayfinder parallel dispatch claims ready decisions and integrates only con
         '## Notes', '', '## Decisions so far', '', '## Fog', '', '## Out of scope', ''
     ].join('\n'));
     await writeFile(path.join(folder, 'issues', '01-first.md'), '# First\nType: task\nStatus: open\nBlocked by: None\n');
-    await writeFile(path.join(folder, 'issues', '02-second.md'), '# Second\nType: task\nStatus: open\nBlocked by: None\n');
+    await writeFile(path.join(folder, 'issues', '02-second.md'), '# Second\nType: grilling\nStatus: open\nBlocked by: None\n');
     await writeFile(path.join(folder, 'issues', '03-blocked.md'), '# Blocked\nType: task\nStatus: open\nBlocked by: 01\n');
     let dispatch;
     const board = createWorkbench(path.join(root, 'state.json'), async message => {
@@ -724,31 +724,15 @@ test('Wayfinder parallel dispatch claims ready decisions and integrates only con
     const input = stepId => ({ revision: state.revision, workId, stepId });
     state = await board.startStep(input('chart'));
     state = await board.completeStep({ ...input('chart'), confirmed: true, trackerFolder: '.scratch/effort' });
-    state = await board.choosePath({ ...input('chart'), nextStepId: 'parallel' });
-    state = await board.startStep(input('parallel'));
-    assert.match(dispatch.prompt, /01-first\.md/);
-    assert.match(dispatch.prompt, /02-second\.md/);
-    assert.match(dispatch.prompt, /subagent/i);
-    assert.doesNotMatch(dispatch.prompt, /03-blocked\.md/);
-    assert.match(await readFile(path.join(folder, 'issues', '01-first.md'), 'utf8'), /Status: claimed/);
-    assert.match(await readFile(path.join(folder, 'issues', '02-second.md'), 'utf8'), /Status: claimed/);
+    await assert.rejects(board.choosePath({ ...input('chart'), nextStepId: 'parallel' }), { code: 'PARALLEL_UNAVAILABLE' });
+    assert.equal(dispatch.generatedRequest.stepId, 'chart');
+    assert.match(await readFile(path.join(folder, 'issues', '01-first.md'), 'utf8'), /Status: open/);
+    assert.match(await readFile(path.join(folder, 'issues', '02-second.md'), 'utf8'), /Status: open/);
     assert.match(await readFile(path.join(folder, 'issues', '03-blocked.md'), 'utf8'), /Status: open/);
-    const sessionId = state.items.find(work => work.id === workId).sessionId;
-    await board.submitWayfinderResult(sessionId, {
-        ticketSource: '.scratch/effort/issues/01-first.md', answer: 'Choose option A.'
-    });
-    await board.submitWayfinderResult(sessionId, {
-        ticketSource: '.scratch/effort/issues/02-second.md', answer: 'Choose option B.'
-    });
     state = await board.getState();
-    assert.match(await readFile(path.join(folder, 'issues', '01-first.md'), 'utf8'), /Status: claimed/);
-    state = await board.completeStep({
-        ...input('parallel'), confirmed: true, notes: 'I confirm both.',
-        humanInput: 'I selected A and B.'
-    });
-    assert.equal(state.items.find(work => work.id === workId).currentStepId, 'chart');
-    assert.match(await readFile(path.join(folder, 'issues', '01-first.md'), 'utf8'), /Status: resolved/);
-    assert.match(await readFile(path.join(folder, 'issues', '02-second.md'), 'utf8'), /Status: resolved/);
+    assert.equal(state.items.find(work => work.id === workId).status, 'choosing');
+    state = await board.choosePath({ ...input('chart'), nextStepId: 'one' });
+    assert.equal(state.items.find(work => work.id === workId).currentStepId, 'one');
 });
 
 test('Wayfinder claims a decision before dispatching its single-decision step', async t => {
