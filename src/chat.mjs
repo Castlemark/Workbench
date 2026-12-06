@@ -1966,7 +1966,7 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
     }
 
     function isTicketImplementation() {
-        return !context.readOnly && ['implement', 'implement-spec'].includes(context.stepId);
+        return !context.readOnly && ['implement', 'implement-spec', 'one', 'parallel'].includes(context.stepId);
     }
 
     function updateTickets(items) {

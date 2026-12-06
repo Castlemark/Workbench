@@ -2,7 +2,9 @@ import { lstat, mkdir, open, readdir, readFile, writeFile, rename, unlink } from
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { inferWorkflowProgress, workflowFor } from './workflows.mjs';
-import { isDoneStatus, parseBlockers, ticketNumber } from './insights.mjs';
+import { isDoneStatus, parseBlockers, ticketNumber, ticketStatuses } from './insights.mjs';
+import { replaceFileAtomically } from './atomic-file.mjs';
+import { WorkbenchError } from './errors.mjs';
 
 async function entries(directory, optional = false) {
     try {
@@ -155,6 +157,205 @@ async function trackerFile(root, source) {
 export async function readProjectDocument(root, source) {
     const { file } = await trackerFile(root, source);
     return readFile(file, 'utf8');
+}
+
+export function eligibleWayfinderTickets(project) {
+    return ticketStatuses(project?.tickets ?? [])
+        .filter(({ status }) => status === 'ready')
+        .sort((left, right) => (left.ticket.number ?? Infinity) - (right.ticket.number ?? Infinity));
+}
+
+export function selectWayfinderTicket(project, ticketSource) {
+    const eligible = eligibleWayfinderTickets(project);
+    if (ticketSource) {
+        const match = eligible.find(({ ticket }) => ticket.source === ticketSource);
+        if (!match) throw new WorkbenchError('INVALID_TICKET',
+            'The requested ticket is not ready, unblocked, unclaimed, open, and in scope.');
+        return match.ticket;
+    }
+    if (!eligible.length) throw new WorkbenchError('INVALID_TICKET',
+        'There is no ready, unblocked, unclaimed Wayfinder ticket.');
+    return eligible[0].ticket;
+}
+
+function replaceHeaderStatus(contents, status, source) {
+    const header = contents.split(/^## /m, 1)[0];
+    const matches = [...header.matchAll(/^((?:\*\*)?Status:(?:\*\*)?[ \t]*)([^\r\n]*)/gmi)];
+    if (matches.length !== 1) throw new WorkbenchError('TRACKER_CONFLICT',
+        `Expected one header Status line in ${source}; the ticket was not changed.`);
+    const match = matches[0];
+    return contents.slice(0, match.index) + `${match[1]}${status}` + contents.slice(match.index + match[0].length);
+}
+
+function answerSection(contents, answer) {
+    const answerIndex = contents.search(/^## Answer\s*$/mi);
+    if (answerIndex >= 0) {
+        const before = contents.slice(0, answerIndex);
+        const remainder = contents.slice(answerIndex);
+        const next = remainder.search(/^## (?!Answer\b)/mi);
+        const tail = next >= 0 ? remainder.slice(next) : '';
+        return `${before}## Answer\n${answer.trim()}\n${tail ? `\n${tail}` : ''}`;
+    }
+    const newline = contents.includes('\r\n') ? '\r\n' : '\n';
+    return `${contents.trimEnd()}${newline}${newline}## Answer${newline}${answer.trim()}${newline}`;
+}
+
+function sectionReplace(contents, heading, replacement) {
+    const pattern = new RegExp(`^## ${heading}\\s*$`, 'mi');
+    const start = contents.search(pattern);
+    if (start < 0) return contents;
+    const tail = contents.slice(start);
+    const endMatch = tail.slice(tail.search(/\r?\n|$/)).search(/^## /m);
+    const bodyStart = tail.indexOf('\n');
+    if (bodyStart < 0) return contents;
+    const sectionStart = start;
+    const sectionEnd = endMatch >= 0 ? start + tail.indexOf('\n') + 1 + endMatch : contents.length;
+    return `${contents.slice(0, sectionStart)}## ${heading}\n${replacement}${replacement ? '\n' : ''}${contents.slice(sectionEnd)}`;
+}
+
+export async function claimWayfinderTicket(root, project, ticketSource, sessionId) {
+    const ticket = selectWayfinderTicket(project, ticketSource);
+    const { file } = await trackerFile(root, ticket.source);
+    const before = await readFile(file, 'utf8');
+    if (!/(^|\r?\n)(?:\*\*)?Status:(?:\*\*)?[ \t]*open\s*(?:\r?\n|$)/mi.test(before)
+        && !/(^|\r?\n)(?:\*\*)?Status:(?:\*\*)?[ \t]*(?:ready|ready-for-agent)\s*(?:\r?\n|$)/mi.test(before)) {
+        throw new WorkbenchError('CLAIM_FAILED',
+            `Ticket ${ticket.source} could not be claimed because it changed or is already claimed, resolved, blocked, or closed.`);
+    }
+    let after = replaceHeaderStatus(before, 'claimed', ticket.source);
+    if (sessionId && !/^Claimed by:/mi.test(after.split(/^## /m, 1)[0])) {
+        after = after.replace(/^(Status:[^\r\n]*)(\r?\n)/mi, `$1\r\nClaimed by: ${sessionId}${'\n'}`);
+    }
+    try {
+        await replaceFileAtomically(file, after, { expectedContents: before });
+    } catch (error) {
+        if (error.code === 'FILE_CHANGED') throw new WorkbenchError('CLAIM_FAILED',
+            `Ticket ${ticket.source} changed externally before the claim could be saved.`);
+        throw new WorkbenchError('CLAIM_FAILED',
+            `Ticket ${ticket.source} could not be claimed safely: ${error.message}`);
+    }
+    const contents = await readFile(file, 'utf8');
+    return { ...ticket, status: 'claimed', contents };
+}
+
+export async function resolveWayfinderTicket(root, project, ticketSource, answer, options = {}) {
+    const original = project.tickets.find(ticket => ticket.source === ticketSource);
+    if (!original) throw new WorkbenchError('INVALID_TICKET', 'The ticket is not in the linked Wayfinder tracker.');
+    if (original.status !== 'claimed') throw new WorkbenchError('INVALID_TICKET',
+        'Only a ticket claimed by the current decision run can be resolved.');
+    if (original.type === 'grilling' && options.humanConfirmed !== true) {
+        throw new WorkbenchError('HUMAN_INPUT_REQUIRED',
+            'Grilling tickets require actual confirmed user input; an agent answer is not sufficient.');
+    }
+    if (typeof answer !== 'string' || !answer.trim() || answer.length > 12000) {
+        throw new WorkbenchError('INVALID_INPUT', 'A non-empty answer of at most 12000 characters is required.');
+    }
+    const invalidatedChanges = [];
+    for (const source of [...new Set([...(options.invalidatedTicketSources ?? []), ...(options.outOfScopeTicketSources ?? [])])]) {
+        const ticket = project.tickets.find(candidate => candidate.source === source);
+        if (!ticket) throw new WorkbenchError('INVALID_TICKET', `Ticket ${source} is not in the linked tracker.`);
+        const target = await trackerFile(root, source);
+        const before = await readFile(target.file, 'utf8');
+        const status = (options.outOfScopeTicketSources ?? []).includes(source) ? 'out-of-scope' : 'invalidated';
+        invalidatedChanges.push({ target, before, after: replaceHeaderStatus(before, status, source) });
+    }
+    for (const change of invalidatedChanges) {
+        try {
+            await replaceFileAtomically(change.target.file, change.after, { expectedContents: change.before });
+        } catch (error) {
+            throw new WorkbenchError('TRACKER_CONFLICT',
+                `Ticket status changed externally or could not be updated safely: ${error.message}`);
+        }
+    }
+    const rollbackInvalidated = async () => {
+        for (const change of [...invalidatedChanges].reverse()) {
+            try {
+                await replaceFileAtomically(change.target.file, change.before, { expectedContents: change.after });
+            } catch {
+                // Leave the conflict visible; do not claim that an integration was safe.
+            }
+        }
+    };
+    const ticketTarget = await trackerFile(root, ticketSource);
+    const ticketBefore = await readFile(ticketTarget.file, 'utf8');
+    if (!/(^|\r?\n)(?:\*\*)?Status:(?:\*\*)?[ \t]*claimed\s*(?:\r?\n|$)/mi.test(ticketBefore)) {
+        throw new WorkbenchError('TRACKER_CONFLICT',
+            `Ticket ${ticketSource} changed externally; recheck it before resolving.`);
+    }
+    let ticketAfter = replaceHeaderStatus(ticketBefore, 'resolved', ticketSource);
+    ticketAfter = answerSection(ticketAfter, answer);
+
+    const mapSource = project.source;
+    const mapTarget = await trackerFile(root, mapSource);
+    const mapBefore = await readFile(mapTarget.file, 'utf8');
+    let mapAfter = mapBefore;
+    const resolvedFog = Array.isArray(options.resolvedFog) ? options.resolvedFog
+        : options.resolvedFog ? [options.resolvedFog] : [];
+    for (const fog of resolvedFog) {
+        const escaped = fog.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        mapAfter = mapAfter.replace(new RegExp(`^\\s*(?:[-*]\\s*)?${escaped}\\s*$`, 'gm'), '');
+    }
+    const decision = `- [${String(original.number ?? 0).padStart(2, '0')}: ${original.title}](${ticketSource.replace(/^\.scratch\/[^/]+\//, '')}) — ${answer.trim()}`;
+    mapAfter = sectionReplace(mapAfter, 'Decisions so far', (() => {
+        const pattern = /^## Decisions so far\s*\n([\s\S]*?)(?=^## |\s*$)/mi;
+        const existing = mapAfter.match(pattern)?.[1].trim() ?? '';
+        return existing ? `${existing}\n${decision}` : decision;
+    })());
+    const newTickets = options.newTickets ?? options.newQuestions ?? [];
+    const newLinks = [];
+    if (Array.isArray(newTickets) && newTickets.length) {
+        let nextNumber = Math.max(0, ...project.tickets.map(ticket => ticket.number ?? 0)) + 1;
+        for (const [index, entry] of newTickets.entries()) {
+            if (!entry || typeof entry.question !== 'string' && typeof entry.title !== 'string') continue;
+            const title = String(entry.title ?? entry.question).trim().slice(0, 160);
+            const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60) || `decision-${index + 1}`;
+            const number = nextNumber++;
+            const source = `.scratch/${project.folder.split('/').pop()}/issues/${String(number).padStart(2, '0')}-${slug}.md`;
+            newLinks.push({ source: source.replace(/^\.scratch\/[^/]+\//, ''), title, number, sourceAbsolute: source,
+                type: ['research', 'prototype', 'grilling', 'task'].includes(String(entry.type).toLowerCase())
+                    ? String(entry.type).toLowerCase() : 'task',
+                blockers: Array.isArray(entry.blockedBy) ? entry.blockedBy.join(', ') : 'None',
+                question: String(entry.question ?? entry.title).trim() });
+        }
+        const existingPattern = /^## Decisions so far\s*\n([\s\S]*?)(?=^## |\s*$)/mi;
+        const existing = mapAfter.match(existingPattern)?.[1].trim() ?? '';
+        const additions = newLinks.map(link => `- [${String(link.number).padStart(2, '0')}: ${link.title}](${link.source})`);
+        mapAfter = sectionReplace(mapAfter, 'Decisions so far', [existing, ...additions].filter(Boolean).join('\n'));
+    }
+
+    try {
+        await replaceFileAtomically(ticketTarget.file, ticketAfter, { expectedContents: ticketBefore });
+        try {
+            await replaceFileAtomically(mapTarget.file, mapAfter, { expectedContents: mapBefore });
+        } catch (error) {
+            await replaceFileAtomically(ticketTarget.file, ticketBefore, { expectedContents: ticketAfter });
+            await rollbackInvalidated();
+            if (error.code === 'FILE_CHANGED') throw new WorkbenchError('TRACKER_CONFLICT',
+                `Map ${mapSource} changed externally during resolution. The ticket was restored unresolved.`);
+            throw new WorkbenchError('TRACKER_CONFLICT',
+                `Could not safely update map ${mapSource}: ${error.message}`);
+        }
+    } catch (error) {
+        if (error instanceof WorkbenchError) throw error;
+        await rollbackInvalidated();
+        if (error.code === 'FILE_CHANGED') throw new WorkbenchError('TRACKER_CONFLICT',
+            `Ticket ${ticketSource} changed externally during resolution.`);
+        throw new WorkbenchError('TRACKER_CONFLICT',
+            `Could not update tracker safely: ${error.message}`);
+    }
+    for (const link of newLinks) {
+        const contents = [
+            `# ${link.title}`, `Type: ${link.type}`, 'Status: open',
+            `Blocked by: ${link.blockers}`, '', '## Question', link.question
+        ].join('\n');
+        const target = path.join(root, ...link.sourceAbsolute.split('/'));
+        try {
+            await writeFile(target, contents, { flag: 'wx' });
+        } catch (error) {
+            throw new WorkbenchError('TRACKER_CONFLICT', `Could not create new decision ticket safely: ${error.message}`);
+        }
+    }
+    return { ticketSource, answer: answer.trim() };
 }
 
 export async function completionSummaryTarget(root, source) {

@@ -65,7 +65,7 @@ const wayfinder = {
     steps: [
         step('chart', 'Chart the destination', 'mattpocock-skills:wayfinder', wayfinderInstruction, 0, 1),
         step('one', 'Resolve one decision', 'mattpocock-skills:wayfinder',
-            'Use the linked local map. Work on one ready, unclaimed decision only; honor resolved dependencies and claim it before starting. Keep the map and ticket current, then return for explicit user confirmation. Never implement the destination.', 1, 0),
+            'Use the linked local map. Select the lowest-numbered ready, unblocked, unclaimed ticket unless the user overrides with another eligible ticket. Claim it in the tracker before starting; a closed, invalidated, out-of-scope, blocked, or already-claimed ticket cannot be started. Recheck external tracker edits before every update. Honor resolved dependencies only; keep the answer, fog, dependencies, invalidations, and Decisions-so-far current with conflict-safe writes. Do not invent human preferences: grilling or other human-in-the-loop work requires actual user input. Leave conflicted or failed work unresolved and report it. Never implement the destination or finish based only on the agent assertion; return for explicit user confirmation.', 1, 0),
         step('parallel', 'Resolve independent decisions', 'mattpocock-skills:wayfinder',
             'Use the linked local map. Work only on independent ready decisions, claim before starting, coordinate updates, and leave conflicted or failed work unresolved. Return for explicit user confirmation. Never implement the destination.', 1, 2)
     ],

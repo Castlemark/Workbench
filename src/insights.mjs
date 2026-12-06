@@ -1,7 +1,7 @@
 const doneStatuses = new Set(['done', 'resolved', 'complete', 'completed']);
 export const isDoneStatus = status => doneStatuses.has(status);
 const activeStatuses = new Set(['in-progress', 'in progress', 'claimed']);
-const droppedStatuses = new Set(["won't do", 'wontfix']);
+const droppedStatuses = new Set(["won't do", 'wontfix', 'invalidated', 'out-of-scope', 'out of scope']);
 const waitingStatuses = new Set(['needs-triage', 'needs-info']);
 
 export function ticketNumber(source) {

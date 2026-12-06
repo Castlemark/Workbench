@@ -692,6 +692,105 @@ test('Wayfinder charts a destination, links confirmed maps, and finishes a clear
     assert.equal(messages.length, 2, 'Finishing a clear route does not dispatch delivery work');
 });
 
+test('Wayfinder single-decision claims and integrates answers without unsafe tracker races', async t => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'workbench-wayfinder-ticket-'));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const folder = path.join(root, '.scratch', 'wayfinder-ticket');
+    await mkdir(path.join(folder, 'issues'), { recursive: true });
+    await writeFile(path.join(folder, 'map.md'), [
+        '# Choose an approach',
+        'Workflow: wayfinder',
+        'Status: in progress',
+        '',
+        '## Destination',
+        'A decision-ready implementation plan.',
+        '',
+        '## Notes',
+        '',
+        '## Decisions so far',
+        '',
+        '## Fog',
+        'Which cache boundary should be used?',
+        '',
+        '## Out of scope',
+        'Implementing the cache.'
+    ].join('\n'));
+    await writeFile(path.join(folder, 'issues', '01-cache.md'), [
+        '# Choose cache boundary',
+        'Type: task',
+        'Status: open',
+        'Blocked by: None',
+        '',
+        '## Question',
+        'Which boundary is safest?'
+    ].join('\n'));
+    await writeFile(path.join(folder, 'issues', '02-option-b.md'), [
+        '# Check option B',
+        'Type: grilling',
+        'Status: open',
+        'Blocked by: None',
+        '',
+        '## Question',
+        'Does option B match the user preference?'
+    ].join('\n'));
+
+    const board = createWorkbench(path.join(root, 'state.json'), async () => ({ messageId: 'message', sessionId: 'session' }),
+        { projectRoot: root });
+    await board.initialize();
+    let state = await board.createWork({
+        revision: (await board.getState()).revision, workflow: 'wayfinder',
+        title: 'Choose cache boundary', context: 'Resolve one decision.'
+    });
+    const workId = state.createdId;
+    const operation = (stepId = 'chart') => ({ revision: state.revision, workId, stepId });
+    state = await board.startStep(operation());
+    state = await board.completeStep({
+        ...operation(), confirmed: true, notes: 'Charted decisions.',
+        trackerFolder: '.scratch/wayfinder-ticket'
+    });
+    state = await board.choosePath({ ...operation(), nextStepId: 'one' });
+    const operationForOne = () => ({ revision: state.revision, workId, stepId: 'one' });
+    let selected = await board.selectWayfinderTicket(operationForOne());
+    assert.equal(selected.ticket.source, '.scratch/wayfinder-ticket/issues/01-cache.md');
+
+    state = await board.claimWayfinderTicket(operationForOne());
+    selected = state;
+    assert.equal(selected.ticket.status, 'claimed');
+    await assert.rejects(board.claimWayfinderTicket({
+        ...operationForOne(), ticketSource: selected.ticket.source
+    }), { code: 'CLAIM_FAILED' });
+
+    state = await board.resolveWayfinderTicket({
+        ...operationForOne(), ticketSource: selected.ticket.source,
+        answer: 'Keep the cache behind the service boundary.',
+        resolvedFog: ['Which cache boundary should be used?']
+    });
+    assert.equal(state.items[0].project.tickets[0].status, 'resolved');
+    const resolvedTicket = await readFile(path.join(folder, 'issues', '01-cache.md'), 'utf8');
+    assert.match(resolvedTicket, /Status: resolved/);
+    assert.match(resolvedTicket, /## Answer[\s\S]*Keep the cache behind the service boundary/);
+    const resolvedMap = await readFile(path.join(folder, 'map.md'), 'utf8');
+    assert.match(resolvedMap, /01-cache.md/);
+    assert.doesNotMatch(resolvedMap, /Which cache boundary should be used\?/);
+
+    await writeFile(path.join(folder, 'issues', '02-option-b.md'),
+        (await readFile(path.join(folder, 'issues', '02-option-b.md'), 'utf8')).replace('Status: open', 'Status: resolved'));
+    await assert.rejects(board.resolveWayfinderTicket({
+        ...operationForOne(), ticketSource: '.scratch/wayfinder-ticket/issues/02-option-b.md',
+        answer: 'Invented human preference'
+    }), { code: 'INVALID_TICKET' });
+
+    await writeFile(path.join(folder, 'issues', '02-option-b.md'),
+        (await readFile(path.join(folder, 'issues', '02-option-b.md'), 'utf8')).replace('Status: resolved', 'Status: open'));
+    state = await board.claimWayfinderTicket({
+        ...operationForOne(), ticketSource: '.scratch/wayfinder-ticket/issues/02-option-b.md'
+    });
+    await assert.rejects(board.resolveWayfinderTicket({
+        ...operationForOne(), ticketSource: '.scratch/wayfinder-ticket/issues/02-option-b.md',
+        answer: 'Invented human preference'
+    }), { code: 'HUMAN_INPUT_REQUIRED' });
+});
+
 function navigationBrowser(url = 'https://workbench.example/') {
     const entries = [{ url, state: null }];
     let index = 0;
