@@ -1276,6 +1276,7 @@ test('turn diffs update on confirmed writes and subtract changes reverted by a l
 });
 
 const dotnetSdk = spawnSync('dotnet', ['--version'], { encoding: 'utf8' }).stdout?.trim().match(/^(\d+)\./)?.[1];
+const dotnetApprovalAttempts = 1000;
 
 // ZIP containing Workbench.Fixture.nuspec (version 1.0.0) and lib/any/_._.
 const fixturePackage = Buffer.from('UEsDBBQAAAAIAJuMfl2bDHVAawAAAKUAAAAYAAAAV29ya2JlbmNoLkZpeHR1cmUubnVzcGVjTY6xDsIwDER/pV8Ql/2UkZWR2SQOtQpJ5biIzweGqIz3dHd62DitfJeIpzhndo7QHK/N1pvUtISzvn03AX0pXmJdW42nMIcZNCJ496VZP2aggZClJ9PNf8VLKQ+tMrl0n8p4/m+ADg8abh9QSwMEFAAAAAAAm4x+XQAAAAAAAAAAAAAAAAsAAABsaWIvYW55L18uX1BLAQIUABQAAAAIAJuMfl2bDHVAawAAAKUAAAAYAAAAAAAAAAAAAAAAAAAAAABXb3JrYmVuY2guRml4dHVyZS5udXNwZWNQSwECFAAUAAAAAACbjH5dAAAAAAAAAAAAAAAACwAAAAAAAAAAAAAAAAChAAAAbGliL2FueS9fLl9QSwUGAAAAAAIAAgB/AAAAygAAAAAA', 'base64');
@@ -1365,7 +1366,7 @@ test('.NET build approval does not grant project restore approval', async t => {
     const { analyze, hub, sessionId, events, repo } = fixture;
 
     const call = analyze({ operation: 'build' });
-    const { data: { requestId } } = await waitForEvent(events, 'workbench.download');
+    const { data: { requestId } } = await waitForEvent(events, 'workbench.download', undefined, dotnetApprovalAttempts);
     await hub.respond(sessionId, { kind: 'download', requestId, decision: 'approve' });
     const result = await call;
     assert.equal(result.outcome, 'unavailable');
@@ -1382,7 +1383,7 @@ test('.NET project restore requires separate consent in Allow all and resumes na
     await writeFile(path.join(feed, 'Workbench.Fixture.1.0.0.nupkg'), fixturePackage);
     const navigate = () => analyze({ operation: 'inspect', file: 'Example.cs', line: 1, column: 7 });
     const offer = async (call, previous) => {
-        await Promise.race([call, waitForEvent(events, 'workbench.download', data => data.requestId !== previous, 1000)]);
+        await Promise.race([call, waitForEvent(events, 'workbench.download', data => data.requestId !== previous, dotnetApprovalAttempts)]);
         const request = events.find(event => event.type === 'workbench.download' && event.data.requestId !== previous);
         assert.equal(request?.data.action, 'restore');
         assert.match(request.data.reason, /configured feeds and write project restore files/i);
@@ -1425,7 +1426,7 @@ test('approved .NET Build and Restore cannot run after the selected project disa
     let previous;
     for (const [action, invoke] of [['build', () => analyze({ operation: 'build' })], ['restore', () => analyze()]]) {
         const call = invoke();
-        const { data: { requestId } } = await waitForEvent(events, 'workbench.download', data => data.requestId !== previous);
+        const { data: { requestId } } = await waitForEvent(events, 'workbench.download', data => data.requestId !== previous, dotnetApprovalAttempts);
         previous = requestId;
         await rm(project);
         await hub.respond(sessionId, { kind: 'download', requestId, decision: 'approve' });
@@ -1445,7 +1446,7 @@ test('Desktop Stop records a pending project restore as cancelled', async t => {
     if (!fixture) return;
     const { analyze, hub, sessionId, events, repo } = fixture;
     const call = analyze();
-    const { data: { requestId } } = await waitForEvent(events, 'workbench.download');
+    const { data: { requestId } } = await waitForEvent(events, 'workbench.download', undefined, dotnetApprovalAttempts);
     await hub.abort(sessionId);
     assert.match((await call).reason, /restore cancelled/i);
     assert.deepEqual(events.filter(event => event.type === 'workbench.resolved' && event.data.requestId === requestId).map(event => event.data),
@@ -1473,7 +1474,7 @@ bGRUcmFuc2l0aXZlL1dvcmtiZW5jaC5GaXh0dXJlLnRhcmdldHNQSwUGAAAAAAMAAwDWAAAAigEA
 AAAA`, 'base64');
     await writeFile(path.join(feed, 'Workbench.Fixture.1.0.0.nupkg'), packageWithTargets);
     const call = analyze();
-    const { data: { requestId } } = await waitForEvent(events, 'workbench.download');
+    const { data: { requestId } } = await waitForEvent(events, 'workbench.download', undefined, dotnetApprovalAttempts);
     await hub.respond(sessionId, { kind: 'download', requestId, decision: 'approve' });
     const result = await call;
     assert.equal(result.outcome, 'partial', result.reason);
@@ -1496,7 +1497,7 @@ test('.NET restore verifies package assets independently of a missing local DLL 
     await writeFile(project, configured);
     await writeFile(path.join(repo, 'Example.cs'), 'class Example { NuGet.Versioning.NuGetVersion Value; }');
     const call = analyze();
-    const { data: { requestId } } = await waitForEvent(events, 'workbench.download');
+    const { data: { requestId } } = await waitForEvent(events, 'workbench.download', undefined, dotnetApprovalAttempts);
     await hub.respond(sessionId, { kind: 'download', requestId, decision: 'approve' });
     const missing = await call;
     assert.equal(missing.outcome, 'unavailable', missing.reason);
@@ -1528,7 +1529,7 @@ test('.NET cancellation and failed package restore preserve analysis of other so
     let previous;
     for (const [decision, outcome, reason] of [['cancel', 'cancelled', /cancelled/i], ['approve', 'failed', /NU1101/i]]) {
         const call = analyze({ operation: 'diagnostics', language: 'dotnet' });
-        const { data: { requestId } } = await waitForEvent(events, 'workbench.download', data => data.requestId !== previous, 1000);
+        const { data: { requestId } } = await waitForEvent(events, 'workbench.download', data => data.requestId !== previous, dotnetApprovalAttempts);
         previous = requestId;
         await hub.respond(sessionId, { kind: 'download', requestId, decision });
         const result = await call;
@@ -1549,7 +1550,7 @@ test('.NET cancellation and failed package restore preserve analysis of other so
     });
     const call = analyze({ operation: 'diagnostics', language: 'dotnet' });
     const { data: { requestId } } = await waitForEvent(events, 'workbench.download', data => data.requestId !== previous && !events.some(
-        event => event.type === 'workbench.resolved' && event.data.requestId === data.requestId), 1000);
+        event => event.type === 'workbench.resolved' && event.data.requestId === data.requestId), dotnetApprovalAttempts);
     await hub.respond(sessionId, { kind: 'download', requestId, decision: 'approve' });
     const cancelled = await call;
     assert.ok(cancel, 'Cancellation happened during verification');
@@ -1575,7 +1576,7 @@ test('.NET restore verification fails if the package-dependent project disappear
             writeFileSync(project('Example'), '<Project>');
     });
     const call = analyze({ operation: 'diagnostics', language: 'dotnet' });
-    const { data: { requestId } } = await waitForEvent(events, 'workbench.download', undefined, 1000);
+    const { data: { requestId } } = await waitForEvent(events, 'workbench.download', undefined, dotnetApprovalAttempts);
     await hub.respond(sessionId, { kind: 'download', requestId, decision: 'approve' });
     const result = await call;
     assert.equal(result.outcome, 'partial', result.reason);

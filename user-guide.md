@@ -32,6 +32,9 @@ and lets you manage Copilot setup without leaving your project.
 The **Desktop computer use** download and setup controls are in that same
 Copilot setup section. After the Windows plugin is verified, use the separate
 switch to enable it for your Copilot profile. Installing it does not turn it on.
+The profile switch can affect other Copilot sessions and does not grant access
+to any app. Turning it off closes affected Workbench chats and requests
+cancellation, but does not confirm that the native helper has stopped.
 In an idle workflow chat, use the switch beside the desktop icon to turn
 desktop computer use on or off without losing the transcript. The selected
 chat permission mode still applies to tool calls.

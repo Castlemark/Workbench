@@ -67,9 +67,6 @@ export async function checkComputerUseDownload(contents, { until, acquisition })
     await until(`${status}.textContent.includes('installed and verified') && !${button}.checkVisibility()`);
     assert.match(await execute(`${status}.textContent`), /not activated/);
     const optIn = `document.querySelector('#settings-computer-use-toggle')`;
-    const limitations = `document.querySelector('#settings-computer-use-limitations')`;
-    assert.match(await execute(`${limitations}.textContent`), /chat approval is not an application grant/i);
-    assert.match(await execute(`${limitations}.textContent`), /does not confirm.*helper.*stopped/i);
     assert.equal(await execute(`${optIn}.disabled`), true);
     assert.match(await execute(`${status}.textContent`), /could not determine/i);
     acquisition.policy = 'allowed';
@@ -98,7 +95,6 @@ export async function checkComputerUseRelease(contents, { until, acquisition }) 
     const toggle = `document.querySelector('#settings-computer-use-toggle')`;
     await until(`${toggle}.checkVisibility() && !${toggle}.disabled && !${toggle}.checked`);
     assert.equal(await execute(`${button}.checkVisibility()`), false);
-    assert.match(await execute(`document.querySelector('#settings-computer-use-limitations').textContent`), /other Copilot sessions/);
     await execute(`${toggle}.click()`);
     await until(`!${toggle}.disabled && ${toggle}.checked`);
     await execute(`${toggle}.click()`);

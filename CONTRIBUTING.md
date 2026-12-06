@@ -19,6 +19,8 @@ Copilot sessions. Desktop updates and computer-use acquisition checks live
 in [renderer-release-journeys.mjs](scripts/renderer-release-journeys.mjs)
 and use the same dashboard harness as the other journeys.
 Run one journey with `npm run test:renderer -- chat`, for example.
+Use `npm run test:renderer -- dashboard roadmap` for desktop dashboard
+checks and the roadmap picker in both desktop and side-tab modes.
 Use `npm run test:renderer -- links` for link behavior in both desktop and
 side-tab modes. On an interactive desktop, `npm run test:browser-smoke` opens
 a temporary local page in the system default browser and verifies it arrives.
@@ -27,6 +29,14 @@ file symlink cases report a skip if the OS denies symlink creation. Use
 Developer Mode or an elevated test shell if permitted. The
 [pull request check](.github/workflows/verify.yml) runs Node tests on Windows
 and Linux, requires file symlinks on Linux, and runs Electron on Windows.
+
+Prefer reduced motion for renderer journeys that check behavior. Assert what
+users can observe (for example, Escape closes chat and reconnect preserves the
+transcript), not exact CSS values, animation event counts, or intermediate
+frames. Hidden Electron windows can deliver frames differently on CI, so those
+assertions can fail even when the interaction works. Keep focused tests for
+accessibility behavior such as reduced motion; review cosmetic animation
+changes manually unless a specific user-visible regression warrants a test.
 
 For manual testing, use the optional
 [testing grounds repository](user-guide.md#testing-grounds) instead of a real

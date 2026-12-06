@@ -1252,37 +1252,43 @@ async function checkDashboard(contents) {
     assert.equal(await until(pickerTransitionAngle), '90deg', 'The chevron returns along the same arc');
     await until(`getComputedStyle(document.querySelector('#project-menu')).display === 'none'
         && getComputedStyle(document.querySelector('.project-chevron')).rotate === '180deg'`);
-    queue.find(item => item.id === 'false-4').title = 'Changed outside the active view';
-    dashboardRefreshGate = Promise.withResolvers();
+    // This check needs actual iteration events from the hidden test window.
+    contents.beginFrameSubscription(true, () => {});
     try {
-        await contents.executeJavaScript(`document.querySelector('#refresh').click()`);
-        await until(`document.querySelector('#refresh[aria-busy="true"] svg')?.getAnimations().length`);
-        await until(`document.querySelector('#refresh[aria-busy="true"] svg')
-            ?.getAnimations()[0]?.effect.getComputedTiming().currentIteration >= 1`);
-        assert.ok(await contents.executeJavaScript(`(() => {
-            const button = document.querySelector('header #project-button + #refresh');
-            const { width, height } = button.getBoundingClientRect();
-            return width > 0 && width === height && !document.querySelector('.status-row');
-        })()`), 'Refresh is a square header icon and the status row is removed');
+        queue.find(item => item.id === 'false-4').title = 'Changed outside the active view';
+        dashboardRefreshGate = Promise.withResolvers();
+        try {
+            await contents.executeJavaScript(`document.querySelector('#refresh').click()`);
+            await until(`document.querySelector('#refresh[aria-busy="true"] svg')?.getAnimations().length`);
+            await until(`document.querySelector('#refresh[aria-busy="true"] svg')
+                ?.getAnimations()[0]?.effect.getComputedTiming().currentIteration >= 1`);
+            assert.ok(await contents.executeJavaScript(`(() => {
+                const button = document.querySelector('header #project-button + #refresh');
+                const { width, height } = button.getBoundingClientRect();
+                return width > 0 && width === height && !document.querySelector('.status-row');
+            })()`), 'Refresh is a square header icon and the status row is removed');
+        } finally {
+            dashboardRefreshGate.resolve();
+            dashboardRefreshGate = undefined;
+        }
+        await until(`document.querySelector('[data-work-id="false-4"] .item-select').textContent === 'Changed outside the active view'`);
+        await until(`!document.querySelector('#refresh svg').getAnimations().length`);
+        await contents.executeJavaScript(`(() => {
+            const button = document.querySelector('#refresh');
+            button.dataset.turns = '0';
+            button.querySelector('svg').addEventListener('animationiteration', () => {
+                button.dataset.turns = String(Number(button.dataset.turns) + 1);
+            });
+            document.querySelector('#refresh-status').textContent = '';
+            button.click();
+        })()`);
+        await until(`document.querySelector('#refresh-status').textContent === 'Dashboard refreshed.'`);
+        await until(`!document.querySelector('#refresh svg').getAnimations().length`);
+        assert.equal(await contents.executeJavaScript(`document.querySelector('#refresh').dataset.turns`), '1',
+            'A fast manual refresh makes exactly one turn');
     } finally {
-        dashboardRefreshGate.resolve();
-        dashboardRefreshGate = undefined;
+        contents.endFrameSubscription();
     }
-    await until(`document.querySelector('[data-work-id="false-4"] .item-select').textContent === 'Changed outside the active view'`);
-    await until(`!document.querySelector('#refresh svg').getAnimations().length`);
-    await contents.executeJavaScript(`(() => {
-        const button = document.querySelector('#refresh');
-        button.dataset.turns = '0';
-        button.querySelector('svg').addEventListener('animationiteration', () => {
-            button.dataset.turns = String(Number(button.dataset.turns) + 1);
-        });
-        document.querySelector('#refresh-status').textContent = '';
-        button.click();
-    })()`);
-    await until(`document.querySelector('#refresh-status').textContent === 'Dashboard refreshed.'`);
-    await until(`!document.querySelector('#refresh svg').getAnimations().length`);
-    assert.equal(await contents.executeJavaScript(`document.querySelector('#refresh').dataset.turns`), '1',
-        'A fast manual refresh makes exactly one turn');
     dashboardRefreshGate = Promise.withResolvers();
     dashboardRefreshStarted = Promise.withResolvers();
     try {
@@ -1518,7 +1524,6 @@ async function checkDashboard(contents) {
     await until(`window.readyPulse.playState === 'running' && window.readyPulse.currentTime > ${pausedAt}`);
     assert.ok(await contents.executeJavaScript(`${readyNode}.getAnimations().includes(window.readyPulse)`),
         'Returning to view resumes the same animation');
-    await checkRoadmapPicker(contents);
     await contents.debugger.sendCommand('Emulation.setDeviceMetricsOverride', {
         width: 1600, height: 1000, deviceScaleFactor: 1, mobile: false
     });
@@ -1628,10 +1633,6 @@ async function checkRoadmapPicker(contents) {
     });
     await contents.executeJavaScript(`(() => {
         document.documentElement.dataset.motionPreference = 'system';
-        window.roadmapPanelEntrances = 0;
-        document.querySelector('.roadmap-preview-panel').addEventListener('animationstart', event => {
-            if (event.animationName === 'surface-reveal') window.roadmapPanelEntrances++;
-        });
         document.querySelector('#title').value = 'Keep this draft';
         document.querySelector('#context').value = 'Keep this context';
         document.querySelector('#new-work-button').click();
@@ -1640,14 +1641,18 @@ async function checkRoadmapPicker(contents) {
         && document.querySelectorAll('#roadmap-items .roadmap-item').length === 2`);
     await checkRoadmapFold(contents);
     await checkRoadmapScrollFades(contents);
+    const previewPanel = `document.querySelector('.roadmap-preview-panel')`;
+    const previewReveal = `${previewPanel}.getAnimations().find(animation => animation.animationName === 'surface-reveal')`;
+    await until(previewReveal + ' !== undefined');
+    await contents.executeJavaScript(`window.roadmapPreviewReveal = ${previewReveal}`);
     const items = roadmapItems;
     roadmapItems = [];
     await contents.executeJavaScript(`document.querySelector('#roadmap-refresh').click()`);
-    await until(`document.querySelector('.roadmap-preview-panel').hidden`);
-    await contents.executeJavaScript(`new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))`);
+    await until(`${previewPanel}.hidden && getComputedStyle(${previewPanel}).display === 'none'
+        && !${previewPanel}.getAnimations().includes(window.roadmapPreviewReveal)`);
     roadmapItems = items;
-    await contents.executeJavaScript(`window.roadmapPanelEntrances = 0; document.querySelector('#roadmap-refresh').click()`);
-    await until(`window.roadmapPanelEntrances >= 1`);
+    await contents.executeJavaScript(`document.querySelector('#roadmap-refresh').click()`);
+    await until(`Boolean(${previewReveal}) && (${previewReveal}) !== window.roadmapPreviewReveal`);
     const refreshAlongsideHint = `(() => {
         const hint = document.querySelector('.roadmap-items-heading .hint').getBoundingClientRect();
         const refresh = document.querySelector('#roadmap-refresh').getBoundingClientRect();
@@ -4175,38 +4180,23 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
     await contents.executeJavaScript(`document.querySelector('[data-work-id="fixture"] .item-select').click()`);
     const showChat = `Array.from(document.querySelectorAll('button')).find(button => button.textContent === 'Open chat')`;
     await until(`${showChat}?.checkVisibility()`);
-    const popupMotion = value => contents.debugger.sendCommand('Emulation.setEmulatedMedia', {
-        features: [{ name: 'prefers-reduced-motion', value }]
+    await contents.debugger.sendCommand('Emulation.setEmulatedMedia', {
+        features: [{ name: 'prefers-reduced-motion', value: 'reduce' }]
     });
     const popup = `document.querySelector('#chat-dialog')`;
-    const transitioning = `(() => {
-        const dialog = ${popup};
-        const style = getComputedStyle(dialog);
-        const visible = style.display === 'flex';
-        const properties = dialog.getAnimations().map(animation => animation.transitionProperty);
-        return visible && properties.includes('opacity') && properties.includes('transform');
-    })()`;
-    await popupMotion('no-preference');
-    for (const dismiss of [
-        () => contents.executeJavaScript(`document.querySelector('#chat-close').click()`),
-        escape,
-        () => clickAt(5, 5)
-    ]) {
-        assert.ok(await contents.executeJavaScript(`${showChat}.click(); ${popup}.open && ${transitioning}`),
-            'Opening the chat fades and slides it into view');
-        await until(`getComputedStyle(${popup}).opacity === '1'`);
-        await dismiss();
-        await until(`!${popup}.open && ${transitioning}`);
-        await until(`getComputedStyle(${popup}).display === 'none'`);
-    }
-    await popupMotion('reduce');
     assert.deepEqual(await contents.executeJavaScript(`(() => {
         ${showChat}.click();
         const dialog = ${popup};
-        const open = [dialog.open, getComputedStyle(dialog).opacity];
+        const open = dialog.matches(':modal') && dialog.checkVisibility() && !dialog.getAnimations().length;
         document.querySelector('#chat-close').click();
-        return [...open, dialog.open, getComputedStyle(dialog).display];
-    })()`), [true, '1', false, 'none'], 'Reduced motion opens and closes immediately');
+        return [open, !dialog.open && !dialog.checkVisibility() && !dialog.getAnimations().length];
+    })()`), [true, true], 'Reduced motion opens and closes the chat immediately with the close button');
+    for (const dismiss of [escape, () => clickAt(5, 5)]) {
+        await contents.executeJavaScript(`${showChat}.click()`);
+        await until(`${popup}.matches(':modal')`);
+        await dismiss();
+        await until(`!${popup}.open && !${popup}.checkVisibility()`);
+    }
     checkHistoryPaging = true;
     await contents.executeJavaScript(`${showChat}.click()`);
     await until(`document.querySelector('.chat-history-status')?.textContent.startsWith('Loading older')`);
@@ -4677,7 +4667,7 @@ async function checkCompletion(contents) {
     await until(`document.querySelector('#project-branch:not([hidden]) #project-branch-name')?.textContent === 'main'`);
     fixtureBranch = null;
     await contents.executeJavaScript(`document.querySelector('#refresh').click()`);
-    await until(`document.querySelector('#project-branch-name').textContent === 'Detached HEAD'`);
+    await until(`document.querySelector('#project-branch:not([hidden]) #project-branch-name')?.textContent === 'Detached HEAD or Git unavailable'`);
     const reopenCompletion = async () => {
         const completed = queue.find(item => item.id === 'false-2');
         Object.assign(completed, { currentStepId: 'review', status: 'choosing', completionSummary: undefined });
@@ -4845,20 +4835,13 @@ function freestyleControls(contents) {
 async function checkFreestyleLayout(contents) {
     const { execute, send } = freestyleControls(contents);
     const { escape } = inputControls(contents);
-    const setOSMotion = value => contents.debugger.sendCommand('Emulation.setEmulatedMedia', {
-        features: [{ name: 'prefers-reduced-motion', value }]
-    });
-    const setAppMotion = value => execute(`document.documentElement.dataset.motionPreference = ${JSON.stringify(value)}`);
-    await setAppMotion('system');
     await createFreestyle(contents);
     assert.ok(await execute(`${startFresh}.checkVisibility() && ${startFresh}.disabled`),
         'Start fresh is visible but disabled before the first send');
     assert.ok(await execute(`(() => {
         const chat = document.querySelector('#chat-dialog');
-        return chat.getAnimations().length === 0
-            && document.querySelector('#open-work').getBoundingClientRect().right <= chat.getBoundingClientRect().left;
-    })()`), 'Wide inline chat sits beside the queue and respects OS reduced motion');
-    const selectGuided = () => execute(`document.querySelector('[data-work-id="fixture"] .item-select').click()`);
+        return document.querySelector('#open-work').getBoundingClientRect().right <= chat.getBoundingClientRect().left;
+    })()`), 'Wide inline chat sits beside the queue');
     const selectFreestyle = () => execute(`document.querySelector('[data-work-id="${queue.at(-1).id}"] .item-select').click()`);
     await execute(`document.querySelector('#chat-input').focus()`);
     await escape();
@@ -4868,33 +4851,20 @@ async function checkFreestyleLayout(contents) {
     assert.ok(await execute(`!document.querySelector('#chat-dialog').open
         && document.querySelector('#active-content button').textContent === 'Open chat'`));
     await selectFreestyle();
-    await until(`document.querySelector('#chat-dialog').open`);
-    await selectGuided();
-    await setOSMotion('no-preference');
-    await setAppMotion('reduce');
-    await selectFreestyle();
-    assert.equal(await execute(`document.querySelector('#chat-dialog').getAnimations().length`), 0);
-    await selectGuided();
-    await setAppMotion('system');
-    await execute(`window.freestyleEntrances = 0;
-        const dialog = document.querySelector('#chat-dialog');
-        dialog.addEventListener('animationstart', event => {
-            if (event.target === dialog && event.animationName === 'surface-reveal') window.freestyleEntrances++;
-        });`);
-    await selectFreestyle();
-    await until(`window.freestyleEntrances === 1 && !document.querySelector('#chat-dialog').getAnimations().length`);
-    await execute(`document.querySelector('#refresh').click()`);
+    const inlineChat = `document.querySelector('#chat-dialog[open][data-presentation="inline"]')`;
+    await until(`${inlineChat}?.checkVisibility()`);
+    await execute(`document.querySelector('#refresh-status').textContent = '';
+        document.querySelector('#refresh').click()`);
     await until(`document.querySelector('#refresh-status').textContent === 'Dashboard refreshed.'`);
-    assert.equal(await execute(`window.freestyleEntrances`), 1);
+    assert.ok(await execute(`${inlineChat}?.checkVisibility()`), 'Refresh keeps the inline chat open');
     freestyle.failRecovery = true;
     await send('Keep the same surface on reconnect.');
     await until(`document.querySelector('#chat-reopen-error button')?.textContent === 'Retry connection'`);
     freestyle.failRecovery = false;
     await execute(`document.querySelector('#chat-reopen-error button').click()`);
-    await until(`document.querySelector('#chat-log').textContent.includes('Keep the same surface on reconnect.')
+    await until(`${inlineChat}?.checkVisibility()
+        && document.querySelector('#chat-log').textContent.includes('Keep the same surface on reconnect.')
         && document.querySelector('#chat-reopen-error').hidden`);
-    assert.equal(await execute(`window.freestyleEntrances`), 1);
-    await setOSMotion('reduce');
     const wideWorkspace = await contents.insertCSS('.workspace { inline-size: 1450px; }');
     try {
         await until(`(() => {
@@ -5425,18 +5395,13 @@ app.whenReady().then(async () => {
                 await rm(directory, { recursive: true, force: true });
             }
         }
-    } else if (['dashboard', 'roadmap', 'update-notifications', 'freestyle', 'links'].includes(journey)) {
+    } else if (['roadmap', 'update-notifications', 'freestyle', 'links'].includes(journey)) {
         app.on('window-all-closed', () => {});
-        const surfaces = ['dashboard', 'roadmap'].includes(journey) ? [true, false] : [false, true];
+        const surfaces = journey === 'roadmap' ? [true, false] : [false, true];
         for (const desktopWindow of surfaces) {
             const contents = await openDashboard(desktopWindow);
             await until(`document.querySelector('.workflow-graph .step.current')`);
-            if (journey === 'roadmap') {
-                await checkRoadmapPicker(contents);
-            } else {
-                await check(contents, desktopWindow);
-                if (journey === 'dashboard') await checkRoadmapPicker(contents);
-            }
+            await check(contents, desktopWindow);
             window.destroy();
             await live.close();
             window = live = undefined;

@@ -12,8 +12,6 @@ const computerUseConsent = document.querySelector('#settings-computer-use-consen
 const computerUseExperiment = document.querySelector('#settings-computer-use-experiment');
 const computerUseToggle = document.querySelector('#settings-computer-use-toggle');
 const computerUseToggleLabel = document.querySelector('#settings-computer-use-toggle-label');
-const computerUseLimitations = document.querySelector('#settings-computer-use-limitations');
-const computerUseFixtureLimitations = computerUseLimitations.textContent;
 let computerUseTask;
 let computerUseRevision = 0;
 let computerUseEnabled = false;
@@ -91,9 +89,6 @@ function renderComputerUse(state) {
     computerUseToggle.checked = computerUseEnabled;
     computerUseToggle.disabled = !computerUseEnabled && !experiment?.available;
     computerUseToggleLabel.textContent = profile ? 'Enable for this Copilot profile' : 'Fixture experiment';
-    computerUseLimitations.textContent = profile
-        ? 'This changes the signed-in Copilot profile and can affect other Copilot sessions. It does not grant access to an app. Use the desktop computer use switch in an idle workflow chat. The chat permission mode still applies; the plugin requests app access separately. Turning off this profile switch closes affected Workbench chats and requests cancellation; it does not confirm the helper has stopped.'
-        : computerUseFixtureLimitations;
     if (!computerUseExperiment.hidden) {
         if (profile) {
             computerUseStatus.textContent = experiment.enabled === null ? 'Copilot profile state is unavailable.'

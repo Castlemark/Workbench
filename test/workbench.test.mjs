@@ -1593,7 +1593,7 @@ for (const failure of ['snapshot', 'lock cleanup']) test(`final acceptance survi
     let write = false;
     let summaryCalls = 0;
     const stateFile = path.join(root, 'state.json');
-    const git = (...args) => promisify(execFile)('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', ...args], { cwd: root });
+    const git = (...args) => promisify(execFile)('git', args, { cwd: root });
     let deliveryLock;
     const board = createWorkbench(stateFile, async () => ({ sessionId: 'review-session', messageId: 'm' }), {
         projectRoot: root,
@@ -1611,7 +1611,11 @@ for (const failure of ['snapshot', 'lock cleanup']) test(`final acceptance survi
             }
         }
     });
-    if (failure === 'lock cleanup') await git('init', '-q', '-b', 'main');
+    if (failure === 'lock cleanup') {
+        await git('init', '-q', '-b', 'main');
+        await git('config', 'user.name', 'Test');
+        await git('config', 'user.email', 'test@example.com');
+    }
     let state = await board.initialize();
     assert.equal(state.items[0].currentStepId, 'review');
     if (failure === 'lock cleanup') {
@@ -2019,7 +2023,7 @@ test('workflow steps without a specific commit rule only commit approved in-scop
         assert.match(prompt, /Do not push, publish, or open a PR as part of this step/);
     }
     assert.match(promptFor('feature', 'shape'), /no workflow branch is recorded, report that as a blocker instead of committing on the current branch/);
-    assert.match(promptFor('feature', 'review'), /Report findings without editing files/);
+    assert.match(promptFor('feature', 'review'), /Do not edit files\./);
     for (const [workflow, id] of [['feature', 'implement'], ['feature', 'implement-spec'], ['optimization', 'optimize'], ['simplification', 'simplify']]) {
         const prompt = promptFor(workflow, id, 'feature/widget');
         assert.match(prompt, /Do not commit, push, publish, or open a PR without separate explicit user approval/);
