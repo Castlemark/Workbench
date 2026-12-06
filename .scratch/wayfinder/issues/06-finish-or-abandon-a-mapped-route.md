@@ -4,7 +4,7 @@
 
 **Blocked by:** 02, 03, 04, 05
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] After a confirmed single or parallel decision run, the user can finish only when no in-scope decisions or fog remain. An agent's assertion alone cannot complete the workflow.
 - [ ] Pending, failed, blocked, or claimed decisions and remaining fog prevent successful completion; closed or out-of-scope tickets do not satisfy unresolved dependencies.
