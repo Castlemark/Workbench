@@ -4,7 +4,9 @@
 
 **Blocked by:** 02
 
-**Status:** ready-for-agent
+**Status:** claimed
+
+**Worktree:** C:\Users\Marc\Git\workbench-wayfinder-04
 
 - [ ] After charting or a confirmed decision run, the user can choose the parallel path, and can repeat it or switch between single and parallel paths after confirming a run.
 - [ ] Only independent ready, unclaimed tickets are dispatched; each is safely claimed before work starts and unresolved dependencies wait.

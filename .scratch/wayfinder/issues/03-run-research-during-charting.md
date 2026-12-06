@@ -4,7 +4,9 @@
 
 **Blocked by:** 01, 02
 
-**Status:** ready-for-agent
+**Status:** claimed
+
+**Worktree:** C:\Users\Marc\Git\workbench-wayfinder-03
 
 - [ ] Charting automatically launches research identified in the map, using the existing claim and safe-update behavior.
 - [ ] Completed findings are saved locally, linked from their tickets, and reflected in the map; the ticket is resolved only after its result is safely recorded.
