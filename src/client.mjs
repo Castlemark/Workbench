@@ -530,6 +530,10 @@ addEventListener('scroll', event => !itemPreview.hidden && !itemPreview.contains
 
 function renderCatalog() {
     const cards = $('#workflows');
+    const menu = $('#workflow-menu');
+    $('#workflow-picker').hidden = false;
+    $('#workflow-button').disabled = Boolean(state.skillSetup);
+    if (state.skillSetup && menu.matches(':popover-open')) menu.hidePopover();
     $('#new-work-button').disabled = Boolean(state.skillSetup);
     for (const card of cards.children) card.disabled = Boolean(state.skillSetup);
     const key = JSON.stringify(state.workflows);
@@ -552,6 +556,7 @@ function renderCatalog() {
             element('span', 'Start a work item \u2192', 'choose'));
         card.onclick = () => {
             select.value = workflow.id;
+            menu.hidePopover();
             openNewWork();
         };
         cards.append(card);

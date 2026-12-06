@@ -119,9 +119,10 @@ header.desktop-titlebar {
     padding-right: max(38px, calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw) + 12px));
     -webkit-app-region: drag;
 }
-.desktop-titlebar :is(.home-link, .project-picker, #settings-button, #settings-menu) { -webkit-app-region: no-drag; }
+.desktop-titlebar :is(.home-link, #workflow-picker, .project-picker, #settings-button, #settings-menu) { -webkit-app-region: no-drag; }
 .home-link { display: flex; align-items: center; gap: 18px; color: inherit; text-decoration: none; }
 .project-picker { position: relative; margin-inline-start: auto; }
+header:has(#workflow-picker:not([hidden])) .project-picker { min-width: 100px; }
 .project-picker:not([hidden]) { display: flex; align-items: center; gap: var(--header-control-gap); }
 :is(#refresh, #settings-button) { display: grid; flex: none; place-items: center; width: 36px; height: 36px; padding: 0; }
 #refresh { display: none; }
@@ -144,15 +145,21 @@ body:has(> #dashboard:not([hidden])) #refresh { display: grid; }
 @container workbench-motion style(--motion: full) {
     #refresh[data-spinning] svg { animation: spin .45s linear infinite; }
 }
-#project-button { display: grid; grid-template-columns: auto 12px; column-gap: 12px; align-items: center; min-width: 180px; max-width: 320px; min-height: var(--header-control-height); padding: 8px 14px; line-height: 1.25; text-align: left; background: var(--popover-surface); border: 1px solid var(--line); border-radius: 10px; }
-#project-button:disabled { background-color: var(--line); }
-#project-button:enabled { --wipe-image: linear-gradient(45deg, transparent 50%, var(--line) 50%); }
-#project-button:hover, #project-button:has(~ #project-menu:popover-open) { border-color: var(--pink); }
-#project-button .eyebrow { grid-column: 1; font-size: 9px; }
+:is(#project-button, #workflow-button) { display: grid; grid-template-columns: auto 12px; column-gap: 12px; align-items: center; min-height: var(--header-control-height); padding: 8px 14px; line-height: 1.25; text-align: left; background: var(--popover-surface); border: 1px solid var(--line); border-radius: 10px; }
+#project-button { min-width: 180px; max-width: 320px; }
+header:has(#workflow-picker:not([hidden])) #project-button { flex: 0 1 auto; min-width: 42px; }
+#workflow-picker { flex: none; }
+:is(#project-button, #workflow-button):disabled { background-color: var(--line); }
+:is(#project-button, #workflow-button):enabled { --wipe-image: linear-gradient(45deg, transparent 50%, var(--line) 50%); }
+:is(#project-button, #workflow-button):enabled:hover, #project-button:has(~ #project-menu:popover-open), #workflow-button:has(~ #workflow-menu:popover-open) { border-color: var(--pink); }
+:is(#project-button, #workflow-button) .eyebrow { grid-column: 1; font-size: 9px; }
 .project-name { grid-column: 1; font-weight: 650; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .project-chevron { grid-column: 2; grid-row: 1 / span 2; width: 12px; height: 8px; background: var(--muted); clip-path: polygon(0 0, 50% 65%, 100% 0, 100% 35%, 50% 100%, 0 35%); rotate: 180deg; }
-#project-button:has(~ #project-menu:popover-open) .project-chevron { rotate: 0deg; }
-:is(#project-menu, #settings-menu) { --picker-popover-offset: -4px; inset: calc(anchor(--workbench-header bottom) + 8px) anchor(--settings-button right) auto 16px; margin: 0 0 0 auto; width: auto; max-width: 420px; padding: 0; overflow: visible; color: inherit; background: var(--popover-surface); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 18px 40px #0009; }
+:is(#project-button:has(~ #project-menu:popover-open), #workflow-button:has(~ #workflow-menu:popover-open)) .project-chevron { rotate: 0deg; }
+:is(#project-menu, #settings-menu, #workflow-menu) { --picker-popover-offset: -4px; inset: calc(anchor(--workbench-header bottom) + 8px) anchor(--settings-button right) auto 16px; margin: 0 0 0 auto; width: auto; max-width: 420px; padding: 0; overflow: visible; color: inherit; background: var(--popover-surface); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 18px 40px #0009; }
+#workflow-menu { max-width: 680px; max-height: min(600px, calc(100dvh - anchor-size(--workbench-header height) - 24px)); }
+#workflow-menu:popover-open { display: flex; flex-direction: column; }
+#workflow-menu > .scroll-popover-body { min-height: 0; padding: 14px; }
 .scroll-popover-body { overflow: auto; border-radius: inherit; }
 :is(#project-menu, #settings-menu) > .scroll-popover-body { max-height: calc(100dvh - 78px); padding: 14px; }
 #settings-menu h2 { margin: 0; font-size: 16px; }
@@ -206,10 +213,7 @@ body:has(> #dashboard:not([hidden])) #refresh { display: grid; }
 #settings-setup:not(:empty) { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); }
 #settings-setup .eyebrow { display: none; }
 #settings-setup .welcome-step { flex-wrap: wrap; }
-@media (max-width: 500px) {
-    .home-link { gap: 8px; }
-    .project-picker, #project-button { min-width: 0; }
-}
+@media (max-width: 500px) { .home-link { gap: 8px; } .project-picker, #project-button { min-width: 0; } }
 #project-list { list-style: none; margin: 10px 0; padding: 0; display: grid; gap: 4px; }
 #project-list li { display: flex; align-items: center; gap: 6px; }
 .project-option { flex: 1; min-width: 0; display: grid; padding: 8px 10px; text-align: left; background: transparent; border: 1px solid transparent; border-radius: 8px; }
@@ -265,11 +269,12 @@ p { line-height: 1.6; }
 :is(#project-status, #welcome-project-status)[data-pending]::before { content: ''; display: inline-block; width: .9em; height: .9em; margin-inline-end: .5em; vertical-align: -.1em; border: 2px solid var(--line); border-top-color: var(--pink); border-radius: 50%; animation: spin .9s linear infinite; }
 @container workbench-motion style(--motion: reduced) { :is(#project-status, #welcome-project-status)[data-pending]::before { animation: none; } }
 #dashboard { --work-queue-padding: 12px; }
-.section-heading { display: flex; align-items: center; gap: 10px; border-inline-start: 1px solid transparent; padding-inline-start: var(--work-queue-padding); list-style: none; }
-.section-title { font-size: 22px; font-weight: 700; letter-spacing: -.5px; }
-#workflow-section { border: 0; padding-top: 0; margin-bottom: 32px; }
-#workflow-section:not([open]) { margin-bottom: 20px; }
-.workflow-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; margin: 10px 0 0; }
+.workflow-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+@media (max-width: 600px) {
+    .home-link { gap: 8px; }
+    .workflow-grid { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 700px) { header:has(#workflow-picker:not([hidden])) { flex-wrap: wrap; } }
 .workflow-card { text-align: left; padding: 10px 12px; background: var(--popover-surface); border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: 12px; }
 .orange { --accent: var(--orange); }.mint { --accent: var(--success); }.gold { --accent: var(--gold); }.lavender { --accent: var(--lavender); }
 .workflow-card h3 { margin: 4px 0; font-size: 16px; }
@@ -447,7 +452,6 @@ details[open] > summary > .picker-section-chevron,
 @container workbench-motion style(--motion: full) {
     details > summary::before, .picker-section-chevron { transition: transform var(--fold-duration) var(--fold-easing); }
     .foldable-reveal { transition: grid-template-rows var(--fold-duration) var(--fold-easing); }
-    #workflow-section { transition: margin-bottom var(--fold-duration) var(--fold-easing); }
     @supports (interpolate-size: allow-keywords) and selector(details::details-content) {
         details:not([data-fold-layout])::details-content {
             display: flow-root;

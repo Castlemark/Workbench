@@ -206,7 +206,7 @@ dialog.completion-dialog:has(.completion-progress:not([hidden])) { height: min(5
 .chat-request-details > summary { padding-block: var(--chat-summary-padding-block); border-radius: 19px 19px 0 19px; line-height: inherit; }
 .chat-request-details[open] > summary { border-end-start-radius: 0; border-end-end-radius: 0; }
 :is(.transcript-summary, :is(.chat-question-choices, .chat-plan, .chat-prompt-preview) > summary) { list-style: none; font-size: 12px; }
-:is(.chat-tool, .chat-reasoning, .chat-request-details, #workflow-section) > summary::before { margin-inline: 3px; }
+:is(.chat-tool, .chat-reasoning, .chat-request-details) > summary::before { margin-inline: 3px; }
 .chat-dependent-action > summary.transcript-summary { --action-padding-start: 31px; position: relative; padding-inline-start: var(--action-padding-start); }
 .chat-dependent-action > summary::after {
     content: ''; position: absolute; inset-block-start: -1px;

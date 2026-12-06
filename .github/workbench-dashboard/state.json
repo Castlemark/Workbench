@@ -1,7 +1,7 @@
 {
   "format": "workbench-dashboard",
   "version": 2,
-  "revision": 284,
+  "revision": 298,
   "items": [
     {
       "id": "6507286d-4dbe-4813-af45-c872ca1dee2e",
@@ -618,13 +618,36 @@
       "id": "988d316c-b35e-4733-838d-ab151f32abba",
       "workflow": "feature",
       "title": "Move Pick your path to the header",
-      "updatedAt": "2026-12-06T16:15:09.659Z",
+      "updatedAt": "2026-12-06T16:56:32.333Z",
       "context": "Put the Pick your path entry point in the Workbench header and show its\nworkflow choices in a panel.\n\n",
-      "currentStepId": "shape",
-      "history": [],
-      "status": "ready",
-      "messageId": null,
-      "error": null
+      "currentStepId": "implement-spec",
+      "history": [
+        {
+          "stepId": "shape",
+          "nextStepId": "spec",
+          "confirmedAt": "2026-12-06T16:21:46.033Z",
+          "notes": "# Shape handoff: Move Pick your path to the header\n\nShared understanding confirmed. The agreed scope, rationale, constraints, and suggested verification are recorded in [map.md](.scratch/pick-your-path/map.md); domain terms are in [GLOSSARY.md](GLOSSARY.md).\n\nMove “Pick your path” immediately to the right of the Workbench title, before the project picker. Reuse the native anchored popover and existing workflow cards. Include the full live catalog, including Freestyle; use a wider, scrollable two-column panel that collapses to one column and stays within narrow or zoomed viewports. Selecting a card closes the panel and opens the existing creation dialog with that workflow selected.\n\nShow the launcher with an active project, disable it when required setup blocks creation, and hide it on the no-project welcome screen. Preserve existing catalog and creation behavior; do not change workflow definitions or catalog membership.\n\nNo product-scope questions remain. Exact panel width and responsive breakpoint are implementation details. No code or tests were changed in this shaping step. Suggested verification is listed in the map.\n\nCommit: `a5aa133acc7637f5eab3a69c938146fecbbb4cf0` on `pick-your-path`.\nThe pre-existing modification to `.github/workbench-dashboard/state.json` was excluded and remains uncommitted."
+        },
+        {
+          "stepId": "spec",
+          "nextStepId": "tickets",
+          "confirmedAt": "2026-12-06T16:22:47.042Z",
+          "notes": "# Spec handoff: Move Pick your path to the header\n\nThe approved specification is [spec.md](.scratch/pick-your-path/spec.md). Agreed design decisions and rationale are in [map.md](.scratch/pick-your-path/map.md); domain terms are in [GLOSSARY.md](GLOSSARY.md).\n\nUse the shared header picker-style control and anchored native popover, display the full live workflow catalog in a responsive two-column panel, and preserve the existing workflow selection and creation flow. The launcher is available only with an active project, disabled while required setup blocks creation, and absent on the no-project welcome screen. Scope excludes workflow/catalog or creation-semantic changes.\n\nThe user approved the testing seam: extend existing Electron dashboard and setup renderer journeys. Cover catalog choices and selection, dismissal, creation dialog selection, responsive layout, keyboard/focus and reduced-motion behavior, setup-disabled state, no-project absence, and desktop/VS Code side-tab parity. No tests were run during this spec step.\n\nCommit: `4c6cf0bc1f7336fc69fa42c64d6b8e51f8107596` on `pick-your-path`. Only the spec was committed. The pre-existing `.github/workbench-dashboard/state.json` modification remains uncommitted and untouched."
+        },
+        {
+          "stepId": "tickets",
+          "nextStepId": "implement-spec",
+          "confirmedAt": "2026-12-06T16:23:42.356Z",
+          "notes": "# Tickets handoff: Move Pick your path to the header\n\nThe approved implementation ticket is [01: Move the workflow catalog into a responsive header picker](.scratch/pick-your-path/issues/01-header-workflow-picker.md). It is ready-for-agent and has no blockers. The complete agreed requirements and test approach are in [spec.md](.scratch/pick-your-path/spec.md); rationale is in [map.md](.scratch/pick-your-path/map.md).\n\nUser approved one integrated vertical slice, with no additional tickets to merge or split. The ticket covers header placement, full live catalog, responsive popover, existing create flow, project/setup visibility, keyboard/motion behavior, runtime parity, and Electron renderer verification. No tests were run during this ticketing step.\n\nCommit: `863615fef28cdd043262e81ab933b894a622eb56` on `pick-your-path`. Only the ticket file was committed. `.github/workbench-dashboard/state.json` has a pre-existing modification and remains uncommitted and untouched."
+        }
+      ],
+      "status": "awaiting-confirmation",
+      "messageId": "5d79d5e3-ab25-40be-9aa0-2e0e85cd899d",
+      "error": null,
+      "targetBranch": "main",
+      "workflowBranch": "pick-your-path",
+      "sessionId": "723f8b48-2380-45a3-b04c-d8d16c0a1d0b",
+      "trackerFolder": ".scratch/pick-your-path"
     }
   ]
 }

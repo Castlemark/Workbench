@@ -11,6 +11,18 @@
             </svg>
             <h1>Workbench<span>.</span></h1>
         </a>
+        <div id="workflow-picker" hidden>
+            <button id="workflow-button" type="button" popovertarget="workflow-menu" disabled>
+                <span class="eyebrow">WORKFLOW</span>
+                <span class="project-name">Pick your path</span>
+                <span class="project-chevron" aria-hidden="true"></span>
+            </button>
+            <div id="workflow-menu" class="picker-popover" popover aria-label="Pick your path">
+                <div class="scroll-popover-body">
+                    <div id="workflows" class="workflow-grid"></div>
+                </div>
+            </div>
+        </div>
         <div id="project-picker" class="project-picker" hidden>
             <button id="project-button" type="button" popovertarget="project-menu" aria-label="Switch project" disabled>
                 <span class="eyebrow">PROJECT</span>

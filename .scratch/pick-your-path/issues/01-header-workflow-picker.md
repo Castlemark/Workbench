@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately).
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] Place a picker-style **Pick your path** control immediately to the right of the Workbench title and before the project picker. Reuse the established anchored popover pattern and indicate its open state.
 - [ ] Show the complete live workflow catalog, including Freestyle, retaining its current choices, order, descriptions, accents, and card behavior.

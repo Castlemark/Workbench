@@ -46,7 +46,7 @@ let createWorkCalls = 0;
 let rejectRoadmapCreation = false;
 let rejectRoadmapDashboardRevision = false;
 const getState = async () => ({ revision: 1, items: queue,
-    workflows: journey === 'freestyle' ? workflowCatalog : workflows, projectWorkflows, references: {}, artifact: 'fixture',
+    workflows: ['freestyle', 'dashboard', 'setup'].includes(journey) ? workflowCatalog : workflows, projectWorkflows, references: {}, artifact: 'fixture',
     ...(fixtureBranch !== undefined ? { currentBranch: fixtureBranch } : {}) });
 const stepStarts = [];
 const freestyleSessions = new Map();
@@ -708,6 +708,10 @@ async function openDashboard(desktopWindow = journey === 'dashboard') {
         features: [{ name: 'prefers-reduced-motion', value: 'reduce' }]
     });
     await until(`document.querySelector('#welcome-projects button:not(:disabled)')?.textContent.includes('Renderer project')`);
+    if (['setup', 'dashboard'].includes(journey)) {
+        assert.ok(await contents.executeJavaScript(`!document.querySelector('#workflow-button')?.checkVisibility()`),
+            'The welcome screen does not expose a workflow picker');
+    }
     assert.equal(await contents.executeJavaScript(`document.querySelector('body > header').classList.contains('desktop-titlebar')`),
         desktopWindow, 'Only the desktop view opts into the custom title bar');
     if (journey === 'setup') await checkHeaderSettings(contents, false, false);
@@ -855,8 +859,9 @@ async function checkDashboardFit(contents) {
                 bottomGap: Math.round(innerHeight - rect('#dashboard > .workspace').bottom)
             };
         })()`);
-        assert.deepEqual([layout.logoTopOffset, layout.logoBottomOffset], [0, 0],
-            'The logo aligns with the picker');
+        assert.ok((layout.logoTopOffset === 0 && layout.logoBottomOffset === 0)
+            || (layout.logoTopOffset < 0 && layout.logoBottomOffset < 0),
+        'The logo aligns with the project picker or precedes it when the header wraps');
         assert.ok(Math.abs(layout.bottomGap - 12) <= 1,
             `The work panel fills the viewport with a 12px inset (measured ${layout.bottomGap}px)`);
     } finally {
@@ -876,6 +881,7 @@ async function checkSetup(contents) {
     assert.ok(await contents.executeJavaScript(`(() => {
         const chat = document.querySelector('#active > #chat-dialog');
         return !chat.matches(':modal') && document.querySelector('#new-work-button').disabled
+            && document.querySelector('#workflow-button').disabled
             && [...document.querySelectorAll('.workflow-card')].every(button => button.disabled)
             && chat.querySelector('#chat-eyebrow').textContent.includes('/${setupSkill}');
     })()`), 'Unconfigured repositories show an inline skill chat and disable workflow creation');
@@ -959,8 +965,9 @@ async function checkSetup(contents) {
         'Workflow creation stays disabled while setup exits');
     await until(`document.querySelector('.workflow-graph .step.current')`);
     assert.ok(await contents.executeJavaScript(`!document.querySelector('#new-work-button').disabled
-        && !document.querySelector('#chat-dialog').open`),
+        && !document.querySelector('#workflow-button').disabled && !document.querySelector('#chat-dialog').open`),
     'Finishing setup restores the normal dashboard and unlocks workflow creation');
+    await checkWorkflowPicker(contents);
 }
 
 function inputControls(contents) {
@@ -977,6 +984,108 @@ function inputControls(contents) {
         }
     };
     return { pointer, clickAt, escape };
+}
+
+async function checkWorkflowPicker(contents) {
+    const originalWidth = await contents.executeJavaScript('innerWidth');
+    const callsBefore = createWorkCalls;
+    assert.ok(await contents.executeJavaScript(`(() => {
+        const title = document.querySelector('.home-link');
+        const button = document.querySelector('#workflow-button');
+        const project = document.querySelector('#project-picker');
+        return button.checkVisibility() && !button.disabled && button.textContent.includes('Pick your path')
+            && Boolean(title.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING)
+            && Boolean(button.compareDocumentPosition(project) & Node.DOCUMENT_POSITION_FOLLOWING)
+            && !document.querySelector('#dashboard .workflow-card');
+    })()`), 'The workflow picker precedes the project picker and replaces the dashboard catalog');
+    const key = async (key, code, windowsVirtualKeyCode) => {
+        for (const type of ['keyDown', 'keyUp']) {
+            await contents.debugger.sendCommand('Input.dispatchKeyEvent', { type, key, code, windowsVirtualKeyCode });
+        }
+    };
+    await contents.debugger.sendCommand('Emulation.setEmulatedMedia', {
+        features: [{ name: 'prefers-reduced-motion', value: 'reduce' }]
+    });
+    await contents.debugger.sendCommand('Emulation.setDeviceMetricsOverride', {
+        width: 1000, height: 500, deviceScaleFactor: 0, mobile: false
+    });
+    await contents.executeJavaScript(`new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))`);
+    await contents.executeJavaScript(`document.querySelector('#workflow-button').focus()`);
+    await key(' ', 'Space', 32);
+    await until(`document.querySelector('#workflow-menu').matches(':popover-open')`);
+    assert.deepEqual(await contents.executeJavaScript(`(() => {
+        const menu = document.querySelector('#workflow-menu');
+        const cards = [...menu.querySelectorAll('.workflow-card')];
+        const cardRects = cards.map(card => card.getBoundingClientRect());
+        return { open: menu.matches(':popover-open'),
+            reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches,
+            twoColumns: cardRects.length > 1 && Math.abs(cardRects[0].top - cardRects[1].top) < 1
+                && cardRects[0].left !== cardRects[1].left,
+            titles: cards.map(card => card.querySelector('h3').textContent),
+            descriptions: cards.map(card => card.querySelector('p').textContent) };
+    })()`), { open: true, reducedMotion: true, twoColumns: true,
+        titles: workflowCatalog.map(flow => flow.title),
+        descriptions: workflowCatalog.map(flow => flow.description) },
+    'Keyboard opens the full two-column catalog when reduced motion is requested');
+    const { root } = await contents.debugger.sendCommand('DOM.getDocument');
+    const { nodeId } = await contents.debugger.sendCommand('DOM.querySelector', { nodeId: root.nodeId, selector: '#workflow-button' });
+    const { nodes } = await contents.debugger.sendCommand('Accessibility.getPartialAXTree', { nodeId });
+    assert.ok(nodes[0].properties.some(property => property.name === 'expanded' && property.value.value === true),
+        'The open state is exposed to assistive technology');
+    await key('Tab', 'Tab', 9);
+    await until(`document.activeElement === document.querySelector('#workflow-menu .workflow-card')`);
+    assert.ok(await contents.executeJavaScript(`document.activeElement === document.querySelector('#workflow-menu .workflow-card')`),
+        'Tab reaches the first workflow from the trigger');
+    await key('Escape', 'Escape', 27);
+    await until(`!document.querySelector('#workflow-menu').matches(':popover-open')
+        && document.activeElement === document.querySelector('#workflow-button')`);
+    assert.ok(await contents.executeJavaScript(`!document.querySelector('#workflow-menu').matches(':popover-open')
+        && document.activeElement === document.querySelector('#workflow-button')
+        && !document.querySelector('#new-work-dialog').open`),
+    'Escape dismisses the picker and returns focus without starting work');
+    await contents.executeJavaScript(`document.querySelector('#workflow-button').click()`);
+    await inputControls(contents).clickAt(2, 2);
+    await until(`!document.querySelector('#workflow-menu').matches(':popover-open')`);
+    assert.ok(await contents.executeJavaScript(`!document.querySelector('#new-work-dialog').open`),
+        'Clicking outside dismisses the picker without starting work');
+    await contents.executeJavaScript(`document.querySelector('#workflow-button').click(); document.querySelector('#workflow-button').click()`);
+    assert.ok(await contents.executeJavaScript(`!document.querySelector('#workflow-menu').matches(':popover-open')`),
+        'The trigger also closes the picker');
+    await contents.executeJavaScript(`document.querySelector('#workflow-button').click();
+        document.querySelector('#workflow-menu .workflow-card:last-child').click()`);
+    assert.ok(await contents.executeJavaScript(`!document.querySelector('#workflow-menu').matches(':popover-open')
+        && document.querySelector('#new-work-dialog').open && document.querySelector('#workflow').value === 'freestyle'
+        && document.activeElement === document.querySelector('#title')`),
+    'Selecting Freestyle opens the existing creation dialog with the selected workflow and title focused');
+    await contents.executeJavaScript(`document.querySelector('#new-work-close').click()`);
+    assert.equal(createWorkCalls, callsBefore, 'Browsing and cancelling do not create work');
+    await contents.debugger.sendCommand('Emulation.setDeviceMetricsOverride', {
+        width: 380, height: 400, deviceScaleFactor: 0, mobile: false
+    });
+    const triggerCenter = await contents.executeJavaScript(`(() => {
+        const { left, top, width, height } = document.querySelector('#workflow-button').getBoundingClientRect();
+        return { x: left + width / 2, y: top + height / 2 };
+    })()`);
+    await inputControls(contents).clickAt(triggerCenter.x, triggerCenter.y);
+    await until(`document.querySelector('#workflow-menu').matches(':popover-open')`);
+    assert.ok(await contents.executeJavaScript(`(() => {
+        const menu = document.querySelector('#workflow-menu');
+        const scroll = menu.querySelector('.scroll-popover-body');
+        const cards = [...menu.querySelectorAll('.workflow-card')];
+        const cardRects = cards.map(card => card.getBoundingClientRect());
+        const rect = menu.getBoundingClientRect();
+        return menu.matches(':popover-open') && rect.left >= 0 && rect.right <= innerWidth
+            && rect.top >= 0 && rect.bottom <= innerHeight && scroll.scrollHeight > scroll.clientHeight
+            && cardRects.length > 1 && cardRects[1].top > cardRects[0].top
+            && Math.abs(cardRects[0].left - cardRects[1].left) < 1;
+    })()`), 'The narrow picker stays within the viewport and scrolls a single column');
+    await contents.executeJavaScript(`document.querySelector('#workflow-menu .scroll-popover-body').scrollTop = 10000`);
+    assert.ok(await contents.executeJavaScript(`document.querySelector('#workflow-menu .scroll-popover-body').scrollTop > 0`),
+        'The last choices are reachable by scrolling');
+    await key('Escape', 'Escape', 27);
+    await until(`!document.querySelector('#workflow-menu').matches(':popover-open')`);
+    await contents.debugger.sendCommand('Emulation.clearDeviceMetricsOverride');
+    await until(`innerWidth === ${originalWidth}`);
 }
 
 const resolveCssColor = `(scope, value) => {
@@ -1048,6 +1157,16 @@ const arrowEndLengths = `path => {
 
 async function checkDashboard(contents) {
     await until(`document.querySelector('#project-list .project-option[aria-current="true"]')`);
+    assert.ok(await contents.executeJavaScript(`(() => {
+        const button = document.querySelector('#workflow-button');
+        const title = document.querySelector('.home-link').getBoundingClientRect();
+        const project = document.querySelector('#project-button').getBoundingClientRect();
+        const rect = button.getBoundingClientRect();
+        return button.checkVisibility() && !button.disabled && button.textContent.includes('Pick your path')
+            && (rect.top > title.top || rect.left >= title.right)
+            && (project.top > rect.top || rect.right <= project.left);
+    })()`), 'The workflow picker is available between the title and project picker');
+    await checkWorkflowPicker(contents);
     await checkDashboardFit(contents);
     const titlebar = await contents.executeJavaScript(`(() => {
         const header = document.querySelector('.desktop-titlebar');
@@ -1056,13 +1175,13 @@ async function checkDashboard(contents) {
         const drag = element => getComputedStyle(element).getPropertyValue('-webkit-app-region');
         const overlay = navigator.windowControlsOverlay?.getTitlebarAreaRect();
         return {
-            regions: [drag(header), drag(logo), drag(picker)],
+            regions: [drag(header), drag(logo), drag(picker), drag(header.querySelector('#workflow-button'))],
             clear: Boolean(overlay?.width && logo.getBoundingClientRect().left >= overlay.left
                 && picker.getBoundingClientRect().right <= overlay.right
                 && header.getBoundingClientRect().bottom >= overlay.bottom)
         };
     })()`);
-    assert.deepEqual(titlebar, { regions: ['drag', 'no-drag', 'no-drag'], clear: true });
+    assert.deepEqual(titlebar, { regions: ['drag', 'no-drag', 'no-drag', 'no-drag'], clear: true });
     const headerSize = await contents.executeJavaScript(`(() => {
         const header = document.querySelector('.desktop-titlebar');
         const controls = [...header.querySelectorAll('.brand, h1, #project-button, #refresh')];
@@ -1234,7 +1353,7 @@ async function checkDashboard(contents) {
     });
     const pickerTransitionAngle = `(() => {
         const menu = document.querySelector('#project-menu');
-        const chevron = document.querySelector('.project-chevron');
+        const chevron = document.querySelector('#project-button .project-chevron');
         const transitions = menu.getAnimations().map(animation => animation.transitionProperty);
         const rotation = chevron.getAnimations().find(animation => animation.transitionProperty === 'rotate');
         if (!rotation || !transitions.includes('opacity') || !transitions.includes('transform')) return null;
@@ -1247,11 +1366,11 @@ async function checkDashboard(contents) {
     await contents.executeJavaScript(`document.querySelector('#project-button').click()`);
     assert.equal(await until(pickerTransitionAngle), '90deg', 'The chevron rotates counterclockwise from up to down');
     await until(`getComputedStyle(document.querySelector('#project-menu')).opacity === '1'
-        && !document.querySelector('.project-chevron').getAnimations().length`);
+        && !document.querySelector('#project-button .project-chevron').getAnimations().length`);
     await contents.executeJavaScript(`document.querySelector('#project-menu').hidePopover()`);
     assert.equal(await until(pickerTransitionAngle), '90deg', 'The chevron returns along the same arc');
     await until(`getComputedStyle(document.querySelector('#project-menu')).display === 'none'
-        && getComputedStyle(document.querySelector('.project-chevron')).rotate === '180deg'`);
+        && getComputedStyle(document.querySelector('#project-button .project-chevron')).rotate === '180deg'`);
     // This check needs actual iteration events from the hidden test window.
     contents.beginFrameSubscription(true, () => {});
     try {
@@ -5413,6 +5532,15 @@ app.whenReady().then(async () => {
         const contents = await openDashboard();
         if (journey !== 'setup') await until(`document.querySelector('.workflow-graph .step.current')`);
         await check(contents);
+        if (journey === 'dashboard') {
+            app.on('window-all-closed', () => {});
+            window.destroy();
+            await live.close();
+            window = live = undefined;
+            const sideTab = await openDashboard(false);
+            await until(`document.querySelector('.workflow-graph .step.current')`);
+            await checkWorkflowPicker(sideTab);
+        }
     }
     console.log(`Renderer journey passed: ${journey}`);
 }).catch(error => {

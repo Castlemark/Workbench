@@ -104,6 +104,5 @@ body:has(> #dashboard:not([hidden])):not(:has(> .desktop-titlebar)) {
 body:has(> #dashboard:not([hidden])):not(:has(> .desktop-titlebar)) > :is(header, #dashboard) { margin: 0; }
 #dashboard:not([hidden]) { display: flex; flex-direction: column; padding-block-end: 12px; }
 #dashboard > .workspace { flex: 1 0 auto; }
-@media (max-width: 1100px) { .workflow-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 700px) { header, main { padding-inline: 16px; }main { padding-block: 22px; }.workspace { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }aside { contain: none; border-right: none; border-bottom: 1px solid var(--line); }.item-list { max-height: 300px; }#active { padding: 10px; }.workflow-card { padding: 10px 12px; } }
 @media (max-width: 620px) { .roadmap-browser-content { grid-template-columns: minmax(0, 1fr); }.roadmap-items { max-height: 150px; }.roadmap-preview-panel { max-height: 220px; }.roadmap-preview-scroll { max-height: 218px; } }
