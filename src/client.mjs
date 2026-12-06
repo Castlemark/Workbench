@@ -528,6 +528,56 @@ for (const list of document.querySelectorAll('.item-list')) {
 }
 addEventListener('scroll', event => !itemPreview.hidden && !itemPreview.contains(event.target) && hideItemPreview(), true);
 
+const workflowPreview = element('div', undefined, 'workflow-preview');
+workflowPreview.id = 'workflow-preview';
+workflowPreview.setAttribute('role', 'region');
+workflowPreview.hidden = true;
+$('#workflow-menu').append(workflowPreview);
+const catalogPreview = createAnchoredPreview(workflowPreview, {
+    closeDelay: 200,
+    onHide: anchor => {
+        anchor?.removeAttribute('aria-describedby');
+        workflowPreview.replaceChildren();
+    }
+});
+
+function showWorkflowPreview(card, workflow) {
+    if (!card.isConnected || !$('#workflow-menu').matches(':popover-open') || !hasWorkflowSteps(workflow)) {
+        catalogPreview.hide();
+        return;
+    }
+    workflowPreview.className = `workflow-preview preview-panel speech-bubble surface-reveal surface-fade ${workflow.accent}`;
+    workflowPreview.setAttribute('aria-label', `${workflow.title} workflow preview`);
+    const heading = element('p', `${workflow.title} / WORKFLOW PREVIEW`, 'eyebrow');
+    const graph = renderGraph(workflow, null, { center: false });
+    workflowPreview.style.setProperty('--preview-graph-width', graph.firstElementChild.style.width);
+    workflowPreview.replaceChildren(heading, graph);
+    card.setAttribute('aria-describedby', workflowPreview.id);
+    workflowPreview.hidden = false;
+    positionOverlay(workflowPreview, card, { sides: ['right', 'below', 'above'], offset: 15 });
+}
+
+function scheduleWorkflowPreview(card, workflow) {
+    if (!hasWorkflowSteps(workflow)) {
+        catalogPreview.hide();
+        return;
+    }
+    if (catalogPreview.anchor === card) {
+        catalogPreview.timers.cancelClose();
+        return;
+    }
+    catalogPreview.hide();
+    catalogPreview.setAnchor(card);
+    catalogPreview.timers.open(() => showWorkflowPreview(card, workflow));
+}
+
+$('#workflow-menu').addEventListener('toggle', event => {
+    if (event.newState === 'closed') catalogPreview.hide();
+});
+addEventListener('scroll', event => {
+    if (!workflowPreview.hidden && !workflowPreview.contains(event.target)) catalogPreview.hide();
+}, true);
+
 function renderCatalog() {
     const cards = $('#workflows');
     const menu = $('#workflow-menu');
@@ -539,6 +589,7 @@ function renderCatalog() {
     const key = JSON.stringify(state.workflows);
     if (catalogKey === key) return;
     catalogKey = key;
+    catalogPreview.hide();
     cards.replaceChildren();
     const select = $('#workflow');
     const previous = select.value;
@@ -555,10 +606,15 @@ function renderCatalog() {
             element('h3', workflow.title), element('p', workflow.description),
             element('span', 'Start a work item \u2192', 'choose'));
         card.onclick = () => {
+            catalogPreview.hide();
             select.value = workflow.id;
             menu.hidePopover();
             openNewWork();
         };
+        card.addEventListener('pointerenter', event => {
+            if (event.pointerType !== 'touch') scheduleWorkflowPreview(card, workflow);
+        });
+        card.addEventListener('focus', () => scheduleWorkflowPreview(card, workflow));
         cards.append(card);
     }
     if (previous) {

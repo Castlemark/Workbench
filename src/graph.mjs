@@ -540,7 +540,7 @@ export function renderGraph(workflow, work, { onStart, onResume, onChoose, activ
     const model = projectGraph(workflow, work);
     const { steps, tickets, specSource, choosing, current: currentPoint, end: endNode } = model;
     const { viewport, graph } = graphCanvas(model, `${workflow.title} workflow chart; scroll horizontally to inspect branches and loops`, onChoose);
-    graph.dataset.workId = work.id;
+    if (work) graph.dataset.workId = work.id;
     const place = ({ headed, next, point }, element) => {
         if (!headed) {
             graph.append(element);

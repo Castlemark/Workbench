@@ -428,6 +428,8 @@ their content needs more room.
 Pick a workflow card or press **+** to open the **New work item** popup. For a
 guided workflow, enter a title and context; the new item is selected automatically.
 The **Pick your path** section starts collapsed and can be expanded from its heading.
+Hover or focus a guided workflow card to preview its graph; scroll the preview
+to inspect branches and loops. Press Escape to dismiss it. Freestyle has no graph.
 For **Freestyle**, enter only a title. The new item opens an empty chat beside the
 Work queue, with no progress graph or Finish action. The first message starts the
 conversation; select the item again to resume it, even after restarting Workbench.

@@ -1044,6 +1044,29 @@ async function checkWorkflowPicker(contents) {
     await until(`document.activeElement === document.querySelector('#workflow-menu .workflow-card')`);
     assert.ok(await contents.executeJavaScript(`document.activeElement === document.querySelector('#workflow-menu .workflow-card')`),
         'Tab reaches the first workflow from the trigger');
+    await until(`!document.querySelector('#workflow-preview').hidden`);
+    assert.deepEqual(await contents.executeJavaScript(`(() => {
+        const card = document.querySelector('#workflow-menu .workflow-card');
+        const preview = document.querySelector('#workflow-preview');
+        return {
+            inPopover: preview.parentElement === document.querySelector('#workflow-menu'),
+            description: card.getAttribute('aria-describedby'),
+            title: preview.getAttribute('aria-label'),
+            steps: [...preview.querySelectorAll('.step strong')].map(node => node.textContent),
+            disabled: [...preview.querySelectorAll('.step')].every(node => node.disabled),
+            fittedWidth: Math.abs(preview.getBoundingClientRect().width - Math.min(
+                preview.querySelector('.workflow-graph').getBoundingClientRect().width + 32, innerWidth - 16)) <= 1,
+            visible: !preview.hidden
+        };
+    })()`), { inPopover: true, description: 'workflow-preview',
+        title: `${workflowCatalog[0].title} workflow preview`,
+        steps: workflowCatalog[0].steps.map(step => step.title), disabled: true, fittedWidth: true, visible: true },
+    'Focusing a guided workflow shows its read-only graph in the picker top layer');
+    await key('Escape', 'Escape', 27);
+    assert.ok(await contents.executeJavaScript(`document.querySelector('#workflow-preview').hidden
+        && document.querySelector('#workflow-menu').matches(':popover-open')
+        && !document.activeElement.hasAttribute('aria-describedby')`),
+    'Escape dismisses the graph preview without closing the picker');
     await key('Escape', 'Escape', 27);
     await until(`!document.querySelector('#workflow-menu').matches(':popover-open')
         && document.activeElement === document.querySelector('#workflow-button')`);
@@ -1052,14 +1075,50 @@ async function checkWorkflowPicker(contents) {
         && !document.querySelector('#new-work-dialog').open`),
     'Escape dismisses the picker and returns focus without starting work');
     await contents.executeJavaScript(`document.querySelector('#workflow-button').click()`);
+    const hoverPoint = await contents.executeJavaScript(`(() => {
+        const rect = document.querySelector('#workflow-menu .workflow-card:nth-child(2)').getBoundingClientRect();
+        return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+    })()`);
+    await contents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', ...hoverPoint });
+    await until(`!document.querySelector('#workflow-preview').hidden`);
+    assert.ok(await contents.executeJavaScript(`(() => {
+        const preview = document.querySelector('#workflow-preview');
+        const rect = preview.getBoundingClientRect();
+        return preview.getAttribute('aria-label') === ${JSON.stringify(`${workflowCatalog[1].title} workflow preview`)}
+            && rect.left >= 0 && rect.right <= innerWidth && rect.top >= 0 && rect.bottom <= innerHeight;
+    })()`), 'Hovering another workflow shows its graph within the viewport');
+    for (const id of ['optimization', 'simplification']) {
+        const title = workflowCatalog.find(flow => flow.id === id).title;
+        await contents.executeJavaScript(`[...document.querySelectorAll('#workflow-menu .workflow-card')]
+            .find(card => card.querySelector('h3').textContent === ${JSON.stringify(title)}).focus()`);
+        await until(`!document.querySelector('#workflow-preview').hidden &&
+            document.querySelector('#workflow-preview').getAttribute('aria-label') === ${JSON.stringify(`${title} workflow preview`)}`);
+        assert.ok(await contents.executeJavaScript(`(() => {
+            const preview = document.querySelector('#workflow-preview');
+            return getComputedStyle(preview).backgroundColor === (() => {
+                    const probe = document.createElement('span');
+                    probe.style.color = 'var(--work-surface)';
+                    preview.append(probe);
+                    const result = getComputedStyle(probe).color;
+                    probe.remove();
+                    return result;
+                })();
+        })()`), `${id} preview uses the normal surface rather than its bright accent`);
+    }
     await inputControls(contents).clickAt(2, 2);
     await until(`!document.querySelector('#workflow-menu').matches(':popover-open')`);
-    assert.ok(await contents.executeJavaScript(`!document.querySelector('#new-work-dialog').open`),
+    assert.ok(await contents.executeJavaScript(`document.querySelector('#workflow-preview').hidden
+        && !document.querySelector('#new-work-dialog').open`),
         'Clicking outside dismisses the picker without starting work');
     await contents.executeJavaScript(`document.querySelector('#workflow-button').click(); document.querySelector('#workflow-button').click()`);
     assert.ok(await contents.executeJavaScript(`!document.querySelector('#workflow-menu').matches(':popover-open')`),
         'The trigger also closes the picker');
     await contents.executeJavaScript(`document.querySelector('#workflow-button').click();
+        document.querySelector('#workflow-menu .workflow-card:last-child').focus()`);
+    await new Promise(resolve => setTimeout(resolve, 450));
+    assert.ok(await contents.executeJavaScript(`document.querySelector('#workflow-preview').hidden`),
+        'Freestyle has no graph preview');
+    await contents.executeJavaScript(`
         document.querySelector('#workflow-menu .workflow-card:last-child').click()`);
     assert.ok(await contents.executeJavaScript(`!document.querySelector('#workflow-menu').matches(':popover-open')
         && document.querySelector('#new-work-dialog').open && document.querySelector('#workflow').value === 'freestyle'
@@ -1090,6 +1149,16 @@ async function checkWorkflowPicker(contents) {
             && cardRects.length > 1 && cardRects[1].top > cardRects[0].top
             && Math.abs(cardRects[0].left - cardRects[1].left) < 1;
     })()`), 'The narrow picker stays below its trigger within the viewport and scrolls a single column');
+    await contents.executeJavaScript(`document.querySelector('#workflow-menu .workflow-card').focus()`);
+    await until(`!document.querySelector('#workflow-preview').hidden`);
+    assert.ok(await contents.executeJavaScript(`(() => {
+        const preview = document.querySelector('#workflow-preview');
+        const rect = preview.getBoundingClientRect();
+        const graph = preview.querySelector('.graph-viewport');
+        return rect.left >= 0 && rect.right <= innerWidth && rect.top >= 0 && rect.bottom <= innerHeight
+            && graph.scrollWidth > graph.clientWidth && getComputedStyle(graph).overflowX === 'auto';
+    })()`), 'The narrow preview stays visible and allows horizontal graph scrolling');
+    await key('Escape', 'Escape', 27);
     await contents.executeJavaScript(`document.querySelector('#workflow-menu .scroll-popover-body').scrollTop = 10000`);
     assert.ok(await contents.executeJavaScript(`document.querySelector('#workflow-menu .scroll-popover-body').scrollTop > 0`),
         'The last choices are reachable by scrolling');

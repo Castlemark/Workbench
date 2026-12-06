@@ -35,6 +35,12 @@
 .item-preview .eyebrow { margin: 0; color: var(--accent); }
 .item-preview h3 { margin: 4px 0 10px; font-size: 15px; overflow-wrap: anywhere; }
 .item-preview .work-summary { margin: 0 0 12px; }
+.workflow-preview { position: fixed; z-index: 15; width: min(calc(var(--preview-graph-width) + 32px), calc(100vw - 16px)); max-height: calc(100vh - 16px); padding: 12px 14px; border-top: 3px solid var(--accent); }
+.workflow-preview[hidden] { display: none; }
+.workflow-preview .eyebrow { margin: 0; color: var(--accent); }
+.workflow-preview .graph-viewport { max-height: calc(100vh - 80px); overflow: auto; margin: 8px 0 0; }
+.workflow-preview[data-wedge="top"] { --wedge-border: 3px; }
+.workflow-preview[data-wedge="top"]::before, .workflow-preview[data-wedge="top"]::after { background: var(--accent); }
 .progress-bar { --segment-gap: 2px; grid-column: 1 / -1; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); align-items: center; gap: var(--segment-gap); height: 24px; }
 .workflow-progress-stage { --segment-end-radius: 8px; display: flex; gap: var(--segment-gap); height: calc(2 * var(--segment-end-radius)); min-width: 0; }
 .workflow-progress-stage.tickets { box-sizing: border-box; height: 24px; padding: 3px var(--segment-gap); border: 1px solid light-dark(var(--control-border), #6b6880); border-radius: 6px; }
