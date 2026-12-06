@@ -149,7 +149,7 @@ function modelListNotices(model) {
     };
 }
 
-export function createAgentHub({ repo, attachmentDirectory, createClient, agentBrowser, languageAdapters, loadTypeScript, roslynDirectory, dotnetScopeFile, dotnetHost, readSavedHistory = savedSessionHistory, preferences = { load: async () => ({}), save: async () => {} }, computerUse, desktopProfile, isWorkflowChat, submitWayfinderResult, submitWayfinderResearchResult, log = () => {} }) {
+export function createAgentHub({ repo, attachmentDirectory, createClient, agentBrowser, languageAdapters, loadTypeScript, roslynDirectory, dotnetScopeFile, dotnetHost, readSavedHistory = savedSessionHistory, preferences = { load: async () => ({}), save: async () => {} }, computerUse, desktopProfile, isWorkflowChat, submitWayfinderResult, submitWayfinderResearchResult, chartWayfinderResearch, interruptWayfinderResearch, log = () => {} }) {
     const chatMedia = createChatMediaStore();
     const languageTool = createLanguageTool({ repo, languageAdapters, loadTypeScript, roslynDirectory, dotnetScopeFile,
         chooseDotnetScope, approveLargerPage, dotnetHost, runDownload, log });
@@ -336,32 +336,33 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
             return;
         }
         const previousStatus = entry.status;
-        const status = sessionTurnStatus(previousStatus, raw.type);
+        const researchAgentEvent = Boolean(raw.agentId && entry.researchAgentIds?.has(raw.agentId));
+        const status = researchAgentEvent ? previousStatus : sessionTurnStatus(previousStatus, raw.type);
         const resume = raw.type === 'assistant.turn_start' && entry.queuedFromStopped;
-        if (raw.type === 'assistant.turn_start' || raw.type === 'session.idle' || raw.type === 'abort') {
+        if (!researchAgentEvent && (raw.type === 'assistant.turn_start' || raw.type === 'session.idle' || raw.type === 'abort')) {
             entry.lastTurnEvent = raw;
             entry.queuedFromStopped = false;
         }
         if (previousStatus === 'stopped' && status === 'busy') entry.summary = null;
         entry.status = status;
         entry.summary = activitySummary(raw) ?? entry.summary;
-        if (raw.type === 'abort') cancelInteractions(entry);
-        if (raw.type === 'permission.requested') {
-            if (raw.data.assisted?.recommendation === 'approve' && entry.session) {
+        if (raw.type === 'abort' && !researchAgentEvent) cancelInteractions(entry);
+        if (raw.type === 'permission.requested' && !researchAgentEvent) {
+            if (!raw.data.researchRequest && raw.data.assisted?.recommendation === 'approve' && entry.session) {
                 approveAssisted(entry, raw);
             } else {
                 entry.pending.set(raw.data.requestId, { kind: 'permission', data: raw.data });
             }
-        } else if (raw.type === 'permission.completed') {
+        } else if (raw.type === 'permission.completed' && !researchAgentEvent) {
             entry.pending.delete(raw.data.requestId);
             entry.assisting.delete(raw.data.requestId);
-        } else if (raw.type === 'session.model_change') {
+        } else if (raw.type === 'session.model_change' && !researchAgentEvent) {
             entry.settings = { ...entry.settings, model: raw.data.model, effort: raw.data.effort,
                 contextTier: raw.data.contextTier === undefined && raw.data.model === entry.settings.model
                     ? entry.settings.contextTier : raw.data.contextTier ?? null };
-        } else if (raw.type === 'session.mode_changed') {
+        } else if (raw.type === 'session.mode_changed' && !researchAgentEvent) {
             entry.settings = { ...entry.settings, mode: raw.data.mode };
-        } else if (raw.type === 'session.permissions_changed') {
+        } else if (raw.type === 'session.permissions_changed' && !researchAgentEvent) {
             entry.settings = { ...entry.settings, permissionMode: raw.data.permissionMode };
         }
         if (!record) return;
@@ -376,6 +377,52 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
         for (const listener of entry.listeners) {
             listener(event);
         }
+        if (entry.researchParent && !raw.agentId) {
+            const parent = live.get(entry.researchParent.parentSessionId);
+            const requestKinds = { 'permission.requested': 'permission', 'workbench.input': 'input',
+                'workbench.plan': 'plan', 'workbench.download': 'download', 'workbench.desktopApproval': 'desktopApproval' };
+            if (parent && !requestKinds[raw.type]) {
+                emit(parent, { ...raw, agentId: entry.sessionId,
+                    data: { ...raw.data, parentToolCallId: entry.researchParent.toolCallId } });
+            }
+            if (parent && raw.data?.requestId) {
+                const requestId = `research:${entry.sessionId}:${raw.data.requestId}`;
+                const kind = requestKinds[raw.type];
+                if (kind) {
+                    const data = { ...raw.data, requestId, researchRequest: true };
+                    emit(parent, { ...raw, id: randomUUID(), data });
+                    parent.pending.set(requestId, { kind, data, researchSessionId: entry.sessionId,
+                        originalRequestId: raw.data.requestId });
+                } else if (['permission.completed', 'workbench.resolved'].includes(raw.type)) {
+                    parent.pending.delete(requestId);
+                    emit(parent, { ...raw, id: randomUUID(), data: { ...raw.data, requestId } });
+                }
+            }
+            if (['session.idle', 'abort', 'session.error', 'session.shutdown', 'workbench.released'].includes(raw.type)) {
+                void endResearch(entry, raw.data?.message ?? `Research session ended (${raw.type}) without recording a result.`);
+            }
+        }
+    }
+
+    function endResearch(entry, reason) {
+        if (!entry.researchParent) return;
+        if (entry.researchEnding) return entry.researchEnding;
+        entry.researchEnding = finishResearch(entry, reason);
+        return entry.researchEnding;
+    }
+
+    async function finishResearch(entry, reason) {
+        let outcome;
+        try {
+            outcome = await interruptWayfinderResearch?.(entry.sessionId, reason);
+        } catch (error) {
+            outcome = { error: `Research lifecycle save failed: ${error.message}; inspect its ticket and dashboard claim before retrying.` };
+            log(outcome.error);
+        }
+        const parent = live.get(entry.researchParent.parentSessionId);
+        if (parent) emit(parent, { id: randomUUID(), timestamp: new Date().toISOString(),
+            type: outcome && outcome.status !== 'completed' ? 'subagent.failed' : 'subagent.completed',
+            data: { toolCallId: entry.researchParent.toolCallId, error: outcome?.error, cancelled: false } });
     }
 
     // In assisted mode the runtime's judge only recommends; the client applies the approval.
@@ -554,6 +601,17 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
                     }
                 },
                 handler: async (args, invocation) => JSON.stringify(await submitWayfinderResearchResult(invocation.sessionId, args))
+            }] : []), ...(chartWayfinderResearch ? [{
+                name: 'workbench_wayfinder_chart',
+                description: 'Link the local Wayfinder map and dispatch eligible research during charting. Call as soon as the map and question tickets are saved. Does not confirm or advance the workflow.',
+                parameters: { type: 'object', additionalProperties: false, required: ['trackerFolder'],
+                    properties: { trackerFolder: { type: 'string' } } },
+                handler: async (args, invocation) => {
+                    const state = await chartWayfinderResearch(invocation.sessionId, args);
+                    const work = state.items.find(work => work.sessionId === invocation.sessionId
+                        || work.deliverySessionId === invocation.sessionId);
+                    return JSON.stringify({ trackerFolder: work?.trackerFolder, research: work?.wayfinderResearch ?? [] });
+                }
             }] : [])],
             onUserInputRequest, onExitPlanModeRequest,
             // Registering a handler tells the runtime someone can approve; without it every request is denied.
@@ -1001,6 +1059,20 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
         const entry = reuse
             ? generatedRequest?.kind === 'setup' ? await attachWithoutDesktop(previousSessionId) : await attach(previousSessionId, { workflowChat })
             : await createSession(settings, { previousSessionId, acquireSessionId, workflowChat });
+        if (generatedRequest?.kind === 'wayfinder-research') {
+            entry.researchParent = { parentSessionId: generatedRequest.parentSessionId, toolCallId: generatedRequest.toolCallId };
+            const parent = live.get(generatedRequest.parentSessionId);
+            if (parent) {
+                parent.researchAgentIds ??= new Set();
+                parent.researchAgentIds.add(entry.sessionId);
+                emit(parent, { id: randomUUID(), timestamp: new Date().toISOString(), type: 'tool.execution_start',
+                    data: { toolCallId: generatedRequest.toolCallId, toolName: 'task', title: 'Automatic charting research',
+                        summary: `Research ${generatedRequest.ticketSource}`, ticketSource: generatedRequest.ticketSource } });
+                emit(parent, { id: randomUUID(), timestamp: new Date().toISOString(), type: 'subagent.started',
+                    agentId: entry.sessionId, data: { toolCallId: generatedRequest.toolCallId,
+                        name: 'research', displayName: 'Charting research', description: generatedRequest.ticketSource } });
+            }
+        }
         if (reuse) await configure(previousSessionId, settings, {
             rememberPermissionMode, permissionRejectionCode: 'PERMISSION_MODE_REJECTED'
         });
@@ -1020,6 +1092,7 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
             });
             return { sessionId: entry.sessionId, messageId };
         } catch (error) {
+            await endResearch(entry, error.message);
             error.sessionId = entry.sessionId;
             throw error;
         }
@@ -1433,6 +1506,9 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
         if (entry.fixture) requireOpenFixture(entry);
         requireValue(typeof requestId === 'string', 'A request ID is required.');
         const pending = pendingEntry(entry, requestId, kind);
+        if (pending.researchSessionId) {
+            return respond(pending.researchSessionId, { requestId: pending.originalRequestId, kind, ...answer });
+        }
         if (kind === 'desktopApproval') {
             pending.decide(answer);
             return { ok: true };
@@ -1715,6 +1791,7 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
         agentBrowser?.close(sessionId);
         cancelInteractions(entry);
         await entry.session.abort();
+        await endResearch(entry, 'Research was stopped by the user.');
         return { ok: true };
     }
 
@@ -1723,6 +1800,7 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
         if (!entry) {
             return closingDesktopSessions.get(sessionId);
         }
+        await endResearch(entry, 'Research session was released without recording a result.');
         live.delete(sessionId);
         savedStatuses.delete(sessionId);
         agentBrowser?.close(sessionId);
@@ -1876,5 +1954,16 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
         return live.has(sessionId) && !attaching.has(sessionId) ? activity()[sessionId] : saved;
     }
 
-    return { warmClient, catalog, listSkills, listCommands, start, findStepDelivery, send, configure, summarize, respond, subscribe, olderHistory, sessionInfo, mcpInfo, compact, abort, release, restartConversation, remove, hasSession, stop, busyCount, activity, activityFor, computerUseState, setComputerUseEnabled, enableDesktopForChat: id => setDesktopForChat(id, true), disableDesktopForChat: id => setDesktopForChat(id, false), closeDesktopSessions, readChatMedia: chatMedia.read, isLive: sessionId => live.has(sessionId) };
+    async function recoverWayfinderResearch(research) {
+        const entry = await attachWithoutDesktop(research.sessionId);
+        entry.researchParent = { parentSessionId: research.parentSessionId, toolCallId: research.owner };
+        const parent = live.get(research.parentSessionId);
+        if (parent) {
+            parent.researchAgentIds ??= new Set();
+            parent.researchAgentIds.add(entry.sessionId);
+        }
+        return activityFor(research.sessionId);
+    }
+
+    return { warmClient, catalog, listSkills, listCommands, start, findStepDelivery, send, configure, summarize, respond, subscribe, olderHistory, sessionInfo, mcpInfo, compact, abort, release, restartConversation, remove, hasSession, stop, busyCount, activity, activityFor, recoverWayfinderResearch, computerUseState, setComputerUseEnabled, enableDesktopForChat: id => setDesktopForChat(id, true), disableDesktopForChat: id => setDesktopForChat(id, false), closeDesktopSessions, readChatMedia: chatMedia.read, isLive: sessionId => live.has(sessionId) };
 }

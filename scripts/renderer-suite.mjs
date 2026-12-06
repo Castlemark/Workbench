@@ -2,13 +2,14 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import electron from 'electron';
 
-const available = ['setup', 'dashboard', 'roadmap', 'freestyle', 'chat', 'appearance', 'links', 'completion', 'skill-recommendations', 'update-notifications', 'computer-use-download', 'computer-use-release'];
+const available = ['setup', 'dashboard', 'roadmap', 'freestyle', 'chat', 'appearance', 'links', 'completion', 'skill-recommendations', 'update-notifications', 'computer-use-download', 'computer-use-release', 'wayfinder-research'];
 const journeys = process.argv.length > 2 ? process.argv.slice(2) : available;
 for (const name of journeys) {
     if (!available.includes(name)) throw new Error(`Unknown renderer journey: ${name}. Choose ${available.join(', ')}.`);
 }
 for (const name of journeys) {
-    const result = spawnSync(electron, [fileURLToPath(new URL('./renderer-check.mjs', import.meta.url)), name], { stdio: 'inherit' });
+    const script = name === 'wayfinder-research' ? './renderer-wayfinder-research.mjs' : './renderer-check.mjs';
+    const result = spawnSync(electron, [fileURLToPath(new URL(script, import.meta.url)), name], { stdio: 'inherit' });
     if (result.error) throw result.error;
     if (result.status !== 0) process.exitCode = result.status ?? 1;
 }

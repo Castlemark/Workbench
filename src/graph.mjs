@@ -46,6 +46,7 @@ export function implementationStepFor(work) {
 }
 
 export function ticketStepFor(work) {
+    if (work?.workflow === 'wayfinder' && work.currentStepId === 'chart' && work.project?.tickets.length) return 'chart';
     const selected = implementationStepFor(work);
     if (!work) {
         return undefined;
@@ -71,6 +72,7 @@ const ticketStatePaths = {
     ready: 'M 12 7 A 5 5 0 1 1 2 7 A 5 5 0 1 1 12 7 Z',
     active: 'M 7 2 A 5 5 0 1 1 2 7',
     blocked: 'M 12 7 A 5 5 0 1 1 2 7 A 5 5 0 1 1 12 7 Z M 4 7 H 10',
+    failed: 'M 7 2 L 12 12 H 2 Z M 7 5 V 8 M 7 10 V 10.5',
     done: 'M 2.5 7 L 5.5 10 L 11.5 4',
     dropped: 'M 3.5 3.5 L 10.5 10.5 M 10.5 3.5 L 3.5 10.5'
 };
@@ -805,7 +807,7 @@ export function createTicketGraph(panel, attachPreview) {
                 node.classList.toggle('current', state === 'active');
                 node.classList.toggle('done', state === 'done' || state === 'dropped');
                 node.classList.toggle('locked', !['active', 'done', 'dropped'].includes(state));
-                paintTicketStatus(status, state, { ready: 'To do', blocked: 'To do (blocked)', active: 'Doing', done: 'Done', dropped: 'Closed' }[state]);
+                paintTicketStatus(status, state, { ready: 'To do', blocked: 'To do (blocked)', active: 'Doing', failed: 'Failed / interrupted', done: 'Done', dropped: 'Closed' }[state]);
                 if (live && panel.open && previous && motionAllowed()) {
                     node.animate([{ opacity: .55 }, { opacity: 1 }], { duration: 220, easing: 'ease-out' });
                 }

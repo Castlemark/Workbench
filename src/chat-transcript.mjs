@@ -816,7 +816,7 @@ export function createTranscriptRenderer({ log, summaryIcon, delegation, loadMed
         const preview = row.querySelector('.chat-tool-summary');
         describeRow(row, { title: 'Launched subagent', preview: assignment });
         preview.textContent = assignment;
-        row.lastElementChild.textContent = detail;
+        row.lastElementChild.textContent = agent.error ? `${detail}\n\nError: ${agent.error}` : detail;
         const group = row.parentElement.closest('.chat-group');
         if (row.dataset.launchState === agent.state) {
             if (group) updateToolGroup(group);

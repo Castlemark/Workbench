@@ -172,6 +172,88 @@ test('Wayfinder result tool forwards the actual SDK session identity', async t =
     assert.deepEqual(calls, [{ sessionId, result: { answer: 'Use option A.' } }]);
 });
 
+test('SDK chart trigger dispatches only ready research and streams its lifecycle into the chart', async t => {
+    const root = await mkdtemp(path.join(process.cwd(), '.wayfinder-sdk-'));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const folder = path.join(root, '.scratch', 'route');
+    await mkdir(path.join(folder, 'issues'), { recursive: true });
+    await writeFile(path.join(folder, 'map.md'),
+        '# Route\nWorkflow: wayfinder\nStatus: in progress\n\n## Decisions so far\n- Keep this decision.\n\n## Fog\n');
+    for (const [name, type, blockedBy] of [
+        ['01-source', 'research', 'None'], ['02-dependent', 'research', '01'],
+        ['03-preference', 'grilling', 'None'], ['04-interrupted', 'research', 'None']
+    ]) await writeFile(path.join(folder, 'issues', `${name}.md`),
+        `# ${name}\nType: ${type}\nStatus: open\nBlocked by: ${blockedBy}\n\n## Question\nWhat evidence is available?\n`);
+    let board;
+    const { hub, client } = await hubFixture(t, {
+        repo: root,
+        chartWayfinderResearch: (id, args) => board.chartWayfinderResearch(id, args),
+        submitWayfinderResearchResult: (id, args) => board.submitWayfinderResearchResult(id, args),
+        interruptWayfinderResearch: (id, reason) => board.interruptWayfinderResearch(id, reason)
+    });
+    const createSession = client.createSession;
+    client.createSession = async config => {
+        const session = await createSession(config);
+        session.rpc.skills.list = async () => ({ skills: ['wayfinder', 'research'].map(name => ({
+            name, commandName: `mattpocock-skills:${name}`, enabled: true, userInvocable: true
+        })) });
+        const send = session.send;
+        session.send = async args => {
+            if (args.prompt.includes('Workbench claimed research: .scratch/route/issues/01-source.md')) {
+                session.emit('assistant.message', { messageId: 'finding', content: 'Verified local research evidence.' });
+                await mkdir(path.join(folder, 'findings'), { recursive: true });
+                await writeFile(path.join(folder, 'findings', '01-source.md'), '# Verified evidence\nSource: local fixture\n');
+                const tool = config.tools.find(tool => tool.name === 'workbench_wayfinder_research_result');
+                await tool.handler({ status: 'completed', findings: 'Verified evidence.',
+                    artifactPath: '.scratch/route/findings/01-source.md' }, { sessionId: config.sessionId });
+                session.emit('session.idle', {});
+            }
+            return send(args);
+        };
+        return session;
+    };
+    board = createWorkbench(path.join(root, 'state.json'), args => hub.start(args), { projectRoot: root });
+    await board.initialize();
+    let state = await board.createWork({ revision: (await board.getState()).revision,
+        workflow: 'wayfinder', title: 'Route', context: 'Find factual evidence.' });
+    const workId = state.createdId;
+    state = await board.startStep({ revision: state.revision, workId, stepId: 'chart' });
+    const parentId = state.items.find(work => work.id === workId).sessionId;
+    const events = [];
+    const subscription = await hub.subscribe(parentId, event => events.push(event));
+    t.after(() => subscription.close?.());
+    const trigger = client.sessions.get(parentId).config.tools.find(tool => tool.name === 'workbench_wayfinder_chart');
+    assert.ok(trigger, 'The runtime exposes a session-bound chart trigger');
+    await assert.rejects(trigger.handler({ trackerFolder: '.scratch/route' }, { sessionId: 'foreign' }), { code: 'INVALID_STEP' });
+    await trigger.handler({ trackerFolder: '.scratch/route' }, { sessionId: parentId });
+    state = await board.getState();
+    let work = state.items.find(work => work.id === workId);
+    assert.equal(work.status, 'awaiting-confirmation');
+    assert.equal(work.wayfinderResearch.length, 2, 'Blocked research and human preferences are not dispatched');
+    assert.equal(work.wayfinderResearch[0].status, 'completed', 'An early outcome survives the send acknowledgment');
+    assert.equal(hub.activity()[parentId].status, 'busy', 'Research idle events do not end the charting session');
+    assert.equal(work.project.tickets[1].status, 'open');
+    assert.equal(work.project.tickets[2].status, 'open');
+    assert.ok(events.some(event => event.type === 'tool.execution_start' && event.data.ticketSource?.endsWith('01-source.md')));
+    assert.ok(events.some(event => event.type === 'subagent.started'));
+    assert.ok(events.some(event => event.type === 'assistant.message' && event.agentId
+        && event.data.content === 'Verified local research evidence.'));
+    const running = work.wayfinderResearch.find(research => research.status === 'running');
+    const child = client.sessions.get(running.sessionId);
+    const inputPromise = child.config.onUserInputRequest({ question: 'Which source may I access?',
+        choices: ['Public source'], requestId: 'research-input' }, { sessionId: child.sessionId });
+    const mirrored = events.find(event => event.type === 'workbench.input' && !event.agentId);
+    assert.ok(mirrored, 'The chart exposes the research request to the actual user');
+    await hub.respond(parentId, { requestId: mirrored.data.requestId, kind: 'input', answer: 'Public source' });
+    assert.deepEqual(await inputPromise, { answer: 'Public source', wasFreeform: false });
+    await hub.abort(running.sessionId);
+    work = (await board.getState()).items.find(work => work.id === workId);
+    assert.equal(work.wayfinderResearch.find(research => research.sessionId === running.sessionId).status, 'interrupted');
+    assert.equal(work.project.tickets[3].status, 'interrupted');
+    assert.ok(events.some(event => event.type === 'subagent.failed'));
+    assert.match(await readFile(path.join(folder, 'map.md'), 'utf8'), /Keep this decision/);
+});
+
 test('Wayfinder dispatch and SDK result tool integrate only after human confirmation', async t => {
     const root = await mkdtemp(path.join(process.cwd(), '.wayfinder-test-'));
     t.after(() => rm(root, { recursive: true, force: true }));

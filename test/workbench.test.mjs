@@ -646,9 +646,12 @@ test('Wayfinder charts a destination, links confirmed maps, and finishes a clear
     assert.equal(messages[0].skill, 'mattpocock-skills:wayfinder');
     assert.match(messages[0].prompt, /agree on the destination/);
     assert.match(messages[0].prompt, /Type: research, prototype, grilling, or task/);
-    assert.match(messages[0].prompt, /automatically claims and dispatches research tickets/);
+    assert.match(messages[0].prompt, /automatically claims and dispatches eligible research tickets/);
     assert.match(messages[0].prompt, /Do not push, publish, or open a PR/);
 
+    await board.chartWayfinderResearch(chart.items.find(item => item.id === createdId).sessionId,
+        { trackerFolder: '.scratch/wayfinder-example' });
+    chart = await board.getState();
     chart = await board.completeStep({
         ...operationFor(chart, createdId), confirmed: true, notes: 'Charted the open decision and fog.',
         trackerFolder: '.scratch/wayfinder-example'
@@ -743,8 +746,7 @@ test('Wayfinder charting claims research, records a local finding, and never pub
     const workId = state.createdId;
     const operation = stepId => ({ revision: state.revision, workId, stepId });
     state = await board.startStep(operation('chart'));
-    state = await board.completeStep({
-        ...operation('chart'), confirmed: true, notes: 'Charted storage.',
+    state = await board.chartWayfinderResearch(dispatched[0].acquireSessionId(), {
         trackerFolder: '.scratch/research-effort'
     });
     assert.equal(dispatched.length, 2, 'chart delivery and automatic research dispatch use real store seams');
@@ -770,6 +772,10 @@ test('Wayfinder charting claims research, records a local finding, and never pub
     assert.match(map, /findings\/01-storage\.md/);
     assert.doesNotMatch(map, /pull request|push|publish/i);
     assert.equal(state.items.find(item => item.id === workId).wayfinderResearch[0].status, 'completed');
+    assert.equal(state.items.find(item => item.id === workId).status, 'awaiting-confirmation',
+        'Automatic research does not confirm or advance charting');
+    assert.equal(ticketStepFor(state.items.find(item => item.id === workId)), 'chart',
+        'Research tickets remain visible on the active chart');
 });
 
 test('Wayfinder charting keeps failed research unresolved and reports the failure', async t => {
@@ -801,14 +807,65 @@ test('Wayfinder charting keeps failed research unresolved and reports the failur
     const workId = state.createdId;
     const operation = stepId => ({ revision: state.revision, workId, stepId });
     state = await board.startStep(operation('chart'));
-    state = await board.completeStep({
-        ...operation('chart'), confirmed: true, notes: 'Charted.',
+    state = await board.chartWayfinderResearch(dispatched[0].acquireSessionId(), {
         trackerFolder: '.scratch/failed-research'
     });
     assert.match(await readFile(path.join(folder, 'issues', '01-source.md'), 'utf8'), /Status: failed/);
     const work = state.items.find(item => item.id === workId);
     assert.equal(work.wayfinderResearch[0].status, 'failed');
     assert.match(work.wayfinderResearch[0].error, /Research service unavailable/);
+});
+
+test('Wayfinder research reports conflicted saves, retains external edits, and recovers interrupted sessions', async t => {
+    const root = await mkdtemp(path.join(process.cwd(), '.wayfinder-research-conflict-'));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const folder = path.join(root, '.scratch', 'route');
+    await mkdir(path.join(folder, 'issues'), { recursive: true });
+    const ticketPath = path.join(folder, 'issues', '01-source.md');
+    await writeFile(path.join(folder, 'map.md'), '# Route\nWorkflow: wayfinder\nStatus: in progress\n\n## Decisions so far\n\n## Fog\n');
+    await writeFile(ticketPath, '# Source\nType: research\nStatus: open\nBlocked by: None\n');
+    const file = path.join(root, 'state.json');
+    const board = createWorkbench(file, async input => ({ sessionId: input.acquireSessionId(), messageId: 'sent' }),
+        { projectRoot: root });
+    await board.initialize();
+    let state = await board.createWork({ revision: (await board.getState()).revision,
+        workflow: 'wayfinder', title: 'Route', context: 'Chart research.' });
+    const workId = state.createdId;
+    state = await board.startStep({ revision: state.revision, workId, stepId: 'chart' });
+    await board.chartWayfinderResearch(state.items.find(work => work.id === workId).sessionId,
+        { trackerFolder: '.scratch/route' });
+    state = await board.getState();
+    const research = state.items.find(work => work.id === workId).wayfinderResearch[0];
+    await mkdir(path.join(folder, 'findings'));
+    await writeFile(path.join(folder, 'findings', 'source.md'), '# Findings\nActual evidence\n');
+    await writeFile(ticketPath, `${await readFile(ticketPath, 'utf8')}\nExternal editor note.\n`);
+    await assert.rejects(board.submitWayfinderResearchResult(research.sessionId, {
+        status: 'completed', findings: 'An answer.', artifactPath: '.scratch/route/findings/source.md'
+    }), { code: 'TRACKER_CONFLICT' });
+    let work = (await board.getState()).items.find(work => work.id === workId);
+    assert.match(work.error, /Research result save failed/);
+    assert.match(work.error, new RegExp(research.owner));
+    const lock = path.join(folder, '.workbench-wayfinder.lock');
+    await mkdir(lock);
+    await board.interruptWayfinderResearch(research.sessionId, 'Research ended without a result.');
+    work = (await board.getState()).items.find(work => work.id === workId);
+    assert.equal(work.wayfinderResearch[0].status, 'interrupted');
+    assert.match(work.wayfinderResearch[0].error, /Tracker update failed.*Recover/s);
+    assert.match(await readFile(ticketPath, 'utf8'), /Status: claimed/);
+    assert.match(await readFile(ticketPath, 'utf8'), /External editor note/);
+    await rmdir(lock);
+
+    await writeFile(ticketPath, research.contents);
+    const other = path.join(folder, 'issues', '02-reopened.md');
+    await writeFile(other, '# Another source\nType: research\nStatus: open\nBlocked by: None\n');
+    await board.chartWayfinderResearch(work.sessionId, { trackerFolder: '.scratch/route' });
+    const reopened = createWorkbench(file, () => assert.fail('Recovery must never dispatch again'), {
+        projectRoot: root, researchActivity: async () => ({ status: 'stopped' })
+    });
+    work = (await reopened.initialize()).items.find(work => work.id === workId);
+    assert.equal(work.wayfinderResearch[1].status, 'interrupted');
+    assert.match(await readFile(other, 'utf8'), /Status: interrupted/);
+    assert.doesNotMatch(await readFile(path.join(folder, 'map.md'), 'utf8'), /An answer/);
 });
 
 test('Wayfinder claims a decision before dispatching its single-decision step', async t => {
