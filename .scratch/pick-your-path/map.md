@@ -17,9 +17,10 @@
 - Make the panel wider than the existing picker menus as needed for two columns. Keep it scrollable; collapse to one column and clamp it to the viewport on narrow or zoomed layouts.
 - Selecting a card closes the popover and opens the existing creation dialog with that workflow selected. Preserve the current creation behavior.
 - Keep this change to the entry point and presentation; do not change workflow definitions, catalog membership, or work-item creation semantics.
+- [01: Move the workflow catalog into a responsive header picker](issues/01-header-workflow-picker.md) is resolved; implementation and renderer verification are recorded in the ticket.
 
 ## Fog
 
 - No product-scope questions remain. Implementation can choose exact width and responsive breakpoint to fit existing header and popover constraints.
-- No implementation or tests have been run in this shaping step.
+- At shaping time, no implementation or tests had been run.
 - Suggested verification for implementation: cover launcher visibility/disabled states, live catalog rendering, card selection and dialog opening, popover dismissal and keyboard use, narrow/zoomed layout, and reduced-motion behavior.
