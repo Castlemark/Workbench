@@ -4,7 +4,9 @@
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** claimed
+
+**Worktree:** C:\Users\Marc\Git\workbench-wayfinder-02
 
 - [ ] After charting is confirmed, the user can choose the single-decision path. The default is the lowest-numbered ready, unclaimed ticket; the user may request another eligible ticket.
 - [ ] A blocked, already-claimed, closed, or out-of-scope ticket cannot be started, and a dependency is satisfied only when resolved.

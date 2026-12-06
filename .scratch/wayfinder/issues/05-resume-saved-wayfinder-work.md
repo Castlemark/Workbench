@@ -4,7 +4,9 @@
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** claimed
+
+**Worktree:** C:\Users\Marc\Git\workbench-wayfinder-05
 
 - [ ] Saved Wayfinder maps are discovered and presented as Wayfinder rather than as another workflow, and saved dashboard work resumes after reopening Workbench.
 - [ ] Reconstructed progress is supported by saved evidence and distinguishes inferred transitions from user-confirmed transitions; reopening does not invent confirmation.
