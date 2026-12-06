@@ -13,6 +13,9 @@ The available ways to start work in Workbench, including guided workflows and Fr
 **Freestyle workflow**:
 A Work queue item with one resumable agent conversation and no prescribed workflow steps.
 
+**Wayfinder workflow**:
+A guided workflow for finding a clear route to a destination by resolving decisions, rather than doing the destination work.
+
 **Roadmap item**:
 A proposed piece of work in the active project's roadmap, with a name and context that can seed a new workflow.
 
