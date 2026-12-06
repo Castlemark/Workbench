@@ -134,7 +134,7 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           npm version "$VERSION" --no-git-tag-version --ignore-scripts
           git add package.json package-lock.json
-          git commit -m "Release Workbench v$VERSION"
+          git commit -m "chore: release Workbench v$VERSION"
           git tag "v$VERSION"
           git push origin "refs/tags/v$VERSION"
       - name: Publish GitHub release

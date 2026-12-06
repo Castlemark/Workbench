@@ -60,8 +60,9 @@ the same version bump used to build the packages, then publishes a GitHub Releas
 - macOS DMG for Apple Silicon (ARM64).
 - Linux x64 AppImage (make it executable before launching).
 
-The changelog lists non-merge commits since the previous desktop version tag,
-including direct pushes to `main`. The first release lists all non-merge commits.
+The changelog covers non-merge commits since the previous desktop version tag,
+including direct pushes to `main`. The first release covers all non-merge history.
+Routine internal changes are omitted as described in the commit convention.
 
 Windows packages are unsigned and macOS packages are ad-hoc signed, not
 Developer ID signed or notarized. OS trust warnings may apply.
@@ -85,6 +86,37 @@ on the target OS. Output goes to `dist/`.
 Release CI checks the actual packages against the same artifact names the
 desktop update checker uses. It checks each platform's output before upload
 and checks the complete set again before creating a tag.
+
+## Commit convention
+
+Use Conventional Commit headers so desktop release notes can distinguish
+user-facing changes from routine work:
+
+- `feat: add roadmap search`
+- `fix(chat): preserve reconnect`
+- `perf(search): reduce startup time`
+- Add an optional scope to identify the affected area: `fix(chat): preserve reconnect`.
+- Mark a breaking change in the header, `feat!: remove legacy login`, or with
+  a `BREAKING CHANGE: ...` footer.
+
+Features, fixes, and performance improvements appear in grouped release-note
+sections. Routine `docs`, `test`, `refactor`, `build`, `ci`, `chore`, and
+`style` commits are omitted unless marked breaking. Reverts and
+unrecognized subjects remain under Other changes so adoption does not lose
+historical or malformed history.
+
+Footer-breaking changes may include migration guidance after the explanation:
+
+```text
+fix(api): change response format
+
+BREAKING CHANGE: clients must use the versioned endpoint
+Migrate existing integrations within 30 days.
+```
+
+Breaking commits appear once in the Breaking changes section, never again in
+their normal feature or fix section. Formatting guidance is not enforced by CI
+or pull-request checks.
 
 ## README goals
 

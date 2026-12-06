@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
 
@@ -128,6 +128,33 @@ test('desktop release notes say when no user-facing changes qualify', async () =
         await commit(git, root, 'docs: update docs');
         await commit(git, root, 'chore: bump dependencies');
         await commit(git, root, 'style: format files');
+
+        assert.equal(await generate(root), '## Changelog\n\nNo user-facing changes.\n');
+    } finally {
+        await rm(root, { recursive: true, force: true });
+    }
+});
+
+test('automation commit subjects use routine chore configuration', async () => {
+    const dependabot = await readFile(path.join(process.cwd(), '.github', 'dependabot.yml'), 'utf8');
+    const npm = dependabot.match(/- package-ecosystem: npm[\s\S]*?(?=- package-ecosystem:|$)/)?.[0] ?? '';
+    const githubActions = dependabot.match(/- package-ecosystem: github-actions[\s\S]*$/)?.[0] ?? '';
+
+    assert.match(npm, /commit-message:[\s\S]*prefix:\s*"chore"/);
+    assert.match(githubActions, /commit-message:[\s\S]*prefix:\s*"chore"/);
+
+    const releaseWorkflow = await readFile(
+        path.join(process.cwd(), '.github', 'workflows', 'release-desktop.yml'),
+        'utf8'
+    );
+    assert.match(releaseWorkflow, /git commit -m "chore: release Workbench v\$VERSION"/);
+
+    const { root, git } = await createRepository();
+    try {
+        await git('tag', 'v1.0.0');
+        await commit(git, root, 'chore: release Workbench v1.1.0');
+        await commit(git, root, 'chore(deps): bump electron');
+        await commit(git, root, 'chore(actions): bump actions/checkout');
 
         assert.equal(await generate(root), '## Changelog\n\nNo user-facing changes.\n');
     } finally {

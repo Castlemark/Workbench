@@ -32,6 +32,16 @@ to decide what belongs on the landing page and what to link out to.
 
 ## Commits
 
+Use Conventional Commit headers in commit messages: `feat:`, `fix:`,
+`perf:`, or a recognized routine type such as `docs:`, `test:`, `refactor:`,
+`build:`, `ci:`, `chore:`, or `style:`. An optional scope is supported, for
+example `fix(chat): preserve reconnect`. Mark breaking changes with `!` in
+the header or a `BREAKING CHANGE: ...` footer and include migration guidance
+in the footer explanation. Features, fixes, and performance improvements appear
+in grouped release-note sections. Routine types are omitted unless breaking;
+reverts and legacy or unrecognized subjects remain visible under Other changes.
+This is guidance, not a CI gate.
+
 When asked to commit, check `git status --short` for changes to repository
 tickets, specs, docs, ADRs, similar project records, and the dashboard's
 [state.json](.github/workbench-dashboard/state.json). Include these changes

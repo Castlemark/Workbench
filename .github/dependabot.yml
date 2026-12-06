@@ -6,7 +6,13 @@ updates:
       interval: weekly
     allow:
       - dependency-name: electron
+    commit-message:
+      prefix: "chore"
+      include: "scope"
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: monthly
+    commit-message:
+      prefix: "chore"
+      include: "scope"
