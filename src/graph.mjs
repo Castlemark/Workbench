@@ -521,7 +521,8 @@ export function projectGraph(workflow, work) {
     const nodes = [...workflow.steps, { id: '$complete', ...workflow.end }];
     const open = Boolean(work && !work.closed);
     const sessionStepId = open && hasStepDelivery(work.status) ? work.currentStepId : null;
-    const outgoing = open ? workflow.edges.filter(edge => edge.from === work.currentStepId) : [];
+    const outgoing = open ? workflow.edges.filter(edge => edge.from === work.currentStepId
+        && !(workflow.id === 'wayfinder' && work.trackerFolder && edge.to === null)) : [];
     const ready = open && work.status === 'ready' && work.currentStepId != null;
     const previousStepId = ready
         ? [...(work.inferredHistory ?? []), ...work.history].findLast(entry => entry.nextStepId === work.currentStepId)?.stepId

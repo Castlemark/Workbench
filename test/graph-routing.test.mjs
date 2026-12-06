@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { projectGraph, ticketLayout } from '../src/graph.mjs';
+import { workflows } from '../src/workflows.mjs';
 
 function pathPoints(d) {
     const commands = [...d.matchAll(/([MLQ]) ([^MLQ]+)/g)];
@@ -48,6 +49,22 @@ test('ticket arrows avoid intervening cards in the Wayfinder dependency graph', 
     })));
     assertAvoidsCards(graph.edges.filter(edge => edge.from === '5' && edge.to === '6'), graph.positions);
     assertAvoidsCards(graph.edges, graph.positions);
+});
+
+test('the resumed Wayfinder graph hides completion for mapped work but keeps the no-map path', () => {
+    const wayfinder = workflows.find(workflow => workflow.id === 'wayfinder');
+    const work = {
+        workflow: 'wayfinder', trackerFolder: '.scratch/route', status: 'choosing', currentStepId: 'chart',
+        pendingOutcome: { inferred: true }, history: [], inferredHistory: [],
+        project: { source: '.scratch/route/map.md', tickets: [] }
+    };
+    const unfinished = projectGraph(wayfinder, work);
+    assert.equal(unfinished.steps.find(({ step }) => step.id === 'chart').status, 'From artifacts');
+    assert.deepEqual(unfinished.steps.filter(step => step.action === 'choose').map(({ step }) => step.id), ['one', 'parallel']);
+    assert.equal(unfinished.end.choice, null, 'A mapped route cannot finish during charting');
+
+    const noMap = projectGraph(wayfinder, { ...work, trackerFolder: undefined, project: undefined });
+    assert.equal(noMap.end.choice, 'Clear route; no map needed');
 });
 
 function crossingCount(edges) {
