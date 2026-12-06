@@ -698,6 +698,59 @@ test('Wayfinder charts a destination, links confirmed maps, and finishes a clear
     assert.equal(savedClear.inferredHistory, undefined);
 });
 
+test('Wayfinder parallel dispatch claims ready decisions and integrates only confirmed results', async t => {
+    const root = await mkdtemp(path.join(process.cwd(), '.wayfinder-parallel-test-'));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const folder = path.join(root, '.scratch', 'effort');
+    await mkdir(path.join(folder, 'issues'), { recursive: true });
+    await writeFile(path.join(folder, 'map.md'), [
+        '# Route', 'Workflow: wayfinder', 'Status: in progress', '',
+        '## Destination', 'A parallel decision route.', '',
+        '## Notes', '', '## Decisions so far', '', '## Fog', '', '## Out of scope', ''
+    ].join('\n'));
+    await writeFile(path.join(folder, 'issues', '01-first.md'), '# First\nType: task\nStatus: open\nBlocked by: None\n');
+    await writeFile(path.join(folder, 'issues', '02-second.md'), '# Second\nType: task\nStatus: open\nBlocked by: None\n');
+    await writeFile(path.join(folder, 'issues', '03-blocked.md'), '# Blocked\nType: task\nStatus: open\nBlocked by: 01\n');
+    let dispatch;
+    const board = createWorkbench(path.join(root, 'state.json'), async message => {
+        dispatch = message;
+        return { messageId: 'message', sessionId: message.acquireSessionId() };
+    }, { projectRoot: root });
+    await board.initialize();
+    let state = await board.createWork({
+        revision: (await board.getState()).revision, workflow: 'wayfinder', title: 'Route', context: 'Decide.'
+    });
+    const workId = state.createdId;
+    const input = stepId => ({ revision: state.revision, workId, stepId });
+    state = await board.startStep(input('chart'));
+    state = await board.completeStep({ ...input('chart'), confirmed: true, trackerFolder: '.scratch/effort' });
+    state = await board.choosePath({ ...input('chart'), nextStepId: 'parallel' });
+    state = await board.startStep(input('parallel'));
+    assert.match(dispatch.prompt, /01-first\.md/);
+    assert.match(dispatch.prompt, /02-second\.md/);
+    assert.match(dispatch.prompt, /subagent/i);
+    assert.doesNotMatch(dispatch.prompt, /03-blocked\.md/);
+    assert.match(await readFile(path.join(folder, 'issues', '01-first.md'), 'utf8'), /Status: claimed/);
+    assert.match(await readFile(path.join(folder, 'issues', '02-second.md'), 'utf8'), /Status: claimed/);
+    assert.match(await readFile(path.join(folder, 'issues', '03-blocked.md'), 'utf8'), /Status: open/);
+    const sessionId = state.items.find(work => work.id === workId).sessionId;
+    await board.submitWayfinderResult(sessionId, {
+        ticketSource: '.scratch/effort/issues/01-first.md', answer: 'Choose option A.'
+    });
+    await board.submitWayfinderResult(sessionId, {
+        ticketSource: '.scratch/effort/issues/02-second.md', answer: 'Choose option B.'
+    });
+    state = await board.getState();
+    assert.match(await readFile(path.join(folder, 'issues', '01-first.md'), 'utf8'), /Status: claimed/);
+    state = await board.completeStep({
+        ...input('parallel'), confirmed: true, notes: 'I confirm both.',
+        humanInput: 'I selected A and B.'
+    });
+    assert.equal(state.items.find(work => work.id === workId).currentStepId, 'chart');
+    assert.match(await readFile(path.join(folder, 'issues', '01-first.md'), 'utf8'), /Status: resolved/);
+    assert.match(await readFile(path.join(folder, 'issues', '02-second.md'), 'utf8'), /Status: resolved/);
+});
+
 test('Wayfinder claims a decision before dispatching its single-decision step', async t => {
     const root = await mkdtemp(path.join(process.cwd(), '.wayfinder-test-'));
     t.after(() => rm(root, { recursive: true, force: true }));

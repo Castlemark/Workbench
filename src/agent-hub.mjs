@@ -524,11 +524,13 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
             clientName: 'workbench', reasoningSummary, includeSubAgentStreamingEvents: true,
             tools: [...(agentBrowser?.tools ?? []), languageTool, ...(submitWayfinderResult ? [{
                 name: 'workbench_wayfinder_result',
-                description: 'Submit a proposed result for the Wayfinder decision claimed by this session. This does not resolve it; the user must confirm. Never edit tracker files directly.',
+                description: 'Submit a proposed result for a Wayfinder decision claimed by this session. For parallel runs, include the exact ticketSource. This does not resolve it; the user must confirm. Never edit tracker files directly.',
                 parameters: {
                     type: 'object', additionalProperties: false, required: ['answer'],
                     properties: {
                         answer: { type: 'string' },
+                        ticketSource: { type: 'string' },
+                        humanInput: { type: 'string' },
                         resolvedFog: { type: 'array', items: { type: 'string' } },
                         newTickets: { type: 'array', items: { type: 'object', additionalProperties: false,
                             required: ['title', 'question', 'type', 'blockedBy'], properties: {
