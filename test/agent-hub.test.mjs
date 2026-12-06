@@ -4373,6 +4373,18 @@ test('subagent communication summaries retain the target and distinguish reads f
     assert.equal(write.summary, 'Please continue.');
 });
 
+test('agent lifecycle notifications preserve only lifecycle metadata', () => {
+    const normalize = kind => normalizeEvent({
+        type: 'system.notification', data: { content: 'private notification text', kind }
+    });
+    assert.deepEqual(normalize({ type: 'agent_idle', agentId: 'worker', displayName: 'Worker' }).data,
+        { kind: 'agent_idle', agentId: 'worker' });
+    assert.deepEqual(normalize({ type: 'agent_completed', agentId: 'worker', status: 'failed' }).data,
+        { kind: 'agent_completed', agentId: 'worker', status: 'failed' });
+    assert.equal(normalize({ type: 'agent_completed', agentId: 'worker', status: 'unknown' }), null);
+    assert.equal(normalize({ type: 'shell_completed', shellId: 'shell' }), null);
+});
+
 test('subagent chat retains scoped prompts, summaries, bounded replies, and tool results', () => {
     const prompt = normalizeEvent({ type: 'user.message', agentId: 'sub', data: { content: 'Check the patch' } });
     assert.equal(prompt.agentId, 'sub');

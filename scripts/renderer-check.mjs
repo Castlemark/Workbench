@@ -3072,8 +3072,8 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
             && closing > collapsed && closing < expanded && Math.abs(foldedAgain - collapsed) < 1
             && result.fixedRight, JSON.stringify(result));
     }
-    const emit = (type, data, timestamp = new Date().toISOString()) => {
-        const next = { type, data, timestamp };
+    const emit = (type, data, timestamp = new Date().toISOString(), agentId) => {
+        const next = { type, data, timestamp, ...(agentId ? { agentId } : {}) };
         rows.push(next);
         publish(next);
     };
@@ -3200,9 +3200,9 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
         .filter(time => [${JSON.stringify(userTimestamp)}, ${JSON.stringify(assistantTimestamp)}].includes(time.dateTime))
         .map(time => time.querySelector('.chat-timestamp-relative').textContent)`), ['a day ago', 'a month ago']);
 
-    const delegate = (id, assignment = id, result) => {
+    const delegate = (id, assignment = id, result, agentId) => {
         if (assignment) emit('tool.execution_start', { toolCallId: id, toolName: 'task', title: 'task', summary: assignment });
-        emit('subagent.started', { toolCallId: id, name: 'runtime-profile', displayName: 'Runtime profile' });
+        emit('subagent.started', { toolCallId: id, name: 'runtime-profile', displayName: 'Runtime profile' }, undefined, agentId);
         if (assignment) emit('tool.execution_complete', { toolCallId: id, success: true, result });
     };
     const activeDelegates = (count, names) => until(`(() => {
@@ -3225,7 +3225,7 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
         })()`);
         await until(`document.querySelector('#subagent-preview:popover-open .subagent-preview-body')?.textContent.includes('Partial result to retain')`);
     };
-    delegate('Finished assignment', null);
+    delegate('Finished assignment', null, undefined, 'resumed-agent');
     delegate('Cancelled assignment');
     delegate('Failed assignment');
     delegate('Interrupted assignment');
@@ -3234,6 +3234,15 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
     emit('subagent.completed', { toolCallId: 'Finished assignment' });
     emit('subagent.completed', { toolCallId: 'Cancelled assignment', cancelled: true });
     emit('subagent.failed', { toolCallId: 'Failed assignment', error: 'Fixture failure' });
+    await activeDelegates(1, ['Interrupted assignment']);
+    emit('tool.execution_start', { toolCallId: 'resume-message', toolName: 'write_agent',
+        title: 'Writing to subagent', targetAgentId: 'resumed-agent', summary: 'Please continue.' });
+    emit('tool.execution_complete', { toolCallId: 'resume-message', success: true });
+    emit('user.message', { content: 'Please continue.' }, undefined, 'resumed-agent');
+    emit('tool.execution_start', { toolCallId: 'resumed-tool', toolName: 'view', title: 'Reading file' },
+        undefined, 'resumed-agent');
+    await activeDelegates(2, ['Interrupted assignment', 'Subagent']);
+    emit('system.notification', { kind: 'agent_idle', agentId: 'resumed-agent' });
     await activeDelegates(1, ['Interrupted assignment']);
     assert.deepEqual(await contents.executeJavaScript(`Array.from(
         document.querySelectorAll('#chat-log [data-launch-state]'), row =>
@@ -3510,6 +3519,19 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
     await assertDispatchLayout();
     await escape();
     await until(`!document.querySelector('#subagent-preview:popover-open') && document.querySelector('#chat-dialog').open`);
+    emit('user.message', { content: 'Continue again.' }, undefined, 'resumed-agent');
+    await activeDelegates(1, ['Subagent']);
+    emit('session.idle', {});
+    await activeDelegates(1, ['Subagent']);
+    await contents.executeJavaScript(`document.querySelector('#chat-close').click()`);
+    await open();
+    await activeDelegates(1, ['Subagent']);
+    emit('system.notification', { kind: 'agent_idle', agentId: 'other-agent' });
+    await activeDelegates(1, ['Subagent']);
+    emit('system.notification', { kind: 'agent_completed', agentId: 'resumed-agent', status: 'failed' });
+    await activeDelegates(0, []);
+    assert.equal(await contents.executeJavaScript(`Array.from(document.querySelectorAll('#chat-log [data-launch-state]'))
+        .find(row => row.querySelector('.chat-tool-summary')?.textContent === 'Subagent')?.dataset.launchState`), 'failed');
 
     const sdkOffer = { requestId: 'sdk-download', title: '.NET 10 SDK', reason: 'Roslyn needs an SDK.', source: 'Microsoft' };
     const sdkCard = '#chat-pending-requests .chat-card.download';

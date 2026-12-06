@@ -1,7 +1,7 @@
 {
   "format": "workbench-dashboard",
   "version": 2,
-  "revision": 327,
+  "revision": 330,
   "items": [
     {
       "id": "6507286d-4dbe-4813-af45-c872ca1dee2e",
@@ -690,9 +690,9 @@
       "id": "77c53f74-278d-404e-9f5e-bda64ff14eb4",
       "workflow": "feature",
       "title": "Add a Wayfinder workflow",
-      "updatedAt": "2026-12-06T17:59:09.071Z",
+      "updatedAt": "2026-12-06T18:51:37.575Z",
       "context": "\nOffer Wayfinder as a workflow users can select in Workbench. Make a proposal that i have to accept as to how the loop will look. My intention is that users should use this workflow when they need to define what needs to be accomplished to reach a goal. You may look online for resources, official and unnoficial\n\n",
-      "currentStepId": "tickets",
+      "currentStepId": "implement-spec",
       "history": [
         {
           "stepId": "shape",
@@ -705,27 +705,21 @@
           "nextStepId": "tickets",
           "confirmedAt": "2026-12-06T17:57:58.877Z",
           "notes": "Approved spec: .scratch/wayfinder/spec.md. Slice it into tickets next; it records the accepted loop, exclusions, concurrency constraints, reopening behavior, and testing seams.\n\nCommit on wayfinder: f50c52e4edbd3f921290460b8723bc1164807535. No implementation was performed."
+        },
+        {
+          "stepId": "tickets",
+          "nextStepId": "implement-spec",
+          "confirmedAt": "2026-12-06T17:59:09.035Z",
+          "notes": "Approved scope and testing seams: .scratch/wayfinder/spec.md. Tickets: .scratch/wayfinder/issues/. Ticket 01 is the initial unblocked frontier; follow each ticket's blocking edges.\n\nNo implementation was performed. Tickets committed on wayfinder: 093a1d2468e081976dd793855a70a95babe5f728."
         }
       ],
-      "status": "choosing",
-      "messageId": null,
+      "status": "awaiting-confirmation",
+      "messageId": "404510b9-b25b-4c2e-8024-894d245fd593",
       "error": null,
       "targetBranch": "main",
       "workflowBranch": "wayfinder",
       "sessionId": "71f653e1-8b3d-426c-8253-71f3bb25efe2",
-      "trackerFolder": ".scratch/wayfinder",
-      "chatRestore": {
-        "id": "86458830-84c2-4fc9-9020-a9280120cab0",
-        "sessionId": "71f653e1-8b3d-426c-8253-71f3bb25efe2",
-        "stepId": "tickets",
-        "status": "awaiting-confirmation",
-        "messageId": "c1c78b82-04ea-46a2-92c5-f44a65c21ef0",
-        "error": null
-      },
-      "pendingOutcome": {
-        "confirmedAt": "2026-12-06T17:59:09.035Z",
-        "notes": "Approved scope and testing seams: .scratch/wayfinder/spec.md. Tickets: .scratch/wayfinder/issues/. Ticket 01 is the initial unblocked frontier; follow each ticket's blocking edges.\n\nNo implementation was performed. Tickets committed on wayfinder: 093a1d2468e081976dd793855a70a95babe5f728."
-      }
+      "trackerFolder": ".scratch/wayfinder"
     }
   ]
 }
