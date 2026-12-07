@@ -3084,6 +3084,48 @@ test('Wayfinder refuses to claim a ticket with duplicate dependency declarations
     assert.equal(state.items.find(work => work.id === workId).wayfinderClaim.source, '.scratch/route/issues/02-second.md');
 });
 
+test('Wayfinder shows dropped tickets with malformed dependencies as closed', () => {
+    const groups = ticketGroups([
+        { number: 1, title: 'Dropped', status: 'out-of-scope', wayfinder: true, blockedBy: [], dependencyError: 'Multiple Blocked by declarations' },
+        { number: 2, title: 'Invalidated', status: 'invalidated', wayfinder: true, blockedBy: [], dependencyError: 'Multiple Blocked by declarations' },
+        { number: 3, title: 'Dependent', status: 'open', wayfinder: true, blockedBy: [1] }
+    ]);
+    assert.deepEqual(groups.dropped.map(ticket => ticket.number), [1, 2]);
+    assert.deepEqual(groups.blocked.map(ticket => ticket.number), [3]);
+});
+
+test('Wayfinder finishes with invalidated or out-of-scope tickets with malformed dependencies', async t => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'workbench-wayfinder-dropped-'));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const folder = path.join(root, '.scratch', 'route');
+    await mkdir(path.join(folder, 'issues'), { recursive: true });
+    await writeFile(path.join(folder, 'map.md'), [
+        '# Route', 'Workflow: wayfinder', 'Status: in progress', '',
+        '## Destination', 'Decide.', '', '## Notes', '', '## Decisions so far', '',
+        '## Fog', '', '## Out of scope', 'Implementation.'
+    ].join('\n'));
+    const decision = path.join(folder, 'issues', '01-decision.md');
+    const resolved = blocked => `# Decision\nType: task\nStatus: resolved\nBlocked by: ${blocked}\n\n## Answer\nDone.\n`;
+    await writeFile(decision, resolved('02'));
+    await writeFile(path.join(folder, 'issues', '02-dropped.md'),
+        '# Dropped\nType: task\nStatus: out-of-scope\nBlocked by: None\nBlocked by: 03\n');
+    await writeFile(path.join(folder, 'issues', '03-invalidated.md'),
+        '# Invalidated\nType: task\nStatus: invalidated\nBlocked by: None\nBlocked by: 02\n');
+    const board = createWorkbench(path.join(root, 'state.json'), async message =>
+        ({ messageId: 'message', sessionId: message.acquireSessionId() }), { projectRoot: root });
+    await board.initialize();
+    let state = await board.createWork({ revision: (await board.getState()).revision,
+        workflow: 'wayfinder', title: 'Route', context: 'Decide.' });
+    const workId = state.createdId;
+    const input = () => ({ revision: state.revision, workId, stepId: 'chart' });
+    state = await board.startStep(input());
+    state = await board.completeStep({ ...input(), confirmed: true, trackerFolder: '.scratch/route' });
+    await assert.rejects(board.finishWorkflow(input()), { code: 'WAYFINDER_ROUTE_BLOCKED' });
+    await writeFile(decision, resolved('None'));
+    state = await board.finishWorkflow(input());
+    assert.equal(state.items.find(work => work.id === workId).currentStepId, null);
+});
+
 test('Wayfinder cannot finish while a resolved ticket has duplicate dependency declarations', async t => {
     const root = await mkdtemp(path.join(os.tmpdir(), 'workbench-wayfinder-finish-dependencies-'));
     t.after(() => rm(root, { recursive: true, force: true }));

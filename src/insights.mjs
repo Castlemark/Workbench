@@ -52,6 +52,7 @@ export function ticketLabel(number) {
 export function ticketStatuses(tickets) {
     const byNumber = new Map(tickets.filter(ticket => Number.isInteger(ticket.number)).map(ticket => [ticket.number, ticket]));
     return tickets.map(ticket => {
+        if (ticket.wayfinder && droppedStatuses.has(ticket.status)) return { ticket, status: 'dropped', waitingOn: [] };
         if (ticket.dependencyError) return { ticket, status: 'blocked', waitingOn: [] };
         if (ticket.wayfinder ? ticket.status === 'resolved' : isDoneStatus(ticket.status)) {
             return { ticket, status: 'done', waitingOn: [] };

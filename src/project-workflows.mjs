@@ -212,8 +212,8 @@ export function wayfinderRouteClear(project) {
         || project.wayfinderFog.replace(/<!--[\s\S]*?-->/g, '').trim()) return false;
     const byNumber = new Map((project.tickets ?? []).filter(ticket => Number.isInteger(ticket.number)).map(ticket => [ticket.number, ticket]));
     return (project.tickets ?? []).every(ticket => {
-        if (ticket.dependencyError) return false;
         if (wayfinderDroppedStatuses.has(ticket.status)) return true;
+        if (ticket.dependencyError) return false;
         if (ticket.status !== 'resolved') return false;
         return (ticket.blockedBy ?? []).every(number => byNumber.get(number)?.status === 'resolved');
     });
