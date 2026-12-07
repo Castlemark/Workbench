@@ -194,6 +194,9 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
     const decisions = createDecisionLifecycle({
         scan, commit, clearJournal: folder => clearWayfinderJournal(projectRoot, folder),
         commitDecision: commitWayfinderDecision,
+        withTracker: (folder, operation) => withWayfinderLock(projectRoot, folder, operation),
+        claimTicket: (project, source, owner, validateTicket) => claimWayfinderTicket(projectRoot, project, source, owner, validateTicket),
+        eligibleTickets: eligibleWayfinderTickets, humanInputRequired: wayfinderHumanInputRequired,
         resolve: (project, claim, result) => resolveWayfinderTicket(projectRoot, project, claim.source, result.answer, {
             ...result, owner: claim.owner, expectedContents: claim.contents, humanInput: claim.humanInput,
             deferJournalCleanup: true
@@ -591,52 +594,12 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
             work.status = 'sending';
             work.deliveryAttemptId = randomUUID();
             work.deliverySessionId = input.session === 'continue' && step.id !== 'parallel' ? work.sessionId : randomUUID();
-            if (work.workflow === 'wayfinder' && step.id === 'one') {
+            if (work.workflow === 'wayfinder' && ['one', 'parallel'].includes(step.id)) {
                 const project = linkProjects(state.items, await scan()).projectByWork.get(work.id);
-                requireValue(project, 'Link a Wayfinder tracker before starting a decision.', 'INVALID_STEP');
-                requireValue(!work.wayfinderClaim, work.wayfinderClaim ? claimRecoveryMessage(work.wayfinderClaim) : '', 'TRACKER_CONFLICT');
-                let humanRequired;
-                let humanInput;
-                const claimed = await withWayfinderLock(projectRoot, project.folder, current =>
-                    claimWayfinderTicket(projectRoot, current, input.ticketSource, work.deliveryAttemptId, ticket => {
-                        humanRequired = wayfinderHumanInputRequired(ticket);
-                        humanInput = input.humanInputs?.[ticket.source];
-                    }));
-                work.trackerFolder = project.folder;
-                work.wayfinderClaim = { source: claimed.source, owner: work.deliveryAttemptId,
-                    sessionId: work.deliverySessionId, contents: claimed.contents, originalContents: claimed.originalContents,
-                    newSession: input.session !== 'continue', humanRequired,
-                    ...(humanInput ? { humanInput } : {}) };
-            }
-            if (work.workflow === 'wayfinder' && step.id === 'parallel') {
-                const project = linkProjects(state.items, await scan()).projectByWork.get(work.id);
-                requireValue(project, 'Link a Wayfinder tracker before starting a parallel decision run.', 'INVALID_STEP');
-                requireValue(!work.wayfinderParallelClaims, 'Recover the active parallel decision claims before retrying.', 'TRACKER_CONFLICT');
-                work.trackerFolder = project.folder;
-                const eligible = eligibleWayfinderTickets(project);
-                requireValue(eligible.length, 'There are no ready, unblocked, unclaimed Wayfinder tickets.', 'INVALID_STEP');
-                requireValue(eligible.length <= 50, 'At most 50 decisions can be dispatched in a batch.', 'INVALID_STEP');
-                const claims = [];
-                const failures = [];
-                await withWayfinderLock(projectRoot, project.folder, async current => {
-                    for (const { ticket } of eligibleWayfinderTickets(current)) {
-                        const humanInput = input.humanInputs?.[ticket.source];
-                        const humanRequired = wayfinderHumanInputRequired(ticket);
-                        try {
-                            const claimed = await claimWayfinderTicket(projectRoot, current, ticket.source, work.deliveryAttemptId);
-                            claims.push({ source: claimed.source, owner: work.deliveryAttemptId,
-                                sessionId: claims.length ? randomUUID() : work.deliverySessionId, contents: claimed.contents,
-                                status: 'pending', ...(humanInput ? { humanInput } : {}), humanRequired });
-                        } catch (error) {
-                            failures.push({ source: ticket.source,
-                                message: String(error?.message || error).slice(0, 4000) });
-                        }
-                    }
-                });
-                requireValue(claims.length, 'No independent decisions could be claimed safely.', 'CLAIM_FAILED');
-                work.wayfinderParallelClaims = claims;
-                work.wayfinderParallelFailures = failures;
-                work.wayfinderParallelResults = {};
+                requireValue(project, `Link a Wayfinder tracker before starting ${step.id === 'parallel' ? 'a parallel decision run' : 'a decision'}.`, 'INVALID_STEP');
+                if (work.wayfinderClaim && step.id === 'one')
+                    throw new WorkbenchError('TRACKER_CONFLICT', claimRecoveryMessage(work.wayfinderClaim));
+                await decisions.claim(work, project, input);
             }
             work.updatedAt = new Date().toISOString();
             try {

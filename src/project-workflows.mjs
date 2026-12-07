@@ -2,7 +2,7 @@ import { lstat, mkdir, open, readdir, readFile, writeFile, rename, unlink, rmdir
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { inferWorkflowProgress, workflowFor } from './workflows.mjs';
-import { isDoneStatus, parseBlockers, ticketNumber, readyWayfinderTickets } from './insights.mjs';
+import { isDoneStatus, isDroppedStatus, parseBlockers, ticketNumber, readyWayfinderTickets, unresolvedWayfinderDependencies } from './insights.mjs';
 import { replaceFileAtomically } from './atomic-file.mjs';
 import { WorkbenchError } from './errors.mjs';
 
@@ -207,7 +207,6 @@ export async function readProjectDocument(root, source) {
     return readFile(file, 'utf8');
 }
 
-const wayfinderDroppedStatuses = new Set(["won't do", 'wontfix', 'invalidated', 'out-of-scope', 'out of scope', 'closed']);
 const markdownPath = value => value.split('/').map(part => encodeURIComponent(part).replace(/[!'()*]/g,
     character => `%${character.charCodeAt(0).toString(16).toUpperCase()}`)).join('/');
 
@@ -217,10 +216,10 @@ export function wayfinderRouteClear(project) {
         || project.wayfinderFog.replace(/<!--[\s\S]*?-->/g, '').trim()) return false;
     const byNumber = new Map((project.tickets ?? []).filter(ticket => Number.isInteger(ticket.number)).map(ticket => [ticket.number, ticket]));
     return (project.tickets ?? []).every(ticket => {
-        if (wayfinderDroppedStatuses.has(ticket.status)) return true;
+        if (isDroppedStatus(ticket.status)) return true;
         if (ticket.dependencyError) return false;
         if (ticket.status !== 'resolved') return false;
-        return (ticket.blockedBy ?? []).every(number => byNumber.get(number)?.status === 'resolved');
+        return !unresolvedWayfinderDependencies(ticket, byNumber).length;
     });
 }
 
@@ -355,6 +354,16 @@ function updateSection(contents, heading, update) {
     const next = remainder.search(/^##[ \t]+/m);
     const end = next < 0 ? contents.length : start + next;
     return contents.slice(0, start) + update(contents.slice(start, end)) + contents.slice(end);
+}
+
+function appendMapEntries(contents, heading, entries) {
+    return updateSection(contents, heading, body =>
+        `${body.trimEnd()}${body.trim() ? '\n' : ''}${entries.join('\n')}\n\n`);
+}
+
+function decisionLink(ticket, folder) {
+    const relative = ticket.source.slice(folder.length + 1);
+    return `[${String(ticket.number ?? 0).padStart(2, '0')}: ${ticket.title}](${markdownPath(relative)})`;
 }
 
 async function writeWayfinderChanges(root, folder, changes, { deferJournalCleanup = false, failure } = {}) {
@@ -514,8 +523,8 @@ export async function recordWayfinderResearchResult(root, folder, ticketSource, 
         const artifactTarget = await trackerFile(root, artifactPath);
         if (artifactTarget.stat.size > 1000000 || !(await readFile(artifactTarget.file, 'utf8')).trim())
             throw new WorkbenchError('INVALID_INPUT', 'The research artifact must be nonempty and at most 1 MB.');
-        if ((original.blockedBy ?? []).some(number =>
-            project.tickets.find(ticket => ticket.number === number)?.status !== 'resolved'))
+        if (original.dependencyError || unresolvedWayfinderDependencies(original,
+            new Map(project.tickets.map(ticket => [ticket.number, ticket]))).length)
             throw new WorkbenchError('TRACKER_CONFLICT', 'A research prerequisite is no longer resolved.');
 
         let ticketAfter = replaceHeaderStatus(before, 'resolved', ticketSource)
@@ -525,10 +534,9 @@ export async function recordWayfinderResearchResult(root, folder, ticketSource, 
 
         const mapTarget = await trackerFile(root, project.source);
         const mapBefore = await readFile(mapTarget.file, 'utf8');
-        const ticketLink = `[${String(original.number ?? 0).padStart(2, '0')}: ${original.title}](${markdownPath(ticketSource.replace(/^\.scratch\/[^/]+\//, ''))})`;
+        const ticketLink = decisionLink(original, project.folder);
         const artifactLink = `[${path.posix.basename(artifactPath)}](findings/${markdownPath(path.posix.basename(artifactPath))})`;
-        const mapAfter = updateSection(mapBefore, 'Decisions so far', body =>
-            `${body.trimEnd()}${body.trim() ? '\n' : ''}- ${ticketLink} — ${findings.trim()} (${artifactLink})\n\n`);
+        const mapAfter = appendMapEntries(mapBefore, 'Decisions so far', [`- ${ticketLink} — ${findings.trim()} (${artifactLink})`]);
 
         const changes = [
             { file: mapTarget.file, source: project.source, before: mapBefore, after: mapAfter },
@@ -571,8 +579,7 @@ export async function resolveWayfinderTicket(root, project, ticketSource, answer
         || options.expectedContents !== ticketBefore)
         throw new WorkbenchError('TRACKER_CONFLICT', `Ticket ${ticketSource} changed or belongs to another decision run.`);
     const byNumber = new Map(project.tickets.map(ticket => [ticket.number, ticket]));
-    if (original.dependencyError || (original.blockedBy ?? []).some(number =>
-        byNumber.get(number)?.dependencyError || byNumber.get(number)?.status !== 'resolved'))
+    if (original.dependencyError || unresolvedWayfinderDependencies(original, byNumber).length)
         throw new WorkbenchError('TRACKER_CONFLICT', 'A prerequisite is no longer resolved.');
     if (!/(^|\r?\n)(?:\*\*)?Status:(?:\*\*)?[ \t]*claimed\s*(?:\r?\n|$)/mi.test(ticketBefore)) {
         throw new WorkbenchError('TRACKER_CONFLICT',
@@ -595,17 +602,14 @@ export async function resolveWayfinderTicket(root, project, ticketSource, answer
         }
         return body;
     });
-    const decision = `- [${String(original.number ?? 0).padStart(2, '0')}: ${original.title}](${ticketSource.replace(/^\.scratch\/[^/]+\//, '')}) — ${answer.trim()}`;
-    mapAfter = updateSection(mapAfter, 'Decisions so far', body =>
-        `${body.trimEnd()}${body.trim() ? '\n' : ''}${decision}\n\n`);
+    const decision = `- ${decisionLink(original, project.folder)} — ${answer.trim()}`;
+    mapAfter = appendMapEntries(mapAfter, 'Decisions so far', [decision]);
     const scopeTickets = [...new Set(options.outOfScopeTicketSources ?? [])].map(source =>
         project.tickets.find(ticket => ticket.source === source));
     if (scopeTickets.length) {
-        const decisionLink = `[${String(original.number).padStart(2, '0')}: ${original.title}](${ticketSource.replace(/^\.scratch\/[^/]+\//, '')})`;
         const entries = scopeTickets.map(ticket =>
-            `- [${String(ticket.number).padStart(2, '0')}: ${ticket.title}](${ticket.source.replace(/^\.scratch\/[^/]+\//, '')}) — Out of scope; see ${decisionLink}.`);
-        mapAfter = updateSection(mapAfter, 'Out of scope', body =>
-            `${body.trimEnd()}${body.trim() ? '\n' : ''}${entries.join('\n')}\n\n`);
+            `- ${decisionLink(ticket, project.folder)} — Out of scope; see ${decisionLink(original, project.folder)}.`);
+        mapAfter = appendMapEntries(mapAfter, 'Out of scope', entries);
     }
     const newTickets = options.newTickets ?? options.newQuestions ?? [];
     const newLinks = [];
@@ -625,7 +629,7 @@ export async function resolveWayfinderTicket(root, project, ticketSource, answer
             newLinks.push({ source: source.replace(/^\.scratch\/[^/]+\//, ''), title, number, sourceAbsolute: source,
                 type: ['research', 'prototype', 'grilling', 'task'].includes(String(entry.type).toLowerCase())
                     ? String(entry.type).toLowerCase() : 'task',
-                blockers: Array.isArray(entry.blockedBy) ? entry.blockedBy.join(', ') : 'None',
+                blockers: entry.blockedBy.length ? entry.blockedBy.join(', ') : 'None',
                 question: String(entry.question ?? entry.title).trim() });
         }
     }

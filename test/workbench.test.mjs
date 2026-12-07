@@ -1680,7 +1680,8 @@ test('Wayfinder indexes answers without dropping existing decisions or unrelated
         resolvedFog: ['Which cache boundary should be used?'],
         newTickets: [
             { title: 'Select eviction policy', type: 'research', question: 'Which policy?', blockedBy: [1] },
-            { title: 'Measure capacity', type: 'task', question: 'What capacity?', blockedBy: [3] }
+            { title: 'Measure capacity', type: 'task', question: 'What capacity?', blockedBy: [3] },
+            { title: 'Independent question', type: 'task', question: 'Which option?', blockedBy: [] }
         ],
         outOfScopeTicketSources: ['.scratch/wayfinder-ticket/issues/02-option-b.md']
     };
@@ -1722,6 +1723,12 @@ test('Wayfinder indexes answers without dropping existing decisions or unrelated
     const newTicket = await readFile(path.join(folder, 'issues', '03-select-eviction-policy.md'), 'utf8');
     assert.match(newTicket, /Status: open/);
     assert.match(newTicket, /Blocked by: 1/);
+    const independent = state.items[0].project.tickets.find(ticket => ticket.title === 'Independent question');
+    assert.deepEqual(independent.blockedBy, []);
+    assert.equal(independent.dependencyError, undefined);
+    state = await board.choosePath({ ...operationForOne(), nextStepId: 'one' });
+    state = await board.startStep({ ...operationForOne(), ticketSource: independent.source });
+    assert.equal(state.items[0].wayfinderClaim.source, independent.source);
 
 });
 

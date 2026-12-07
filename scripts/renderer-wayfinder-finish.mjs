@@ -212,6 +212,13 @@ async function runChartFallback(desktopWindow) {
         state = await board.getState();
         assert.equal(state.items.find(item => item.id === workId).trackerFolder, '.scratch/route');
         await until(`document.querySelector('#active-content').textContent.includes('Missing section: Fog.')`);
+        await until(`document.querySelector('#active-content .node-tickets .ticket-state')`);
+        assert.equal(await contents.executeJavaScript(`document.querySelector('#active-content .node-tickets .ticket-state').textContent`), 'To do');
+        await contents.executeJavaScript(`document.querySelector('#active-content .open-chat').click()`);
+        await until(`document.querySelector('#chat-dialog').open && document.querySelector('#chat-tickets .ticket-state')`);
+        assert.equal(await contents.executeJavaScript(`document.querySelector('#chat-tickets .ticket-state').textContent`), 'To do');
+        await contents.executeJavaScript(`document.querySelector('#chat-close').click()`);
+        await until(`!document.querySelector('#chat-dialog').open`);
         assert.equal(await contents.executeJavaScript(`Boolean(document.querySelector('button.graph-end.candidate'))`), false);
         state = await board.createWork({ revision: state.revision, workflow: 'wayfinder',
             title: 'Clear route', context: 'Already decided.' });

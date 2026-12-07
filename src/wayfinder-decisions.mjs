@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { requireValue } from './errors.mjs';
 
 export function recordDecisionResult(state, sessionId, input) {
@@ -37,8 +38,52 @@ export function recordDecisionSessionEvent(work, sessionId, event) {
     return true;
 }
 
-export function createDecisionLifecycle({ scan, resolve, commit, commitDecision, clearJournal }) {
+export function createDecisionLifecycle({ scan, resolve, commit, commitDecision, clearJournal, withTracker, claimTicket, eligibleTickets, humanInputRequired }) {
     return {
+        async claim(work, project, input) {
+            const parallel = work.currentStepId === 'parallel';
+            if (!parallel) {
+                requireValue(!work.wayfinderClaim, 'Recover the active decision claim before retrying.', 'TRACKER_CONFLICT');
+                let humanRequired;
+                let humanInput;
+                const claimed = await withTracker(project.folder, current =>
+                    claimTicket(current, input.ticketSource, work.deliveryAttemptId, ticket => {
+                        humanRequired = humanInputRequired(ticket);
+                        humanInput = input.humanInputs?.[ticket.source];
+                    }));
+                work.trackerFolder = project.folder;
+                work.wayfinderClaim = { source: claimed.source, owner: work.deliveryAttemptId,
+                    sessionId: work.deliverySessionId, contents: claimed.contents, originalContents: claimed.originalContents,
+                    newSession: input.session !== 'continue', humanRequired,
+                    ...(humanInput ? { humanInput } : {}) };
+                return;
+            }
+            requireValue(!work.wayfinderParallelClaims, 'Recover the active parallel decision claims before retrying.', 'TRACKER_CONFLICT');
+            work.trackerFolder = project.folder;
+            const eligible = eligibleTickets(project);
+            requireValue(eligible.length, 'There are no ready, unblocked, unclaimed Wayfinder tickets.', 'INVALID_STEP');
+            requireValue(eligible.length <= 50, 'At most 50 decisions can be dispatched in a batch.', 'INVALID_STEP');
+            const claims = [];
+            const failures = [];
+            await withTracker(project.folder, async current => {
+                for (const { ticket } of eligibleTickets(current)) {
+                    const humanInput = input.humanInputs?.[ticket.source];
+                    const humanRequired = humanInputRequired(ticket);
+                    try {
+                        const claimed = await claimTicket(current, ticket.source, work.deliveryAttemptId);
+                        claims.push({ source: claimed.source, owner: work.deliveryAttemptId,
+                            sessionId: claims.length ? randomUUID() : work.deliverySessionId, contents: claimed.contents,
+                            status: 'pending', ...(humanInput ? { humanInput } : {}), humanRequired });
+                    } catch (error) {
+                        failures.push({ source: ticket.source, message: String(error?.message || error).slice(0, 4000) });
+                    }
+                }
+            });
+            requireValue(claims.length, 'No independent decisions could be claimed safely.', 'CLAIM_FAILED');
+            work.wayfinderParallelClaims = claims;
+            work.wayfinderParallelFailures = failures;
+            work.wayfinderParallelResults = {};
+        },
         async integrateParallel(state, work, project) {
             const failures = [...(work.wayfinderParallelFailures ?? [])];
             const commitWarnings = [];

@@ -15,6 +15,7 @@ import { readHandoffDraft } from './markdown.mjs';
 import { loadProjectFile } from './renderer-request.mjs';
 import { createMotionVisibilityObserver, motionAllowed } from './motion.mjs';
 import { readyWayfinderTickets, workflowDisplayName } from './insights.mjs';
+import { configureWayfinderRecovery } from './wayfinder-recovery.mjs';
 
 const $ = selector => document.querySelector(selector);
 const resumePrompt = 'Continue where you left off. If applicable, restart cancelled subagents so they may continue their work';
@@ -2081,53 +2082,6 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
         }
     };
 
-    function configureRecovery(work, workflow, recoveryActions) {
-        const recovery = $('#chat-wayfinder-recovery');
-        const recoveryResult = $('#chat-wayfinder-recovery-result');
-        const clearJournal = $('#chat-wayfinder-clear-journal');
-        const recoverClaimButton = $('#chat-wayfinder-recover-claim');
-        recovery.hidden = workflow.id !== 'wayfinder' || !work.trackerFolder || !recoveryActions;
-        recovery.open = false;
-        recoveryResult.textContent = '';
-        clearJournal.hidden = true;
-        recoverClaimButton.hidden = true;
-        $('#chat-wayfinder-inspect-recovery').onclick = async () => {
-            clearJournal.hidden = true;
-            recoverClaimButton.hidden = true;
-            recoveryResult.textContent = '';
-            try {
-                const result = await recoveryActions.inspect();
-                const journal = result.journal;
-                const claimText = result.claims.length
-                    ? ` Claims: ${result.claims.map(claim => `${claim.source} (owner ${claim.owner}, session ${claim.sessionId})`).join(', ')}.`
-                    : ' No dashboard claims.';
-                recoveryResult.textContent = (journal.status === 'none' ? 'No recovery journal found.'
-                    : journal.status === 'rolled-back' ? 'All journaled files match their original contents.'
-                    : 'Journaled files require manual recovery.')
-                    + (journal.changes?.length ? ` Files: ${journal.changes.map(change => `${change.source} (${change.state})`).join(', ')}.` : '')
-                    + claimText;
-                clearJournal.hidden = journal.status !== 'rolled-back';
-                recoverClaimButton.hidden = !result.rejectedClaim;
-                recoverClaimButton.onclick = async () => {
-                    if (!window.confirm('Restore this rejected claim to its original ticket contents?')) return;
-                    try {
-                        await recoveryActions.recoverClaim(result.claims[0].owner);
-                        recoverClaimButton.hidden = true;
-                        recoveryResult.textContent = 'Rejected claim restored.';
-                    } catch (error) { showError(error.message); }
-                };
-                clearJournal.onclick = async () => {
-                    if (!window.confirm('Clear this journal? All recorded files must still match their original contents.')) return;
-                    try {
-                        await recoveryActions.clear(journal.fingerprint);
-                        clearJournal.hidden = true;
-                        recoveryResult.textContent = `Rolled-back journal cleared.${claimText}`;
-                    } catch (error) { showError(error.message); }
-                };
-            } catch (error) { showError(error.message); }
-        };
-    }
-
     async function openStart({ work, step, workflow, prompt, start, checkSession, recovery, finish: onFinish, setup = false,
         presentation = 'modal', needsBranch = false }) {
         const previousStepId = work.status === 'choosing' ? work.currentStepId : work.history?.at(-1)?.stepId;
@@ -2140,7 +2094,7 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
         finish = !context.readOnly && onFinish ? { ...onFinish, status: 'awaiting-confirmation' } : null;
         prepare(work, step, workflow);
         $('#chat-start').hidden = false;
-        configureRecovery(work, workflow, recovery);
+        configureWayfinderRecovery(dialog, work, workflow, recovery, showError);
         const ticketRow = $('#chat-wayfinder-ticket');
         const ticketChoice = $('#chat-wayfinder-ticket-choice');
         ticketRow.hidden = workflow.id !== 'wayfinder' || step.id !== 'one';
@@ -2180,7 +2134,7 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
         context = { workId: work.id, workflowId: workflow.id, stepId: step?.id, sessionId: work.sessionId, starting: false, readOnly, setup, presentation, batchParent, recovery };
         finish = readOnly ? null : onFinish ?? null;
         prepare(work, step, workflow);
-        configureRecovery(work, workflow, recovery);
+        configureWayfinderRecovery(dialog, work, workflow, recovery, showError);
         syncRestore(work);
         $('#chat-start').hidden = true;
         $('#chat-session-choice').hidden = true;

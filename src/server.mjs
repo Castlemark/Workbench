@@ -29,6 +29,7 @@ const assets = {
     '/setup-panel.mjs': ['setup-panel.mjs', 'text/javascript; charset=utf-8'],
     '/dashboard-refresh.mjs': ['dashboard-refresh.mjs', 'text/javascript; charset=utf-8'],
     '/workflow-completion.mjs': ['workflow-completion.mjs', 'text/javascript; charset=utf-8'],
+    '/wayfinder-recovery.mjs': ['wayfinder-recovery.mjs', 'text/javascript; charset=utf-8'],
     '/chat.mjs': ['chat.mjs', 'text/javascript; charset=utf-8'],
     '/chat-session.mjs': ['chat-session.mjs', 'text/javascript; charset=utf-8'],
     '/chat-requests.mjs': ['chat-requests.mjs', 'text/javascript; charset=utf-8'],

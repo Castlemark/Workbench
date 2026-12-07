@@ -72,6 +72,11 @@ const ticketStatePaths = {
     dropped: 'M 3.5 3.5 L 10.5 10.5 M 10.5 3.5 L 3.5 10.5'
 };
 
+const ticketStateLabels = {
+    ready: 'To do', blocked: 'To do (blocked)', active: 'Doing',
+    failed: 'Failed / interrupted', done: 'Done', dropped: 'Closed'
+};
+
 function paintTicketStatus(status, state, label) {
     const icon = svgElement('svg', { viewBox: '0 0 14 14', 'aria-hidden': 'true' });
     icon.append(svgElement('path', { d: ticketStatePaths[state] }));
@@ -617,7 +622,7 @@ export function createTicketGraph(panel, attachPreview, openSession) {
                 node.classList.toggle('current', state === 'active');
                 node.classList.toggle('done', state === 'done' || state === 'dropped');
                 node.classList.toggle('locked', !['active', 'done', 'dropped'].includes(state));
-                paintTicketStatus(status, state, { ready: 'To do', blocked: 'To do (blocked)', active: 'Doing', failed: 'Failed / interrupted', done: 'Done', dropped: 'Closed' }[state]);
+                paintTicketStatus(status, state, ticketStateLabels[state]);
                 if (live && panel.open && previous && motionAllowed()) {
                     entry.stateAnimation = node.animate([{ opacity: .55 }, { opacity: 1 }], foldTiming(node));
                 }
@@ -775,7 +780,7 @@ export function renderGraph(workflow, work, { onStart, onResume, onChoose, activ
                     item.className = state === 'done' ? 'ticket-done' : state === 'dropped' ? 'ticket-closed' : '';
                     const status = document.createElement('span');
                     status.className = 'ticket-state';
-                    paintTicketStatus(status, state, ticket.status);
+                    paintTicketStatus(status, state, ticket.wayfinder ? ticketStateLabels[state] : ticket.status);
                     if (state === 'blocked') status.title = blockerText({ ...ticket, waitingOn });
                     item.append(documentLink(ticket), status);
                     list.append(item);

@@ -4,6 +4,11 @@ const activeStatuses = new Set(['in-progress', 'in progress', 'claimed', 'pendin
 const failedStatuses = new Set(['failed', 'interrupted']);
 const droppedStatuses = new Set(["won't do", 'wontfix', 'invalidated', 'out-of-scope', 'out of scope', 'closed']);
 const waitingStatuses = new Set(['needs-triage', 'needs-info']);
+const wayfinderReadyStatuses = new Set(['open', 'ready', 'ready-for-agent', 'ready-for-human']);
+
+export const isDroppedStatus = status => droppedStatuses.has(status);
+export const unresolvedWayfinderDependencies = (ticket, byNumber) => (ticket.blockedBy ?? [])
+    .filter(number => byNumber.get(number)?.dependencyError || byNumber.get(number)?.status !== 'resolved');
 
 export const workflowDisplayName = workflow => `${workflow.title}${workflow.experimental ? ' (Experimental)' : ''}`;
 
@@ -15,8 +20,8 @@ export function readyWayfinderTickets(tickets = []) {
     for (const ticket of tickets) {
         if (Number.isInteger(ticket.number) && !byNumber.has(ticket.number)) byNumber.set(ticket.number, ticket);
     }
-    return tickets.filter(ticket => !ticket.dependencyError && ['open', 'ready', 'ready-for-agent', 'ready-for-human'].includes(ticket.status)
-        && (ticket.blockedBy ?? []).every(number => !byNumber.get(number)?.dependencyError && byNumber.get(number)?.status === 'resolved'))
+    return tickets.filter(ticket => !ticket.dependencyError && wayfinderReadyStatuses.has(ticket.status)
+        && !unresolvedWayfinderDependencies(ticket, byNumber).length)
         .sort((left, right) => (left.number ?? Infinity) - (right.number ?? Infinity));
 }
 
@@ -59,12 +64,12 @@ export function ticketLabel(number) {
 export function ticketStatuses(tickets) {
     const byNumber = new Map(tickets.filter(ticket => Number.isInteger(ticket.number)).map(ticket => [ticket.number, ticket]));
     return tickets.map(ticket => {
-        if (ticket.wayfinder && droppedStatuses.has(ticket.status)) return { ticket, status: 'dropped', waitingOn: [] };
+        if (ticket.wayfinder && isDroppedStatus(ticket.status)) return { ticket, status: 'dropped', waitingOn: [] };
         if (ticket.dependencyError) return { ticket, status: 'blocked', waitingOn: [] };
         if (ticket.wayfinder ? ticket.status === 'resolved' : isDoneStatus(ticket.status)) {
             return { ticket, status: 'done', waitingOn: [] };
         }
-        if (droppedStatuses.has(ticket.status)) {
+        if (isDroppedStatus(ticket.status)) {
             return { ticket, status: 'dropped', waitingOn: [] };
         }
         if (activeStatuses.has(ticket.status)) {
@@ -73,10 +78,10 @@ export function ticketStatuses(tickets) {
         if (failedStatuses.has(ticket.status)) {
             return { ticket, status: 'failed', waitingOn: [] };
         }
-        const waitingOn = (ticket.blockedBy ?? []).filter(number => ticket.wayfinder
-            ? byNumber.get(number)?.dependencyError || byNumber.get(number)?.status !== 'resolved' : !isDoneStatus(byNumber.get(number)?.status));
+        const waitingOn = ticket.wayfinder ? unresolvedWayfinderDependencies(ticket, byNumber)
+            : (ticket.blockedBy ?? []).filter(number => !isDoneStatus(byNumber.get(number)?.status));
         return { ticket, status: waitingOn.length || waitingStatuses.has(ticket.status)
-            || (ticket.wayfinder && !['open', 'ready', 'ready-for-agent', 'ready-for-human'].includes(ticket.status))
+            || (ticket.wayfinder && !wayfinderReadyStatuses.has(ticket.status))
             ? 'blocked' : 'ready', waitingOn };
     });
 }
