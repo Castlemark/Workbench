@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { projectGraph, ticketLayout } from '../src/graph.mjs';
+import { graphRenderKey, projectGraph, ticketLayout } from '../src/graph.mjs';
 import { workflows } from '../src/workflows.mjs';
 
 function pathPoints(d) {
@@ -65,6 +65,19 @@ test('the resumed Wayfinder graph hides completion for mapped work but keeps the
 
     const noMap = projectGraph(wayfinder, { ...work, trackerFolder: undefined, project: undefined, pendingOutcome: {} });
     assert.equal(noMap.end.choice, 'Clear route; no map needed');
+});
+
+test('Wayfinder graph cache changes when route clarity or research changes the finish choice', () => {
+    const workflow = workflows.find(item => item.id === 'wayfinder');
+    const work = { workflow: 'wayfinder', trackerFolder: '.scratch/route', status: 'choosing', currentStepId: 'chart',
+        pendingOutcome: {}, history: [], project: { source: '.scratch/route/map.md', tickets: [], wayfinderRouteClear: false } };
+    const clear = { ...work, project: { ...work.project, wayfinderRouteClear: true } };
+    const researching = { ...clear, wayfinderResearch: [{ source: 'research', status: 'running' }] };
+    assert.equal(projectGraph(workflow, work).end.choice, null);
+    assert.notEqual(projectGraph(workflow, clear).end.choice, null);
+    assert.equal(projectGraph(workflow, researching).end.choice, null);
+    assert.notEqual(graphRenderKey(workflow, work), graphRenderKey(workflow, clear));
+    assert.notEqual(graphRenderKey(workflow, clear), graphRenderKey(workflow, researching));
 });
 
 function crossingCount(edges) {

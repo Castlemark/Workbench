@@ -676,9 +676,14 @@ replacing files, but external editors do not participate in that coordination
 and can race between a check and replacement. This is a bounded safeguard, not
 a guarantee against concurrent external edits.
 
+Wayfinder marks malformed dependency lists and duplicate ticket numbers as
+blocked. Fix the indicated tracker metadata before working on those tickets
+or finishing the route; other trackers keep their existing parsing rules.
+
 An interrupted claim or save requires recovery, not an automatic retry. Stop
 all sessions and close other Workbench instances using that tracker. The
-Wayfinder start dialog offers **Inspect tracker recovery**. It can clear a
+Wayfinder start and resumed chat dialogs offer **Inspect tracker recovery**,
+including the recorded state of each journaled file. It can clear a
 journal only after confirmation and only when every file still matches its
 recorded original contents. It can restore a single claim only when a new
 session's delivery was definitely rejected and its owner and exact original

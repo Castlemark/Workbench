@@ -14,7 +14,7 @@ import { commitRoadmapCreation, commitWorkflowRecords, createWorkflowBranch, cur
     prepareRoadmapCreation, roadmapBranch, referencedPaths, repositoryWebUrl, workingTreeFiles } from './git.mjs';
 import { readRoadmapItems, removeRoadmapItem } from './roadmap.mjs';
 import { replaceFileAtomically } from './atomic-file.mjs';
-import { recordDecisionResult, recordDecisionSessionEvent } from './wayfinder-decisions.mjs';
+import { createDecisionLifecycle, recordDecisionResult, recordDecisionSessionEvent, trackDecisionEvents } from './wayfinder-decisions.mjs';
 
 const maxProjectAttachmentBytes = 10 * 1024 * 1024;
 const attachmentImageTypes = new Map([
@@ -186,9 +186,18 @@ function migrate(state) {
 }
 
 export function createWorkbench(file, send, { projectRoot, jiraBase = null, lockWaitMs = 2000, release = async () => {}, summarize,
-    findStepDelivery, watchWayfinderSession, manageWorkflowBranches = false, loadDeliveryMode, saveDeliveryMode, researchActivity } = {}) {
+    findStepDelivery, watchWayfinderSession, manageWorkflowBranches = false, loadDeliveryMode, saveDeliveryMode, researchActivity,
+    reportError = error => console.error('[workbench]', error) } = {}) {
     const storage = createDashboardStorage(file, { format: stateFormat, validate, migrate, lockWaitMs });
     const { read, locked, commit } = storage;
+    const decisionEvents = trackDecisionEvents(recordParallelEvent, reportError);
+    const decisions = createDecisionLifecycle({
+        scan, commit, clearJournal: folder => clearWayfinderJournal(projectRoot, folder),
+        resolve: (project, claim, result) => resolveWayfinderTicket(projectRoot, project, claim.source, result.answer, {
+            ...result, owner: claim.owner, expectedContents: claim.contents, humanInput: claim.humanInput,
+            humanInputRequired: Boolean(claim.humanRequired), deferJournalCleanup: true
+        })
+    });
 
     async function mutationState(input, { delivering = false } = {}) {
         const state = await read();
@@ -246,9 +255,13 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
     }
 
     async function getState() {
+        await decisionEvents.retry();
         const state = await read();
         const projectWorkflows = await scan();
-        const items = dashboardItems(state.items, projectWorkflows);
+        const items = dashboardItems(state.items, projectWorkflows).map(work => {
+            const warning = decisionEvents.warning(work);
+            return warning ? { ...work, error: [work.error, warning].filter(Boolean).join(' ') } : work;
+        });
         const branch = manageWorkflowBranches ? { currentBranch: await currentWorkflowBranch(projectRoot).catch(() => null) } : {};
         return { ...state, items, workflows: workflowCatalog, artifact: file, projectWorkflows, references: await references(), ...branch };
     }
@@ -795,7 +808,7 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
             }
             for (const item of events) {
                 if (!item.agentId && !item.data?.parentToolCallId && ['session.idle', 'session.error', 'abort'].includes(item.type)) {
-                    void recordParallelEvent(sessionId, item).catch(() => {});
+                    decisionEvents.observe(sessionId, item);
                 }
             }
         });
@@ -951,35 +964,7 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
                 requireValue(!work.wayfinderParallelClaims.some(claim => ['pending', 'running'].includes(claim.status)),
                     'Wait for all parallel decisions to finish before confirming.', 'STEP_BUSY');
                 requireValue(wayfinderProject, 'A linked Wayfinder tracker is required.', 'INVALID_STEP');
-                const failures = [...(work.wayfinderParallelFailures ?? [])];
-                for (const claim of [...work.wayfinderParallelClaims]) {
-                    const result = work.wayfinderParallelResults?.[claim.source];
-                    if (!result || claim.status !== 'completed') {
-                        failures.push({ source: claim.source, message: claim.error || 'Decision did not complete successfully.' });
-                        continue;
-                    }
-                    const humanInput = claim.humanInput;
-                    if (claim.humanRequired && (typeof humanInput !== 'string' || !humanInput.trim())) {
-                        failures.push({ source: claim.source, message: 'Actual human input is required for this decision.' });
-                        continue;
-                    }
-                    try {
-                        const current = (await scan()).find(candidate => candidate.folder === wayfinderProject.folder
-                            && candidate.workflow === 'wayfinder');
-                        requireValue(current, 'The Wayfinder tracker changed during the parallel save.', 'TRACKER_CONFLICT');
-                        await resolveWayfinderTicket(projectRoot, current, claim.source, result.answer, {
-                            ...result, owner: claim.owner, expectedContents: claim.contents,
-                            humanInput, humanInputRequired: Boolean(claim.humanRequired), deferJournalCleanup: true
-                        });
-                    } catch (error) {
-                        failures.push({ source: claim.source, message: String(error?.message || error).slice(0, 4000) });
-                        break;
-                    }
-                    work.wayfinderParallelClaims = work.wayfinderParallelClaims.filter(item => item.source !== claim.source);
-                    delete work.wayfinderParallelResults[claim.source];
-                    await commit(state);
-                    await clearWayfinderJournal(projectRoot, wayfinderProject.folder);
-                }
+                const failures = await decisions.integrateParallel(state, work, wayfinderProject);
                 if (failures.length) {
                     const remainingClaims = work.wayfinderParallelClaims;
                     work.wayfinderParallelFailures = failures;

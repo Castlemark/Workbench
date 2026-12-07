@@ -201,8 +201,9 @@ function layoutGraph(nodes, { headed, nodeWidth, extraHeight, verticalGap = rowG
 }
 
 export function graphRenderKey(workflow, work) {
-    const { closed, status, currentStepId, sessionId, history, inferredHistory, pendingOutcome, project } = work;
-    return JSON.stringify([workflow, closed, status, currentStepId, sessionId, history, inferredHistory, pendingOutcome?.inferred, project?.source, project?.tickets]);
+    const { closed, status, currentStepId, sessionId, history, inferredHistory, pendingOutcome, project, trackerFolder, wayfinderResearch } = work;
+    return JSON.stringify([workflow, closed, status, currentStepId, sessionId, history, inferredHistory, pendingOutcome?.inferred,
+        project?.source, project?.tickets, project?.wayfinderRouteClear, trackerFolder, wayfinderResearchIncomplete(wayfinderResearch ?? [])]);
 }
 
 export function projectGraph(workflow, work) {
@@ -494,16 +495,19 @@ export function createTicketGraph(panel, attachPreview, openSession) {
             viewport.scrollTo(...scroll);
         }
         for (const { ticket, status: state, waitingOn } of ticketStatuses(tickets)) {
-            const { node, link, status, worktree, sessionButton } = nodes.get(ticket.source);
+            const entry = nodes.get(ticket.source);
+            const { node, link, status, worktree, sessionButton } = entry;
             const previous = node.dataset.state;
             if (previous !== state) {
+                entry.stateAnimation?.cancel();
+                entry.stateAnimation = undefined;
                 node.dataset.state = state;
                 node.classList.toggle('current', state === 'active');
                 node.classList.toggle('done', state === 'done' || state === 'dropped');
                 node.classList.toggle('locked', !['active', 'done', 'dropped'].includes(state));
                 paintTicketStatus(status, state, { ready: 'To do', blocked: 'To do (blocked)', active: 'Doing', failed: 'Failed / interrupted', done: 'Done', dropped: 'Closed' }[state]);
                 if (live && panel.open && previous && motionAllowed()) {
-                    node.animate([{ opacity: .55 }, { opacity: 1 }], foldTiming(node));
+                    entry.stateAnimation = node.animate([{ opacity: .55 }, { opacity: 1 }], foldTiming(node));
                 }
             }
             const title = `${Number.isInteger(ticket.number) ? `${ticketLabel(ticket.number)} ` : ''}${ticket.title}`;
@@ -512,6 +516,7 @@ export function createTicketGraph(panel, attachPreview, openSession) {
             const location = ticket.parallelActivity
                 ? `Decision agent: ${ticket.parallelActivity.status}${ticket.parallelActivity.error ? ` — ${ticket.parallelActivity.error}` : ''}`
                 : ticket.worktree ? `Worktree: ${ticket.worktree}` : 'Worktree: Not recorded';
+            worktree.hidden = Boolean(ticket.wayfinder && !ticket.parallelActivity && !ticket.worktree);
             if (worktree.title !== location) worktree.textContent = worktree.title = location;
             sessionButton.hidden = !ticket.parallelActivity?.sessionId || !openSession;
             sessionButton.dataset.sessionId = ticket.parallelActivity?.sessionId ?? '';
@@ -531,6 +536,7 @@ export function observeWorkflowMotion(viewport) {
 export function renderGraph(workflow, work, { onStart, onResume, onChoose, activity, center = true } = {}) {
     const model = projectGraph(workflow, work);
     const { steps, tickets, specSource, choosing, current: currentPoint, end: endNode } = model;
+    const statuses = ticketStatuses(tickets);
     const { viewport, graph } = graphCanvas(model, `${workflow.title} workflow chart; scroll horizontally to inspect branches and loops`, onChoose);
     if (work) graph.dataset.workId = work.id;
     const place = ({ headed, next, point }, element) => {
@@ -643,7 +649,7 @@ export function renderGraph(workflow, work, { onStart, onResume, onChoose, activ
             summary.textContent = !tickets.length ? 'No linked tickets yet'
                 : step.id === 'tickets' ? `${tickets.length} ${tickets.length === 1 ? 'ticket' : 'tickets'} created`
                 : tickets.some(ticket => ticket.wayfinder)
-                    ? `${ticketStatuses(tickets).filter(entry => entry.status === 'done').length}/${tickets.length} done / ${ticketStatuses(tickets).filter(entry => entry.status === 'dropped').length} closed`
+                    ? `${statuses.filter(entry => entry.status === 'done').length}/${tickets.length} done / ${statuses.filter(entry => entry.status === 'dropped').length} closed`
                     : `${tickets.filter(ticket => isDoneStatus(ticket.status)).length}/${tickets.length} done / ${tickets.filter(ticket => ticket.status === "won't do").length} won't do`;
             node.append(summary);
             if (tickets.length) {
@@ -651,7 +657,7 @@ export function renderGraph(workflow, work, { onStart, onResume, onChoose, activ
                 list.className = 'node-tickets';
                 list.style.maxHeight = `${Math.min(tickets.length * ticketRowHeight, ticketListHeight)}px`;
                 list.setAttribute('aria-label', `${step.title} ticket status`);
-                for (const { ticket, status: state, waitingOn } of ticketStatuses(tickets)) {
+                for (const { ticket, status: state, waitingOn } of statuses) {
                     const item = document.createElement('li');
                     item.dataset.source = ticket.source;
                     item.className = state === 'done' ? 'ticket-done' : state === 'dropped' ? 'ticket-closed' : '';

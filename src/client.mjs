@@ -422,16 +422,22 @@ function liveWork(work) {
     return state.items.find(item => item.id === work.id);
 }
 
+function recoveryFor(work) {
+    return {
+        inspect: () => request('wayfinder/recovery', { revision: state.revision, workId: work.id }),
+        clear: fingerprint => update('wayfinder/recovery/clear',
+            { revision: state.revision, workId: work.id, confirmed: true, fingerprint }, { throwOnFailure: true }),
+        recoverClaim: owner => update('wayfinder/recovery/claim',
+            { revision: state.revision, workId: work.id, confirmed: true, owner }, { throwOnFailure: true })
+    };
+}
+
 function openStepChat(work, step, workflow, beforeStart) {
     void chat.openStart({
         work, step, workflow, prompt: skillPrompt(work, step, state.artifact),
         needsBranch: Object.hasOwn(state, 'currentBranch') && !work.workflowBranch,
         finish: finishFor(work, step, workflow),
-        inspectRecovery: () => request('wayfinder/recovery', { revision: state.revision, workId: work.id }),
-        clearRecovery: fingerprint => update('wayfinder/recovery/clear',
-            { revision: state.revision, workId: work.id, confirmed: true, fingerprint }, { throwOnFailure: true }),
-        recoverClaim: owner => update('wayfinder/recovery/claim',
-            { revision: state.revision, workId: work.id, confirmed: true, owner }, { throwOnFailure: true }),
+        recovery: recoveryFor(work),
         start: async choice => {
             const current = liveWork(work);
             if (beforeStart && !(current?.currentStepId === step.id && current.status === 'ready') && !await beforeStart()) {
@@ -481,7 +487,8 @@ function renderWorkflowDeliveryResult(status, work, result) {
 function openLiveChat(work, step, workflow, readOnly = false) {
     const restore = readOnly && restorableChat(work);
     if (restore) step = workflow.steps.find(candidate => candidate.id === restore.stepId);
-    void chat.openLive({ work, step, workflow, readOnly, finish: hasStepDelivery(work.status) ? finishFor(work, step, workflow) : undefined });
+    void chat.openLive({ work, step, workflow, readOnly, recovery: recoveryFor(work),
+        finish: hasStepDelivery(work.status) ? finishFor(work, step, workflow) : undefined });
 }
 
 async function restoreChat(workId, restoreId) {

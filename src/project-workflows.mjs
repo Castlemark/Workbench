@@ -28,14 +28,24 @@ function metadata(contents, fallback) {
     };
 }
 
-function ticketMetadata(contents, fallback, source) {
+function ticketMetadata(contents, fallback, source, { strict = false } = {}) {
     const header = contents.split(/^## /m, 1)[0];
     const worktree = header.match(/^(?:\*\*)?Worktree:(?:\*\*)?[ \t]*(.+?)[ \t]*$/mi)?.[1].trim();
     const type = header.match(/^(?:\*\*)?Type:(?:\*\*)?\s*(.+?)\s*$/mi)?.[1].trim().toLowerCase();
+    let blockedBy;
+    let dependencyError;
+    try {
+        blockedBy = parseBlockers(header.match(/^(?:\*\*)?Blocked by:(?:\*\*)?[ \t]*([^\r\n]*)$/mi)?.[1], { strict });
+    } catch (error) {
+        if (!(error instanceof SyntaxError)) throw error;
+        dependencyError = `${source}: ${error.message}`;
+        blockedBy = [];
+    }
     return {
         ...metadata(contents, fallback),
         number: ticketNumber(source),
-        blockedBy: parseBlockers(header.match(/^(?:\*\*)?Blocked by:(?:\*\*)?\s*(.+?)\s*$/mi)?.[1]),
+        blockedBy,
+        ...(dependencyError ? { dependencyError } : {}),
         ...(type ? { type } : {}),
         ...(worktree ? { worktree } : {})
     };
@@ -108,10 +118,18 @@ export async function scanProjectWorkflows(root) {
             }
             const ticketSource = `.scratch/${directory.name}/issues/${issue.name}`;
             tickets.push({
-                ...ticketMetadata(await readFile(path.join(folder, 'issues', issue.name), 'utf8'), issue.name, ticketSource),
+                ...ticketMetadata(await readFile(path.join(folder, 'issues', issue.name), 'utf8'), issue.name, ticketSource,
+                    { strict: workflow === 'wayfinder' }),
                 ...(workflow === 'wayfinder' ? { wayfinder: true } : {}),
                 source: ticketSource
             });
+        }
+        if (workflow === 'wayfinder') {
+            const counts = new Map();
+            for (const ticket of tickets) counts.set(ticket.number, (counts.get(ticket.number) ?? 0) + 1);
+            for (const ticket of tickets) {
+                if (counts.get(ticket.number) > 1) ticket.dependencyError = `Duplicate ticket number ${ticket.number}; rename the conflicting tickets.`;
+            }
         }
         const sections = workflow === 'wayfinder' && document === 'map.md' ? wayfinderSections(contents) : null;
         const wayfinderSectionsPresent = sections && ['destination', 'notes', 'decisions so far', 'fog', 'out of scope']
@@ -192,6 +210,7 @@ export function wayfinderRouteClear(project) {
         || project.wayfinderFog.replace(/<!--[\s\S]*?-->/g, '').trim()) return false;
     const byNumber = new Map((project.tickets ?? []).filter(ticket => Number.isInteger(ticket.number)).map(ticket => [ticket.number, ticket]));
     return (project.tickets ?? []).every(ticket => {
+        if (ticket.dependencyError) return false;
         if (wayfinderDroppedStatuses.has(ticket.status)) return true;
         if (ticket.status !== 'resolved') return false;
         return (ticket.blockedBy ?? []).every(number => byNumber.get(number)?.status === 'resolved');
@@ -284,13 +303,16 @@ export async function inspectWayfinderJournal(root, folder) {
 export function selectWayfinderTicket(project, ticketSource) {
     const eligible = eligibleWayfinderTickets(project);
     if (ticketSource) {
+        const invalid = project.tickets.find(ticket => ticket.source === ticketSource)?.dependencyError;
+        if (invalid) throw new WorkbenchError('TRACKER_CONFLICT', invalid);
         const match = eligible.find(({ ticket }) => ticket.source === ticketSource);
         if (!match) throw new WorkbenchError('INVALID_TICKET',
             'The requested ticket is not ready, unblocked, unclaimed, open, and in scope.');
         return match.ticket;
     }
     if (!eligible.length) throw new WorkbenchError('INVALID_TICKET',
-        'There is no ready, unblocked, unclaimed Wayfinder ticket.');
+        project.tickets.find(ticket => ticket.dependencyError)?.dependencyError
+            ?? 'There is no ready, unblocked, unclaimed Wayfinder ticket.');
     return eligible[0].ticket;
 }
 
@@ -362,7 +384,8 @@ export async function claimWayfinderTicket(root, project, ticketSource, owner, v
     const ticket = selectWayfinderTicket(project, ticketSource);
     const { file } = await trackerFile(root, ticket.source);
     const before = await readFile(file, 'utf8');
-    const observed = ticketMetadata(before, ticket.title, ticket.source);
+    const observed = ticketMetadata(before, ticket.title, ticket.source, { strict: true });
+    if (observed.dependencyError) throw new WorkbenchError('TRACKER_CONFLICT', observed.dependencyError);
     if (observed.status !== ticket.status || observed.type !== ticket.type
         || JSON.stringify(observed.blockedBy) !== JSON.stringify(ticket.blockedBy)) {
         throw new WorkbenchError('CLAIM_FAILED', `Ticket ${ticket.source} changed before it could be claimed.`);
@@ -541,7 +564,8 @@ export async function resolveWayfinderTicket(root, project, ticketSource, answer
         || options.expectedContents !== ticketBefore)
         throw new WorkbenchError('TRACKER_CONFLICT', `Ticket ${ticketSource} changed or belongs to another decision run.`);
     const byNumber = new Map(project.tickets.map(ticket => [ticket.number, ticket]));
-    if ((original.blockedBy ?? []).some(number => byNumber.get(number)?.status !== 'resolved'))
+    if (original.dependencyError || (original.blockedBy ?? []).some(number =>
+        byNumber.get(number)?.dependencyError || byNumber.get(number)?.status !== 'resolved'))
         throw new WorkbenchError('TRACKER_CONFLICT', 'A prerequisite is no longer resolved.');
     if (!/(^|\r?\n)(?:\*\*)?Status:(?:\*\*)?[ \t]*claimed\s*(?:\r?\n|$)/mi.test(ticketBefore)) {
         throw new WorkbenchError('TRACKER_CONFLICT',

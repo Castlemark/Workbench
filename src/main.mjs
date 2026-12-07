@@ -312,6 +312,7 @@ async function prepareProject(repository, server) {
         input => hub.start(input),
         {
             projectRoot: repository,
+            reportError,
             researchActivity: research => hub.recoverWayfinderResearch(research),
             jiraBase,
             manageWorkflowBranches: true,

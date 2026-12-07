@@ -13,8 +13,8 @@ export function readyWayfinderTickets(tickets = []) {
     for (const ticket of tickets) {
         if (Number.isInteger(ticket.number) && !byNumber.has(ticket.number)) byNumber.set(ticket.number, ticket);
     }
-    return tickets.filter(ticket => ['open', 'ready', 'ready-for-agent', 'ready-for-human'].includes(ticket.status)
-        && (ticket.blockedBy ?? []).every(number => byNumber.get(number)?.status === 'resolved'))
+    return tickets.filter(ticket => !ticket.dependencyError && ['open', 'ready', 'ready-for-agent', 'ready-for-human'].includes(ticket.status)
+        && (ticket.blockedBy ?? []).every(number => !byNumber.get(number)?.dependencyError && byNumber.get(number)?.status === 'resolved'))
         .sort((left, right) => (left.number ?? Infinity) - (right.number ?? Infinity));
 }
 
@@ -29,11 +29,16 @@ export function ticketNumber(source) {
     return match ? Number(match[1]) : null;
 }
 
-export function parseBlockers(value) {
+export function parseBlockers(value, { strict = false } = {}) {
+    if (strict && value !== undefined && !value.trim()) throw new SyntaxError('Dependency list is empty; use None or ticket numbers.');
     if (!value || /^none\b/i.test(value.trim())) {
+        if (strict && value && !/^none(?:\s*\([^)]*\))?[.\s]*$/i.test(value.trim()))
+            throw new SyntaxError(`Invalid dependency list: ${value}`);
         return [];
     }
     const references = value.replace(/(^|[;,])\s*\[(#?\d+\b)[^\]\r\n]*\]\([^\r\n)]+\)/g, '$1 $2 ');
+    if (strict && references.split(/[;,]/).some(part => !/^\s*#?\d+\b(?:\s*:\s*.+|\s*\.?)\s*$/.test(part)))
+        throw new SyntaxError(`Invalid dependency list: ${value}`);
     return [...new Set(references.split(/[;,]/)
         .map(part => /^\s*#?(\d+)\b/.exec(part)?.[1])
         .filter(Boolean)
@@ -47,6 +52,7 @@ export function ticketLabel(number) {
 export function ticketStatuses(tickets) {
     const byNumber = new Map(tickets.filter(ticket => Number.isInteger(ticket.number)).map(ticket => [ticket.number, ticket]));
     return tickets.map(ticket => {
+        if (ticket.dependencyError) return { ticket, status: 'blocked', waitingOn: [] };
         if (ticket.wayfinder ? ticket.status === 'resolved' : isDoneStatus(ticket.status)) {
             return { ticket, status: 'done', waitingOn: [] };
         }
@@ -60,7 +66,7 @@ export function ticketStatuses(tickets) {
             return { ticket, status: 'failed', waitingOn: [] };
         }
         const waitingOn = (ticket.blockedBy ?? []).filter(number => ticket.wayfinder
-            ? byNumber.get(number)?.status !== 'resolved' : !isDoneStatus(byNumber.get(number)?.status));
+            ? byNumber.get(number)?.dependencyError || byNumber.get(number)?.status !== 'resolved' : !isDoneStatus(byNumber.get(number)?.status));
         return { ticket, status: waitingOn.length || waitingStatuses.has(ticket.status)
             || (ticket.wayfinder && !['open', 'ready', 'ready-for-agent', 'ready-for-human'].includes(ticket.status))
             ? 'blocked' : 'ready', waitingOn };
@@ -82,9 +88,9 @@ function ticketOrder(left, right) {
 }
 
 export function blockerText(ticket) {
-    return ticket.waitingOn.length
+    return ticket.dependencyError || (ticket.waitingOn.length
         ? `Blocked by ${ticket.waitingOn.map(ticketLabel).join(', ')}`
-        : ticket.status.replace(/-/g, ' ');
+        : ticket.status.replace(/-/g, ' '));
 }
 
 export function workflowProgress(work, workflow) {

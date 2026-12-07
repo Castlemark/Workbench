@@ -81,8 +81,8 @@ if (journey === 'wayfinder-parallel' || journey === 'wayfinder-single') {
         trackerFolder: '.scratch/fixture',
         history: [{ stepId: 'chart', nextStepId: journey === 'wayfinder-single' ? 'one' : 'parallel', confirmedAt: new Date(0).toISOString() }],
         project: { source: '.scratch/fixture/map.md', folder: '.scratch/fixture', tickets: [
-            { source: '.scratch/fixture/issues/01-agent.md', number: 1, title: 'Investigate', type: 'task', status: 'open', blockedBy: [] },
-            { source: '.scratch/fixture/issues/02-human.md', number: 2, title: 'Choose preference', type: 'grilling', status: 'open', blockedBy: [] }
+            { source: '.scratch/fixture/issues/01-agent.md', number: 1, title: 'Investigate', type: 'task', status: 'open', blockedBy: [], wayfinder: true },
+            { source: '.scratch/fixture/issues/02-human.md', number: 2, title: 'Choose preference', type: 'grilling', status: 'open', blockedBy: [], wayfinder: true }
         ] }
     });
 }
@@ -132,7 +132,8 @@ const setupId = 'repository-setup';
 const board = {
     async inspectWayfinderRecovery(input) {
         assert.deepEqual(input, { revision: 1, workId: 'fixture' });
-        return { journal: { status: 'rolled-back', fingerprint: 'fixture-fingerprint' }, claims: [], rejectedClaim: false };
+        return { journal: { status: 'rolled-back', fingerprint: 'fixture-fingerprint',
+            changes: [{ source: '.scratch/fixture/map.md', state: 'before' }] }, claims: [], rejectedClaim: false };
     },
     async clearRolledBackWayfinderJournal(input) {
         assert.deepEqual(input, { revision: 1, workId: 'fixture', confirmed: true, fingerprint: 'fixture-fingerprint' });
@@ -226,6 +227,7 @@ const board = {
             item.wayfinderParallelClaims = item.project.tickets.map((ticket, index) => ({
                 source: ticket.source, status: 'running', sessionId: index ? 'decision-session-2' : 'fixture-session'
             }));
+            for (const ticket of item.project.tickets) ticket.status = 'claimed';
         }
         return getState();
     },
@@ -5725,12 +5727,53 @@ async function checkWayfinderParallel(contents) {
         const button = node.querySelector('.ticket-session-button').getBoundingClientRect();
         return location.right <= button.left;
     })()`), 'The agent status and chat button do not overlap');
+    const zoom = contents.getZoomFactor();
+    contents.setZoomFactor(2);
+    await delay(100);
+    assert.ok(await contents.executeJavaScript(`(() => {
+        const node = document.querySelector('.ticket-graph-node:has(.ticket-session-button:not([hidden]))');
+        const card = node.getBoundingClientRect();
+        const status = node.querySelector('.ticket-state').getBoundingClientRect();
+        const button = node.querySelector('.ticket-session-button').getBoundingClientRect();
+        return status.bottom <= card.bottom && button.right <= card.right && button.bottom <= card.bottom;
+    })()`), 'Decision status and chat remain inside their card at 200% zoom');
+    contents.setZoomFactor(zoom);
+    await contents.debugger.sendCommand('Emulation.setEmulatedMedia', {
+        features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }]
+    });
+    work.project.tickets[0].status = 'resolved';
+    await contents.executeJavaScript(`document.querySelector('#refresh').click()`);
+    await until(`document.querySelector('.ticket-graph-node').dataset.state === 'done'`);
+    work.project.tickets[0].status = 'claimed';
+    await contents.executeJavaScript(`document.querySelector('#refresh').click()`);
+    await until(`document.querySelector('.ticket-graph-node').dataset.state === 'active'`);
+    assert.ok(await contents.executeJavaScript(`document.querySelector('.ticket-graph-node').getAnimations().length <= 1`),
+        'Rapid decision state changes do not accumulate card animations');
+    await contents.debugger.sendCommand('Emulation.setEmulatedMedia', {
+        features: [{ name: 'prefers-reduced-motion', value: 'reduce' }, { name: 'forced-colors', value: 'active' }]
+    });
+    assert.ok(await contents.executeJavaScript(`(() => {
+        const status = document.querySelector('.ticket-graph-node .ticket-state[data-ticket-state="active"]');
+        return matchMedia('(forced-colors: active)').matches && status.textContent.includes('Doing')
+            && getComputedStyle(status.querySelector('svg')).animationName === 'none';
+    })()`), 'Active decision status remains labelled and static with reduced motion and forced colors');
 }
 
 async function checkWayfinderSingle(contents) {
     await contents.executeJavaScript(`document.querySelector('#active-content > .graph-viewport .step.current').click()`);
     await until(`document.querySelector('#chat-dialog').open && !document.querySelector('#chat-start').hidden`);
     await until(`!document.querySelector('#chat-send').disabled`);
+    assert.ok(await contents.executeJavaScript(`Array.from(document.querySelectorAll('.ticket-graph-node > small:last-of-type')).every(node => node.hidden && getComputedStyle(node).display === 'none')`),
+        'Wayfinder tickets do not show empty worktree metadata');
+    await contents.executeJavaScript(`window.wayfinderCard = document.querySelector('.ticket-graph-node')`);
+    work.project.tickets[0].status = 'claimed';
+    await contents.executeJavaScript(`document.querySelector('#refresh').click()`);
+    await until(`document.querySelector('.ticket-graph-node').dataset.state === 'active'`);
+    assert.ok(await contents.executeJavaScript(`window.wayfinderCard === document.querySelector('.ticket-graph-node')`),
+        'Status updates retain graph geometry');
+    work.project.tickets[0].status = 'open';
+    await contents.executeJavaScript(`document.querySelector('#refresh').click()`);
+    await until(`document.querySelector('.ticket-graph-node').dataset.state === 'ready'`);
     await contents.executeJavaScript(`document.querySelector('#chat-wayfinder-recovery').open = true;
         document.querySelector('#chat-wayfinder-inspect-recovery').click()`);
     await until(`!document.querySelector('#chat-wayfinder-clear-journal').hidden`);
@@ -5753,6 +5796,14 @@ async function checkWayfinderSingle(contents) {
     await until(`document.querySelector('#chat-start').hidden`);
     assert.equal(stepStarts[0].ticketSource, '.scratch/fixture/issues/02-human.md');
     assert.equal(stepStarts[0].humanInputs['.scratch/fixture/issues/02-human.md'], 'I prefer option B.');
+    await contents.executeJavaScript(`document.querySelector('#chat-close').click()`);
+    await until(`!document.querySelector('#chat-dialog').open`);
+    await contents.executeJavaScript(`document.querySelector('#active-content > .graph-viewport .step.current').click()`);
+    await until(`document.querySelector('#chat-dialog').open && document.querySelector('#chat-start').hidden`);
+    assert.ok(await contents.executeJavaScript(`!document.querySelector('#chat-wayfinder-recovery').hidden`));
+    await contents.executeJavaScript(`document.querySelector('#chat-wayfinder-recovery').open = true;
+        document.querySelector('#chat-wayfinder-inspect-recovery').click()`);
+    await until(`document.querySelector('#chat-wayfinder-recovery-result').textContent.includes('.scratch/fixture/map.md (before)')`);
 }
 
 async function checkWayfinderRouting(contents) {

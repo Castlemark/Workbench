@@ -377,7 +377,9 @@ dialog.completion-dialog:has(.completion-progress:not([hidden])) { height: min(5
 .chat-activity { flex: none; margin: 8px 20px; color: var(--muted); font-size: 12px; }
 .chat-activity:not(:has(.chat-intent:not([hidden]), .chat-subagents:not([hidden]))) { display: none; }
 .chat-subagents > summary { display: flex; align-items: center; gap: 8px; width: fit-content; max-width: 100%; list-style: none; }
-#chat-dialog:has(> .chat-tickets[open]:not([hidden])) { overflow-y: auto; }
+#chat-dialog:has(> .chat-tickets[open]:not([hidden]), > #chat-wayfinder-recovery[open]:not([hidden])) { overflow-y: auto; }
+#chat-wayfinder-recovery:not([hidden]) { flex: none; max-block-size: min(40cqb, 260px); overflow: auto; border-block-start: 1px solid var(--line); padding: 6px 20px; }
+#chat-wayfinder-recovery-result { overflow-wrap: anywhere; }
 .chat-tickets {
     --tickets-border: 1px;
     --tickets-summary-height: 28px;
@@ -397,7 +399,8 @@ dialog.completion-dialog:has(.completion-progress:not([hidden])) { height: min(5
 .ticket-graph-frame:has(> .ticket-graph-viewport:focus-visible) { outline: 3px solid var(--focus-ring); outline-offset: 4px; }
 .ticket-graph-node { display: grid; grid-template-columns: minmax(0, 1fr) max-content; align-content: center; align-items: center; }
 .ticket-graph-node > a { grid-column: 1 / -1; display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: inherit; font-size: 12px; font-weight: 650; }
-.ticket-graph-node > small { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ticket-graph-node > small { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
+.ticket-graph-node > small[hidden] { display: none; }
 .ticket-graph-node > .ticket-state { grid-column: 1 / -1; }
 .ticket-session-button { grid-column: 2; grid-row: 3; padding: 2px 4px; font-size: 11px; }
 .chat-subagents > summary:has(.chat-intent:not([hidden])) > #chat-delegated-count::before { content: '\00b7'; margin-inline-end: 8px; }

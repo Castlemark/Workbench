@@ -36,3 +36,76 @@ export function recordDecisionSessionEvent(work, sessionId, event) {
     }
     return true;
 }
+
+export function createDecisionLifecycle({ scan, resolve, commit, clearJournal }) {
+    return {
+        async integrateParallel(state, work, project) {
+            const failures = [...(work.wayfinderParallelFailures ?? [])];
+            for (const claim of [...work.wayfinderParallelClaims]) {
+                const result = work.wayfinderParallelResults?.[claim.source];
+                if (!result || claim.status !== 'completed') {
+                    failures.push({ source: claim.source, message: claim.error || 'Decision did not complete successfully.' });
+                    continue;
+                }
+                if (claim.humanRequired && (typeof claim.humanInput !== 'string' || !claim.humanInput.trim())) {
+                    failures.push({ source: claim.source, message: 'Actual human input is required for this decision.' });
+                    continue;
+                }
+                try {
+                    const current = (await scan()).find(candidate => candidate.folder === project.folder
+                        && candidate.workflow === 'wayfinder');
+                    requireValue(current, 'The Wayfinder tracker changed during the parallel save.', 'TRACKER_CONFLICT');
+                    await resolve(current, claim, result);
+                } catch (error) {
+                    failures.push({ source: claim.source, message: String(error?.message || error).slice(0, 4000) });
+                    break;
+                }
+                work.wayfinderParallelClaims = work.wayfinderParallelClaims.filter(item => item.source !== claim.source);
+                delete work.wayfinderParallelResults[claim.source];
+                await commit(state);
+                await clearJournal(project.folder);
+            }
+            return failures;
+        }
+    };
+}
+
+export function trackDecisionEvents(record, reportError) {
+    const pending = new Map();
+    const running = new Set();
+    async function flush(sessionId) {
+        if (running.has(sessionId)) return;
+        running.add(sessionId);
+        try {
+            while (pending.has(sessionId)) {
+                const queue = pending.get(sessionId);
+                const entry = queue[0];
+                try {
+                    await record(sessionId, entry.event);
+                    queue.shift();
+                    if (!queue.length) pending.delete(sessionId);
+                } catch (error) {
+                    entry.error = String(error?.message || error);
+                    reportError(new Error(`Could not save Wayfinder session ${sessionId}: ${entry.error}`, { cause: error }));
+                    return;
+                }
+            }
+        } finally {
+            running.delete(sessionId);
+        }
+    }
+    return {
+        observe(sessionId, event) {
+            if (!pending.has(sessionId)) pending.set(sessionId, []);
+            pending.get(sessionId).push({ event });
+            void flush(sessionId);
+        },
+        async retry() {
+            await Promise.all([...pending].filter(([, queue]) => queue[0].error).map(([id]) => flush(id)));
+        },
+        warning(work) {
+            const claim = work.wayfinderParallelClaims?.find(item => pending.get(item.sessionId)?.[0].error);
+            return claim ? `Could not save decision activity for ${claim.source}: ${pending.get(claim.sessionId)[0].error}. Work remains unfinished; refresh to retry.` : null;
+        }
+    };
+}

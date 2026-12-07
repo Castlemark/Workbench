@@ -9,7 +9,7 @@ import { inferWorkflowProgress, skillPrompt, workflows } from '../src/workflows.
 import { claimWayfinderTicket, closeProjectWorkflow, scanProjectWorkflows } from '../src/project-workflows.mjs';
 import { implementationStepFor, projectGraph, ticketStepFor } from '../src/graph.mjs';
 import { readHandoffDraft, renderMarkdown, renderNotes } from '../src/markdown.mjs';
-import { handoffPrompt, parseBlockers, ticketGroups, workTimeline, workflowProgress } from '../src/insights.mjs';
+import { handoffPrompt, parseBlockers, readyWayfinderTickets, ticketGroups, workTimeline, workflowProgress } from '../src/insights.mjs';
 import { deliverWorkflowBranch, gitActivity, referencedPaths, repositoryJiraUrl, webUrl } from '../src/git.mjs';
 import { createNavigation } from '../src/navigation.mjs';
 import { createAnchoredPreview } from '../src/preview.mjs';
@@ -18,6 +18,7 @@ import { canEditLiveChat, canStartChat, chatActions, toolGroupTitle } from '../s
 import { permissionIconKind } from '../src/chat-transcript.mjs';
 import { sessionFinishPanel } from '../src/session-status.mjs';
 import { createDashboardRefresh } from '../src/dashboard-refresh.mjs';
+import { trackDecisionEvents } from '../src/wayfinder-decisions.mjs';
 import { replaceFileAtomically } from '../src/atomic-file.mjs';
 import { execFile, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -43,6 +44,40 @@ test('atomic file replacement preserves the previous contents and removes stagin
     await replaceFileAtomically(file, 'replacement');
     assert.equal(await readFile(file, 'utf8'), 'replacement');
     assert.deepEqual(await readdir(root), ['state.json']);
+});
+
+test('parallel decision event save failures stay visible and are retried', async () => {
+    let attempts = 0;
+    let reported;
+    const failure = new Promise(resolve => { reported = resolve; });
+    const events = trackDecisionEvents(async () => {
+        if (++attempts === 1) throw new Error('Dashboard unavailable');
+    }, reported);
+    const work = { wayfinderParallelClaims: [{ sessionId: 'session', source: '.scratch/route/issues/01-decision.md' }] };
+    events.observe('session', { type: 'session.idle' });
+    assert.match((await failure).message, /Dashboard unavailable/);
+    assert.match(events.warning(work), /Dashboard unavailable/);
+    await events.retry();
+    assert.equal(attempts, 2);
+    assert.equal(events.warning(work), null);
+});
+
+test('parallel decision events retain their order across a failed save', async () => {
+    let rejectFirst;
+    let reported;
+    const failure = new Promise(resolve => { reported = resolve; });
+    const first = new Promise((resolve, reject) => { rejectFirst = reject; });
+    const seen = [];
+    const events = trackDecisionEvents(async (session, event) => {
+        seen.push(event.type);
+        if (seen.length === 1) await first;
+    }, reported);
+    events.observe('session', { type: 'session.idle' });
+    events.observe('session', { type: 'abort' });
+    rejectFirst(new Error('Dashboard unavailable'));
+    await failure;
+    await events.retry();
+    assert.deepEqual(seen, ['session.idle', 'session.idle', 'abort']);
 });
 
 test('conditional atomic replacement rejects an edit made while the replacement is being prepared', async t => {
@@ -1222,6 +1257,44 @@ test('confirmed Wayfinder runs can repeat or switch modes without returning to c
     assert.equal(finished.currentStepId, null);
     assert.ok(finished.completionSummary, 'Finishing after a decision creates a handoff');
     assert.match((await board.getDocument({ source: finished.completionSummary })).contents, /Decision 7/);
+});
+
+test('parallel event persistence failures remain visible until dashboard retry succeeds', async t => {
+    const root = await mkdtemp(path.join(process.cwd(), '.wayfinder-events-'));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const folder = path.join(root, '.scratch', 'effort');
+    await mkdir(path.join(folder, 'issues'), { recursive: true });
+    await writeFile(path.join(folder, 'map.md'), '# Route\nWorkflow: wayfinder\nStatus: in progress\n');
+    await writeFile(path.join(folder, 'issues', '01-first.md'), '# First\nType: task\nStatus: open\nBlocked by: None\n');
+    const file = path.join(root, 'state.json');
+    const watchers = new Map();
+    let report;
+    const reported = new Promise(resolve => { report = resolve; });
+    const board = createWorkbench(file, async ({ acquireSessionId }) => ({
+        messageId: 'message', sessionId: acquireSessionId()
+    }), { projectRoot: root, lockWaitMs: 20, reportError: report,
+        watchWayfinderSession: async (id, listener) => watchers.set(id, listener) });
+    await board.initialize();
+    let state = await board.createWork({ revision: (await board.getState()).revision,
+        workflow: 'wayfinder', title: 'Route', context: 'Decide.' });
+    const workId = state.createdId;
+    const input = stepId => ({ revision: state.revision, workId, stepId });
+    state = await board.startStep(input('chart'));
+    state = await board.completeStep({ ...input('chart'), confirmed: true, trackerFolder: '.scratch/effort' });
+    state = await board.choosePath({ ...input('chart'), nextStepId: 'parallel' });
+    state = await board.startStep(input('parallel'));
+    const claim = state.items.find(work => work.id === workId).wayfinderParallelClaims[0];
+    await board.submitWayfinderResult(claim.sessionId, { ticketSource: claim.source, answer: 'Answer.' });
+    await mkdir(`${file}.lock`);
+    watchers.get(claim.sessionId)({ type: 'session.idle', data: {} });
+    assert.match((await reported).message, /Could not save Wayfinder session/);
+    state = await board.getState();
+    assert.match(state.items.find(work => work.id === workId).error, /Work remains unfinished/);
+    assert.equal(state.items.find(work => work.id === workId).wayfinderParallelClaims[0].status, 'running');
+    await rmdir(`${file}.lock`);
+    state = await board.getState();
+    assert.equal(state.items.find(work => work.id === workId).wayfinderParallelClaims[0].status, 'completed');
+    assert.equal(state.items.find(work => work.id === workId).error, null);
 });
 
 test('Wayfinder claims a decision before dispatching its single-decision step', async t => {
@@ -2974,6 +3047,27 @@ test('ticket frontier follows blocking edges, triage labels, and done or dropped
     assert.deepEqual([numbers('ready'), numbers('active'), numbers('blocked'), numbers('done'), numbers('dropped')],
         [[2], [5], [3, 4], [1], [6]]);
     assert.deepEqual(groups.blocked.map(ticket => ticket.waitingOn), [[2], []]);
+});
+
+test('Wayfinder tracker blocks malformed dependencies and duplicate ticket numbers without breaking other trackers', async t => {
+    const { file } = await fixture(t);
+    const root = path.dirname(file);
+    await tracker(root, 'route', '# Route\nWorkflow: wayfinder\nStatus: in progress\n', {
+        '01-a.md': '# First\nStatus: resolved\nBlocked by: None\n',
+        '01-b.md': '# Duplicate\nStatus: open\nBlocked by: None\n',
+        '02-dependent.md': '# Dependent\nStatus: open\nBlocked by: 01\n',
+        '03-invalid.md': '# Invalid\nStatus: open\nBlocked by: ticket-1\n',
+        '04-good.md': '# Good\nStatus: open\nBlocked by: None\n'
+    });
+    const project = (await scanProjectWorkflows(root)).find(item => item.folder === '.scratch/route');
+    assert.deepEqual(readyWayfinderTickets(project.tickets).map(ticket => ticket.number), [4]);
+    assert.deepEqual(ticketGroups(project.tickets).blocked.map(ticket => ticket.number), [1, 1, 2, 3]);
+    assert.match(project.tickets[0].dependencyError, /duplicate/i);
+    assert.match(project.tickets[3].dependencyError, /ticket-1/);
+    await assert.rejects(claimWayfinderTicket(root, project, project.tickets[3].source, 'owner'), /ticket-1/);
+    assert.deepEqual(parseBlockers('ticket-1'), []);
+    assert.deepEqual(parseBlockers('[01: Base](01-base.md), 02: Next', { strict: true }), [1, 2]);
+    assert.throws(() => parseBlockers('', { strict: true }), /empty/i);
 });
 
 test('confirmed outcomes keep notes and evidence per step and reach the next skill prompt and handoff', async t => {
