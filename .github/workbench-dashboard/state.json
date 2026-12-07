@@ -1,7 +1,7 @@
 {
   "format": "workbench-dashboard",
   "version": 2,
-  "revision": 354,
+  "revision": 356,
   "items": [
     {
       "id": "6507286d-4dbe-4813-af45-c872ca1dee2e",
@@ -690,9 +690,9 @@
       "id": "77c53f74-278d-404e-9f5e-bda64ff14eb4",
       "workflow": "feature",
       "title": "Add a Wayfinder workflow",
-      "updatedAt": "2026-12-07T22:55:02.973Z",
+      "updatedAt": "2026-12-07T23:44:40.890Z",
       "context": "\nOffer Wayfinder as a workflow users can select in Workbench. Make a proposal that i have to accept as to how the loop will look. My intention is that users should use this workflow when they need to define what needs to be accomplished to reach a goal. You may look online for resources, official and unnoficial\n\n",
-      "currentStepId": "review",
+      "currentStepId": null,
       "history": [
         {
           "stepId": "shape",
@@ -753,15 +753,22 @@
           "nextStepId": "review",
           "confirmedAt": "2026-12-07T22:54:56.625Z",
           "notes": "Strict parsing treated a missing Blocked by declaration as unblocked. Claims and completion now reject it; legacy trackers retain their behavior.\n\nThe user agreed that Complete step approves proposed human decisions, including parallel batches, without a separate chat answer. This supersedes the earlier requirement for a separate answer. See .scratch/wayfinder/spec.md and tickets 02 and 04.\n\nVerification: 47 focused tests passed against the isolated staged snapshot. Commit: 512a8ef6737164e3421a89f9e79e1cd7e3b43682. Unrelated roadmap and dashboard changes remain uncommitted. Not pushed."
+        },
+        {
+          "stepId": "review",
+          "nextStepId": null,
+          "confirmedAt": "2026-12-07T23:44:08.228Z",
+          "notes": "Re-review base: b54c17856737d065e768a04dc276e0a510e23106; previous review: 469b2a0; reviewed HEAD: 512a8ef6737164e3421a89f9e79e1cd7e3b43682. No blocking findings. Both prior findings are resolved, the latter by the user-approved spec change in .scratch/wayfinder/spec.md.\n\nPackaged runtime parity and real multi-process contention were not independently verified. No review changes or commit."
         }
       ],
-      "status": "awaiting-confirmation",
-      "messageId": "32b96d4b-07c8-43a6-a2b2-edf94c688467",
+      "status": "ready",
+      "messageId": null,
       "error": null,
       "targetBranch": "main",
       "workflowBranch": "wayfinder",
       "sessionId": "71f653e1-8b3d-426c-8253-71f3bb25efe2",
-      "trackerFolder": ".scratch/wayfinder"
+      "trackerFolder": ".scratch/wayfinder",
+      "completionSummary": ".scratch/wayfinder/issues/workflow-completion-summary.md"
     }
   ]
 }
