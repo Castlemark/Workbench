@@ -671,6 +671,33 @@ test('Wayfinder reviews and commits roadmap entries without finishing or touchin
     assert.equal(state.items.find(work => work.id === workId).currentStepId, null);
 });
 
+test('Wayfinder adds reviewed items to a categorized nested roadmap', async t => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'workbench-wayfinder-nested-roadmap-'));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const git = (...args) => promisify(execFile)('git', args, { cwd: root });
+    await git('init', '-q', '-b', 'main');
+    await git('config', 'user.name', 'Test');
+    await git('config', 'user.email', 'test@example.com');
+    await mkdir(path.join(root, 'docs'));
+    const roadmap = path.join(root, 'docs', 'ROADMAP.md');
+    await writeFile(roadmap, '# Roadmap\n\n## Planned\n\n### Existing\nExisting context.\n\n## Deferred\nLater.\n');
+    await git('add', '--', 'docs/ROADMAP.md');
+    await git('commit', '-qm', 'Initial');
+    const board = createWorkbench(path.join(root, 'state.json'), async () => ({ messageId: 'message', sessionId: 'session' }),
+        { projectRoot: root });
+    await board.initialize();
+    let state = await board.createWork({ revision: (await board.getState()).revision, workflow: 'wayfinder', title: 'Route', context: 'Decide.' });
+    const workId = state.createdId;
+    const input = () => ({ revision: state.revision, workId, stepId: 'chart' });
+    state = await board.startStep(input());
+    state = await board.completeStep({ ...input(), confirmed: true });
+    await board.saveWayfinderRoadmap({ ...input(), entries: '## First\nOne.\n\n### Detail\nMore.\n\n## Second\nTwo.', confirmed: true });
+    assert.match(await readFile(roadmap, 'utf8'), /### First\nOne\.\n\n#### Detail\nMore\.\n\n### Second\nTwo\.\n\n## Deferred/);
+    assert.deepEqual((await board.getRoadmapItems()).map(item => item.title), ['Existing', 'First', 'Second']);
+    assert.match((await git('show', 'HEAD:docs/ROADMAP.md')).stdout, /### Second/);
+    await assert.rejects(readFile(path.join(root, 'ROADMAP.md'), 'utf8'), { code: 'ENOENT' });
+});
+
 test('Wayfinder roadmap failures leave the workflow open and report written but uncommitted entries', async t => {
     const root = await mkdtemp(path.join(os.tmpdir(), 'workbench-wayfinder-roadmap-failure-'));
     t.after(() => rm(root, { recursive: true, force: true }));

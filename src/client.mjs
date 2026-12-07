@@ -1001,7 +1001,7 @@ function syncCreateForm() {
         $('#roadmap-preview-empty').hidden = Boolean(roadmap.preview);
         if (roadmap.preview) {
             title.textContent = roadmap.preview.title;
-            preview.innerHTML = renderMarkdown(roadmap.preview.context, 'ROADMAP.md');
+            preview.innerHTML = renderMarkdown(roadmap.preview.context, roadmap.preview.source);
         } else {
             preview.replaceChildren();
         }

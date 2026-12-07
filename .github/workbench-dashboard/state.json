@@ -1,7 +1,7 @@
 {
   "format": "workbench-dashboard",
   "version": 2,
-  "revision": 347,
+  "revision": 354,
   "items": [
     {
       "id": "6507286d-4dbe-4813-af45-c872ca1dee2e",
@@ -690,7 +690,7 @@
       "id": "77c53f74-278d-404e-9f5e-bda64ff14eb4",
       "workflow": "feature",
       "title": "Add a Wayfinder workflow",
-      "updatedAt": "2026-12-07T13:21:38.386Z",
+      "updatedAt": "2026-12-07T22:55:02.973Z",
       "context": "\nOffer Wayfinder as a workflow users can select in Workbench. Make a proposal that i have to accept as to how the loop will look. My intention is that users should use this workflow when they need to define what needs to be accomplished to reach a goal. You may look online for resources, official and unnoficial\n\n",
       "currentStepId": "review",
       "history": [
@@ -741,10 +741,22 @@
           "nextStepId": "review",
           "confirmedAt": "2026-12-07T13:21:32.054Z",
           "notes": "Validation errors were checked before dropped status, blocking completion and mislabeling out-of-scope tickets. The fix prioritizes dropped status while retaining prerequisite safeguards.\n\nStore and ticket-status regression tests reproduced the failures before the fix. Focused Wayfinder and legacy frontier tests passed: 35 tests.\n\nRe-review base: 28a9739; previous reviewed HEAD: 3983a1b. Fix commit on wayfinder: b5c3fe8e28272ba11adccb70d561ac0c035adc5a. Dashboard state remains uncommitted and excluded. Scope: .scratch/wayfinder/spec.md."
+        },
+        {
+          "stepId": "review",
+          "nextStepId": "fix",
+          "confirmedAt": "2026-12-07T22:48:42.760Z",
+          "notes": "Re-review base: 28a9739; reviewed HEAD: b5c3fe8e28272ba11adccb70d561ac0c035adc5a. No blocking findings. The dropped-ticket completion finding is resolved, and dropped prerequisites remain unsatisfied.\n\nPackaged runtime parity and live-agent concurrency were not independently verified in this review. Approved scope: .scratch/wayfinder/spec.md. No review changes or commit."
+        },
+        {
+          "stepId": "fix",
+          "nextStepId": "review",
+          "confirmedAt": "2026-12-07T22:54:56.625Z",
+          "notes": "Strict parsing treated a missing Blocked by declaration as unblocked. Claims and completion now reject it; legacy trackers retain their behavior.\n\nThe user agreed that Complete step approves proposed human decisions, including parallel batches, without a separate chat answer. This supersedes the earlier requirement for a separate answer. See .scratch/wayfinder/spec.md and tickets 02 and 04.\n\nVerification: 47 focused tests passed against the isolated staged snapshot. Commit: 512a8ef6737164e3421a89f9e79e1cd7e3b43682. Unrelated roadmap and dashboard changes remain uncommitted. Not pushed."
         }
       ],
       "status": "awaiting-confirmation",
-      "messageId": "954c472f-6783-4226-b609-5a3c15849db9",
+      "messageId": "32b96d4b-07c8-43a6-a2b2-edf94c688467",
       "error": null,
       "targetBranch": "main",
       "workflowBranch": "wayfinder",

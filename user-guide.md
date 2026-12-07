@@ -448,7 +448,11 @@ the remembered workflow is no longer open, Workbench uses the usual default.
 
 ### Start from the roadmap
 
-Expand **Project roadmap** in the new-work dialog to see sections of the project's `ROADMAP.md`. Choose an
+Expand **Project roadmap** in the new-work dialog to see items from the project's nearest
+`ROADMAP.md`. Workbench searches nonignored project files, preferring fewer directory levels
+and then the alphabetically first path. Dependency directories are excluded. An eligible root roadmap
+takes precedence. In a roadmap with a `## Planned` section, its `###` headings are items;
+otherwise `##` headings are items. Choose an
 item to preview it and prefill an editable guided-workflow
 draft. Clearing the selection keeps the draft. Creating it removes that section
 and commits it together with the dashboard update on the current named branch.
@@ -787,8 +791,9 @@ alternative paths, not parallel prerequisites: only the chosen path is unlocked.
 When finishing **Find a way**, optionally turn on **Propose roadmap entries**.
 The last agent session proposes entries from the route and resolved decisions;
 review and edit them before approving the selected finish action. Canceling the
-review leaves the roadmap unchanged. Approval adds the entries to `ROADMAP.md`
-(creating it if needed) and commits the whole file, including existing edits, on
+review leaves the roadmap unchanged. Approval adds the entries to the nearest
+`ROADMAP.md` (creating one at the project root if needed), under `Planned` when
+that section exists, and commits the whole file, including existing edits, on
 the workflow branch or the current named branch when no workflow branch exists.
 Other staged files are not included. If saving or committing fails, the workflow
 does not finish; if a commit cannot be confirmed after writing, inspect the

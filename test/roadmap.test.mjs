@@ -34,6 +34,63 @@ test('roadmap discovery leaves manual creation available when ROADMAP.md is miss
     assert.equal(created.items[0].title, 'Example work');
 });
 
+test('roadmap discovery selects the nearest nonignored path and breaks ties alphabetically', async t => {
+    const { board, root, roadmapFile } = await roadmapRepository(t, '## Root item\n');
+    for (const folder of ['alpha', 'docs', 'deeper/nested', 'ignored']) {
+        await mkdir(path.join(root, ...folder.split('/')), { recursive: true });
+        await writeFile(path.join(root, ...folder.split('/'), 'ROADMAP.md'), `## ${folder} item\n`);
+    }
+    await writeFile(path.join(root, '.gitignore'), 'ignored/\n');
+    assert.equal((await board.getRoadmapItems())[0].source, 'ROADMAP.md');
+    await rm(roadmapFile);
+    let items = await board.getRoadmapItems();
+    assert.deepEqual(items.map(item => [item.title, item.source]), [['alpha item', 'alpha/ROADMAP.md']]);
+    await rm(path.join(root, 'alpha', 'ROADMAP.md'));
+    items = await board.getRoadmapItems();
+    assert.deepEqual(items.map(item => [item.title, item.source]), [['docs item', 'docs/ROADMAP.md']]);
+});
+
+test('a gitignored root roadmap does not hide a tracked project roadmap', async t => {
+    const { board, root, roadmapFile, git } = await roadmapRepository(t, '## Root item\n');
+    await git('rm', '--cached', '--', 'ROADMAP.md');
+    await writeFile(path.join(root, '.gitignore'), '/ROADMAP.md\n');
+    await mkdir(path.join(root, 'docs'));
+    await writeFile(path.join(root, 'docs', 'ROADMAP.md'), '## Project item\n');
+    assert.equal((await board.getRoadmapItems())[0].source, 'docs/ROADMAP.md');
+    assert.equal(await readFile(roadmapFile, 'utf8'), '## Root item\n');
+});
+
+test('categorized roadmaps expose and remove only individual Planned items', async t => {
+    const { board, root, git, roadmapFile } = await roadmapRepository(t);
+    await rm(roadmapFile);
+    await mkdir(path.join(root, 'docs'));
+    const nested = path.join(root, 'docs', 'ROADMAP.md');
+    const contents = '# Roadmap\n\n## Done\n\nCompleted.\n\n## Planned\n\nIntro.\n\n### First\n\nFirst context.\n\n### Second\n\nSecond context.\n\n## Deferred\n\nLater.\n';
+    await writeFile(nested, contents);
+    await git('add', '-A');
+    await git('commit', '-qm', 'Move roadmap');
+    const items = await board.getRoadmapItems();
+    assert.deepEqual(items.map(item => item.title), ['First', 'Second']);
+    await board.createWork({ revision: (await board.getState()).revision, workflow: 'feature',
+        title: items[1].title, context: items[1].context, roadmapItemId: items[1].id });
+    assert.equal(await readFile(nested, 'utf8'), contents.replace('### Second\n\nSecond context.\n\n', ''));
+    assert.deepEqual((await git('diff-tree', '--no-commit-id', '--name-only', '-r', 'HEAD')).stdout.trim().split(/\r?\n/).sort(),
+        ['.github/workbench-dashboard/state.json', 'docs/ROADMAP.md'].sort());
+});
+
+test('switching to a nearer roadmap invalidates an earlier selection even when contents match', async t => {
+    const { board, root, roadmapFile } = await roadmapRepository(t);
+    const contents = await readFile(roadmapFile, 'utf8');
+    await rm(roadmapFile);
+    await mkdir(path.join(root, 'docs'));
+    await writeFile(path.join(root, 'docs', 'ROADMAP.md'), contents);
+    const selection = (await board.getRoadmapItems())[0];
+    await writeFile(roadmapFile, contents);
+    await assert.rejects(board.createWork({ revision: (await board.getState()).revision, workflow: 'feature',
+        title: selection.title, context: selection.context, roadmapItemId: selection.id }), { code: 'STALE_ROADMAP' });
+    assert.equal(await readFile(roadmapFile, 'utf8'), contents);
+});
+
 test('creating guided work from a roadmap item removes it and commits only both target files', async t => {
     const root = await mkdtemp(path.join(process.cwd(), '.scratch', 'roadmap-create-'));
     t.after(() => rm(root, { recursive: true, force: true }));
