@@ -677,7 +677,7 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
 
     async function deliver(work, step, input) {
         const prompt = `${skillPrompt(work, step, file)}${work.wayfinderClaim
-            ? `\n\nWorkbench claimed decision: ${work.wayfinderClaim.source}. Work only on this ticket. Do not edit the map or decision tickets directly. Submit a structured result using workbench_wayfinder_result. Do not edit tracker files externally while Workbench saves them.${work.wayfinderClaim.humanRequired ? ' Ask the user for their actual input in this decision session before proposing an answer; do not invent their preferences.' : ''}${work.wayfinderClaim.humanInput ? `\n\nActual user input for this decision:\n${work.wayfinderClaim.humanInput}` : ''}`
+            ? `\n\nWorkbench claimed decision: ${work.wayfinderClaim.source}. Work only on this ticket. Do not edit the map or decision tickets directly. Submit a structured result using workbench_wayfinder_result. Do not edit tracker files externally while Workbench saves them.${work.wayfinderClaim.humanRequired ? ' Ask the user for input in this decision session; do not invent their preferences. You may propose an answer without a separate answer from the user; their Complete step confirmation approves the proposal.' : ''}${work.wayfinderClaim.humanInput ? `\n\nActual user input for this decision:\n${work.wayfinderClaim.humanInput}` : ''}`
             : ''}`;
         const note = input.note?.trim();
         try {

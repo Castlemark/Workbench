@@ -1730,7 +1730,10 @@ test('Wayfinder single decisions start without upfront answers and require confi
             state = await board.startStep(input('one'));
             const claim = state.items.find(work => work.id === workId).wayfinderClaim;
             assert.equal(claim.source, source);
-            if (required) assert.match(request.prompt, /ask the user/i);
+            if (required) {
+                assert.match(request.prompt, /ask the user/i);
+                assert.match(request.prompt, /without a separate answer/i);
+            }
             await assert.rejects(board.completeStep({ ...input('one'), confirmed: true }), { code: 'INVALID_STEP' });
             await board.submitWayfinderResult(claim.sessionId, { answer: 'Proposed answer.' });
             board = createWorkbench(file, send, { projectRoot: root });
@@ -3301,6 +3304,31 @@ test('ticket frontier follows blocking edges, triage labels, and done or dropped
     assert.deepEqual(groups.blocked.map(ticket => ticket.waitingOn), [[2], []]);
 });
 
+test('Wayfinder blocks a ticket without a dependency declaration', async t => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'workbench-wayfinder-missing-dependencies-'));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const folder = path.join(root, '.scratch', 'route');
+    await mkdir(path.join(folder, 'issues'), { recursive: true });
+    await writeFile(path.join(folder, 'map.md'), '# Route\nWorkflow: wayfinder\nStatus: in progress\n\n## Destination\nDecide.\n\n## Notes\n\n## Decisions so far\n\n## Fog\n\n## Out of scope\nNone.\n');
+    const ticket = path.join(folder, 'issues', '01-first.md');
+    await writeFile(ticket, '# First\nType: task\nStatus: open\n');
+    await writeFile(path.join(folder, 'issues', '02-ready.md'), '# Ready\nType: task\nStatus: open\nBlocked by: None\n');
+    const board = createWorkbench(path.join(root, 'state.json'), async message =>
+        ({ messageId: 'message', sessionId: message.acquireSessionId() }), { projectRoot: root });
+    await board.initialize();
+    let state = await board.createWork({ revision: (await board.getState()).revision,
+        workflow: 'wayfinder', title: 'Route', context: 'Decide.' });
+    const workId = state.createdId;
+    const input = stepId => ({ revision: state.revision, workId, stepId });
+    state = await board.startStep(input('chart'));
+    state = await board.completeStep({ ...input('chart'), confirmed: true, trackerFolder: '.scratch/route' });
+    state = await board.choosePath({ ...input('chart'), nextStepId: 'one' });
+    await assert.rejects(board.startStep({ ...input('one'), ticketSource: '.scratch/route/issues/01-first.md' }), /Blocked by|dependency/i);
+    assert.match(await readFile(ticket, 'utf8'), /Status: open/);
+    state = await board.startStep(input('one'));
+    assert.equal(state.items.find(work => work.id === workId).wayfinderClaim.source, '.scratch/route/issues/02-ready.md');
+});
+
 test('Wayfinder refuses to claim a ticket with duplicate dependency declarations', async t => {
     const root = await mkdtemp(path.join(os.tmpdir(), 'workbench-wayfinder-dependencies-'));
     t.after(() => rm(root, { recursive: true, force: true }));
@@ -3403,6 +3431,29 @@ test('Wayfinder cannot finish while a resolved ticket has duplicate dependency d
     state = await board.completeStep({ ...input(), confirmed: true, trackerFolder: '.scratch/route' });
     await assert.rejects(board.finishWorkflow(input()), { code: 'WAYFINDER_ROUTE_BLOCKED' });
     assert.equal((await board.getState()).items.find(work => work.id === workId).currentStepId, 'chart');
+});
+
+test('Wayfinder cannot finish while a resolved ticket lacks a dependency declaration', async t => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'workbench-wayfinder-finish-missing-dependencies-'));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const folder = path.join(root, '.scratch', 'route');
+    await mkdir(path.join(folder, 'issues'), { recursive: true });
+    await writeFile(path.join(folder, 'map.md'), '# Route\nWorkflow: wayfinder\nStatus: in progress\n\n## Destination\nDecide.\n\n## Notes\n\n## Decisions so far\n\n## Fog\n\n## Out of scope\nNone.\n');
+    const ticket = path.join(folder, 'issues', '01-first.md');
+    await writeFile(ticket, '# First\nType: task\nStatus: resolved\n\n## Answer\nDone.\n');
+    const board = createWorkbench(path.join(root, 'state.json'), async message =>
+        ({ messageId: 'message', sessionId: message.acquireSessionId() }), { projectRoot: root });
+    await board.initialize();
+    let state = await board.createWork({ revision: (await board.getState()).revision,
+        workflow: 'wayfinder', title: 'Route', context: 'Decide.' });
+    const workId = state.createdId;
+    const input = () => ({ revision: state.revision, workId, stepId: 'chart' });
+    state = await board.startStep(input());
+    state = await board.completeStep({ ...input(), confirmed: true, trackerFolder: '.scratch/route' });
+    await assert.rejects(board.finishWorkflow(input()), { code: 'WAYFINDER_ROUTE_BLOCKED' });
+    await writeFile(ticket, '# First\nType: task\nStatus: resolved\nBlocked by: None\n\n## Answer\nDone.\n');
+    state = await board.finishWorkflow(input());
+    assert.equal(state.items.find(work => work.id === workId).currentStepId, null);
 });
 
 test('Wayfinder accepts title-labelled ticket links as decision dependencies', async t => {

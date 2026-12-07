@@ -32,6 +32,7 @@ export function ticketNumber(source) {
 }
 
 export function parseBlockers(value, { strict = false } = {}) {
+    if (strict && value === undefined) throw new SyntaxError('Missing Blocked by declaration; use None or ticket numbers.');
     if (strict && value !== undefined && !value.trim()) throw new SyntaxError('Dependency list is empty; use None or ticket numbers.');
     if (!value || /^none\b/i.test(value.trim())) {
         if (strict && value && !/^none(?:\s*\([^)]*\))?[.\s]*$/i.test(value.trim()))

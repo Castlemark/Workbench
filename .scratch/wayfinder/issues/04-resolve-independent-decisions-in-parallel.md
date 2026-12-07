@@ -9,7 +9,7 @@
 - [x] After charting or a confirmed decision run, the user can choose the parallel path, and can repeat it or switch between single and parallel paths after confirming a run.
 - [x] Only independent ready, unclaimed tickets are dispatched; each is safely claimed before work starts and unresolved dependencies wait.
 - [x] Agents coordinate cooperating concurrent ticket and map updates without duplicate claims or silent lost updates. Detect external changes where possible and warn users not to edit the same tracker files externally during a save; non-cooperating edits between checks and replacement cannot be guaranteed safe. Failed claims, conflicting results, and interrupted work are reported and affected tickets remain unresolved.
-- [x] Human-in-the-loop tickets require the user's actual answers, even when other tickets run in parallel. A failed or incomplete batch is not reported as complete.
+- [x] Complete step approves proposed human-in-the-loop decisions in the parallel batch, even without separate answers in chat, superseding the earlier requirement for such answers. A failed or incomplete batch is not reported as complete.
 - [x] Reuse the existing ticket graph and subagent activity display to show dependencies, concurrent work, statuses, and failures.
 - [x] Exercise parallel dispatch, competing claims, overlapping updates, external edits, failures, human input, and switching paths through the agreed test seams.
 

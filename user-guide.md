@@ -667,10 +667,11 @@ the map as won't do but preserves decision tickets and their answers.
 
 After charting, choose the single-decision path or the independent-decisions
 path. The parallel path starts a separate Workbench agent session for each
-independent, ready, unclaimed ticket. Discuss grilling, prototype, and
+independent, ready, unclaimed ticket. You can discuss grilling, prototype, and
 ready-for-human decisions with the agent in the decision chat; for a parallel
 batch, open each ticket's agent chat. Agents must not invent your preferences.
-Review all proposed results and confirm the batch before Workbench saves them. After a confirmed
+Review all proposed results before confirming; Complete step approves each proposal, even
+without a separate chat answer. After a confirmed
 run, Workbench returns to the chart so you can repeat either path or switch.
 Both decision paths are unavailable when no unblocked decision is ready; they
 become available again when the tracker contains a ready decision.

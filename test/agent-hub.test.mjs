@@ -264,7 +264,7 @@ test('Wayfinder dispatches independent SDK sessions without upfront human answer
     await writeFile(path.join(folder, 'map.md'), '# Route\nWorkflow: wayfinder\nStatus: in progress\n\n## Decisions so far\n\n## Fog\n');
     const source1 = '.scratch/effort/issues/01-first.md';
     const source2 = '.scratch/effort/issues/02-second.md';
-    await writeFile(path.join(folder, 'issues', '01-first.md'), '# First\nType: task\nStatus: open\nBlocked by: None\n');
+    await writeFile(path.join(folder, 'issues', '01-first.md'), '# First\nType: prototype\nStatus: open\nBlocked by: None\n');
     await writeFile(path.join(folder, 'issues', '02-second.md'), '# Second\nType: grilling\nStatus: open\nBlocked by: None\n');
     let board;
     const { hub, client } = await hubFixture(t, {
@@ -330,6 +330,7 @@ test('Wayfinder dispatches independent SDK sessions without upfront human answer
     const second = client.sessions.get(claims.find(claim => claim.source === source2).sessionId);
     assert.ok(first.calls.some(call => call[0] === 'send'));
     assert.ok(second.calls.some(call => call[0] === 'send'));
+    assert.match(JSON.stringify(first.calls), /without a separate answer/i);
     assert.match(JSON.stringify(second.calls), /ask the user/i);
     const events = [];
     const subscription = await hub.subscribe(second.sessionId, event => events.push(event));
@@ -360,6 +361,7 @@ test('Wayfinder dispatches independent SDK sessions without upfront human answer
     }
     state = await board.completeStep({ ...input('parallel'), confirmed: true, notes: 'Confirmed.' });
     assert.match(await readFile(path.join(folder, 'issues', '01-first.md'), 'utf8'), /Status: resolved/);
+    assert.doesNotMatch(await readFile(path.join(folder, 'issues', '01-first.md'), 'utf8'), /User input:/);
     assert.match(await readFile(path.join(folder, 'issues', '02-second.md'), 'utf8'), /Option B/);
     const map = await readFile(path.join(folder, 'map.md'), 'utf8');
     assert.match(map, /\[01: First\]\(issues\/01-first\.md\) — Option A\./);
