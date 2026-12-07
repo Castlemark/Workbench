@@ -2,7 +2,7 @@ import { lstat, mkdir, open, readdir, readFile, writeFile, rename, unlink, rmdir
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { inferWorkflowProgress, workflowFor } from './workflows.mjs';
-import { isDoneStatus, parseBlockers, ticketNumber, ticketStatuses, wayfinderHumanInputRequired } from './insights.mjs';
+import { isDoneStatus, parseBlockers, ticketNumber, readyWayfinderTickets, wayfinderHumanInputRequired } from './insights.mjs';
 import { replaceFileAtomically } from './atomic-file.mjs';
 import { WorkbenchError } from './errors.mjs';
 
@@ -199,15 +199,10 @@ export function wayfinderRouteClear(project) {
 }
 
 export function eligibleWayfinderTickets(project) {
-    const tickets = project?.tickets ?? [];
-    return ticketStatuses(tickets)
-        .filter(({ ticket }) => ['open', 'ready', 'ready-for-agent', 'ready-for-human'].includes(ticket.status)
-            && (ticket.blockedBy ?? []).every(number =>
-                tickets.find(candidate => candidate.number === number)?.status === 'resolved'))
-        .sort((left, right) => (left.ticket.number ?? Infinity) - (right.ticket.number ?? Infinity));
+    return readyWayfinderTickets(project?.tickets).map(ticket => ({ ticket }));
 }
 
-export async function withWayfinderLock(root, folder, operation) {
+export async function withWayfinderLock(root, folder, operation, { allowRecovery = false } = {}) {
     if (typeof folder !== 'string' || !/^\.scratch\/[^/\\:\x00-\x1f]+$/.test(folder)
         || ['.', '..', '.git'].includes(folder.slice('.scratch/'.length).toLowerCase()))
         throw new WorkbenchError('TRACKER_CONFLICT', 'Invalid Wayfinder tracker folder.');
@@ -224,7 +219,7 @@ export async function withWayfinderLock(root, folder, operation) {
     try {
         try {
             await lstat(path.join(directory, '.workbench-wayfinder-recovery.json'));
-            throw new WorkbenchError('TRACKER_CONFLICT', 'An interrupted tracker update needs manual recovery; inspect .workbench-wayfinder-recovery.json before retrying.');
+            if (!allowRecovery) throw new WorkbenchError('TRACKER_CONFLICT', 'An interrupted tracker update needs manual recovery; inspect .workbench-wayfinder-recovery.json before retrying.');
         } catch (error) {
             if (error.code !== 'ENOENT') throw error;
         }
@@ -238,6 +233,52 @@ export async function withWayfinderLock(root, folder, operation) {
             throw new WorkbenchError('TRACKER_CONFLICT', `Could not release tracker lock; inspect ${lock}: ${error.message}`);
         }
     }
+}
+
+export async function inspectWayfinderJournal(root, folder) {
+    const journal = path.join(root, ...folder.split('/'), '.workbench-wayfinder-recovery.json');
+    let contents;
+    try {
+        if ((await lstat(journal)).isSymbolicLink()) throw new WorkbenchError('TRACKER_CONFLICT', 'The recovery journal is a symbolic link.');
+        contents = await readFile(journal, 'utf8');
+    } catch (error) {
+        if (error.code === 'ENOENT') return { status: 'none' };
+        throw error;
+    }
+    let record;
+    try { record = JSON.parse(contents); }
+    catch { throw new WorkbenchError('TRACKER_CONFLICT', 'The recovery journal is not valid JSON; preserve it for manual recovery.'); }
+    if (record?.version !== 1 || !Array.isArray(record.changes) || !record.changes.length || record.changes.length > 200)
+        throw new WorkbenchError('TRACKER_CONFLICT', 'The recovery journal has an unsupported format; preserve it for manual recovery.');
+    const changes = [];
+    const seen = new Set();
+    for (const change of record.changes) {
+        if (!change || typeof change.file !== 'string' || (change.before !== null && typeof change.before !== 'string')
+            || typeof change.after !== 'string')
+            throw new WorkbenchError('TRACKER_CONFLICT', 'The recovery journal has invalid entries; preserve it for manual recovery.');
+        const relative = path.relative(root, change.file).split(path.sep).join('/');
+        if (!path.isAbsolute(change.file) || !relative.startsWith(`${folder}/`)
+            || !/^\.scratch\/[^/]+\/(?:map\.md|issues\/\d+-[^/]+\.md)$/i.test(relative)
+            || relative.split('/').some(part => part === '.' || part === '..') || seen.has(relative.toLowerCase())) {
+            throw new WorkbenchError('TRACKER_CONFLICT', 'The recovery journal references an unsafe path; preserve it for manual recovery.');
+        }
+        seen.add(relative.toLowerCase());
+        let current;
+        try {
+            const target = await trackerFile(root, relative);
+            current = await readFile(target.file, 'utf8');
+        } catch (error) {
+            if (error.code !== 'ENOENT') throw error;
+            current = null;
+        }
+        changes.push({ source: relative, state: current === change.before ? 'before'
+            : current === change.after ? 'after' : 'changed' });
+    }
+    return {
+        status: changes.every(change => change.state === 'before') ? 'rolled-back' : 'manual',
+        changes,
+        fingerprint: createHash('sha256').update(contents).digest('hex')
+    };
 }
 
 export function selectWayfinderTicket(project, ticketSource) {
@@ -287,6 +328,36 @@ function updateSection(contents, heading, update) {
     return contents.slice(0, start) + update(contents.slice(start, end)) + contents.slice(end);
 }
 
+async function writeWayfinderChanges(root, folder, changes, { deferJournalCleanup = false, failure } = {}) {
+    const journal = path.join(root, ...folder.split('/'), '.workbench-wayfinder-recovery.json');
+    await writeFile(journal, JSON.stringify({ version: 1, changes }), { flag: 'wx' });
+    const written = [];
+    try {
+        for (const change of changes) {
+            if (change.before === null) await writeFile(change.file, change.after, { flag: 'wx' });
+            else await replaceFileAtomically(change.file, change.after, { expectedContents: change.before });
+            written.push(change);
+        }
+    } catch (error) {
+        const rollbackErrors = [];
+        for (const change of written.reverse()) {
+            try {
+                if (change.before === null) {
+                    if (await readFile(change.file, 'utf8') !== change.after) throw new Error('Changed externally; not removed');
+                    await unlink(change.file);
+                } else await replaceFileAtomically(change.file, change.before, { expectedContents: change.after });
+            } catch (rollbackError) {
+                rollbackErrors.push(`${change.source}: ${rollbackError.message}`);
+            }
+        }
+        if (!rollbackErrors.length) await unlink(journal);
+        throw new WorkbenchError('TRACKER_CONFLICT',
+            `${failure}: ${error.message}.${rollbackErrors.length
+                ? ` Inspect ${journal}; rollback needs attention: ${rollbackErrors.join('; ')}` : ' Written changes were rolled back.'}`);
+    }
+    if (!deferJournalCleanup) await clearWayfinderJournal(root, folder);
+}
+
 export async function claimWayfinderTicket(root, project, ticketSource, owner, validateTicket = () => {}) {
     const ticket = selectWayfinderTicket(project, ticketSource);
     const { file } = await trackerFile(root, ticket.source);
@@ -314,7 +385,32 @@ export async function claimWayfinderTicket(root, project, ticketSource, owner, v
         throw new WorkbenchError('CLAIM_FAILED',
             `Ticket ${ticket.source} could not be claimed safely: ${error.message}`);
     }
-    return { ...ticket, status: 'claimed', contents: after };
+    return { ...ticket, status: 'claimed', contents: after, originalContents: before };
+}
+
+export async function rejectedWayfinderClaimTarget(root, project, claim) {
+    if (!claim?.deliveryRejected || !claim.newSession || typeof claim.originalContents !== 'string'
+        || !claim.owner || typeof claim.contents !== 'string') return null;
+    const ticket = project.tickets.find(candidate => candidate.source === claim.source);
+    if (!ticket || ticket.status !== 'claimed') return null;
+    const target = await trackerFile(root, claim.source);
+    const current = await readFile(target.file, 'utf8');
+    const previous = ticketMetadata(claim.originalContents, ticket.title, claim.source);
+    if (!['open', 'ready', 'ready-for-agent', 'ready-for-human'].includes(previous.status)
+        || /^Claimed by:/mi.test(claim.originalContents.split(/^## /m, 1)[0])) return null;
+    let expected = replaceHeaderStatus(claim.originalContents, 'claimed', claim.source);
+    expected = expected.replace(/^((?:\*\*)?Status:(?:\*\*)?[^\r\n]*)(\r?\n)/mi, `$1$2Claimed by: ${claim.owner}$2`);
+    if (expected !== claim.contents || current !== claim.contents) return null;
+    return { file: target.file, source: claim.source, before: current, after: claim.originalContents };
+}
+
+export async function restoreRejectedWayfinderClaim(root, project, claim) {
+    const change = await rejectedWayfinderClaimTarget(root, project, claim);
+    if (!change) throw new WorkbenchError('TRACKER_CONFLICT', 'The rejected claim cannot be verified; leave it for manual recovery.');
+    await writeWayfinderChanges(root, project.folder, [change], {
+        deferJournalCleanup: true, failure: 'Rejected claim could not be restored safely'
+    });
+    return change;
 }
 
 export async function claimWayfinderResearchTicket(root, project, ticketSource, owner) {
@@ -408,29 +504,7 @@ export async function recordWayfinderResearchResult(root, folder, ticketSource, 
             { file: mapTarget.file, source: project.source, before: mapBefore, after: mapAfter },
             { file: target.file, source: ticketSource, before, after: ticketAfter }
         ];
-        const journal = path.join(root, ...folder.split('/'), '.workbench-wayfinder-recovery.json');
-        await writeFile(journal, JSON.stringify({ version: 1, changes }), { flag: 'wx' });
-        const written = [];
-        try {
-            for (const change of changes) {
-                await replaceFileAtomically(change.file, change.after, { expectedContents: change.before });
-                written.push(change);
-            }
-        } catch (error) {
-            const rollbackErrors = [];
-            for (const change of written.reverse()) {
-            try {
-                await replaceFileAtomically(change.file, change.before, { expectedContents: change.after });
-            } catch (rollbackError) {
-                rollbackErrors.push(`${change.source}: ${rollbackError.message}`);
-            }
-            }
-            if (!rollbackErrors.length) await unlink(journal);
-            throw new WorkbenchError('TRACKER_CONFLICT',
-                `Research result could not be indexed safely: ${error.message}. ${rollbackErrors.length
-                    ? `Inspect ${journal}; rollback failed: ${rollbackErrors.join('; ')}` : 'Changes were rolled back.'}`);
-        }
-        await clearWayfinderJournal(root, folder);
+        await writeWayfinderChanges(root, folder, changes, { failure: 'Research result could not be indexed safely' });
         return { ticketSource, status: 'completed', artifactPath };
     });
 }
@@ -535,32 +609,9 @@ export async function resolveWayfinderTicket(root, project, ticketSource, answer
         { file: mapTarget.file, source: mapSource, before: mapBefore, after: mapAfter },
         { file: ticketTarget.file, source: ticketSource, before: ticketBefore, after: ticketAfter }
     ];
-    const written = [];
-    const journal = path.join(root, ...project.folder.split('/'), '.workbench-wayfinder-recovery.json');
-    await writeFile(journal, JSON.stringify({ version: 1, changes }), { flag: 'wx' });
-    try {
-        for (const change of changes) {
-            if (change.before === null) await writeFile(change.file, change.after, { flag: 'wx' });
-            else await replaceFileAtomically(change.file, change.after, { expectedContents: change.before });
-            written.push(change);
-        }
-    } catch (error) {
-        const rollbackErrors = [];
-        for (const change of written.reverse()) {
-            try {
-                if (change.before === null) {
-                    if (await readFile(change.file, 'utf8') !== change.after) throw new Error('Changed externally; not removed');
-                    await unlink(change.file);
-                } else await replaceFileAtomically(change.file, change.before, { expectedContents: change.after });
-            } catch (rollbackError) {
-                rollbackErrors.push(`${change.source}: ${rollbackError.message}`);
-            }
-        }
-        if (!rollbackErrors.length) await unlink(journal);
-        throw new WorkbenchError('TRACKER_CONFLICT',
-            `Tracker update failed: ${error.message}.${rollbackErrors.length ? ` Rollback needs attention: ${rollbackErrors.join('; ')}` : ' Written changes were rolled back.'}`);
-    }
-    if (!options.deferJournalCleanup) await clearWayfinderJournal(root, project.folder);
+    await writeWayfinderChanges(root, project.folder, changes, {
+        deferJournalCleanup: options.deferJournalCleanup, failure: 'Tracker update failed'
+    });
     return { ticketSource, answer: answer.trim() };
 }
 

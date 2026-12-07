@@ -7,45 +7,13 @@ import { app, BrowserWindow } from 'electron';
 import { createWorkbench } from '../src/store.mjs';
 import { createAgentHub } from '../src/agent-hub.mjs';
 import { serveWorkbench } from '../src/server.mjs';
+import { createWayfinderSessions } from './fixtures/wayfinder-session.mjs';
 
 async function run(desktopWindow) {
     const root = path.resolve('.scratch', `renderer-wayfinder-research-${randomUUID()}`);
     const folder = path.join(root, '.scratch', 'route');
-    const sessions = new Map();
+    const { client, sessions } = createWayfinderSessions(['wayfinder', 'research']);
     let board, hub, server, window, subscription;
-    const skills = ['wayfinder', 'research'].map(name => ({
-        name, commandName: `mattpocock-skills:${name}`, enabled: true, userInvocable: true
-    }));
-    const client = {
-        start: async () => {}, stop: async () => {},
-        getAuthStatus: async () => ({ isAuthenticated: true }),
-        listModels: async () => [{ id: 'auto', name: 'Auto', capabilities: { supports: {} } }],
-        rpc: { models: { list: async () => ({ models: await client.listModels() }) },
-            agents: { discover: async () => ({ agents: [] }) } },
-        createSession: async config => {
-            const session = {
-                sessionId: config.sessionId, config,
-                send: async () => randomUUID(), abort: async () => {}, disconnect: async () => {},
-                getEvents: async () => [],
-                emit: (type, data) => config.onEvent({ id: randomUUID(), type,
-                    timestamp: new Date().toISOString(), data }),
-                rpc: {
-                    skills: { list: async () => ({ skills }) },
-                    commands: { invoke: async args => ({ kind: 'agent-prompt', prompt: args.input,
-                        displayPrompt: `/${args.name}` }) },
-                    metadata: { isProcessing: async () => ({ processing: false }),
-                        getContextAttribution: async () => ({ contextAttribution: null }) },
-                    usage: { getMetrics: async () => ({ aiCreditsStatus: 'unavailable', totalNanoAiu: 0 }) },
-                    agent: { getCurrent: async () => ({ agent: null }) },
-                    mode: { get: async () => 'interactive' },
-                    permissions: { pendingRequests: async () => ({ items: [] }),
-                        setMode: async () => ({ success: true }) }
-                }
-            };
-            sessions.set(config.sessionId, session);
-            return session;
-        }
-    };
     try {
         await mkdir(path.join(folder, 'issues'), { recursive: true });
         await writeFile(path.join(folder, 'map.md'),

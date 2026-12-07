@@ -677,7 +677,14 @@ and can race between a check and replacement. This is a bounded safeguard, not
 a guarantee against concurrent external edits.
 
 An interrupted claim or save requires recovery, not an automatic retry. Stop
-all sessions and close every Workbench instance using that tracker. Back up
+all sessions and close other Workbench instances using that tracker. The
+Wayfinder start dialog offers **Inspect tracker recovery**. It can clear a
+journal only after confirmation and only when every file still matches its
+recorded original contents. It can restore a single claim only when a new
+session's delivery was definitely rejected and its owner and exact original
+and claimed contents still match. Older, parallel, active, uncertain, or
+changed claims require manual recovery. A stale lock also requires manual
+inspection and removal after closing Workbench. Back up
 the map, tickets, dashboard state and any
 `.workbench-wayfinder-recovery.json` file. Inspect the recovery file's
 `before` and `after` values and compare them with the current files and

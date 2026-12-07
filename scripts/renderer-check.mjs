@@ -78,6 +78,7 @@ const journey = process.argv[2];
 if (journey === 'wayfinder-parallel' || journey === 'wayfinder-single') {
     Object.assign(work, {
         workflow: 'wayfinder', currentStepId: journey === 'wayfinder-single' ? 'one' : 'parallel', status: 'ready', sessionId: null,
+        trackerFolder: '.scratch/fixture',
         history: [{ stepId: 'chart', nextStepId: journey === 'wayfinder-single' ? 'one' : 'parallel', confirmedAt: new Date(0).toISOString() }],
         project: { source: '.scratch/fixture/map.md', folder: '.scratch/fixture', tickets: [
             { source: '.scratch/fixture/issues/01-agent.md', number: 1, title: 'Investigate', type: 'task', status: 'open', blockedBy: [] },
@@ -129,6 +130,14 @@ let dashboardRefreshStarted;
 let setup = journey === 'setup' ? { skill: setupSkill, sessionId: null } : null;
 const setupId = 'repository-setup';
 const board = {
+    async inspectWayfinderRecovery(input) {
+        assert.deepEqual(input, { revision: 1, workId: 'fixture' });
+        return { journal: { status: 'rolled-back', fingerprint: 'fixture-fingerprint' }, claims: [], rejectedClaim: false };
+    },
+    async clearRolledBackWayfinderJournal(input) {
+        assert.deepEqual(input, { revision: 1, workId: 'fixture', confirmed: true, fingerprint: 'fixture-fingerprint' });
+        return getState();
+    },
     async getState() {
         if (failCompletionSnapshot) throw failedCompletionSnapshot;
         dashboardRefreshStarted?.resolve();
@@ -5693,6 +5702,7 @@ async function checkFreestyle(contents) {
 async function checkWayfinderParallel(contents) {
     await contents.executeJavaScript(`document.querySelector('#active-content > .graph-viewport .step.current').click()`);
     await until(`document.querySelector('#chat-dialog').open && !document.querySelector('#chat-start').hidden`);
+    await until(`!document.querySelector('#chat-send').disabled`);
     const field = '#chat-wayfinder-human-inputs textarea';
     await until(`document.querySelector(${JSON.stringify(field)})`);
     assert.ok(await contents.executeJavaScript(`(() => {
@@ -5709,11 +5719,24 @@ async function checkWayfinderParallel(contents) {
     await until(`document.querySelectorAll('.ticket-session-button:not([hidden])').length === 2`);
     assert.ok(await contents.executeJavaScript(`document.querySelector('.ticket-graph-node').textContent.includes('Decision agent: running')`));
     assert.match(await contents.executeJavaScript(`document.querySelectorAll('.ticket-session-button')[1].getAttribute('aria-label')`), /Choose preference/);
+    assert.ok(await contents.executeJavaScript(`(() => {
+        const node = document.querySelector('.ticket-graph-node:has(.ticket-session-button:not([hidden]))');
+        const location = node.querySelector('small:last-of-type').getBoundingClientRect();
+        const button = node.querySelector('.ticket-session-button').getBoundingClientRect();
+        return location.right <= button.left;
+    })()`), 'The agent status and chat button do not overlap');
 }
 
 async function checkWayfinderSingle(contents) {
     await contents.executeJavaScript(`document.querySelector('#active-content > .graph-viewport .step.current').click()`);
     await until(`document.querySelector('#chat-dialog').open && !document.querySelector('#chat-start').hidden`);
+    await until(`!document.querySelector('#chat-send').disabled`);
+    await contents.executeJavaScript(`document.querySelector('#chat-wayfinder-recovery').open = true;
+        document.querySelector('#chat-wayfinder-inspect-recovery').click()`);
+    await until(`!document.querySelector('#chat-wayfinder-clear-journal').hidden`);
+    assert.match(await contents.executeJavaScript(`document.querySelector('#chat-wayfinder-recovery-result').textContent`), /original contents/);
+    await contents.executeJavaScript(`window.confirm = () => true; document.querySelector('#chat-wayfinder-clear-journal').click()`);
+    await until(`document.querySelector('#chat-wayfinder-recovery-result').textContent.includes('journal cleared')`);
     assert.ok(await contents.executeJavaScript(`document.querySelector('#chat-wayfinder-human-inputs').hidden`));
     await contents.executeJavaScript(`(() => {
         const choice = document.querySelector('#chat-wayfinder-ticket-choice');
@@ -5828,10 +5851,16 @@ app.whenReady().then(async () => {
                 await rm(directory, { recursive: true, force: true });
             }
         }
-    } else if (['roadmap', 'update-notifications', 'freestyle', 'links'].includes(journey)) {
+    } else if (['roadmap', 'update-notifications', 'freestyle', 'links', 'wayfinder-single', 'wayfinder-parallel'].includes(journey)) {
         app.on('window-all-closed', () => {});
         const surfaces = journey === 'roadmap' ? [true, false] : [false, true];
+        const initialWork = structuredClone(work);
         for (const desktopWindow of surfaces) {
+            if (journey === 'wayfinder-single' || journey === 'wayfinder-parallel') {
+                for (const key of Object.keys(work)) delete work[key];
+                Object.assign(work, structuredClone(initialWork));
+                stepStarts.length = 0;
+            }
             const contents = await openDashboard(desktopWindow);
             await until(`document.querySelector('.workflow-graph .step.current')`);
             await check(contents, desktopWindow);

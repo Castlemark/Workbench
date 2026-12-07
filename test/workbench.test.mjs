@@ -1538,6 +1538,19 @@ test('rejected Wayfinder delivery persists actionable claim recovery details', a
     const reopened = createWorkbench(file, async () => assert.fail('Recovery must not dispatch.'), { projectRoot: root });
     const restored = await reopened.initialize();
     assert.equal(restored.items.find(item => item.id === workId).error, work.error);
+    const recoveryInput = { revision: restored.revision, workId };
+    assert.equal((await reopened.inspectWayfinderRecovery(recoveryInput)).rejectedClaim, true);
+    await assert.rejects(reopened.recoverRejectedWayfinderClaim({ ...recoveryInput, confirmed: false,
+        owner: work.wayfinderClaim.owner }), { code: 'INVALID_INPUT' });
+    await writeFile(ticket, `${work.wayfinderClaim.contents}\nExternal edit.\n`);
+    assert.equal((await reopened.inspectWayfinderRecovery(recoveryInput)).rejectedClaim, false);
+    await assert.rejects(reopened.recoverRejectedWayfinderClaim({ ...recoveryInput, confirmed: true,
+        owner: work.wayfinderClaim.owner }), { code: 'TRACKER_CONFLICT' });
+    await writeFile(ticket, work.wayfinderClaim.contents);
+    const recovered = await reopened.recoverRejectedWayfinderClaim({ ...recoveryInput,
+        confirmed: true, owner: work.wayfinderClaim.owner });
+    assert.equal(recovered.items.find(item => item.id === workId).wayfinderClaim, undefined);
+    assert.equal(await readFile(ticket, 'utf8'), '# First\nType: task\nStatus: open\nBlocked by: None\n');
 });
 
 test('independent Workbench processes cannot dispatch the same claimed decision', async t => {
@@ -1580,6 +1593,57 @@ test('independent Workbench processes cannot dispatch the same claimed decision'
     assert.equal(results.filter(result => result.dispatched).length, 1);
     assert.equal(results.filter(result => result.error).length, 1);
     assert.match(results.find(result => result.dispatched).prompt, /Workbench claimed decision: \.scratch\/effort\/issues\/01-first\.md/);
+});
+
+test('Wayfinder only clears a confirmed journal while every file still matches its original contents', async t => {
+    const root = await mkdtemp(path.join(process.cwd(), '.wayfinder-recovery-test-'));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const folder = path.join(root, '.scratch', 'effort');
+    await mkdir(path.join(folder, 'issues'), { recursive: true });
+    await writeFile(path.join(folder, 'map.md'), '# Route\nWorkflow: wayfinder\nStatus: in progress\n');
+    const ticket = path.join(folder, 'issues', '01-first.md');
+    const before = '# First\nType: task\nStatus: open\nBlocked by: None\n';
+    await writeFile(ticket, before);
+    const board = createWorkbench(path.join(root, 'state.json'), async ({ acquireSessionId }) =>
+        ({ messageId: 'message', sessionId: acquireSessionId() }), { projectRoot: root });
+    await board.initialize();
+    let state = await board.createWork({ revision: (await board.getState()).revision,
+        workflow: 'wayfinder', title: 'Route', context: 'Decide.' });
+    const workId = state.createdId;
+    state = await board.startStep({ revision: state.revision, workId, stepId: 'chart' });
+    state = await board.completeStep({ revision: state.revision, workId, stepId: 'chart',
+        confirmed: true, trackerFolder: '.scratch/effort' });
+    const journal = path.join(folder, '.workbench-wayfinder-recovery.json');
+    await writeFile(journal, JSON.stringify({ version: 1, changes: [
+        { file: ticket, source: '.scratch/effort/issues/01-first.md', before, after: `${before}\nchanged\n` }
+    ] }));
+    const input = { revision: state.revision, workId };
+    const inspected = await board.inspectWayfinderRecovery(input);
+    assert.equal(inspected.journal.status, 'rolled-back');
+    await assert.rejects(board.clearRolledBackWayfinderJournal({ ...input, confirmed: false,
+        fingerprint: inspected.journal.fingerprint }), { code: 'INVALID_INPUT' });
+    await writeFile(ticket, `${before}\nExternal edit.\n`);
+    await assert.rejects(board.clearRolledBackWayfinderJournal({ ...input, confirmed: true,
+        fingerprint: inspected.journal.fingerprint }), { code: 'TRACKER_CONFLICT' });
+    assert.match(await readFile(ticket, 'utf8'), /External edit/);
+    await writeFile(ticket, before);
+    await writeFile(journal, JSON.stringify({ version: 1, changes: [
+        { file: ticket, before, after: 'different' }
+    ] }));
+    await assert.rejects(board.clearRolledBackWayfinderJournal({ ...input, confirmed: true,
+        fingerprint: inspected.journal.fingerprint }), { code: 'TRACKER_CONFLICT' });
+    await writeFile(journal, '{');
+    await assert.rejects(board.inspectWayfinderRecovery(input), { code: 'TRACKER_CONFLICT' });
+    await writeFile(journal, JSON.stringify({ version: 1, changes: [
+        { file: path.join(root, 'outside.md'), before: null, after: 'different' }
+    ] }));
+    await assert.rejects(board.inspectWayfinderRecovery(input), { code: 'TRACKER_CONFLICT' });
+    await writeFile(journal, JSON.stringify({ version: 1, changes: [
+        { file: ticket, source: '.scratch/effort/issues/01-first.md', before, after: `${before}\nchanged\n` }
+    ] }));
+    await board.clearRolledBackWayfinderJournal({ ...input, confirmed: true, fingerprint: inspected.journal.fingerprint });
+    await assert.rejects(readFile(journal), { code: 'ENOENT' });
+    assert.equal(await readFile(ticket, 'utf8'), before);
 });
 
 test('Wayfinder rejects blocked overrides and honors an eligible override', async t => {

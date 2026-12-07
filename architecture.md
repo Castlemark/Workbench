@@ -213,6 +213,8 @@ rows and the active graph survive unrelated state changes. Activity uses its
 own single-flight refresh and applies results only to the selected session.
 The [graph model](src/graph.mjs)
 supplies geometry, branch availability, and step state separately from live agent activity.
+The [shared graph router](src/graph-routing.mjs) routes both workflow and ticket
+connectors around cards.
 
 Delivery holds a per-work lock from checkpoint to acknowledgment. Each write
 takes the dashboard lock separately. The acknowledgment checks the checkpoint

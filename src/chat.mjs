@@ -14,7 +14,7 @@ import { acceptsStepSkillInput } from './workflows.mjs';
 import { readHandoffDraft } from './markdown.mjs';
 import { loadProjectFile } from './renderer-request.mjs';
 import { createMotionVisibilityObserver, motionAllowed } from './motion.mjs';
-import { wayfinderHumanInputRequired } from './insights.mjs';
+import { readyWayfinderTickets, wayfinderHumanInputRequired } from './insights.mjs';
 
 const $ = selector => document.querySelector(selector);
 const resumePrompt = 'Continue where you left off. If applicable, restart cancelled subagents so they may continue their work';
@@ -2080,7 +2080,7 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
         }
     };
 
-    async function openStart({ work, step, workflow, prompt, start, checkSession, finish: onFinish, setup = false,
+    async function openStart({ work, step, workflow, prompt, start, checkSession, inspectRecovery, clearRecovery, recoverClaim, finish: onFinish, setup = false,
         presentation = 'modal', needsBranch = false }) {
         const previousStepId = work.status === 'choosing' ? work.currentStepId : work.history?.at(-1)?.stepId;
         context = {
@@ -2092,6 +2092,48 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
         finish = !context.readOnly && onFinish ? { ...onFinish, status: 'awaiting-confirmation' } : null;
         prepare(work, step, workflow);
         $('#chat-start').hidden = false;
+        const recovery = $('#chat-wayfinder-recovery');
+        const recoveryResult = $('#chat-wayfinder-recovery-result');
+        const clearJournal = $('#chat-wayfinder-clear-journal');
+        const recoverClaimButton = $('#chat-wayfinder-recover-claim');
+        recovery.hidden = workflow.id !== 'wayfinder' || !work.trackerFolder || !inspectRecovery;
+        recovery.open = false;
+        recoveryResult.textContent = '';
+        clearJournal.hidden = true;
+        recoverClaimButton.hidden = true;
+        $('#chat-wayfinder-inspect-recovery').onclick = async () => {
+            clearJournal.hidden = true;
+            recoverClaimButton.hidden = true;
+            recoveryResult.textContent = '';
+            try {
+                const result = await inspectRecovery();
+                const journal = result.journal;
+                const claimText = result.claims.length
+                    ? ` Claims requiring manual review: ${result.claims.map(claim => `${claim.source} (${claim.owner})`).join(', ')}.`
+                    : ' No dashboard claims.';
+                recoveryResult.textContent = (journal.status === 'none' ? 'No recovery journal found.'
+                    : journal.status === 'rolled-back' ? 'All journaled files match their original contents.'
+                    : 'Journaled files require manual recovery.') + claimText;
+                clearJournal.hidden = journal.status !== 'rolled-back';
+                recoverClaimButton.hidden = !result.rejectedClaim;
+                recoverClaimButton.onclick = async () => {
+                    if (!window.confirm('Restore this rejected claim to its original ticket contents?')) return;
+                    try {
+                        await recoverClaim(result.claims[0].owner);
+                        recoverClaimButton.hidden = true;
+                        recoveryResult.textContent = 'Rejected claim restored.';
+                    } catch (error) { showError(error.message); }
+                };
+                clearJournal.onclick = async () => {
+                    if (!window.confirm('Clear this journal? All recorded files must still match their original contents.')) return;
+                    try {
+                        await clearRecovery(journal.fingerprint);
+                        clearJournal.hidden = true;
+                        recoveryResult.textContent = `Rolled-back journal cleared.${claimText}`;
+                    } catch (error) { showError(error.message); }
+                };
+            } catch (error) { showError(error.message); }
+        };
         const ticketRow = $('#chat-wayfinder-ticket');
         const ticketChoice = $('#chat-wayfinder-ticket-choice');
         const humanInputs = $('#chat-wayfinder-human-inputs');
@@ -2100,10 +2142,7 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
         humanInputs.hidden = true;
         ticketRow.hidden = workflow.id !== 'wayfinder' || step.id !== 'one';
         ticketChoice.replaceChildren(new Option('Lowest-numbered ready decision', ''));
-        const tickets = work.project?.tickets ?? [];
-        const eligible = tickets.filter(ticket => ['open', 'ready', 'ready-for-agent', 'ready-for-human'].includes(ticket.status)
-                && (ticket.blockedBy ?? []).every(number => tickets.find(candidate => candidate.number === number)?.status === 'resolved'))
-            .sort((a, b) => a.number - b.number);
+        const eligible = readyWayfinderTickets(work.project?.tickets);
         if (!ticketRow.hidden) {
             for (const ticket of eligible) {
                 ticketChoice.add(new Option(`${ticket.number}: ${ticket.title}`, ticket.source));

@@ -46,6 +46,7 @@ const assets = {
     '/insights.mjs': ['insights.mjs', 'text/javascript; charset=utf-8'],
     '/context.mjs': ['context.mjs', 'text/javascript; charset=utf-8'],
     '/graph.mjs': ['graph.mjs', 'text/javascript; charset=utf-8'],
+    '/graph-routing.mjs': ['graph-routing.mjs', 'text/javascript; charset=utf-8'],
     '/workflows.mjs': ['workflows.mjs', 'text/javascript; charset=utf-8'],
     '/style.css': ['style.css', 'text/css; charset=utf-8'],
     '/base.css': ['base.css', 'text/css; charset=utf-8'],
@@ -515,6 +516,9 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
                     })
                 } : {}),
                 '/api/close': jsonRoute(board.closeWork), '/api/context': jsonRoute(board.updateContext),
+                '/api/wayfinder/recovery': jsonRoute(board.inspectWayfinderRecovery),
+                '/api/wayfinder/recovery/clear': jsonRoute(board.clearRolledBackWayfinderJournal),
+                '/api/wayfinder/recovery/claim': jsonRoute(board.recoverRejectedWayfinderClaim),
                 '/api/outcome-notes': jsonRoute(board.updateOutcomeNotes),
                 '/api/confirm': jsonRoute(board.confirmStep), '/api/retry': jsonRoute(board.allowRetry),
                 '/api/complete': jsonRoute(board.completeStep), '/api/restore-chat': jsonRoute(board.restoreChat), '/api/choose': jsonRoute(board.choosePath),

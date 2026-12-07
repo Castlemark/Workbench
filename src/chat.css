@@ -395,10 +395,11 @@ dialog.completion-dialog:has(.completion-progress:not([hidden])) { height: min(5
 .ticket-graph-frame > .ticket-graph-viewport { overflow: auto; margin: 0; border: 0; border-radius: 0; }
 .ticket-graph-frame > .ticket-graph-viewport:focus-visible { outline: none; }
 .ticket-graph-frame:has(> .ticket-graph-viewport:focus-visible) { outline: 3px solid var(--focus-ring); outline-offset: 4px; }
-.ticket-graph-node > a { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: inherit; font-size: 12px; font-weight: 650; }
-.ticket-graph-node > small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ticket-graph-node:has(.ticket-session-button:not([hidden])) > small:last-of-type { padding-right: 45px; }
-.ticket-session-button { position: absolute; right: 6px; bottom: 4px; padding: 2px 4px; font-size: 11px; }
+.ticket-graph-node { display: grid; grid-template-columns: minmax(0, 1fr) max-content; align-content: center; align-items: center; }
+.ticket-graph-node > a { grid-column: 1 / -1; display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: inherit; font-size: 12px; font-weight: 650; }
+.ticket-graph-node > small { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ticket-graph-node > .ticket-state { grid-column: 1 / -1; }
+.ticket-session-button { grid-column: 2; grid-row: 3; padding: 2px 4px; font-size: 11px; }
 .chat-subagents > summary:has(.chat-intent:not([hidden])) > #chat-delegated-count::before { content: '\00b7'; margin-inline-end: 8px; }
 .chat-subagents ul { list-style: none; margin: 6px 0 0; padding: 0 10px; max-height: min(220px, 30vh); overflow-y: auto; border: 1px solid var(--line); border-radius: 10px; background: light-dark(var(--surface), #15151e); }
 .chat-subagent { display: grid; grid-template-columns: 14px fit-content(45%) minmax(0, 1fr) auto auto; align-items: center; gap: 8px; padding: 8px 2px; }

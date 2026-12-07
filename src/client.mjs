@@ -427,6 +427,11 @@ function openStepChat(work, step, workflow, beforeStart) {
         work, step, workflow, prompt: skillPrompt(work, step, state.artifact),
         needsBranch: Object.hasOwn(state, 'currentBranch') && !work.workflowBranch,
         finish: finishFor(work, step, workflow),
+        inspectRecovery: () => request('wayfinder/recovery', { revision: state.revision, workId: work.id }),
+        clearRecovery: fingerprint => update('wayfinder/recovery/clear',
+            { revision: state.revision, workId: work.id, confirmed: true, fingerprint }, { throwOnFailure: true }),
+        recoverClaim: owner => update('wayfinder/recovery/claim',
+            { revision: state.revision, workId: work.id, confirmed: true, owner }, { throwOnFailure: true }),
         start: async choice => {
             const current = liveWork(work);
             if (beforeStart && !(current?.currentStepId === step.id && current.status === 'ready') && !await beforeStart()) {

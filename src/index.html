@@ -130,6 +130,14 @@
                 <p class="hint">Provide your answer for each decision before its agent starts. Open the ticket for its question. Do not edit tracker files externally while Workbench saves them.</p>
                 <div></div>
             </fieldset>
+            <details id="chat-wayfinder-recovery" hidden>
+                <summary>Inspect tracker recovery</summary>
+                <p class="hint">Inspection does not change tracker files. Close other Workbench sessions using this tracker first.</p>
+                <button id="chat-wayfinder-inspect-recovery" type="button" class="quiet">Inspect recovery</button>
+                <p id="chat-wayfinder-recovery-result" role="status"></p>
+                <button id="chat-wayfinder-clear-journal" type="button" class="quiet" hidden>Clear rolled-back journal</button>
+                <button id="chat-wayfinder-recover-claim" type="button" class="quiet" hidden>Restore rejected claim</button>
+            </details>
             <details class="chat-prompt-preview">
                 <summary>Skill request that will be sent</summary>
                 <pre id="chat-prompt"></pre>

@@ -5,7 +5,7 @@ import { WorkbenchError, requireValue } from './errors.mjs';
 export { WorkbenchError } from './errors.mjs';
 import { acceptsStepSkillInput, catalogWorkflowFor, hasWorkflowSteps, isFreestyle, workflowFor, workflowCatalog, skillPrompt, transitionsFor } from './workflows.mjs';
 import { hasStepDelivery, isStepDeliveryRejected, needsDeliveryVerification, restorableChat } from './step-state.mjs';
-import { claimWayfinderTicket, claimWayfinderResearchTicket, eligibleWayfinderTickets, clearWayfinderJournal, closeProjectWorkflow, completionSummaryTarget, createWayfinderHandoff, readCompletionSummary, resolveWayfinderTicket,
+import { claimWayfinderTicket, claimWayfinderResearchTicket, eligibleWayfinderTickets, clearWayfinderJournal, closeProjectWorkflow, completionSummaryTarget, createWayfinderHandoff, inspectWayfinderJournal, readCompletionSummary, rejectedWayfinderClaimTarget, resolveWayfinderTicket, restoreRejectedWayfinderClaim,
     readProjectDocument, recordWayfinderResearchResult, failWayfinderResearch, scanProjectWorkflows, wayfinderRouteClear, withWayfinderLock } from './project-workflows.mjs';
 import { dashboardItems, isTrackerFolder, linkProjects } from './dashboard-projection.mjs';
 import { createDashboardStorage } from './dashboard-storage.mjs';
@@ -14,6 +14,7 @@ import { commitRoadmapCreation, commitWorkflowRecords, createWorkflowBranch, cur
     prepareRoadmapCreation, roadmapBranch, referencedPaths, repositoryWebUrl, workingTreeFiles } from './git.mjs';
 import { readRoadmapItems, removeRoadmapItem } from './roadmap.mjs';
 import { replaceFileAtomically } from './atomic-file.mjs';
+import { recordDecisionResult, recordDecisionSessionEvent } from './wayfinder-decisions.mjs';
 
 const maxProjectAttachmentBytes = 10 * 1024 * 1024;
 const attachmentImageTypes = new Map([
@@ -92,6 +93,9 @@ function validate(state) {
                 && /^[\w.-]{1,200}$/.test(work.wayfinderClaim.sessionId)
                 && text(work.wayfinderClaim.contents, 100000, true)
                 && (work.wayfinderClaim.humanRequired === undefined || typeof work.wayfinderClaim.humanRequired === 'boolean')
+                && (work.wayfinderClaim.originalContents === undefined || text(work.wayfinderClaim.originalContents, 100000, true))
+                && (work.wayfinderClaim.newSession === undefined || typeof work.wayfinderClaim.newSession === 'boolean')
+                && (work.wayfinderClaim.deliveryRejected === undefined || typeof work.wayfinderClaim.deliveryRejected === 'boolean')
                 && (work.wayfinderClaim.humanInput === undefined || text(work.wayfinderClaim.humanInput, 12000))))
             || !(work.wayfinderResearch === undefined || (work.workflow === 'wayfinder'
                 && Array.isArray(work.wayfinderResearch) && work.wayfinderResearch.every(research =>
@@ -574,7 +578,8 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
                     }));
                 work.trackerFolder = project.folder;
                 work.wayfinderClaim = { source: claimed.source, owner: work.deliveryAttemptId,
-                    sessionId: work.deliverySessionId, contents: claimed.contents, humanRequired,
+                    sessionId: work.deliverySessionId, contents: claimed.contents, originalContents: claimed.originalContents,
+                    newSession: input.session !== 'continue', humanRequired,
                     ...(humanInput ? { humanInput } : {}) };
             }
             if (work.workflow === 'wayfinder' && step.id === 'parallel') {
@@ -657,16 +662,6 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
     async function deliver(work, step, input) {
         const prompt = `${skillPrompt(work, step, file)}${work.wayfinderClaim
             ? `\n\nWorkbench claimed decision: ${work.wayfinderClaim.source}. Work only on this ticket. Do not edit the map or decision tickets directly. Submit a structured result using workbench_wayfinder_result. Do not edit tracker files externally while Workbench saves them.${work.wayfinderClaim.humanInput ? `\n\nActual user input for this decision:\n${work.wayfinderClaim.humanInput}` : ''}`
-            : work.wayfinderParallelClaims
-            ? `\n\nWorkbench claimed these independent decisions safely: ${work.wayfinderParallelClaims.map(claim => claim.source).join(', ')}.`
-                + ` Dispatch a separate subagent task for each claimed ticket, include the exact Ticket: path in each task prompt, and keep the tasks working concurrently.`
-                + ` Each subagent may investigate or draft only its own ticket; do not edit tracker Markdown directly.`
-                + ` Submit each proposed answer with workbench_wayfinder_result, including ticketSource and answer.`
-                + ` Human-in-the-loop tickets require the user's actual input; never infer preferences.`
-                + ` Failed or conflicting subagents leave their tickets unresolved. Recheck Workbench tracker state; do not edit tracker files externally while Workbench saves them.`
-                + (work.wayfinderParallelFailures?.length
-                    ? ` Claim failures were reported: ${work.wayfinderParallelFailures.map(failure => `${failure.source}: ${failure.message}`).join('; ')}`
-                    : '')
             : ''}`;
         const note = input.note?.trim();
         try {
@@ -711,6 +706,11 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
                 if (work.sessionId !== checkpoint.sessionId) delete work.chatRestore;
                 if (isStepDeliveryRejected(failure.code)) {
                     work.status = 'ready';
+                    if (work.wayfinderClaim) {
+                        work.wayfinderClaim.deliveryRejected = !reuse
+                            && checkpoint.deliveryAttemptId === work.wayfinderClaim.owner
+                            && checkpoint.deliverySessionId === work.wayfinderClaim.sessionId;
+                    }
                     work.error = work.wayfinderClaim ? claimRecoveryMessage(work.wayfinderClaim)
                         : work.wayfinderParallelClaims
                             ? `Parallel decision delivery was rejected. No agents were started. ${parallelClaimRecoveryMessage(work.wayfinderParallelClaims)}`
@@ -805,15 +805,7 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
         await locked(async () => {
             const state = await read();
             const work = state.items.find(item => item.wayfinderParallelClaims?.some(claim => claim.sessionId === sessionId));
-            const claim = work?.wayfinderParallelClaims?.find(item => item.sessionId === sessionId);
-            if (!claim || !['pending', 'running'].includes(claim.status)) return;
-            if (event.type === 'session.idle') {
-                claim.status = work.wayfinderParallelResults?.[claim.source] ? 'completed' : 'failed';
-                if (claim.status === 'failed') claim.error = 'Session finished without submitting a decision result.';
-            } else {
-                claim.status = event.type === 'abort' ? 'interrupted' : 'failed';
-                claim.error = String(event.data?.message || event.type).slice(0, 4000);
-            }
+            if (!recordDecisionSessionEvent(work, sessionId, event)) return;
             await commit(state);
         });
     }
@@ -1190,30 +1182,83 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
                 && ticket.blockedBy.every(number => Number.isSafeInteger(number) && number > 0))), 'Invalid new decision tickets.');
         return locked(async () => {
             const state = await read();
-            const matches = state.items.filter(work => work.workflow === 'wayfinder' && work.currentStepId === 'one'
-                && work.wayfinderClaim?.sessionId === sessionId && ['sending', 'awaiting-confirmation'].includes(work.status));
-            const parallelMatches = state.items.filter(work => work.workflow === 'wayfinder' && work.currentStepId === 'parallel'
-                && work.wayfinderParallelClaims?.some(claim => claim.sessionId === sessionId)
-                && ['sending', 'awaiting-confirmation'].includes(work.status));
-            requireValue(matches.length + parallelMatches.length === 1, 'No active decision claim belongs to this session.', 'INVALID_STEP');
-            if (parallelMatches.length) {
-                const work = parallelMatches[0];
-                const source = input.ticketSource
-                    ?? (work.wayfinderParallelClaims.length === 1 ? work.wayfinderParallelClaims[0].source : undefined);
-                requireValue(source, 'A ticketSource is required for a parallel decision result.', 'INVALID_INPUT');
-                requireValue(work.wayfinderParallelClaims.some(claim => claim.source === source && claim.sessionId === sessionId),
-                    'The result ticket is not claimed by this parallel session.', 'INVALID_TICKET');
-                requireValue(!work.wayfinderParallelResults[source], 'A decision result is already awaiting user confirmation for this ticket.', 'INVALID_STEP');
-                work.wayfinderParallelResults[source] = input;
-                await commit(state);
-                return { status: 'awaiting-user-confirmation', ticketSource: source };
-            }
-            const work = matches[0];
-            requireValue(!work.wayfinderResult, 'A decision result is already awaiting user confirmation.', 'INVALID_STEP');
-            work.wayfinderResult = input;
+            const result = recordDecisionResult(state, sessionId, input);
             await commit(state);
-            return { status: 'awaiting-user-confirmation', ticketSource: work.wayfinderClaim.source };
+            return result;
         });
+    }
+
+    async function inspectWayfinderRecovery(input) {
+        object(input, ['revision', 'workId']);
+        const state = await read();
+        requireValue(state.revision === input.revision, 'Dashboard changed. Refresh and retry.', 'STALE_STATE');
+        const work = state.items.find(item => item.id === input.workId);
+        requireValue(work?.workflow === 'wayfinder' && work.trackerFolder, 'A linked Wayfinder tracker is required.', 'INVALID_STEP');
+        await requireWorkflowCheckout(work);
+        return withWayfinderLock(projectRoot, work.trackerFolder, async project => {
+            const journal = await inspectWayfinderJournal(projectRoot, work.trackerFolder);
+            return { journal, claims: [
+                ...(work.wayfinderClaim ? [work.wayfinderClaim] : []),
+                ...(work.wayfinderParallelClaims ?? [])
+            ].map(claim => ({ source: claim.source, owner: claim.owner, sessionId: claim.sessionId })),
+            rejectedClaim: journal.status === 'none' && work.status === 'ready' && !work.wayfinderResult
+                && Boolean(await rejectedWayfinderClaimTarget(projectRoot, project, work.wayfinderClaim)) };
+        }, { allowRecovery: true });
+    }
+
+    async function recoverRejectedWayfinderClaim(input) {
+        object(input, ['revision', 'workId', 'confirmed', 'owner']);
+        requireValue(input.confirmed === true && typeof input.owner === 'string',
+            'Confirm the inspected rejected claim before recovering it.', 'INVALID_INPUT');
+        return storage.deliver(input.workId, async () => locked(async () => {
+            const state = await mutationState(input, { delivering: true });
+            const work = state.items.find(item => item.id === input.workId);
+            requireValue(work?.workflow === 'wayfinder' && work.trackerFolder && work.status === 'ready'
+                && work.wayfinderClaim?.owner === input.owner && !work.wayfinderResult,
+            'The claim changed or may still be active; leave it for manual recovery.', 'TRACKER_CONFLICT');
+            await requireWorkflowCheckout(work);
+            await withWayfinderLock(projectRoot, work.trackerFolder, async project => {
+                const change = await restoreRejectedWayfinderClaim(projectRoot, project, work.wayfinderClaim);
+                let saved = false;
+                try {
+                    delete work.wayfinderClaim;
+                    work.error = null;
+                    work.updatedAt = new Date().toISOString();
+                    await commit(state, () => { saved = true; });
+                } catch (error) {
+                    if (!saved) {
+                        try {
+                            await replaceFileAtomically(change.file, change.before, { expectedContents: change.after });
+                            await clearWayfinderJournal(projectRoot, project.folder);
+                        } catch (rollback) {
+                            throw new AggregateError([error, rollback], `${error.message} Claim recovery rollback failed: ${rollback.message}`);
+                        }
+                    }
+                    throw error;
+                }
+                await clearWayfinderJournal(projectRoot, project.folder);
+            });
+            return getState();
+        }));
+    }
+
+    async function clearRolledBackWayfinderJournal(input) {
+        object(input, ['revision', 'workId', 'confirmed', 'fingerprint']);
+        requireValue(input.confirmed === true && /^[a-f0-9]{64}$/.test(input.fingerprint ?? ''),
+            'Confirm the inspected recovery journal before clearing it.', 'INVALID_INPUT');
+        return storage.deliver(input.workId, async () => locked(async () => {
+            const state = await mutationState(input, { delivering: true });
+            const work = state.items.find(item => item.id === input.workId);
+            requireValue(work?.workflow === 'wayfinder' && work.trackerFolder, 'A linked Wayfinder tracker is required.', 'INVALID_STEP');
+            await requireWorkflowCheckout(work);
+            await withWayfinderLock(projectRoot, work.trackerFolder, async () => {
+                const journal = await inspectWayfinderJournal(projectRoot, work.trackerFolder);
+                requireValue(journal.status === 'rolled-back' && journal.fingerprint === input.fingerprint,
+                    'Recovery evidence changed or requires manual review; the journal was not cleared.', 'TRACKER_CONFLICT');
+                await clearWayfinderJournal(projectRoot, work.trackerFolder);
+            }, { allowRecovery: true });
+            return getState();
+        }));
     }
 
     async function restoreChat(input) {
@@ -1617,7 +1662,7 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
             || work.wayfinderParallelClaims?.some(claim => claim.sessionId === sessionId)));
     }
 
-    return { initialize, ownsSession, getState, getRoadmapItems, roadmapCreationRestriction, createWork, freestyleConversation, restartFreestyle, sendFreestyle, startStep, confirmStep, completeStep, submitWayfinderResult, submitWayfinderResearchResult, chartWayfinderResearch, interruptWayfinderResearch,
+    return { initialize, ownsSession, getState, getRoadmapItems, roadmapCreationRestriction, createWork, freestyleConversation, restartFreestyle, sendFreestyle, startStep, confirmStep, completeStep, submitWayfinderResult, submitWayfinderResearchResult, chartWayfinderResearch, interruptWayfinderResearch, inspectWayfinderRecovery, clearRolledBackWayfinderJournal, recoverRejectedWayfinderClaim,
         restoreChat, choosePath, finishWorkflow,
         workflowDelivery, workflowDeliveryMode: loadDeliveryMode, setWorkflowDeliveryMode, allowRetry, closeWork, getDocument,
         updateContext, updateOutcomeNotes, getGitActivity, listProjectFiles, getProjectAttachment };

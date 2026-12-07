@@ -7,38 +7,13 @@ import { app, BrowserWindow } from 'electron';
 import { createWorkbench } from '../src/store.mjs';
 import { createAgentHub } from '../src/agent-hub.mjs';
 import { serveWorkbench } from '../src/server.mjs';
+import { createWayfinderSessions } from './fixtures/wayfinder-session.mjs';
 
 async function run(desktopWindow, mode) {
     const root = path.resolve('.scratch', `renderer-wayfinder-finish-${randomUUID()}`);
     const folder = path.join(root, '.scratch', 'route');
-    const sessions = new Map();
+    const { client, sessions } = createWayfinderSessions(['wayfinder']);
     let board, hub, server, window;
-    const client = {
-        start: async () => {}, stop: async () => {}, deleteSession: async () => {},
-        getAuthStatus: async () => ({ isAuthenticated: true }),
-        listModels: async () => [{ id: 'auto', name: 'Auto', capabilities: { supports: {} } }],
-        rpc: { models: { list: async () => ({ models: await client.listModels() }) },
-            agents: { discover: async () => ({ agents: [] }) } },
-        createSession: async config => {
-            const session = {
-                sessionId: config.sessionId, config,
-                send: async () => randomUUID(), abort: async () => {}, disconnect: async () => {},
-                getEvents: async () => [],
-                emit: (type, data) => config.onEvent({ id: randomUUID(), type, timestamp: new Date().toISOString(), data }),
-                rpc: {
-                    skills: { list: async () => ({ skills: [{ name: 'wayfinder', commandName: 'mattpocock-skills:wayfinder', enabled: true, userInvocable: true }] }) },
-                    commands: { invoke: async args => ({ kind: 'agent-prompt', prompt: args.input, displayPrompt: `/${args.name}` }) },
-                    metadata: { isProcessing: async () => ({ processing: false }), getContextAttribution: async () => ({ contextAttribution: null }) },
-                    usage: { getMetrics: async () => ({ aiCreditsStatus: 'unavailable', totalNanoAiu: 0 }) },
-                    agent: { getCurrent: async () => ({ agent: null }) },
-                    mode: { get: async () => 'interactive' },
-                    permissions: { pendingRequests: async () => ({ items: [] }), setMode: async () => ({ success: true }) }
-                }
-            };
-            sessions.set(config.sessionId, session);
-            return session;
-        }
-    };
     try {
         await mkdir(path.join(folder, 'issues'), { recursive: true });
         await writeFile(path.join(folder, 'map.md'), '# Route\nWorkflow: wayfinder\nStatus: in progress\n\n## Destination\nDecide.\n\n## Notes\n\n## Decisions so far\n\n## Fog\n<!-- none -->\n\n## Out of scope\nDelivery.\n');

@@ -8,6 +8,16 @@ const waitingStatuses = new Set(['needs-triage', 'needs-info']);
 export const wayfinderHumanInputRequired = ticket =>
     ['grilling', 'prototype'].includes(ticket.type) || ticket.status === 'ready-for-human';
 
+export function readyWayfinderTickets(tickets = []) {
+    const byNumber = new Map();
+    for (const ticket of tickets) {
+        if (Number.isInteger(ticket.number) && !byNumber.has(ticket.number)) byNumber.set(ticket.number, ticket);
+    }
+    return tickets.filter(ticket => ['open', 'ready', 'ready-for-agent', 'ready-for-human'].includes(ticket.status)
+        && (ticket.blockedBy ?? []).every(number => byNumber.get(number)?.status === 'resolved'))
+        .sort((left, right) => (left.number ?? Infinity) - (right.number ?? Infinity));
+}
+
 export function wayfinderResearchIncomplete(research = []) {
     if (research.some(entry => entry.status === 'running')) return true;
     const latest = new Map(research.map(entry => [entry.source, entry]));
