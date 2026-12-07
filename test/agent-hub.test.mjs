@@ -477,7 +477,10 @@ test('Wayfinder dispatch and SDK result tool integrate only after human confirma
     state = await board.startStep(input('chart'));
     state = await board.completeStep({ ...input('chart'), confirmed: true, trackerFolder: '.scratch/effort' });
     state = await board.choosePath({ ...input('chart'), nextStepId: 'one' });
-    state = await board.startStep(input('one'));
+    const ticketSource = '.scratch/effort/issues/01-first.md';
+    await assert.rejects(board.startStep(input('one')), { code: 'HUMAN_INPUT_REQUIRED' });
+    assert.match(await readFile(ticket, 'utf8'), /Status: open/);
+    state = await board.startStep({ ...input('one'), humanInputs: { [ticketSource]: 'I prefer option A.' } });
     const sessionId = state.items.find(work => work.id === workId).sessionId;
     assert.match(await readFile(ticket, 'utf8'), /Status: claimed/);
     const tool = client.sessions.get(sessionId).config.tools.find(item => item.name === 'workbench_wayfinder_result');
@@ -485,8 +488,8 @@ test('Wayfinder dispatch and SDK result tool integrate only after human confirma
         'awaiting-user-confirmation');
     assert.match(await readFile(ticket, 'utf8'), /Status: claimed/);
     state = await board.getState();
-    await assert.rejects(board.completeStep({ ...input('one'), confirmed: true, notes: 'Agent draft' }), { code: 'HUMAN_INPUT_REQUIRED' });
-    state = await board.completeStep({ ...input('one'), confirmed: true, notes: 'I prefer option A.', humanInput: 'I prefer option A.' });
+    await assert.rejects(board.completeStep({ ...input('one'), confirmed: false, notes: 'Agent draft' }), { code: 'INVALID_INPUT' });
+    state = await board.completeStep({ ...input('one'), confirmed: true, notes: '' });
     assert.match(await readFile(ticket, 'utf8'), /Status: resolved/);
     assert.match(await readFile(ticket, 'utf8'), /User input: I prefer option A\./);
 });

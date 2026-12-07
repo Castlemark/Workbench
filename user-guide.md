@@ -658,13 +658,15 @@ the map as won't do but preserves decision tickets and their answers.
 
 After charting, choose the single-decision path or the independent-decisions
 path. The parallel path starts a separate Workbench agent session for each
-independent, ready, unclaimed ticket. Human-decision tickets require your
-answers before the batch starts; agents cannot supply them. Review all proposed
+independent, ready, unclaimed ticket. Grilling, prototype, and ready-for-human
+decisions require your answers before either path starts; agents cannot supply
+them. Review all proposed
 results and confirm the batch before Workbench saves them. After a confirmed
 run, Workbench returns to the chart so you can repeat either path or switch.
 
 Workbench claims a ready decision before starting its agent. The agent submits a
-proposed result; review it and enter your own input in Outcome notes before
+proposed result; review and explicitly confirm it before saving. Older single
+decision runs started before this rule need your input in Outcome notes when
 confirming. For parallel runs, each agent submits a result attributed to its
 claimed ticket and session. A failed or interrupted batch stays unfinished;
 successful results may be integrated while failed tickets remain unresolved.

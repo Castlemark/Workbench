@@ -6,7 +6,7 @@ import path from 'node:path';
 import { createWorkbench } from '../src/store.mjs';
 import { serveWorkbench } from '../src/server.mjs';
 import { inferWorkflowProgress, skillPrompt, workflows } from '../src/workflows.mjs';
-import { closeProjectWorkflow } from '../src/project-workflows.mjs';
+import { claimWayfinderTicket, closeProjectWorkflow, scanProjectWorkflows } from '../src/project-workflows.mjs';
 import { implementationStepFor, projectGraph, ticketStepFor } from '../src/graph.mjs';
 import { readHandoffDraft, renderMarkdown, renderNotes } from '../src/markdown.mjs';
 import { handoffPrompt, parseBlockers, ticketGroups, workTimeline, workflowProgress } from '../src/insights.mjs';
@@ -1341,12 +1341,12 @@ test('Wayfinder indexes answers without dropping existing decisions or unrelated
     assert.doesNotMatch(await readFile(path.join(folder, 'map.md'), 'utf8'), /Keep the cache behind/);
     await assert.rejects(readFile(path.join(folder, 'issues', '03-select-eviction-policy.md')), { code: 'ENOENT' });
     await rmdir(collision);
-    await assert.rejects(board.completeStep({ ...operationForOne(), confirmed: true, notes: '' }), { code: 'HUMAN_INPUT_REQUIRED' });
-    state = await board.completeStep({ ...operationForOne(), confirmed: true, notes: 'I agree.', humanInput: 'I agree.' });
+    state = await board.completeStep({ ...operationForOne(), confirmed: true, notes: '' });
     assert.equal(state.items[0].project.tickets[0].status, 'resolved');
     const resolvedTicket = await readFile(path.join(folder, 'issues', '01-cache.md'), 'utf8');
     assert.match(resolvedTicket, /Status: resolved/);
     assert.match(resolvedTicket, /## Answer[\s\S]*Keep the cache behind the service boundary/);
+    assert.doesNotMatch(resolvedTicket, /User input:/);
     const resolvedMap = await readFile(path.join(folder, 'map.md'), 'utf8');
     assert.match(resolvedMap, /01-cache.md/);
     assert.match(resolvedMap, /First decision remains\./);
@@ -1363,6 +1363,111 @@ test('Wayfinder indexes answers without dropping existing decisions or unrelated
     assert.match(newTicket, /Status: open/);
     assert.match(newTicket, /Blocked by: 1/);
 
+});
+
+test('Wayfinder single decisions require real input only for human decisions across reopening and conflicts', async t => {
+    for (const [type, status, required] of [
+        ['task', 'open', false], ['research', 'open', false],
+        ['grilling', 'open', true], ['prototype', 'open', true], ['task', 'ready-for-human', true]
+    ]) {
+        await t.test(`${type} ${status}`, async t => {
+            const root = await mkdtemp(path.join(process.cwd(), '.wayfinder-human-test-'));
+            t.after(() => rm(root, { recursive: true, force: true }));
+            const folder = path.join(root, '.scratch', 'effort');
+            await mkdir(path.join(folder, 'issues'), { recursive: true });
+            await writeFile(path.join(folder, 'map.md'), '# Route\nWorkflow: wayfinder\nStatus: in progress\n\n## Decisions so far\n\n## Fog\n');
+            const ticket = path.join(folder, 'issues', '01-first.md');
+            const source = '.scratch/effort/issues/01-first.md';
+            await writeFile(ticket, `# First\nType: ${type}\nStatus: ${status}\nBlocked by: None\n`);
+            const file = path.join(root, 'state.json');
+            let request;
+            const send = async input => {
+                if (input.generatedRequest.stepId === 'one') request = input;
+                return { messageId: 'message', sessionId: input.acquireSessionId() };
+            };
+            let board = createWorkbench(file, send, { projectRoot: root });
+            await board.initialize();
+            let state = await board.createWork({ revision: (await board.getState()).revision,
+                workflow: 'wayfinder', title: 'Route', context: 'Decide.' });
+            const workId = state.createdId;
+            const input = stepId => ({ revision: state.revision, workId, stepId });
+            state = await board.startStep(input('chart'));
+            state = await board.completeStep({ ...input('chart'), confirmed: true, trackerFolder: '.scratch/effort' });
+            state = await board.choosePath({ ...input('chart'), nextStepId: 'one' });
+            if (required) {
+                await assert.rejects(board.startStep(input('one')), { code: 'HUMAN_INPUT_REQUIRED' });
+                assert.match(await readFile(ticket, 'utf8'), new RegExp(`Status: ${status}`));
+                assert.equal(request, undefined);
+            }
+            const actual = 'I choose option B.';
+            state = await board.startStep({ ...input('one'), ...(required ? { humanInputs: { [source]: actual } } : {}) });
+            const claim = state.items.find(work => work.id === workId).wayfinderClaim;
+            if (required) assert.ok(JSON.stringify(request).includes(actual));
+            else assert.doesNotMatch(JSON.stringify(request), /Actual user input for this decision/);
+            await board.submitWayfinderResult(claim.sessionId, { answer: 'Proposed answer.' });
+            board = createWorkbench(file, send, { projectRoot: root });
+            state = await board.initialize();
+            const before = await readFile(ticket, 'utf8');
+            await writeFile(ticket, `${before}\nExternal edit.\n`);
+            await assert.rejects(board.completeStep({ ...input('one'), confirmed: true, notes: '' }), { code: 'TRACKER_CONFLICT' });
+            assert.match(await readFile(ticket, 'utf8'), /External edit/);
+            await writeFile(ticket, before);
+            state = await board.completeStep({ ...input('one'), confirmed: true, notes: '' });
+            const contents = await readFile(ticket, 'utf8');
+            assert.match(contents, /Status: resolved/);
+            if (required) assert.ok(contents.includes(`User input: ${actual}`));
+            else assert.doesNotMatch(contents, /User input:/);
+        });
+    }
+});
+
+test('Wayfinder refuses a claim when ticket classification changes after scanning', async t => {
+    const root = await mkdtemp(path.join(process.cwd(), '.wayfinder-claim-test-'));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const folder = path.join(root, '.scratch', 'effort');
+    await mkdir(path.join(folder, 'issues'), { recursive: true });
+    await writeFile(path.join(folder, 'map.md'), '# Route\nWorkflow: wayfinder\nStatus: in progress\n');
+    const ticket = path.join(folder, 'issues', '01-first.md');
+    await writeFile(ticket, '# First\nType: task\nStatus: open\nBlocked by: None\n');
+    const [project] = await scanProjectWorkflows(root);
+    const changed = '# First\nType: grilling\nStatus: ready-for-human\nBlocked by: None\n';
+    await writeFile(ticket, changed);
+    await assert.rejects(claimWayfinderTicket(root, project, undefined, 'owner'), { code: 'CLAIM_FAILED' });
+    assert.equal(await readFile(ticket, 'utf8'), changed);
+});
+
+test('Wayfinder legacy single claims require real input after reopening', async t => {
+    const root = await mkdtemp(path.join(process.cwd(), '.wayfinder-legacy-test-'));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const folder = path.join(root, '.scratch', 'effort');
+    await mkdir(path.join(folder, 'issues'), { recursive: true });
+    await writeFile(path.join(folder, 'map.md'), '# Route\nWorkflow: wayfinder\nStatus: in progress\n\n## Decisions so far\n\n## Fog\n');
+    const ticket = path.join(folder, 'issues', '01-first.md');
+    await writeFile(ticket, '# First\nType: task\nStatus: ready-for-human\nBlocked by: None\n');
+    const file = path.join(root, 'state.json');
+    const send = async ({ acquireSessionId }) => ({ messageId: 'message', sessionId: acquireSessionId() });
+    let board = createWorkbench(file, send, { projectRoot: root });
+    await board.initialize();
+    let state = await board.createWork({ revision: (await board.getState()).revision,
+        workflow: 'wayfinder', title: 'Route', context: 'Decide.' });
+    const workId = state.createdId;
+    const input = stepId => ({ revision: state.revision, workId, stepId });
+    state = await board.startStep(input('chart'));
+    state = await board.completeStep({ ...input('chart'), confirmed: true, trackerFolder: '.scratch/effort' });
+    state = await board.choosePath({ ...input('chart'), nextStepId: 'one' });
+    state = await board.startStep({ ...input('one'), humanInputs: { '.scratch/effort/issues/01-first.md': 'Original input.' } });
+    await board.submitWayfinderResult(state.items.find(work => work.id === workId).sessionId, { answer: 'Proposed answer.' });
+    const saved = JSON.parse(await readFile(file, 'utf8'));
+    const claim = saved.items.find(work => work.id === workId).wayfinderClaim;
+    delete claim.humanRequired;
+    delete claim.humanInput;
+    await writeFile(file, JSON.stringify(saved));
+    board = createWorkbench(file, send, { projectRoot: root });
+    state = await board.initialize();
+    await assert.rejects(board.completeStep({ ...input('one'), confirmed: true, notes: 'Review.' }), { code: 'HUMAN_INPUT_REQUIRED' });
+    assert.match(await readFile(ticket, 'utf8'), /Status: claimed/);
+    await board.completeStep({ ...input('one'), confirmed: true, humanInput: 'My actual choice.' });
+    assert.match(await readFile(ticket, 'utf8'), /User input: My actual choice\./);
 });
 
 test('Wayfinder accepts independently valid maximum-length answer and human input', async t => {
@@ -1383,10 +1488,10 @@ test('Wayfinder accepts independently valid maximum-length answer and human inpu
     state = await board.startStep(input('chart'));
     state = await board.completeStep({ ...input('chart'), confirmed: true, trackerFolder: '.scratch/effort' });
     state = await board.choosePath({ ...input('chart'), nextStepId: 'one' });
-    state = await board.startStep(input('one'));
+    const humanInput = 'B'.repeat(12000);
+    state = await board.startStep({ ...input('one'), humanInputs: { '.scratch/effort/issues/01-first.md': humanInput } });
     const sessionId = state.items.find(work => work.id === workId).sessionId;
     const answer = 'A'.repeat(12000);
-    const humanInput = 'B'.repeat(12000);
     await assert.rejects(board.submitWayfinderResult(sessionId, { answer: `${answer}A` }), { code: 'INVALID_INPUT' });
     await board.submitWayfinderResult(sessionId, { answer });
     state = await board.getState();

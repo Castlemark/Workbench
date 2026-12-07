@@ -5,6 +5,9 @@ const failedStatuses = new Set(['failed', 'interrupted']);
 const droppedStatuses = new Set(["won't do", 'wontfix', 'invalidated', 'out-of-scope', 'out of scope', 'closed']);
 const waitingStatuses = new Set(['needs-triage', 'needs-info']);
 
+export const wayfinderHumanInputRequired = ticket =>
+    ['grilling', 'prototype'].includes(ticket.type) || ticket.status === 'ready-for-human';
+
 export function wayfinderResearchIncomplete(research = []) {
     if (research.some(entry => entry.status === 'running')) return true;
     const latest = new Map(research.map(entry => [entry.source, entry]));

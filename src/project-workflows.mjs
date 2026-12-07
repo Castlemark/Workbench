@@ -2,7 +2,7 @@ import { lstat, mkdir, open, readdir, readFile, writeFile, rename, unlink, rmdir
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { inferWorkflowProgress, workflowFor } from './workflows.mjs';
-import { isDoneStatus, parseBlockers, ticketNumber, ticketStatuses } from './insights.mjs';
+import { isDoneStatus, parseBlockers, ticketNumber, ticketStatuses, wayfinderHumanInputRequired } from './insights.mjs';
 import { replaceFileAtomically } from './atomic-file.mjs';
 import { WorkbenchError } from './errors.mjs';
 
@@ -287,10 +287,16 @@ function updateSection(contents, heading, update) {
     return contents.slice(0, start) + update(contents.slice(start, end)) + contents.slice(end);
 }
 
-export async function claimWayfinderTicket(root, project, ticketSource, owner) {
+export async function claimWayfinderTicket(root, project, ticketSource, owner, validateTicket = () => {}) {
     const ticket = selectWayfinderTicket(project, ticketSource);
     const { file } = await trackerFile(root, ticket.source);
     const before = await readFile(file, 'utf8');
+    const observed = ticketMetadata(before, ticket.title, ticket.source);
+    if (observed.status !== ticket.status || observed.type !== ticket.type
+        || JSON.stringify(observed.blockedBy) !== JSON.stringify(ticket.blockedBy)) {
+        throw new WorkbenchError('CLAIM_FAILED', `Ticket ${ticket.source} changed before it could be claimed.`);
+    }
+    validateTicket({ ...observed, source: ticket.source });
     if (!/(^|\r?\n)(?:\*\*)?Status:(?:\*\*)?[ \t]*open\s*(?:\r?\n|$)/mi.test(before)
         && !/(^|\r?\n)(?:\*\*)?Status:(?:\*\*)?[ \t]*(?:ready|ready-for-agent|ready-for-human)\s*(?:\r?\n|$)/mi.test(before)) {
         throw new WorkbenchError('CLAIM_FAILED',
@@ -308,8 +314,7 @@ export async function claimWayfinderTicket(root, project, ticketSource, owner) {
         throw new WorkbenchError('CLAIM_FAILED',
             `Ticket ${ticket.source} could not be claimed safely: ${error.message}`);
     }
-    const contents = await readFile(file, 'utf8');
-    return { ...ticket, status: 'claimed', contents };
+    return { ...ticket, status: 'claimed', contents: after };
 }
 
 export async function claimWayfinderResearchTicket(root, project, ticketSource, owner) {
@@ -435,7 +440,7 @@ export async function resolveWayfinderTicket(root, project, ticketSource, answer
     if (!original) throw new WorkbenchError('INVALID_TICKET', 'The ticket is not in the linked Wayfinder tracker.');
     if (original.status !== 'claimed') throw new WorkbenchError('INVALID_TICKET',
         'Only a ticket claimed by the current decision run can be resolved.');
-    if ((options.humanInputRequired !== false || options.humanInput !== undefined)
+    if ((options.humanInputRequired !== false || wayfinderHumanInputRequired(original) || options.humanInput !== undefined)
         && (typeof options.humanInput !== 'string' || !options.humanInput.trim() || options.humanInput.length > 12000)) {
         throw new WorkbenchError('HUMAN_INPUT_REQUIRED',
             'Human input is required and must be at most 12000 characters.');

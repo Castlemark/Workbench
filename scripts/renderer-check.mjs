@@ -75,10 +75,10 @@ let completionRejection;
 let failCompletionStream = false;
 const setupSkill = 'mattpocock-skills:setup-matt-pocock-skills';
 const journey = process.argv[2];
-if (journey === 'wayfinder-parallel') {
+if (journey === 'wayfinder-parallel' || journey === 'wayfinder-single') {
     Object.assign(work, {
-        workflow: 'wayfinder', currentStepId: 'parallel', status: 'ready', sessionId: null,
-        history: [{ stepId: 'chart', nextStepId: 'parallel', confirmedAt: new Date(0).toISOString() }],
+        workflow: 'wayfinder', currentStepId: journey === 'wayfinder-single' ? 'one' : 'parallel', status: 'ready', sessionId: null,
+        history: [{ stepId: 'chart', nextStepId: journey === 'wayfinder-single' ? 'one' : 'parallel', confirmedAt: new Date(0).toISOString() }],
         project: { source: '.scratch/fixture/map.md', folder: '.scratch/fixture', tickets: [
             { source: '.scratch/fixture/issues/01-agent.md', number: 1, title: 'Investigate', type: 'task', status: 'open', blockedBy: [] },
             { source: '.scratch/fixture/issues/02-human.md', number: 2, title: 'Choose preference', type: 'grilling', status: 'open', blockedBy: [] }
@@ -203,7 +203,7 @@ const board = {
         },
         async finish() { setup = null; }
     },
-    async startStep({ workId, session, settings, note, workflowBranch, humanInputs }) {
+    async startStep({ workId, session, settings, note, workflowBranch, humanInputs, ticketSource }) {
         const item = queue.find(item => item.id === workId);
         if (workflowBranch) {
             if (workflowBranch === 'main') throw new WorkbenchError('INVALID_INPUT', 'That branch name is already in use locally.');
@@ -211,8 +211,8 @@ const board = {
             Object.assign(item, { workflowBranch, targetBranch: 'main' });
         }
         const { agent } = validateSettings(settings, catalog);
-        stepStarts.push({ session, agent, note, workflowBranch, ...(humanInputs ? { humanInputs } : {}) });
-        Object.assign(item, { status: 'awaiting-confirmation', sessionId: journey === 'wayfinder-parallel' ? 'fixture-session' : work.sessionId });
+        stepStarts.push({ session, agent, note, workflowBranch, ...(humanInputs ? { humanInputs } : {}), ...(ticketSource ? { ticketSource } : {}) });
+        Object.assign(item, { status: 'awaiting-confirmation', sessionId: ['wayfinder-parallel', 'wayfinder-single'].includes(journey) ? 'fixture-session' : work.sessionId });
         if (journey === 'wayfinder-parallel') {
             item.wayfinderParallelClaims = item.project.tickets.map((ticket, index) => ({
                 source: ticket.source, status: 'running', sessionId: index ? 'decision-session-2' : 'fixture-session'
@@ -305,7 +305,7 @@ Object.assign(queue.find(item => item.id === 'false-2'), {
     ...(journey === 'completion' ? { workflowBranch: 'workflow/fixture', targetBranch: 'main' } : {}),
     history: [{ stepId: 'review', nextStepId: 'fix' }, { stepId: 'fix', nextStepId: 'review' }]
 });
-if (journey === 'wayfinder-parallel' || journey === 'wayfinder-routing') queue.splice(1);
+if (['wayfinder-parallel', 'wayfinder-single', 'wayfinder-routing'].includes(journey)) queue.splice(1);
 const event = (type, data) => ({ type, data, timestamp: new Date().toISOString() });
 const rows = [
     event('user.message', { content: 'A plain message.' }),
@@ -5711,6 +5711,27 @@ async function checkWayfinderParallel(contents) {
     assert.match(await contents.executeJavaScript(`document.querySelectorAll('.ticket-session-button')[1].getAttribute('aria-label')`), /Choose preference/);
 }
 
+async function checkWayfinderSingle(contents) {
+    await contents.executeJavaScript(`document.querySelector('#active-content > .graph-viewport .step.current').click()`);
+    await until(`document.querySelector('#chat-dialog').open && !document.querySelector('#chat-start').hidden`);
+    assert.ok(await contents.executeJavaScript(`document.querySelector('#chat-wayfinder-human-inputs').hidden`));
+    await contents.executeJavaScript(`(() => {
+        const choice = document.querySelector('#chat-wayfinder-ticket-choice');
+        choice.value = '.scratch/fixture/issues/02-human.md';
+        choice.dispatchEvent(new Event('change'));
+    })()`);
+    const field = '#chat-wayfinder-human-inputs textarea';
+    await until(`document.querySelector(${JSON.stringify(field)})`);
+    assert.ok(await contents.executeJavaScript(`document.querySelector(${JSON.stringify(field)}).required`));
+    await contents.executeJavaScript(`document.querySelector('#chat-send').click()`);
+    await until(`document.querySelector('#chat-error').textContent.includes('Enter your answer')`);
+    assert.equal(stepStarts.length, 0);
+    await contents.executeJavaScript(`document.querySelector(${JSON.stringify(field)}).value = 'I prefer option B.'; document.querySelector('#chat-send').click()`);
+    await until(`document.querySelector('#chat-start').hidden`);
+    assert.equal(stepStarts[0].ticketSource, '.scratch/fixture/issues/02-human.md');
+    assert.equal(stepStarts[0].humanInputs['.scratch/fixture/issues/02-human.md'], 'I prefer option B.');
+}
+
 async function checkWayfinderRouting(contents) {
     const routes = [
         ['one', 'one', 'Workbench has already selected and claimed one decision'],
@@ -5742,7 +5763,7 @@ async function checkWayfinderRouting(contents) {
 app.whenReady().then(async () => {
     const check = { setup: checkSetup, dashboard: checkDashboard, roadmap: checkRoadmapPicker,
         freestyle: checkFreestyle, chat: checkChat, appearance: checkAppearance, links: checkLinkOpening, completion: checkCompletion,
-        'wayfinder-parallel': checkWayfinderParallel, 'wayfinder-routing': checkWayfinderRouting,
+        'wayfinder-parallel': checkWayfinderParallel, 'wayfinder-single': checkWayfinderSingle, 'wayfinder-routing': checkWayfinderRouting,
         'skill-recommendations': checkSkillRecommendations,
         'update-notifications': contents => checkUpdateNotifications(contents, { until, releaseNotifications, window, live, openedReleases }),
         'computer-use-download': contents => checkComputerUseDownload(contents, { until, acquisition }),

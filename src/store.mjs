@@ -9,7 +9,7 @@ import { claimWayfinderTicket, claimWayfinderResearchTicket, eligibleWayfinderTi
     readProjectDocument, recordWayfinderResearchResult, failWayfinderResearch, scanProjectWorkflows, wayfinderRouteClear, withWayfinderLock } from './project-workflows.mjs';
 import { dashboardItems, isTrackerFolder, linkProjects } from './dashboard-projection.mjs';
 import { createDashboardStorage } from './dashboard-storage.mjs';
-import { evidenceFields, wayfinderResearchIncomplete } from './insights.mjs';
+import { evidenceFields, wayfinderResearchIncomplete, wayfinderHumanInputRequired } from './insights.mjs';
 import { commitRoadmapCreation, commitWorkflowRecords, createWorkflowBranch, currentWorkflowBranch, deliverWorkflowBranch, gitActivity,
     prepareRoadmapCreation, roadmapBranch, referencedPaths, repositoryWebUrl, workingTreeFiles } from './git.mjs';
 import { readRoadmapItems, removeRoadmapItem } from './roadmap.mjs';
@@ -90,7 +90,9 @@ function validate(state) {
             || !(work.wayfinderClaim === undefined || (work.workflow === 'wayfinder' && work.currentStepId === 'one'
                 && text(work.wayfinderClaim.source, 1000) && /^[a-f0-9-]{36}$/.test(work.wayfinderClaim.owner)
                 && /^[\w.-]{1,200}$/.test(work.wayfinderClaim.sessionId)
-                && text(work.wayfinderClaim.contents, 100000, true)))
+                && text(work.wayfinderClaim.contents, 100000, true)
+                && (work.wayfinderClaim.humanRequired === undefined || typeof work.wayfinderClaim.humanRequired === 'boolean')
+                && (work.wayfinderClaim.humanInput === undefined || text(work.wayfinderClaim.humanInput, 12000))))
             || !(work.wayfinderResearch === undefined || (work.workflow === 'wayfinder'
                 && Array.isArray(work.wayfinderResearch) && work.wayfinderResearch.every(research =>
                     text(research.source, 1000) && /^[a-f0-9-]{36}$/.test(research.owner)
@@ -561,11 +563,19 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
                 const project = linkProjects(state.items, await scan()).projectByWork.get(work.id);
                 requireValue(project, 'Link a Wayfinder tracker before starting a decision.', 'INVALID_STEP');
                 requireValue(!work.wayfinderClaim, work.wayfinderClaim ? claimRecoveryMessage(work.wayfinderClaim) : '', 'TRACKER_CONFLICT');
+                let humanRequired;
+                let humanInput;
                 const claimed = await withWayfinderLock(projectRoot, project.folder, current =>
-                    claimWayfinderTicket(projectRoot, current, input.ticketSource, work.deliveryAttemptId));
+                    claimWayfinderTicket(projectRoot, current, input.ticketSource, work.deliveryAttemptId, ticket => {
+                        humanRequired = wayfinderHumanInputRequired(ticket);
+                        humanInput = input.humanInputs?.[ticket.source];
+                        requireValue(!humanRequired || humanInput?.trim(),
+                            `Enter your answer for ${ticket.source} before starting this decision.`, 'HUMAN_INPUT_REQUIRED');
+                    }));
                 work.trackerFolder = project.folder;
                 work.wayfinderClaim = { source: claimed.source, owner: work.deliveryAttemptId,
-                    sessionId: work.deliverySessionId, contents: claimed.contents };
+                    sessionId: work.deliverySessionId, contents: claimed.contents, humanRequired,
+                    ...(humanInput ? { humanInput } : {}) };
             }
             if (work.workflow === 'wayfinder' && step.id === 'parallel') {
                 const project = linkProjects(state.items, await scan()).projectByWork.get(work.id);
@@ -579,16 +589,19 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
                 const failures = [];
                 await withWayfinderLock(projectRoot, project.folder, async current => {
                     for (const { ticket } of eligibleWayfinderTickets(current)) {
-                        if (['grilling', 'prototype'].includes(ticket.type) || ticket.status === 'ready-for-human') {
+                        if (wayfinderHumanInputRequired(ticket)) {
                             requireValue(input.humanInputs?.[ticket.source]?.trim(),
                                 `Enter your answer for ${ticket.source} before starting this batch.`, 'HUMAN_INPUT_REQUIRED');
                         }
                     }
                     for (const { ticket } of eligibleWayfinderTickets(current)) {
                         const humanInput = input.humanInputs?.[ticket.source];
-                        const humanRequired = ['grilling', 'prototype'].includes(ticket.type) || ticket.status === 'ready-for-human';
+                        const humanRequired = wayfinderHumanInputRequired(ticket);
                         try {
-                            const claimed = await claimWayfinderTicket(projectRoot, current, ticket.source, work.deliveryAttemptId);
+                            const claimed = await claimWayfinderTicket(projectRoot, current, ticket.source, work.deliveryAttemptId, observed => {
+                                requireValue(!wayfinderHumanInputRequired(observed) || humanInput?.trim(),
+                                    `Enter your answer for ${ticket.source} before starting this batch.`, 'HUMAN_INPUT_REQUIRED');
+                            });
                             claims.push({ source: claimed.source, owner: work.deliveryAttemptId,
                                 sessionId: claims.length ? randomUUID() : work.deliverySessionId, contents: claimed.contents,
                                 status: 'pending', ...(humanInput ? { humanInput } : {}), humanRequired });
@@ -928,12 +941,15 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
                     requireValue(available.some(edge => edge.to === next), 'Choose one of this step\'s available next paths.', 'INVALID_STEP');
                 }
                 requireValue(work.wayfinderClaim && work.wayfinderResult, 'The agent must submit a structured decision result before confirmation.', 'INVALID_STEP');
-                requireValue(input.humanInput?.trim(), 'Enter your own confirmation and any human decision input before integrating the answer.', 'HUMAN_INPUT_REQUIRED');
                 const claim = work.wayfinderClaim;
+                const humanRequired = claim.humanRequired !== false;
+                const humanInput = claim.humanInput ?? (claim.humanRequired === undefined ? input.humanInput : undefined);
+                requireValue(!humanRequired || (typeof humanInput === 'string' && humanInput.trim()),
+                    'Actual human decision input is required before integrating the answer.', 'HUMAN_INPUT_REQUIRED');
                 requireValue(wayfinderProject, 'A linked Wayfinder tracker is required.', 'INVALID_STEP');
                 await resolveWayfinderTicket(projectRoot, wayfinderProject, claim.source, work.wayfinderResult.answer, {
                     ...work.wayfinderResult, owner: claim.owner, expectedContents: claim.contents,
-                    humanInput: input.humanInput, deferJournalCleanup: true
+                    humanInput, humanInputRequired: humanRequired, deferJournalCleanup: true
                 });
                 delete work.wayfinderClaim;
                 delete work.wayfinderResult;

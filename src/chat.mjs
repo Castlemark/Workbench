@@ -14,6 +14,7 @@ import { acceptsStepSkillInput } from './workflows.mjs';
 import { readHandoffDraft } from './markdown.mjs';
 import { loadProjectFile } from './renderer-request.mjs';
 import { createMotionVisibilityObserver, motionAllowed } from './motion.mjs';
+import { wayfinderHumanInputRequired } from './insights.mjs';
 
 const $ = selector => document.querySelector(selector);
 const resumePrompt = 'Continue where you left off. If applicable, restart cancelled subagents so they may continue their work';
@@ -2099,19 +2100,20 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
         humanInputs.hidden = true;
         ticketRow.hidden = workflow.id !== 'wayfinder' || step.id !== 'one';
         ticketChoice.replaceChildren(new Option('Lowest-numbered ready decision', ''));
-        if (!ticketRow.hidden) {
-            const tickets = work.project?.tickets ?? [];
-            for (const ticket of tickets.filter(ticket => ['open', 'ready', 'ready-for-agent', 'ready-for-human'].includes(ticket.status)
+        const tickets = work.project?.tickets ?? [];
+        const eligible = tickets.filter(ticket => ['open', 'ready', 'ready-for-agent', 'ready-for-human'].includes(ticket.status)
                 && (ticket.blockedBy ?? []).every(number => tickets.find(candidate => candidate.number === number)?.status === 'resolved'))
-                .sort((a, b) => a.number - b.number)) {
+            .sort((a, b) => a.number - b.number);
+        if (!ticketRow.hidden) {
+            for (const ticket of eligible) {
                 ticketChoice.add(new Option(`${ticket.number}: ${ticket.title}`, ticket.source));
             }
         }
-        if (workflow.id === 'wayfinder' && step.id === 'parallel') {
-            const tickets = work.project?.tickets ?? [];
-            for (const ticket of tickets.filter(ticket => (['grilling', 'prototype'].includes(ticket.type) || ticket.status === 'ready-for-human')
-                && ['open', 'ready', 'ready-for-agent', 'ready-for-human'].includes(ticket.status)
-                && (ticket.blockedBy ?? []).every(number => tickets.find(candidate => candidate.number === number)?.status === 'resolved'))) {
+        const renderHumanInputs = () => {
+            humanFields.replaceChildren();
+            const selected = step.id === 'one' ? (ticketChoice.value || eligible[0]?.source) : null;
+            for (const ticket of eligible.filter(ticket => wayfinderHumanInputRequired(ticket)
+                && (step.id === 'parallel' || ticket.source === selected))) {
                 const label = element('label', `${ticket.number}: ${ticket.title}`);
                 const field = element('textarea');
                 field.id = `chat-wayfinder-human-${ticket.number}`;
@@ -2123,7 +2125,9 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
                 humanFields.append(label, field);
             }
             humanInputs.hidden = !humanFields.childElementCount;
-        }
+        };
+        ticketChoice.onchange = renderHumanInputs;
+        if (workflow.id === 'wayfinder' && ['one', 'parallel'].includes(step.id)) renderHumanInputs();
         $('#chat-session-choice').hidden = !context.previousSessionId || (workflow.id === 'wayfinder' && step.id === 'parallel');
         renderSessionChoice();
         $('#chat-prompt').textContent = prompt;
@@ -2150,7 +2154,9 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
             && context.presentation === presentation && dialog.open) {
             return;
         }
-        context = { workId: work.id, workflowId: workflow.id, stepId: step?.id, sessionId: work.sessionId, starting: false, readOnly, setup, presentation, batchParent };
+        context = { workId: work.id, workflowId: workflow.id, stepId: step?.id, sessionId: work.sessionId, starting: false, readOnly, setup, presentation, batchParent,
+            legacyWayfinderClaim: workflow.id === 'wayfinder' && step?.id === 'one'
+                && work.wayfinderClaim && work.wayfinderClaim.humanRequired === undefined };
         finish = readOnly ? null : onFinish ?? null;
         prepare(work, step, workflow);
         syncRestore(work);
@@ -2328,7 +2334,7 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
             askWorkflowBranch(opening);
             return;
         }
-        if (opening.starting && opening.workflowId === 'wayfinder' && opening.stepId === 'parallel') {
+        if (opening.starting && opening.workflowId === 'wayfinder' && ['one', 'parallel'].includes(opening.stepId)) {
             const missing = [...$('#chat-wayfinder-human-inputs').querySelectorAll('textarea')]
                 .find(field => !field.value.trim());
             if (missing) {
@@ -2375,7 +2381,7 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
             if (pendingSkill) {
                 const sessionId = await opening.start({ session: opening.sessionChoice, settings, note: message || undefined,
                     attachments: payload, workflowBranch,
-                    ...(opening.workflowId === 'wayfinder' && opening.stepId === 'parallel'
+                    ...(opening.workflowId === 'wayfinder' && ['one', 'parallel'].includes(opening.stepId)
                         ? { humanInputs: Object.fromEntries([...$('#chat-wayfinder-human-inputs').querySelectorAll('textarea')]
                             .map(field => [field.dataset.ticketSource, field.value.trim()])) } : {}),
                     ...(!$('#chat-wayfinder-ticket').hidden && $('#chat-wayfinder-ticket-choice').value
@@ -2817,10 +2823,10 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
         }
         const completing = context;
         const notes = outcomeNotes.value;
-        if (context.workflowId === 'wayfinder' && context.stepId === 'one' && !notes.trim()) {
+        if (context.legacyWayfinderClaim && !notes.trim()) {
             setFoldable($('#chat-finish-more'), $('#chat-finish-details'), true);
             outcomeNotes.focus();
-            showError('Enter your own decision input or confirmation in Outcome notes. Do not edit the same tracker files externally while Workbench saves them.');
+            showError('Enter your own decision input in Outcome notes before confirming this older decision run.');
             return;
         }
         const requireDeliveryAcknowledgment = needsDeliveryVerification(finish.status) && !notes.trim();
@@ -2834,7 +2840,7 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
             const savedNotes = [draft, notes.trim()].filter(Boolean).join('\n\n');
             const trackerFolder = trackerSelect.value || undefined;
             if (await finish.complete({ notes: savedNotes, evidence: evidence.value(), trackerFolder,
-                ...(context.workflowId === 'wayfinder' && context.stepId === 'one' ? { humanInput: notes.trim() } : {}),
+                ...(context.legacyWayfinderClaim ? { humanInput: notes.trim() } : {}),
                 requireDeliveryAcknowledgment: requireDeliveryAcknowledgment || undefined }) && context === completing && dialog.open) {
                 animateCompletedChat();
                 dropToolEvents();
