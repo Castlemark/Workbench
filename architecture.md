@@ -214,7 +214,13 @@ own single-flight refresh and applies results only to the selected session.
 The [graph model](src/graph.mjs)
 supplies geometry, branch availability, and step state separately from live agent activity.
 The [shared graph router](src/graph-routing.mjs) routes both workflow and ticket
-connectors around cards. The ticket graph retains its layout across status-only
+connectors around cards. Workflow edges can specify `sourceSide` and `targetSide`
+and port offsets to position their connectors while sharing the same router.
+Wayfinder's chart branches leave from the top and bottom; review paths leave
+decision cards on the left and return to the chart's top and bottom respectively.
+The switch paths connect the decision cards' bottom and top in separate lanes.
+Both finish paths leave the right side and turn once into the completion card.
+The ticket graph retains its layout across status-only
 updates and reroutes when ticket identities or dependencies change.
 
 Delivery holds a per-work lock from checkpoint to acknowledgment. Each write

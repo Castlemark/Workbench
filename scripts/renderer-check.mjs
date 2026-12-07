@@ -1287,6 +1287,7 @@ const arrowEndLengths = `path => {
 
 async function checkDashboard(contents) {
     await until(`document.querySelector('#project-list .project-option[aria-current="true"]')`);
+    await assertWorkflowLabelsClear(contents, false);
     assert.ok(await contents.executeJavaScript(`(() => {
         const button = document.querySelector('#workflow-button');
         const title = document.querySelector('.home-link').getBoundingClientRect();
@@ -5701,7 +5702,60 @@ async function checkFreestyle(contents) {
     }
 }
 
+async function assertWorkflowLabelsClear(contents, wayfinder = true) {
+    assert.deepEqual(await contents.executeJavaScript(`(() => {
+        const graph = document.querySelector('.workflow-graph');
+        const labels = [...graph.querySelectorAll('.graph-edge text')].map(node => {
+            const rect = node.getBoundingClientRect();
+            return { text: node.textContent, x: node.getAttribute('x'), y: node.getAttribute('y'),
+                left: rect.left - 3, right: rect.right + 3, top: rect.top - 3, bottom: rect.bottom + 3 };
+        });
+        const cards = [...graph.querySelectorAll(':scope > .graph-node')].map(node => {
+            const rect = node.getBoundingClientRect();
+            return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom };
+        });
+        const overlaps = (a, b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+        const collisions = [];
+        for (const [index, label] of labels.entries()) {
+            cards.forEach((card, cardIndex) => { if (overlaps(label, card)) collisions.push(label.text + ' / card ' + cardIndex); });
+            labels.slice(index + 1).forEach((other, offset) => {
+                if (overlaps(label, other)) collisions.push(label.text + ' (' + label.x + ',' + label.y + ') / ' + other.text + ' ('
+                    + other.x + ',' + other.y + ')'
+                    + ' [' + [label.left, label.top, label.right, label.bottom].join(',') + '] [' +
+                    [other.left, other.top, other.right, other.bottom].join(',') + ']');
+            });
+            for (const path of graph.querySelectorAll('.graph-edge > path:not(.graph-transition-flow)')) {
+                const matrix = path.getScreenCTM();
+                const length = path.getTotalLength();
+                for (let distance = 0; distance <= length; distance += 1) {
+                    const point = path.getPointAtLength(distance).matrixTransform(matrix);
+                    if (point.x > label.left && point.x < label.right && point.y > label.top && point.y < label.bottom) {
+                        collisions.push(label.text + ' / arrow ' + path.parentElement.dataset.from + ' -> ' + path.parentElement.dataset.to);
+                        break;
+                    }
+                }
+            }
+        }
+        for (const [from, to] of ${JSON.stringify(wayfinder ? [['one', 'parallel'], ['parallel', 'one'], ['parallel', 'parallel']] : [])}) {
+            const edge = graph.querySelector('.graph-edge[data-from="' + from + '"][data-to="' + to + '"]');
+            const text = edge.querySelector('text');
+            const path = edge.querySelector('path');
+            const bounds = text.getBBox();
+            let nearest = Infinity;
+            for (let distance = 0; distance <= path.getTotalLength(); distance += 1) {
+                const point = path.getPointAtLength(distance);
+                nearest = Math.min(nearest, Math.hypot(
+                    Math.max(bounds.x - point.x, 0, point.x - bounds.x - bounds.width),
+                    Math.max(bounds.y - point.y, 0, point.y - bounds.y - bounds.height)));
+            }
+            if (nearest > 36) collisions.push(text.textContent + ' is ' + nearest.toFixed(1) + 'px from its arrow');
+        }
+        return collisions;
+    })()`), [], 'Workflow arrow labels remain legible and close to their arrows');
+}
+
 async function checkWayfinderParallel(contents) {
+    await assertWorkflowLabelsClear(contents);
     await contents.executeJavaScript(`document.querySelector('#active-content > .graph-viewport .step.current').click()`);
     await until(`document.querySelector('#chat-dialog').open && !document.querySelector('#chat-start').hidden`);
     await until(`!document.querySelector('#chat-send').disabled`);
@@ -5760,6 +5814,18 @@ async function checkWayfinderParallel(contents) {
 }
 
 async function checkWayfinderSingle(contents) {
+    const saved = structuredClone(work);
+    Object.assign(work, {
+        currentStepId: 'chart', status: 'ready', history: [], trackerFolder: null, project: null
+    });
+    await contents.executeJavaScript(`document.querySelector('#refresh').click()`);
+    await until(`document.querySelector('.workflow-graph .step.current[data-step-id="chart"]')`);
+    await assertWorkflowLabelsClear(contents);
+    for (const key of Object.keys(work)) delete work[key];
+    Object.assign(work, saved);
+    await contents.executeJavaScript(`document.querySelector('#refresh').click()`);
+    await until(`document.querySelector('.workflow-graph .step.current[data-step-id="one"]')`);
+    await assertWorkflowLabelsClear(contents);
     await contents.executeJavaScript(`document.querySelector('#active-content > .graph-viewport .step.current').click()`);
     await until(`document.querySelector('#chat-dialog').open && !document.querySelector('#chat-start').hidden`);
     await until(`!document.querySelector('#chat-send').disabled`);
@@ -5823,6 +5889,7 @@ async function checkWayfinderRouting(contents) {
         await contents.executeJavaScript(`document.querySelector('#refresh').click()`);
         const candidate = `.workflow-graph .step.candidate[data-step-id="${to}"]`;
         await until(`document.querySelector(${JSON.stringify(candidate)})`);
+        await assertWorkflowLabelsClear(contents);
         assert.ok(await contents.executeJavaScript(`!document.querySelector(${JSON.stringify(candidate)}).disabled`),
             `${from} exposes ${to} directly after a confirmed run`);
         await contents.executeJavaScript(`document.querySelector(${JSON.stringify(candidate)}).click()`);

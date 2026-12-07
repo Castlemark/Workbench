@@ -1,7 +1,7 @@
 {
   "format": "workbench-dashboard",
   "version": 2,
-  "revision": 333,
+  "revision": 347,
   "items": [
     {
       "id": "6507286d-4dbe-4813-af45-c872ca1dee2e",
@@ -690,7 +690,7 @@
       "id": "77c53f74-278d-404e-9f5e-bda64ff14eb4",
       "workflow": "feature",
       "title": "Add a Wayfinder workflow",
-      "updatedAt": "2026-12-07T12:03:53.235Z",
+      "updatedAt": "2026-12-07T13:21:38.386Z",
       "context": "\nOffer Wayfinder as a workflow users can select in Workbench. Make a proposal that i have to accept as to how the loop will look. My intention is that users should use this workflow when they need to define what needs to be accomplished to reach a goal. You may look online for resources, official and unnoficial\n\n",
       "currentStepId": "review",
       "history": [
@@ -717,10 +717,34 @@
           "nextStepId": "review",
           "confirmedAt": "2026-12-07T12:03:44.815Z",
           "notes": "Approved scope and constraints: .scratch/wayfinder/spec.md. All tickets in .scratch/wayfinder/issues/ are resolved.\n\nIntegration branch: wayfinder, HEAD ec5fd43fac2567f4d1fbc7ce393b246e614d473d. The completion implementation is f3356cc; the final review fix is ec5fd43.\n\nVerification: npm test passed; focused Wayfinder tests and single, parallel, and finish renderer journeys passed. No temporary worktrees remain.\n\nExternal editors must not edit the same tracker files while Workbench saves them. Review identified no hard standards violations; two possible refactoring opportunities remain judgment calls."
+        },
+        {
+          "stepId": "review",
+          "nextStepId": "fix",
+          "confirmedAt": "2026-12-07T13:05:28.194Z",
+          "notes": "Review base: b54c17856737d065e768a04dc276e0a510e23106; reviewed HEAD: ec5fd43fac2567f4d1fbc7ce393b246e614d473d. No blocking findings. The prior single-decision input finding is resolved.\n\nThe full renderer suite passed on rerun; an earlier parallel-journey timeout did not reproduce. The human-input UI was not independently verified in the VS Code side tab. Scope and constraints remain in .scratch/wayfinder/spec.md. No review changes or commit."
+        },
+        {
+          "stepId": "fix",
+          "nextStepId": "review",
+          "confirmedAt": "2026-12-07T13:08:56.767Z",
+          "notes": "Fixed the latest review finding: tracker parsing previously ignored additional Blocked by lines. Wayfinder now marks duplicates invalid, preventing claims and completion; legacy trackers retain their behavior. See src/project-workflows.mjs and docs/agents/issue-tracker.md.\n\nStore-level regression tests reproduced both failures before the fix. Focused Wayfinder and legacy frontier tests passed: 33 tests.\n\nReview base for this finding: 28a9739; reviewed HEAD: 0391ddf. Fix commit on wayfinder: 3983a1b0e0ab8c15aaea191e9dd0554d0bfaa0f6. Dashboard state remains uncommitted and excluded."
+        },
+        {
+          "stepId": "review",
+          "nextStepId": "fix",
+          "confirmedAt": "2026-12-07T13:18:52.801Z",
+          "notes": "Re-review base: 28a9739; reviewed HEAD: 3983a1b. The duplicate-dependency claim finding is resolved.\n\nRemaining blocker: out-of-scope or invalidated tickets with duplicate dependency declarations prevent route completion because src/project-workflows.mjs checks dependencyError before dropped status. The approved scope is .scratch/wayfinder/spec.md. Preserve protection against treating dropped tickets as resolved prerequisites.\n\nBroader research, parallel coordination, restart recovery, and runtime parity were not independently re-verified in this focused re-review. No files changed or commit created."
+        },
+        {
+          "stepId": "fix",
+          "nextStepId": "review",
+          "confirmedAt": "2026-12-07T13:21:32.054Z",
+          "notes": "Validation errors were checked before dropped status, blocking completion and mislabeling out-of-scope tickets. The fix prioritizes dropped status while retaining prerequisite safeguards.\n\nStore and ticket-status regression tests reproduced the failures before the fix. Focused Wayfinder and legacy frontier tests passed: 35 tests.\n\nRe-review base: 28a9739; previous reviewed HEAD: 3983a1b. Fix commit on wayfinder: b5c3fe8e28272ba11adccb70d561ac0c035adc5a. Dashboard state remains uncommitted and excluded. Scope: .scratch/wayfinder/spec.md."
         }
       ],
       "status": "awaiting-confirmation",
-      "messageId": "0664e7d1-96ad-41c0-ac94-56f5da1547c7",
+      "messageId": "954c472f-6783-4226-b609-5a3c15849db9",
       "error": null,
       "targetBranch": "main",
       "workflowBranch": "wayfinder",

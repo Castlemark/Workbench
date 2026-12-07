@@ -117,6 +117,260 @@ test('the Wayfinder dependency graph minimizes connector crossings', () => {
     assert.equal(edge.line.points.at(-1)[1], to.y + to.height, 'The connector can enter the bottom of its target');
 });
 
+test('Wayfinder arrow labels do not overlap step cards or other labels', () => {
+    const wayfinder = workflows.find(workflow => workflow.id === 'wayfinder');
+    const cases = [
+        { status: 'choosing', currentStepId: 'chart' },
+        { status: 'ready', currentStepId: 'chart' },
+        { status: 'ready', currentStepId: 'one' },
+        { status: 'ready', currentStepId: 'parallel' },
+        { status: 'choosing', currentStepId: 'one' },
+        { status: 'choosing', currentStepId: 'parallel' }
+    ];
+    for (const state of cases) {
+        const graph = projectGraph(wayfinder, {
+            workflow: 'wayfinder', ...state, history: [], inferredHistory: [],
+            project: { source: '.scratch/route/map.md', tickets: [], wayfinderRouteClear: false }
+        });
+        const cards = [...graph.steps.map(({ step, point }) => [step.id, point]), ['$complete', graph.end.point]];
+        const labels = graph.edges.filter(edge => edge.label).map(edge => {
+            assert.ok(edge.line.labelPoint, `${edge.label} has a collision-free placement`);
+            const lines = [''];
+            for (const word of edge.label.split(' ')) {
+                if (`${lines.at(-1)} ${word}`.trim().length > 15) lines.push(word);
+                else lines[lines.length - 1] = `${lines.at(-1)} ${word}`.trim();
+            }
+            const width = Math.max(...lines.map(line => line.length * 7)) + 8;
+            const point = edge.line.labelPoint;
+            const top = point.y - (lines.length - 1) * 12 - 8;
+            return { edge, left: point.x - width / 2, right: point.x + width / 2, top, bottom: point.y + 2 };
+        });
+        const overlaps = (a, b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+        for (const [id, point] of cards) {
+            const card = { left: point.x, right: point.x + point.width, top: point.top ?? point.y, bottom: point.y + point.height };
+            for (const label of labels) assert.ok(!overlaps(label, card), `${label.edge.label} overlaps ${id}`);
+        }
+        for (const [index, label] of labels.entries()) {
+            for (const other of labels.slice(index + 1))
+                assert.ok(!overlaps(label, other), `${label.edge.label} overlaps ${other.edge.label}`);
+        }
+    }
+});
+
+test('Wayfinder switch and repeat labels stay close to their arrows', () => {
+    const workflow = workflows.find(item => item.id === 'wayfinder');
+    const graph = projectGraph(workflow, {
+        workflow: 'wayfinder', currentStepId: 'chart', status: 'ready', history: [], inferredHistory: []
+    });
+    for (const [from, to] of [['one', 'parallel'], ['parallel', 'one'], ['parallel', 'parallel']]) {
+        const edge = graph.edges.find(item => item.from === from && item.to === to);
+        const lines = [''];
+        for (const word of edge.label.split(' ')) {
+            if (`${lines.at(-1)} ${word}`.trim().length > 15) lines.push(word);
+            else lines[lines.length - 1] = `${lines.at(-1)} ${word}`.trim();
+        }
+        const point = edge.line.labelPoint;
+        const halfWidth = Math.max(...lines.map(line => line.length * 7)) / 2 + 4;
+        const bounds = { left: point.x - halfWidth, right: point.x + halfWidth,
+            top: point.y - (lines.length - 1) * 12 - 8, bottom: point.y + 2 };
+        const distance = Math.min(...pathPoints(edge.line.d).map(([x, y]) =>
+            Math.hypot(Math.max(bounds.left - x, 0, x - bounds.right),
+                Math.max(bounds.top - y, 0, y - bounds.bottom))));
+        assert.ok(distance <= 24, `${edge.label} is ${distance.toFixed(1)}px from its arrow`);
+    }
+});
+
+test('Wayfinder chart paths use the requested card sides', () => {
+    const workflow = workflows.find(item => item.id === 'wayfinder');
+    for (const [currentStepId, status] of [
+        ['chart', 'ready'], ['one', 'ready'], ['parallel', 'ready'],
+        ['chart', 'choosing'], ['one', 'choosing'], ['parallel', 'choosing']
+    ]) {
+        const graph = projectGraph(workflow, {
+            workflow: 'wayfinder', currentStepId, status, history: [], inferredHistory: []
+        });
+        const positions = new Map(graph.steps.map(({ step, point }) => [step.id, point]));
+        for (const [from, to, sourceSide, targetSide] of [
+            ['chart', 'one', 'top', 'left'],
+            ['chart', 'parallel', 'bottom', 'left'],
+            ['one', 'chart', 'left', 'top'],
+            ['parallel', 'chart', 'left', 'bottom']
+        ]) {
+            const edge = graph.edges.find(edge => edge.from === from && edge.to === to);
+            if (from === 'chart') {
+                assert.equal(edge.line.points.length, 3, `${from} -> ${to} has one bend, mirroring the other branch`);
+            }
+            for (const [id, point, adjacent, side] of [
+                [from, edge.line.points[0], edge.line.points[1], sourceSide],
+                [to, edge.line.points.at(-1), edge.line.points.at(-2), targetSide]
+            ]) {
+                const card = positions.get(id);
+                if (side === 'left') {
+                    assert.equal(point[0], card.x, `${from} -> ${to} uses ${id}'s left side`);
+                    assert.ok(adjacent[0] < point[0] && adjacent[1] === point[1]);
+                } else {
+                    assert.equal(point[1], side === 'top' ? card.top : card.y + card.height,
+                        `${from} -> ${to} uses ${id}'s ${side}`);
+                    assert.ok(adjacent[0] === point[0] && (side === 'top' ? adjacent[1] < point[1] : adjacent[1] > point[1]));
+                }
+            }
+        }
+        const outgoing = graph.edges.find(edge => edge.from === 'chart' && edge.to === 'parallel');
+        const returning = graph.edges.find(edge => edge.from === 'parallel' && edge.to === 'chart');
+        const upperOutgoing = graph.edges.find(edge => edge.from === 'chart' && edge.to === 'one');
+        const upperReturning = graph.edges.find(edge => edge.from === 'one' && edge.to === 'chart');
+        for (const [incoming, returnEdge] of [[upperOutgoing, upperReturning], [outgoing, returning]]) {
+            assert.equal(Math.abs(incoming.line.points.at(-1)[1] - returnEdge.line.points[0][1]), 48,
+                'Decision card left ports match the feature workflow branch spacing');
+        }
+        assert.equal(Math.abs(outgoing.line.points[0][0] - returning.line.points.at(-1)[0]), 48,
+            'Chart bottom ports match the feature workflow branch spacing');
+        assert.equal(Math.abs(upperOutgoing.line.points[0][0] - upperReturning.line.points.at(-1)[0]), 48,
+            'Chart top ports match the feature workflow branch spacing');
+        assert.equal(returning.line.points.length, 3, 'Parallel review route has only one bend');
+        assert.equal(crossingCount([outgoing, returning]), 0, 'Parallel review route does not cross the outgoing path');
+        assertAvoidsCards(graph.edges, positions);
+    }
+});
+
+test('Wayfinder review arrows use the full-size corner when space permits', () => {
+    const workflow = workflows.find(item => item.id === 'wayfinder');
+    const graph = projectGraph(workflow, {
+        workflow: 'wayfinder', currentStepId: 'chart', status: 'ready', history: [], inferredHistory: []
+    });
+    for (const from of ['one', 'parallel']) {
+        const edge = graph.edges.find(item => item.from === from && item.to === 'chart');
+        const commands = [...edge.line.d.matchAll(/([MLQ]) ([^MLQ]+)/g)];
+        const curve = commands.findIndex(([, command]) => command === 'Q');
+        assert.ok(curve > 0);
+        const before = commands[curve - 1][2].trim().split(/\s+/).map(Number).slice(-2);
+        const control = commands[curve][2].trim().split(/\s+/).map(Number).slice(0, 2);
+        assert.equal(Math.hypot(before[0] - control[0], before[1] - control[1]), 20,
+            `${from} review arrow uses the larger corner`);
+    }
+});
+
+test('other workflows use half-length straight arrows without changing Wayfinder', () => {
+    for (const [workflowId, from, to] of [
+        ['feature', 'shape', 'spec'],
+        ['optimization', 'baseline', 'approach'],
+        ['simplification', 'identify', 'scope'],
+        ['architecture', 'survey', 'design']
+    ]) {
+        const workflow = workflows.find(item => item.id === workflowId);
+        const graph = projectGraph(workflow, null);
+        const edge = graph.edges.find(item => item.from === from && item.to === to);
+        assert.equal(edge.line.points.length, 2, `${workflowId} retains a straight connector`);
+        assert.equal(edge.line.points[1][0] - edge.line.points[0][0], 64.5,
+            `${workflowId} connector is half its previous 129px length`);
+    }
+    const graph = projectGraph(workflows.find(item => item.id === 'wayfinder'), null);
+    const decision = graph.steps.find(item => item.step.id === 'one').point;
+    assert.equal(graph.end.point.x - (decision.x + decision.width), 129, 'Wayfinder spacing is unchanged');
+});
+
+test('Wayfinder completion sits close to the decision cards', () => {
+    const workflow = workflows.find(item => item.id === 'wayfinder');
+    for (const currentStepId of ['chart', 'one', 'parallel']) {
+        const graph = projectGraph(workflow, {
+            workflow: 'wayfinder', currentStepId, status: 'ready', history: [], inferredHistory: []
+        });
+        const right = Math.max(...graph.steps.filter(item => ['one', 'parallel'].includes(item.step.id))
+            .map(({ point }) => point.x + point.width));
+        const gap = graph.end.point.x - right;
+        assert.ok(gap > 0 && gap <= 160, `Completion is ${gap}px from the decision cards`);
+    }
+});
+
+test('Wayfinder finish arrows leave right and enter completion with one bend', () => {
+    const workflow = workflows.find(item => item.id === 'wayfinder');
+    for (const [currentStepId, status] of [
+        ['chart', 'ready'], ['one', 'ready'], ['parallel', 'ready'],
+        ['chart', 'choosing'], ['one', 'choosing'], ['parallel', 'choosing']
+    ]) {
+        const graph = projectGraph(workflow, {
+            workflow: 'wayfinder', currentStepId, status, history: [], inferredHistory: []
+        });
+        for (const [from, side] of [['one', 'top'], ['parallel', 'bottom']]) {
+            const edge = graph.edges.find(item => item.from === from && item.to === '$complete');
+            const card = graph.steps.find(item => item.step.id === from).point;
+            const end = graph.end.point;
+            const [start, bend, tip] = edge.line.points;
+            assert.equal(edge.line.points.length, 3, `${from} finish arrow has one bend`);
+            assert.equal(start[0], card.x + card.width, `${from} finish arrow leaves the right side`);
+            assert.equal(bend[1], start[1]);
+            assert.ok(bend[0] > start[0]);
+            assert.equal(tip[0], bend[0]);
+            assert.equal(tip[1], side === 'top' ? end.top : end.y + end.height);
+            assert.ok(side === 'top' ? bend[1] < tip[1] : bend[1] > tip[1]);
+            const loop = graph.edges.find(item => item.from === from && item.to === from);
+            assert.equal(Math.abs(start[1] - loop.line.points.at(-1)[1]), 48,
+                `${from} finish and repeat arrows use 48px port spacing`);
+        }
+    }
+});
+
+test('Wayfinder switch and loop connectors remain distinct', () => {
+    const workflow = workflows.find(item => item.id === 'wayfinder');
+    for (const [currentStepId, status] of [
+        ['chart', 'ready'], ['one', 'ready'], ['parallel', 'ready'],
+        ['chart', 'choosing'], ['one', 'choosing'], ['parallel', 'choosing']
+    ]) {
+        const graph = projectGraph(workflow, {
+            workflow: 'wayfinder', currentStepId, status, history: [], inferredHistory: []
+        });
+        const positions = new Map(graph.steps.map(({ step, point }) => [step.id, point]));
+        const down = graph.edges.find(edge => edge.from === 'one' && edge.to === 'parallel');
+        const up = graph.edges.find(edge => edge.from === 'parallel' && edge.to === 'one');
+        const upper = positions.get('one');
+        const lower = positions.get('parallel');
+        assert.equal(down.line.points[0][1], upper.y + upper.height);
+        assert.equal(down.line.points.at(-1)[1], lower.top);
+        assert.equal(up.line.points[0][1], lower.top);
+        assert.equal(up.line.points.at(-1)[1], upper.y + upper.height);
+        for (const [first, second] of [[down.line.points[0], up.line.points.at(-1)],
+            [down.line.points.at(-1), up.line.points[0]]]) {
+            assert.equal(Math.abs(first[0] - second[0]), 48, 'Switch arrow ports match feature workflow branch spacing');
+        }
+        const loop = graph.edges.find(edge => edge.from === 'parallel' && edge.to === 'parallel');
+        for (const point of [down.line.points.at(-1), up.line.points[0]]) {
+            assert.ok(Math.abs(loop.line.points[0][0] - point[0]) >= 48,
+                'Parallel repeat and switch arrow ports have the same spacing');
+        }
+        assert.equal(crossingCount([down, up]), 0, 'Switch arrows do not cross');
+    }
+    const graph = projectGraph(workflow, {
+        workflow: 'wayfinder', currentStepId: 'chart', status: 'ready', history: [], inferredHistory: []
+    });
+    const switchEdge = graph.edges.find(edge => edge.from === 'one' && edge.to === 'parallel');
+    const reverseEdge = graph.edges.find(edge => edge.from === 'parallel' && edge.to === 'one');
+    const loopEdge = graph.edges.find(edge => edge.from === 'parallel' && edge.to === 'parallel');
+    for (const edge of [switchEdge, reverseEdge, loopEdge]) {
+        for (const [index, point] of edge.line.points.slice(1).entries()) {
+            const previous = edge.line.points[index];
+            assert.ok(previous[0] === point[0] || previous[1] === point[1], 'Connector segments remain orthogonal');
+        }
+    }
+    for (const point of [switchEdge.line.points[0], switchEdge.line.points.at(-1)]) {
+        for (const other of [reverseEdge.line.points[0], reverseEdge.line.points.at(-1)]) {
+            assert.ok(Math.hypot(point[0] - other[0], point[1] - other[1]) >= 10,
+                'Opposite switch arrows use separate ports');
+        }
+    }
+    const verticalSegments = edge => edge.line.points.slice(1).map((point, index) => [edge.line.points[index], point])
+        .filter(([a, b]) => a[0] === b[0]);
+    for (const [a, b] of verticalSegments(switchEdge)) {
+        for (const [c, d] of verticalSegments(loopEdge)) {
+            const sharedLength = Math.min(Math.max(a[1], b[1]), Math.max(c[1], d[1]))
+                - Math.max(Math.min(a[1], b[1]), Math.min(c[1], d[1]));
+            if (sharedLength > 20) {
+                assert.ok(Math.abs(a[0] - c[0]) >= 12,
+                    `Switch and loop arrows run only ${Math.abs(a[0] - c[0])}px apart for ${sharedLength}px`);
+            }
+        }
+    }
+});
+
 test('workflow arrows avoid intervening cards', () => {
     const workflow = {
         steps: [

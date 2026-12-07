@@ -60,7 +60,7 @@ const wayfinderInstruction = [
 const wayfinder = {
     id: 'wayfinder', title: 'Find a way', accent: 'lavender',
     description: 'Agree on a destination, chart decisions and fog, and hand off a clear route.',
-    start: 'chart', end: { column: 3, row: 1 },
+    start: 'chart', end: { column: 2, row: 1 },
     legacySteps: ['chart'],
     steps: [
         step('chart', 'Chart the destination', 'mattpocock-skills:wayfinder', wayfinderInstruction, 0, 1),
@@ -70,17 +70,17 @@ const wayfinder = {
             'Workbench dispatches a separate session for each claimed independent decision. Work only on the ticket identified below; do not launch or delegate other tickets and never edit tracker Markdown. Use the actual user input supplied for human decisions and do not invent preferences. Submit your proposed answer through workbench_wayfinder_result with the exact ticketSource. Leave failures unresolved. Never implement the destination.', 1, 2)
     ],
     edges: [
-        edge('chart', 'one', 'One decision at a time'),
-        edge('chart', 'parallel', 'Independent decisions in parallel'),
+        { ...edge('chart', 'one', 'One decision at a time'), sourceSide: 'top', targetSide: 'left', targetOffset: 24 },
+        { ...edge('chart', 'parallel', 'Independent decisions in parallel'), sourceSide: 'bottom', targetSide: 'left', targetOffset: 24 },
         edge('chart', null, 'Clear route; no map needed'),
-        edge('one', 'chart', 'Confirm and review the route'),
-        edge('one', 'one', 'Another single decision'),
-        edge('one', 'parallel', 'Switch to parallel decisions'),
-        edge('one', null, 'Finish clear route'),
-        edge('parallel', 'chart', 'Confirm and review the route'),
-        edge('parallel', 'one', 'Switch to one decision'),
-        edge('parallel', 'parallel', 'Another parallel batch'),
-        edge('parallel', null, 'Finish clear route')
+        { ...edge('one', 'chart', 'Confirm and review the route'), sourceSide: 'left', targetSide: 'top', sourceOffset: -24, targetOffset: -48 },
+        { ...edge('one', 'one', 'Another single decision'), targetOffset: -11 },
+        { ...edge('one', 'parallel', 'Switch to parallel decisions'), sourceSide: 'bottom', targetSide: 'top' },
+        { ...edge('one', null, 'Finish clear route'), sourceSide: 'right', targetSide: 'top', sourceOffset: 24 },
+        { ...edge('parallel', 'chart', 'Confirm and review the route'), sourceSide: 'left', targetSide: 'bottom', sourceOffset: -24, targetOffset: 48 },
+        { ...edge('parallel', 'one', 'Switch to one decision'), sourceSide: 'top', targetSide: 'bottom', sourceOffset: -48, targetOffset: -48 },
+        { ...edge('parallel', 'parallel', 'Another parallel batch'), sourceOffset: 48, targetOffset: -11 },
+        { ...edge('parallel', null, 'Finish clear route'), sourceSide: 'right', targetSide: 'bottom', sourceOffset: 24 }
     ]
 };
 

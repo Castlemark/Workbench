@@ -2,7 +2,7 @@ import { hasStepDelivery } from './step-state.mjs';
 import { blockerText, isDoneStatus, ticketLabel, ticketStatuses, wayfinderResearchIncomplete } from './insights.mjs';
 import { documentHref } from './markdown.mjs';
 import { createMotionVisibilityObserver, foldTiming, motionAllowed } from './motion.mjs';
-import { height, rowGap, arrowheadRefX, arrowheadTipX, route, routeAroundCards } from './graph-routing.mjs';
+import { height, rowGap, arrowheadRefX, arrowheadTipX, route, routeAroundCards, routeIntersectsBox } from './graph-routing.mjs';
 
 const width = 148;
 const columnGap = 48;
@@ -158,6 +158,112 @@ const activityText = {
     loading: 'Checking the agent session…'
 };
 
+function graphLabelLines(caption) {
+    const lines = [''];
+    for (const word of caption.split(' ')) {
+        if (`${lines.at(-1)} ${word}`.trim().length > 15) lines.push(word);
+        else lines[lines.length - 1] = `${lines.at(-1)} ${word}`.trim();
+    }
+    return lines;
+}
+
+function graphLabelWidth(caption) {
+    return Math.max(...graphLabelLines(caption).map(line => line.length * 7)) + 8;
+}
+
+function graphLabelBounds(caption, x, y) {
+    const lines = graphLabelLines(caption);
+    const width = graphLabelWidth(caption);
+    return {
+        left: x - width / 2, right: x + width / 2,
+        top: y - (lines.length - 1) * 12 - 8, bottom: y + 2
+    };
+}
+
+function positionEdgeLabels(edges, positions, graphWidth, graphHeight) {
+    const cards = [...positions.values()].map(point => ({
+        left: point.x, right: point.x + point.width,
+        top: point.top ?? point.y, bottom: point.y + point.height
+    }));
+    const collides = (first, second, padding = 0) => first.left < second.right + padding
+        && first.right + padding > second.left && first.top < second.bottom + padding
+        && first.bottom + padding > second.top;
+    const intersectsArrow = bounds => {
+        const padded = { left: bounds.left - 6, right: bounds.right + 6, top: bounds.top - 6, bottom: bounds.bottom + 6 };
+        return edges.some(edge => routeIntersectsBox(edge.line, padded));
+    };
+    const plans = edges.filter(edge => edge.label).map(edge => {
+        const { line, label } = edge;
+        const width = graphLabelWidth(label);
+        const lineCount = graphLabelLines(label).length;
+        const height = lineCount * 12;
+        const candidates = new Map();
+        const distanceToRoute = bounds => Math.min(...line.points.slice(1).map((end, index) => {
+            const start = line.points[index];
+            const dx = Math.max(bounds.left - Math.max(start[0], end[0]), 0,
+                Math.min(start[0], end[0]) - bounds.right);
+            const dy = Math.max(bounds.top - Math.max(start[1], end[1]), 0,
+                Math.min(start[1], end[1]) - bounds.bottom);
+            return Math.hypot(dx, dy);
+        }));
+        const add = (x, y) => {
+            const bounds = graphLabelBounds(label, x, y);
+            if (bounds.left < 4 || bounds.right > graphWidth - 4 || bounds.top < 4 || bounds.bottom > graphHeight - 4
+                || cards.some(card => collides(bounds, card, 4)) || intersectsArrow(bounds)) return;
+            candidates.set(`${x},${y}`, { x, y, bounds, distance: distanceToRoute(bounds) });
+        };
+        add(line.x, line.y);
+        for (const [start, end] of line.points.slice(1).map((point, index) => [line.points[index], point])) {
+            if (start[1] === end[1] && Math.abs(end[0] - start[0]) >= width + 12) {
+                const low = Math.min(start[0], end[0]) + width / 2 + 6;
+                const high = Math.max(start[0], end[0]) - width / 2 - 6;
+                for (let x = low; x <= high; x += 16) {
+                    add(x, start[1] - 8);
+                    add(x, start[1] + height + 8);
+                }
+                add((low + high) / 2, start[1] - 8);
+                add((low + high) / 2, start[1] + height + 8);
+            } else if (start[0] === end[0] && Math.abs(end[1] - start[1]) >= height + 12) {
+                const low = Math.min(start[1], end[1]) + height / 2 + 6;
+                const high = Math.max(start[1], end[1]) - height / 2 - 6;
+                for (let y = low; y <= high; y += 16) {
+                    const baseline = y + (lineCount - 1) * 6 + 3;
+                    add(start[0], baseline);
+                    add(start[0] + width / 2 + 8, baseline);
+                    add(start[0] - width / 2 - 8, baseline);
+                }
+            }
+        }
+        return { edge, candidates: [...candidates.values()].sort((a, b) =>
+            a.distance - b.distance || Math.hypot(a.x - line.x, a.y - line.y) - Math.hypot(b.x - line.x, b.y - line.y)) };
+    }).sort((a, b) => a.candidates.length - b.candidates.length || b.edge.label.length - a.edge.label.length);
+    const placed = [];
+    for (const { edge, candidates } of plans) {
+        let point = candidates.find(candidate => placed.every(other => !collides(candidate.bounds, other.bounds, 12)));
+        if (!point) {
+            const offsets = [0, ...Array.from({ length: 12 }, (_, index) => (index + 1) * 16)
+                .flatMap(offset => [-offset, offset])];
+            outer: for (const dy of offsets) {
+                for (const dx of offsets) {
+                    const x = edge.line.x + dx;
+                    const y = edge.line.y + dy;
+                    const bounds = graphLabelBounds(edge.label, x, y);
+                    if (bounds.left < 4 || bounds.right > graphWidth - 4 || bounds.top < 4 || bounds.bottom > graphHeight - 4
+                        || cards.some(card => collides(bounds, card, 4))
+                        || intersectsArrow(bounds)
+                        || placed.some(other => collides(bounds, other.bounds, 12))) continue;
+                    point = { x, y, bounds };
+                    break outer;
+                }
+            }
+        }
+        if (point) {
+            edge.line.labelPoint = { x: point.x, y: point.y };
+            placed.push(point);
+        }
+    }
+}
+
 // Updates the active step's session box in place so polling never re-renders the chart.
 export function paintSessionActivity(root, activity) {
     for (const head of root.querySelectorAll('.session-head[data-session-id]')) {
@@ -173,7 +279,7 @@ export function paintSessionActivity(root, activity) {
     }
 }
 
-function layoutGraph(nodes, { headed, nodeWidth, extraHeight, verticalGap = rowGap, topPadding = 64, bottomPadding = 80 }) {
+function layoutGraph(nodes, { headed, nodeWidth, extraHeight, verticalGap = rowGap, horizontalGap = columnGap, topPadding = 64, bottomPadding = 80 }) {
     const columns = [];
     const rows = [];
     // The session box's header sits above its step, so that row is pushed down to keep step buttons aligned.
@@ -189,7 +295,7 @@ function layoutGraph(nodes, { headed, nodeWidth, extraHeight, verticalGap = rowG
         .reduce((sum, size) => sum + size, 0);
     // `top` includes the session header so edge labels above the session box stay clear of it.
     const positions = new Map(nodes.map(step => [step.id, {
-        x: 20 + Array.from({ length: step.column }, (_, index) => (columns[index] ?? width) + columnGap).reduce((sum, size) => sum + size, 0),
+        x: 20 + Array.from({ length: step.column }, (_, index) => (columns[index] ?? width) + horizontalGap).reduce((sum, size) => sum + size, 0),
         y: rowTop(step.row) + (rowPads[step.row] ?? 0),
         top: rowTop(step.row) + (rowPads[step.row] ?? 0) - (headed(step) ? sessionHeadHeight : 0),
         width: nodeWidth(step),
@@ -234,7 +340,17 @@ export function projectGraph(workflow, work) {
     const ticketHeight = 28 + Math.min(tickets.length * ticketRowHeight, ticketListHeight);
     const extraHeight = step => showsTickets(step) ? ticketHeight : showsSpec(step) ? 34 : 0;
     const nodeWidth = step => Math.max(showsTickets(step) ? 230 : width, headed(step) ? sessionWidth : 0);
-    const { positions, graphWidth, graphHeight } = layoutGraph(nodes, { headed, nodeWidth, extraHeight });
+    const graphColumns = new Map([
+        ...workflow.steps.map(step => [step.id, step.column]),
+        ['$complete', workflow.end.column]
+    ]);
+    const labelColumnGap = Math.max(columnGap, ...workflow.edges
+        .filter(edge => edge.label && Math.abs(graphColumns.get(edge.to ?? '$complete') - graphColumns.get(edge.from)) === 1)
+        .map(edge => graphLabelWidth(edge.label) + 16));
+    const { positions, graphWidth, graphHeight } = layoutGraph(nodes, {
+        headed, nodeWidth, extraHeight,
+        horizontalGap: workflow.id === 'wayfinder' ? labelColumnGap : Math.max(columnGap, labelColumnGap / 2)
+    });
     const skipped = new Set();
     if (work) {
         const chosen = reachable(workflow, work.currentStepId);
@@ -256,8 +372,8 @@ export function projectGraph(workflow, work) {
                 .filter(point => point.x <= right && point.x + point.width >= left)
                 .map(point => point.y + point.height)) + workflowLoopClearance;
         }
-        const line = routeAroundCards(route(source, target, edge.from === edge.to, loopBottom),
-            source, target, positions, graphWidth, graphHeight, routed);
+        const line = routeAroundCards(route(source, target, edge.from === edge.to, loopBottom, edge),
+            source, target, positions, graphWidth, graphHeight, routed, edge);
         routed.push(line.points);
         const taken = work?.history.some(entry => entry.stepId === edge.from && entry.nextStepId === edge.to);
         const style = taken ? 'taken' : skipped.has(edge.from) || skipped.has(edge.to) ? 'skipped' : line.style;
@@ -266,6 +382,7 @@ export function projectGraph(workflow, work) {
             : edge.from === work?.currentStepId && choices.has(to);
         return { ...edge, to, line, style, flow };
     });
+    positionEdgeLabels(edges, positions, graphWidth, graphHeight);
     const steps = workflow.steps.map(step => {
         const count = work?.history.filter(entry => entry.stepId === step.id).length ?? 0;
         const inferred = work?.inferredHistory?.some(entry => entry.stepId === step.id);
@@ -331,18 +448,11 @@ function graphCanvas({ graphWidth, graphHeight, edges }, accessibleName, onChoos
             group.append(svgElement('path', { d: line.d, class: 'graph-transition-flow' }));
         }
         if (caption) {
-            const label = svgElement('text', { x: line.x, y: line.y, 'text-anchor': 'middle' });
-            const words = caption.split(' ');
-            const lines = [''];
-            for (const word of words) {
-                if (`${lines.at(-1)} ${word}`.trim().length > 15) {
-                    lines.push(word);
-                } else {
-                    lines[lines.length - 1] = `${lines.at(-1)} ${word}`.trim();
-                }
-            }
+            const point = line.labelPoint ?? line;
+            const label = svgElement('text', { x: point.x, y: point.y, 'text-anchor': 'middle' });
+            const lines = graphLabelLines(caption);
             for (const [index, text] of lines.entries()) {
-                const span = svgElement('tspan', { x: line.x, dy: index === 0 ? -(lines.length - 1) * 12 : 12 });
+                const span = svgElement('tspan', { x: point.x, dy: index === 0 ? -(lines.length - 1) * 12 : 12 });
                 span.textContent = text;
                 label.append(span);
             }

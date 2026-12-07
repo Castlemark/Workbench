@@ -2,8 +2,34 @@ export const height = 82;
 export const rowGap = 52;
 const arrowheadInset = 8;
 const arrowShaftClearance = 10;
+const connectorSeparation = 12;
 export const arrowheadRefX = 4;
 export const arrowheadTipX = 10.75;
+
+export function segmentIntersectsBox(a, b, box) {
+    return a[0] === b[0]
+        ? a[0] > box.left && a[0] < box.right && Math.max(a[1], b[1]) > box.top && Math.min(a[1], b[1]) < box.bottom
+        : a[1] > box.top && a[1] < box.bottom && Math.max(a[0], b[0]) > box.left && Math.min(a[0], b[0]) < box.right;
+}
+
+export function routeIntersectsBox(line, box) {
+    const points = line.points;
+    if (points.slice(1).some((point, index) => segmentIntersectsBox(points[index], point, box))) return true;
+    for (let index = 1; index < points.length - 1; index++) {
+        const [x, y] = points[index];
+        const [beforeX, beforeY] = points[index - 1];
+        const [afterX, afterY] = points[index + 1];
+        const radius = Math.min(line.cornerLimit ?? 20, Math.hypot(beforeX - x, beforeY - y) / 2,
+            Math.hypot(afterX - x, afterY - y) / 2);
+        const x1 = x + Math.sign(beforeX - x) * radius;
+        const y1 = y + Math.sign(beforeY - y) * radius;
+        const x2 = x + Math.sign(afterX - x) * radius;
+        const y2 = y + Math.sign(afterY - y) * radius;
+        if (Math.min(x, x1, x2) < box.right && Math.max(x, x1, x2) > box.left
+            && Math.min(y, y1, y2) < box.bottom && Math.max(y, y1, y2) > box.top) return true;
+    }
+    return false;
+}
 
 function connectorPath(waypoints, cornerLimit = 20) {
     const [targetX, targetY] = waypoints.at(-1);
@@ -27,15 +53,15 @@ function connectorPath(waypoints, cornerLimit = 20) {
     return [...commands, `L ${points.at(-1).join(' ')}`].join(' ');
 }
 
-export function route(from, to, self, bottom) {
+export function route(from, to, self, bottom, { sourceOffset = 0, targetOffset = 0 } = {}) {
     const right = from.x + from.width;
     const sourceX = from.x + from.width / 2;
     const targetX = to.x + to.width / 2;
     if (self) {
         const top = from.top ?? from.y;
         return {
-            points: [[sourceX, top], [sourceX, top - 28], [right + 26, top - 28],
-                [right + 26, from.y + 28], [right, from.y + 28]],
+            points: [[sourceX + sourceOffset, top], [sourceX + sourceOffset, top - 28], [right + 26, top - 28],
+                [right + 26, from.y + 28 + targetOffset], [right, from.y + 28 + targetOffset]],
             x: sourceX, y: top - 38, style: 'repeat'
         };
     }
@@ -79,7 +105,8 @@ export function route(from, to, self, bottom) {
     };
 }
 
-export function routeAroundCards(line, from, to, positions, graphWidth, graphHeight, routed) {
+export function routeAroundCards(line, from, to, positions, graphWidth, graphHeight, routed,
+    { sourceSide, targetSide, sourceOffset = 0, targetOffset = 0 } = {}) {
     const segments = routed.flatMap(points => points.slice(1).map((point, index) => [points[index], point]));
     const segmentCosts = new Map();
     const crossings = points => points.slice(1).reduce((count, point, index) =>
@@ -88,18 +115,38 @@ export function routeAroundCards(line, from, to, positions, graphWidth, graphHei
         total + segments.reduce((sum, [a, b]) => sum + segmentOverlap(points[index], point, a, b), 0), 0);
     const length = points => points.slice(1).reduce((total, point, index) =>
         total + Math.abs(point[0] - points[index][0]) + Math.abs(point[1] - points[index][1]), 0);
-    let best = routeCandidate(line, from, to, positions, graphWidth, graphHeight, routed, segments, segmentCosts);
-    let bestCrossings = crossings(best.points);
-    let bestOverlap = overlaps(best.points);
-    let bestLength = length(best.points);
-    if ((!bestCrossings && bestOverlap <= 2) || from === to || to.column <= from.column) return best;
-
     const side = (card, name, offset = 0) => name === 'left' ? [card.x, card.y + height / 2 + offset]
         : name === 'right' ? [card.x + card.width, card.y + height / 2 + offset]
             : [card.x + card.width / 2 + offset, name === 'bottom' ? card.y + card.height : card.top ?? card.y];
     const outward = (point, card) => point[0] === card.x ? [-1, 0]
         : point[0] === card.x + card.width ? [1, 0]
             : point[1] === card.y + card.height ? [0, 1] : [0, -1];
+    if (sourceSide && targetSide) {
+        const start = side(from, sourceSide, sourceOffset);
+        const targetCenter = side(to, targetSide, targetOffset);
+        const end = targetSide === 'bottom' && sourceSide === 'left'
+            && routed.some(points => [points[0], points.at(-1)].some(point =>
+                Math.hypot(point[0] - targetCenter[0], point[1] - targetCenter[1]) < 10))
+            ? side(to, targetSide, connectorSeparation) : targetCenter;
+        const sourceDirection = outward(start, from);
+        const targetDirection = outward(end, to);
+        const first = start.map((value, axis) => value + sourceDirection[axis] * 24);
+        const last = end.map((value, axis) => value + targetDirection[axis] * 24);
+        const perpendicular = (sourceDirection[0] !== 0) !== (targetDirection[0] !== 0);
+        const bend = sourceDirection[0] === 0 ? [start[0], end[1]] : [end[0], start[1]];
+        const outwardBend = perpendicular
+            && bend.every((value, axis) => (value - start[axis]) * sourceDirection[axis] >= 0
+                && (value - end[axis]) * targetDirection[axis] >= 0);
+        const candidate = routeCandidate({ ...line, points: outwardBend ? [start, bend, end] : [start, first, last, end] },
+            from, to, positions, graphWidth, graphHeight, routed, segments, segmentCosts, !outwardBend);
+        if (!candidate) throw new Error(`Unable to route graph connector from ${sourceSide} to ${targetSide} around cards.`);
+        return candidate;
+    }
+    let best = routeCandidate(line, from, to, positions, graphWidth, graphHeight, routed, segments, segmentCosts);
+    let bestCrossings = crossings(best.points);
+    let bestOverlap = overlaps(best.points);
+    let bestLength = length(best.points);
+    if ((!bestCrossings && bestOverlap <= 2) || from === to || to.column <= from.column) return best;
     const alternatives = [
         ['bottom', 'bottom', 0], ['bottom', 'bottom', 12], ['bottom', 'bottom', -12],
         ['right', 'left', 0], ['right', 'bottom', 0], ['bottom', 'left', 0],
@@ -133,8 +180,8 @@ export function routeAroundCards(line, from, to, positions, graphWidth, graphHei
 }
 
 function segmentOverlap(a, b, c, d) {
-    const axis = a[0] === b[0] && c[0] === d[0] && a[0] === c[0] ? 1
-        : a[1] === b[1] && c[1] === d[1] && a[1] === c[1] ? 0 : -1;
+    const axis = a[0] === b[0] && c[0] === d[0] && Math.abs(a[0] - c[0]) < connectorSeparation ? 1
+        : a[1] === b[1] && c[1] === d[1] && Math.abs(a[1] - c[1]) < connectorSeparation ? 0 : -1;
     return axis < 0 ? 0 : Math.max(0, Math.min(Math.max(a[axis], b[axis]), Math.max(c[axis], d[axis]))
         - Math.max(Math.min(a[axis], b[axis]), Math.min(c[axis], d[axis])));
 }
@@ -157,13 +204,11 @@ function routeCandidate(line, from, to, positions, graphWidth, graphHeight, rout
         top: (point.top ?? point.y) - clearance, bottom: point.y + point.height + clearance,
         point
     }));
-    const intersects = (a, b, box) => a[0] === b[0]
-        ? a[0] > box.left && a[0] < box.right && Math.max(a[1], b[1]) > box.top && Math.min(a[1], b[1]) < box.bottom
-        : a[1] > box.top && a[1] < box.bottom && Math.max(a[0], b[0]) > box.left && Math.min(a[0], b[0]) < box.right;
-    const blocked = (a, b, obstacles) => obstacles.some(box => intersects(a, b, box));
+    const blocked = (a, b, obstacles) => obstacles.some(box => segmentIntersectsBox(a, b, box));
     const others = boxes.filter(box => box.point !== from && box.point !== to);
     const samePort = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]) < 10;
-    if (!force && !routed.some(points => samePort(line.points[0], points[0]) || samePort(line.points.at(-1), points.at(-1)))
+    const usedPorts = routed.flatMap(points => [points[0], points.at(-1)]);
+    if (!force && !usedPorts.some(point => samePort(line.points[0], point) || samePort(line.points.at(-1), point))
         && !line.points.slice(1).some((point, index) => blocked(line.points[index], point, others)
         || segments.some(([a, b]) => segmentOverlap(line.points[index], point, a, b) > 2
             || crosses(line.points[index], point, a, b)))) {
@@ -176,7 +221,7 @@ function routeCandidate(line, from, to, positions, graphWidth, graphHeight, rout
             const end = [line.points[1][0], line.points[1][1] + offset];
             if (start[1] < from.y + 10 || start[1] > from.y + height - 10
                 || end[1] < to.y + 10 || end[1] > to.y + height - 10) continue;
-            if (routed.some(points => samePort(start, points[0]) || samePort(end, points.at(-1)))
+            if (usedPorts.some(point => samePort(start, point) || samePort(end, point))
                 || blocked(start, end, others) || segments.some(([a, b]) => segmentOverlap(start, end, a, b) > 2
                     || crosses(start, end, a, b))) continue;
             const points = [start, end];
@@ -196,8 +241,8 @@ function routeCandidate(line, from, to, positions, graphWidth, graphHeight, rout
         }
         return point;
     };
-    const start = port(line.points[0], line.points[1], from, routed.map(points => points[0]));
-    const end = port(line.points.at(-1), line.points.at(-2), to, routed.map(points => points.at(-1)));
+    const start = port(line.points[0], line.points[1], from, usedPorts);
+    const end = port(line.points.at(-1), line.points.at(-2), to, usedPorts);
     const next = line.points[1];
     const previous = line.points.at(-2);
     const anchorDistance = force ? arrowheadInset + arrowShaftClearance + 2 : arrowheadInset + arrowShaftClearance + 6;
@@ -211,12 +256,14 @@ function routeCandidate(line, from, to, positions, graphWidth, graphHeight, rout
         || blocked(start, first, others) || blocked(last, end, others)
         || boxes.some(box => [first, last].some(([x, y]) =>
             x > box.left && x < box.right && y > box.top && y < box.bottom)))) return null;
-    const bottomWaypoint = line.style === 'repeat' && line.points.length === 4 && next[0] === first[0]
+    const bottomWaypoint = line.style === 'repeat' && line.points.length === 4 && next[0] === first[0] && next[0] === start[0]
         && next[1] > first[1] && !blocked(first, next, boxes);
     if (bottomWaypoint) first = next;
     const coordinates = (axis, limit) => [...new Set([
         first[axis], last[axis], clearance, limit - clearance,
         ...boxes.flatMap(box => axis === 0 ? [box.left, box.right] : [box.top, box.bottom]),
+        ...segments.flatMap(([a, b]) => a[axis] === b[axis]
+            ? [a[axis] - connectorSeparation, a[axis] + connectorSeparation] : []),
         ...line.points.map(point => point[axis])
     ].filter(value => value >= 0 && value <= limit))].sort((a, b) => a - b);
     const xs = coordinates(0, graphWidth);
@@ -309,7 +356,7 @@ function routeCandidate(line, from, to, positions, graphWidth, graphHeight, rout
         .filter(([a, b]) => a[1] === b[1]).sort(([a, b], [c, d]) =>
             (bottomWaypoint ? c[1] - a[1] : 0) || Math.abs(d[0] - c[0]) - Math.abs(b[0] - a[0]))[0];
     return {
-        ...line, points: simplified, d: connectorPath(simplified, 4),
+        ...line, points: simplified, d: connectorPath(simplified),
         ...(horizontal ? { x: (horizontal[0][0] + horizontal[1][0]) / 2, y: horizontal[0][1] - 10 } : {})
     };
 }
