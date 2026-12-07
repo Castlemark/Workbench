@@ -11,6 +11,19 @@ the reader, but keeps fetched rows mounted. Virtualization would limit renderer
 work and DOM memory as the transcript grows. It would not change how much
 history the server retains or how much the Copilot SDK reads on resume.
 
+As a smaller first step, evaluate skipping layout for offscreen rows while
+keeping them mounted. In a redacted desktop replay with about 1,470 summaries,
+a CSS containment trial reduced summary unfold layout from roughly 100-170 ms
+to 14-21 ms. Verify scroll anchoring, keyboard focus, and history paging before
+shipping it.
+
+## Batch chat summary preview updates
+
+Refresh each changed tool group's preview once per transcript batch instead of
+rebuilding it for every result. In a desktop renderer fixture, 120 adjacent
+tool results rewrote the same preview 119 times. Reuse the existing transcript
+batch and preserve grouping, animations, and the reader's scroll position.
+
 ## Split dashboard state into multiple files
 
 Separate the dashboard's `state.json` into smaller files organized by concern.
