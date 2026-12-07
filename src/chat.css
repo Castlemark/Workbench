@@ -382,14 +382,15 @@ dialog.completion-dialog:has(.completion-progress:not([hidden])) { height: min(5
 .chat-activity:not(:has(.chat-intent:not([hidden]), .chat-subagents:not([hidden]))) { display: none; }
 .chat-subagents > summary { display: flex; align-items: center; gap: 8px; width: fit-content; max-width: 100%; list-style: none; }
 #chat-dialog:has(> .chat-tickets[open]:not([hidden]), > #chat-wayfinder-recovery[open]:not([hidden])) { overflow-y: auto; }
-#chat-wayfinder-recovery:not([hidden]) { flex: none; max-block-size: min(40cqb, 260px); overflow: auto; border-block-start: 1px solid var(--line); padding: 6px 20px; }
+:is(.chat-tickets, #chat-wayfinder-recovery):not([hidden]) { flex: none; border-block-start: 1px solid var(--line); padding-inline: 20px; }
+#chat-wayfinder-recovery:not([hidden]) { max-block-size: min(40cqb, 260px); overflow: auto; padding-block: 6px; }
+#chat-wayfinder-recovery > summary { display: flex; align-items: center; gap: 8px; width: fit-content; max-width: 100%; }
 #chat-wayfinder-recovery-result { overflow-wrap: anywhere; }
 .chat-tickets {
     --tickets-border: 1px;
     --tickets-summary-height: 28px;
     --tickets-bottom-gap: 6px;
 }
-.chat-tickets:not([hidden]) { flex: none; border-block-start: var(--tickets-border) solid var(--line); padding-inline: 20px; }
 .chat-tickets > summary { display: flex; align-items: center; gap: 8px; width: fit-content; block-size: var(--tickets-summary-height); font-size: 12px; }
 .chat-tickets > .ticket-graph-frame {
     max-block-size: calc(50cqb - var(--tickets-border) - var(--tickets-summary-height) - var(--tickets-bottom-gap));

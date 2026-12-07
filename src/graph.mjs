@@ -1,5 +1,5 @@
 import { hasStepDelivery } from './step-state.mjs';
-import { blockerText, isDoneStatus, readyWayfinderTickets, ticketLabel, ticketStatuses, wayfinderResearchIncomplete, workflowDisplayName } from './insights.mjs';
+import { blockerText, isDoneStatus, readyWayfinderTickets, ticketLabel, ticketStatuses, wayfinderFinishBlocker, workflowDisplayName } from './insights.mjs';
 import { documentHref } from './markdown.mjs';
 import { createMotionVisibilityObserver, foldTiming, motionAllowed } from './motion.mjs';
 import { height, rowGap, arrowheadRefX, arrowheadTipX, route, routeAroundCards, routeIntersectsBox } from './graph-routing.mjs';
@@ -77,10 +77,20 @@ const ticketStateLabels = {
     failed: 'Failed / interrupted', done: 'Done', dropped: 'Closed'
 };
 
-function paintTicketStatus(status, state, label) {
+function ticketPresentation({ ticket, status: state, waitingOn }, { legacyList = false } = {}) {
+    return {
+        state,
+        label: legacyList && !ticket.wayfinder ? ticket.status : ticketStateLabels[state],
+        description: state === 'blocked' ? blockerText({ ...ticket, waitingOn }) : ticket.status
+    };
+}
+
+function paintTicketStatus(status, { state, label, description }) {
     const icon = svgElement('svg', { viewBox: '0 0 14 14', 'aria-hidden': 'true' });
     icon.append(svgElement('path', { d: ticketStatePaths[state] }));
     status.dataset.ticketState = state;
+    status.title = description;
+    status.setAttribute('aria-label', label === description ? label : `${label}: ${description}`);
     status.replaceChildren(icon, label);
 }
 
@@ -312,10 +322,12 @@ function layoutGraph(nodes, { headed, nodeWidth, extraHeight, verticalGap = rowG
 }
 
 export function graphRenderKey(workflow, work) {
-    const { closed, status, currentStepId, sessionId, history, inferredHistory, pendingOutcome, project, trackerFolder, wayfinderResearch } = work;
+    const { closed, status, currentStepId, sessionId, history, inferredHistory, pendingOutcome, project, trackerFolder } = work;
     return JSON.stringify([workflow, closed, status, currentStepId, sessionId, history, inferredHistory, pendingOutcome?.inferred,
-        project?.source, project?.tickets, project?.wayfinderRouteClear, trackerFolder, wayfinderResearchIncomplete(wayfinderResearch ?? [])]);
+        project?.source, project?.tickets, trackerFolder, workflow.id === 'wayfinder' && wayfinderFinishBlocker(work)]);
 }
+
+let cachedWorkflowGeometry;
 
 export function projectGraph(workflow, work) {
     const nodes = [...workflow.steps, { id: '$complete', ...workflow.end }];
@@ -324,9 +336,7 @@ export function projectGraph(workflow, work) {
     const decisionsReady = workflow.id !== 'wayfinder' || readyWayfinderTickets(work?.project?.tickets).length > 0;
     const outgoing = open ? workflow.edges.filter(edge => edge.from === work.currentStepId
         && (decisionsReady || !['one', 'parallel'].includes(edge.to))
-        && !(workflow.id === 'wayfinder' && edge.to === null
-            && (work.pendingOutcome?.inferred || wayfinderResearchIncomplete(work.wayfinderResearch)
-                || (work.trackerFolder || work.project ? !work.project?.wayfinderRouteClear : work.currentStepId !== 'chart')))) : [];
+        && !(workflow.id === 'wayfinder' && edge.to === null && wayfinderFinishBlocker(work))) : [];
     const ready = open && work.status === 'ready' && work.currentStepId != null;
     const previousStepId = ready
         ? [...(work.inferredHistory ?? []), ...work.history].findLast(entry => entry.nextStepId === work.currentStepId)?.stepId
@@ -366,30 +376,39 @@ export function projectGraph(workflow, work) {
             if (!chosen.has(step.id)) skipped.add(step.id);
         }
     }
-    const routed = [];
-    const edges = workflow.edges.map(edge => {
-        const to = edge.to ?? '$complete';
-        const source = positions.get(edge.from);
-        const target = positions.get(to);
-        let loopBottom;
-        if (target.x < source.x) {
-            const left = target.x + target.width / 2;
-            const right = source.x + source.width / 2;
-            loopBottom = Math.max(...[...positions.values()]
-                .filter(point => point.x <= right && point.x + point.width >= left)
-                .map(point => point.y + point.height)) + workflowLoopClearance;
-        }
-        const line = routeAroundCards(route(source, target, edge.from === edge.to, loopBottom, edge),
-            source, target, positions, graphWidth, graphHeight, routed, edge);
-        routed.push(line.points);
-        const taken = work?.history.some(entry => entry.stepId === edge.from && entry.nextStepId === edge.to);
+    const geometryKey = JSON.stringify([workflow.edges, [...positions], graphWidth, graphHeight]);
+    if (cachedWorkflowGeometry?.key !== geometryKey) {
+        const routed = [];
+        const edges = workflow.edges.map(edge => {
+            const to = edge.to ?? '$complete';
+            const source = positions.get(edge.from);
+            const target = positions.get(to);
+            let loopBottom;
+            if (target.x < source.x) {
+                const left = target.x + target.width / 2;
+                const right = source.x + source.width / 2;
+                loopBottom = Math.max(...[...positions.values()]
+                    .filter(point => point.x <= right && point.x + point.width >= left)
+                    .map(point => point.y + point.height)) + workflowLoopClearance;
+            }
+            const line = routeAroundCards(route(source, target, edge.from === edge.to, loopBottom, edge),
+                source, target, positions, graphWidth, graphHeight, routed, edge);
+            routed.push(line.points);
+            return { ...edge, to, line };
+        });
+        positionEdgeLabels(edges, positions, graphWidth, graphHeight);
+        cachedWorkflowGeometry = { key: geometryKey, edges };
+    }
+    const edges = cachedWorkflowGeometry.edges.map(edge => {
+        const { to } = edge;
+        const line = structuredClone(edge.line);
+        const taken = work?.history.some(entry => entry.stepId === edge.from && entry.nextStepId === (to === '$complete' ? null : to));
         const style = taken ? 'taken' : skipped.has(edge.from) || skipped.has(edge.to) ? 'skipped' : line.style;
         const flow = previousStepId
             ? edge.from === previousStepId && edge.to === work.currentStepId
             : edge.from === work?.currentStepId && choices.has(to);
         return { ...edge, to, line, style, flow };
     });
-    positionEdgeLabels(edges, positions, graphWidth, graphHeight);
     const steps = workflow.steps.map(step => {
         const count = work?.history.filter(entry => entry.stepId === step.id).length ?? 0;
         const inferred = work?.inferredHistory?.some(entry => entry.stepId === step.id);
@@ -614,6 +633,7 @@ export function createTicketGraph(panel, attachPreview, openSession) {
         for (const { ticket, status: state, waitingOn } of ticketStatuses(tickets)) {
             const entry = nodes.get(ticket.source);
             const { node, link, status, worktree, sessionButton } = entry;
+            const presentation = ticketPresentation({ ticket, status: state, waitingOn });
             const previous = node.dataset.state;
             if (previous !== state) {
                 entry.stateAnimation?.cancel();
@@ -622,14 +642,16 @@ export function createTicketGraph(panel, attachPreview, openSession) {
                 node.classList.toggle('current', state === 'active');
                 node.classList.toggle('done', state === 'done' || state === 'dropped');
                 node.classList.toggle('locked', !['active', 'done', 'dropped'].includes(state));
-                paintTicketStatus(status, state, ticketStateLabels[state]);
+                paintTicketStatus(status, presentation);
                 if (live && panel.open && previous && motionAllowed()) {
                     entry.stateAnimation = node.animate([{ opacity: .55 }, { opacity: 1 }], foldTiming(node));
                 }
             }
             const title = `${Number.isInteger(ticket.number) ? `${ticketLabel(ticket.number)} ` : ''}${ticket.title}`;
             if (link.title !== title) link.textContent = link.title = title;
-            status.title = state === 'blocked' ? blockerText({ ...ticket, waitingOn }) : ticket.status;
+            status.title = presentation.description;
+            status.setAttribute('aria-label', presentation.label === presentation.description
+                ? presentation.label : `${presentation.label}: ${presentation.description}`);
             const location = ticket.parallelActivity
                 ? `Decision agent: ${ticket.parallelActivity.status}${ticket.parallelActivity.error ? ` — ${ticket.parallelActivity.error}` : ''}`
                 : ticket.worktree ? `Worktree: ${ticket.worktree}` : 'Worktree: Not recorded';
@@ -780,8 +802,7 @@ export function renderGraph(workflow, work, { onStart, onResume, onChoose, activ
                     item.className = state === 'done' ? 'ticket-done' : state === 'dropped' ? 'ticket-closed' : '';
                     const status = document.createElement('span');
                     status.className = 'ticket-state';
-                    paintTicketStatus(status, state, ticket.wayfinder ? ticketStateLabels[state] : ticket.status);
-                    if (state === 'blocked') status.title = blockerText({ ...ticket, waitingOn });
+                    paintTicketStatus(status, ticketPresentation({ ticket, status: state, waitingOn }, { legacyList: true }));
                     item.append(documentLink(ticket), status);
                     list.append(item);
                 }

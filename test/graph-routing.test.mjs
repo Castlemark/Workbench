@@ -103,6 +103,18 @@ test('Wayfinder graph cache changes when route clarity or research changes the f
     assert.equal(projectGraph(workflow, researching).end.choice, null);
     assert.notEqual(graphRenderKey(workflow, work), graphRenderKey(workflow, clear));
     assert.notEqual(graphRenderKey(workflow, clear), graphRenderKey(workflow, researching));
+    const claimed = { ...clear, wayfinderClaim: { source: 'decision' } };
+    assert.equal(projectGraph(workflow, claimed).end.choice, null);
+    assert.notEqual(graphRenderKey(workflow, clear), graphRenderKey(workflow, claimed));
+});
+
+test('editing a projected graph does not corrupt later projections', () => {
+    const workflow = workflows.find(item => item.id === 'wayfinder');
+    const work = { workflow: 'wayfinder', status: 'choosing', currentStepId: 'chart', history: [], pendingOutcome: {} };
+    const first = projectGraph(workflow, work);
+    const original = first.edges[0].line.points[0][0];
+    first.edges[0].line.points[0][0] = -999;
+    assert.equal(projectGraph(workflow, work).edges[0].line.points[0][0], original);
 });
 
 function crossingCount(edges) {

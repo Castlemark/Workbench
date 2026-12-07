@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { requireValue } from './errors.mjs';
+import { wayfinderHumanInputRequired } from './insights.mjs';
+import { eligibleWayfinderTickets } from './project-workflows.mjs';
 
 export function recordDecisionResult(state, sessionId, input) {
     const matches = state.items.filter(work => work.workflow === 'wayfinder' && work.currentStepId === 'one'
@@ -38,7 +40,21 @@ export function recordDecisionSessionEvent(work, sessionId, event) {
     return true;
 }
 
-export function createDecisionLifecycle({ scan, resolve, commit, commitDecision, clearJournal, withTracker, claimTicket, eligibleTickets, humanInputRequired }) {
+export function createDecisionLifecycle({ scan, resolve, commit, commitDecision, clearJournal, withTracker, claimTicket }) {
+    function validateInputs(input, claims) {
+        requireValue(typeof input !== 'string' || claims.length === 1,
+            'Use a source-keyed input map for a parallel batch.', 'INVALID_INPUT');
+        if (input && typeof input === 'object') {
+            requireValue(Object.keys(input).every(source => claims.some(claim => claim.source === source)),
+                'Human input references a ticket outside this decision run.', 'INVALID_TICKET');
+        }
+    }
+
+    function inputsFor(claim, input) {
+        const confirmed = typeof input === 'string' ? input : input?.[claim.source];
+        return [...new Set([claim.humanInput, confirmed].filter(value => typeof value === 'string' && value.trim()).map(value => value.trim()))];
+    }
+
     return {
         async claim(work, project, input) {
             const parallel = work.currentStepId === 'parallel';
@@ -48,7 +64,7 @@ export function createDecisionLifecycle({ scan, resolve, commit, commitDecision,
                 let humanInput;
                 const claimed = await withTracker(project.folder, current =>
                     claimTicket(current, input.ticketSource, work.deliveryAttemptId, ticket => {
-                        humanRequired = humanInputRequired(ticket);
+                        humanRequired = wayfinderHumanInputRequired(ticket);
                         humanInput = input.humanInputs?.[ticket.source];
                     }));
                 work.trackerFolder = project.folder;
@@ -60,15 +76,15 @@ export function createDecisionLifecycle({ scan, resolve, commit, commitDecision,
             }
             requireValue(!work.wayfinderParallelClaims, 'Recover the active parallel decision claims before retrying.', 'TRACKER_CONFLICT');
             work.trackerFolder = project.folder;
-            const eligible = eligibleTickets(project);
+            const eligible = eligibleWayfinderTickets(project);
             requireValue(eligible.length, 'There are no ready, unblocked, unclaimed Wayfinder tickets.', 'INVALID_STEP');
             requireValue(eligible.length <= 50, 'At most 50 decisions can be dispatched in a batch.', 'INVALID_STEP');
             const claims = [];
             const failures = [];
             await withTracker(project.folder, async current => {
-                for (const { ticket } of eligibleTickets(current)) {
+                for (const { ticket } of eligibleWayfinderTickets(current)) {
                     const humanInput = input.humanInputs?.[ticket.source];
-                    const humanRequired = humanInputRequired(ticket);
+                    const humanRequired = wayfinderHumanInputRequired(ticket);
                     try {
                         const claimed = await claimTicket(current, ticket.source, work.deliveryAttemptId);
                         claims.push({ source: claimed.source, owner: work.deliveryAttemptId,
@@ -84,7 +100,12 @@ export function createDecisionLifecycle({ scan, resolve, commit, commitDecision,
             work.wayfinderParallelFailures = failures;
             work.wayfinderParallelResults = {};
         },
-        async integrateParallel(state, work, project) {
+        async resolveSingle(project, claim, result, input) {
+            validateInputs(input, [claim]);
+            return resolve(project, claim, result, inputsFor(claim, input));
+        },
+        async integrateParallel(state, work, project, input) {
+            validateInputs(input, work.wayfinderParallelClaims);
             const failures = [...(work.wayfinderParallelFailures ?? [])];
             const commitWarnings = [];
             for (const claim of [...work.wayfinderParallelClaims]) {
@@ -98,7 +119,7 @@ export function createDecisionLifecycle({ scan, resolve, commit, commitDecision,
                     const current = (await scan()).find(candidate => candidate.folder === project.folder
                         && candidate.workflow === 'wayfinder');
                     requireValue(current, 'The Wayfinder tracker changed during the parallel save.', 'TRACKER_CONFLICT');
-                    saved = await resolve(current, claim, result);
+                    saved = await resolve(current, claim, result, inputsFor(claim, input));
                 } catch (error) {
                     failures.push({ source: claim.source, message: String(error?.message || error).slice(0, 4000) });
                     break;

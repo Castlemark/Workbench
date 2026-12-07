@@ -6,10 +6,10 @@ export { WorkbenchError } from './errors.mjs';
 import { acceptsStepSkillInput, catalogWorkflowFor, hasWorkflowSteps, isFreestyle, workflowFor, workflowCatalog, skillPrompt, transitionsFor } from './workflows.mjs';
 import { hasStepDelivery, isStepDeliveryRejected, needsDeliveryVerification, restorableChat } from './step-state.mjs';
 import { claimWayfinderTicket, claimWayfinderResearchTicket, eligibleWayfinderTickets, clearWayfinderJournal, closeProjectWorkflow, completionSummaryTarget, createWayfinderHandoff, inspectWayfinderJournal, readCompletionSummary, rejectedWayfinderClaimTarget, resolveWayfinderTicket, restoreRejectedWayfinderClaim,
-    readProjectDocument, recordWayfinderResearchResult, failWayfinderResearch, scanProjectWorkflows, wayfinderRouteClear, withWayfinderLock } from './project-workflows.mjs';
+    readProjectDocument, recordWayfinderResearchResult, failWayfinderResearch, scanProjectWorkflows, withWayfinderLock } from './project-workflows.mjs';
 import { dashboardItems, isTrackerFolder, linkProjects } from './dashboard-projection.mjs';
 import { createDashboardStorage } from './dashboard-storage.mjs';
-import { evidenceFields, wayfinderResearchIncomplete, wayfinderHumanInputRequired } from './insights.mjs';
+import { evidenceFields, wayfinderFinishBlocker } from './insights.mjs';
 import { commitRoadmapCreation, commitWorkflowRecords, createWorkflowBranch, currentWorkflowBranch, deliverWorkflowBranch, gitActivity,
     prepareRoadmapCreation, roadmapBranch, referencedPaths, repositoryWebUrl, workingTreeFiles } from './git.mjs';
 import { findRoadmap, readRoadmapItems, removeRoadmapItem, validRoadmapEntries, appendRoadmapEntries } from './roadmap.mjs';
@@ -196,9 +196,8 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
         commitDecision: commitWayfinderDecision,
         withTracker: (folder, operation) => withWayfinderLock(projectRoot, folder, operation),
         claimTicket: (project, source, owner, validateTicket) => claimWayfinderTicket(projectRoot, project, source, owner, validateTicket),
-        eligibleTickets: eligibleWayfinderTickets, humanInputRequired: wayfinderHumanInputRequired,
-        resolve: (project, claim, result) => resolveWayfinderTicket(projectRoot, project, claim.source, result.answer, {
-            ...result, owner: claim.owner, expectedContents: claim.contents, humanInput: claim.humanInput,
+        resolve: (project, claim, result, humanInputs) => resolveWayfinderTicket(projectRoot, project, claim.source, result.answer, {
+            ...result, owner: claim.owner, expectedContents: claim.contents, humanInputs,
             deferJournalCleanup: true
         })
     });
@@ -914,12 +913,8 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
                 }
                 requireValue(work.wayfinderClaim && work.wayfinderResult, 'The agent must submit a structured decision result before confirmation.', 'INVALID_STEP');
                 const claim = work.wayfinderClaim;
-                const humanInput = claim.humanInput ?? (claim.humanRequired === undefined ? input.humanInput : undefined);
                 requireValue(wayfinderProject, 'A linked Wayfinder tracker is required.', 'INVALID_STEP');
-                singleDecision = await resolveWayfinderTicket(projectRoot, wayfinderProject, claim.source, work.wayfinderResult.answer, {
-                    ...work.wayfinderResult, owner: claim.owner, expectedContents: claim.contents,
-                    humanInput, deferJournalCleanup: true
-                });
+                singleDecision = await decisions.resolveSingle(wayfinderProject, claim, work.wayfinderResult, input.humanInput);
                 delete work.wayfinderClaim;
                 delete work.wayfinderResult;
             }
@@ -928,7 +923,7 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
                 requireValue(!work.wayfinderParallelClaims.some(claim => ['pending', 'running'].includes(claim.status)),
                     'Wait for all parallel decisions to finish before confirming.', 'STEP_BUSY');
                 requireValue(wayfinderProject, 'A linked Wayfinder tracker is required.', 'INVALID_STEP');
-                const integrated = await decisions.integrateParallel(state, work, wayfinderProject);
+                const integrated = await decisions.integrateParallel(state, work, wayfinderProject, input.humanInput);
                 const { failures } = integrated;
                 commitWarnings = integrated.commitWarnings;
                 if (failures.length) {
@@ -1012,43 +1007,56 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
     async function chartWayfinderResearch(sessionId, input) {
         object(input, ['trackerFolder']);
         requireValue(isTrackerFolder(input.trackerFolder), 'Choose a project-relative tracker folder under .scratch.');
-        const dispatches = await locked(async () => {
-            const state = await read();
-            const matches = state.items.filter(work => work.workflow === 'wayfinder' && work.currentStepId === 'chart'
-                && !work.closed && ['sending', 'awaiting-confirmation'].includes(work.status)
-                && (work.deliverySessionId === sessionId || work.sessionId === sessionId));
-            requireValue(matches.length === 1, 'No active chart belongs to this session.', 'INVALID_STEP');
-            const work = matches[0];
-            requireValue(!work.trackerFolder || work.trackerFolder === input.trackerFolder,
-                'This workflow already has a tracker folder.');
-            const linked = linkProjects(state.items, await scan()).projectByWork;
-            requireValue(![...linked].some(([id, project]) => id !== work.id && project.folder === input.trackerFolder),
-                'That tracker folder is already linked to another workflow.');
-            await requireWorkflowCheckout(work);
-            work.trackerFolder = input.trackerFolder;
-            const dispatches = [];
-            await withWayfinderLock(projectRoot, input.trackerFolder, async current => {
-                await commit(state);
-                for (const { ticket } of eligibleWayfinderTickets(current).filter(({ ticket }) => ticket.type === 'research'
-                    && ticket.status !== 'ready-for-human')) {
-                    const owner = randomUUID();
-                    const researchSessionId = randomUUID();
-                    const claimed = await claimWayfinderResearchTicket(projectRoot, current, ticket.source, owner);
-                    const research = { source: claimed.source, owner, sessionId: researchSessionId,
-                        parentSessionId: sessionId, contents: claimed.contents, status: 'running' };
-                    work.wayfinderResearch = [...(work.wayfinderResearch ?? []), research];
-                    try {
-                        await commit(state);
-                    } catch (error) {
-                        throw new WorkbenchError('TRACKER_CONFLICT',
-                            `Research was claimed but no agent was sent. Recover ${research.source}, claim ${owner}, and the dashboard before retrying. ${error.message}`);
+        const dispatches = [];
+        let claimError;
+        try {
+            await locked(async () => {
+                const state = await read();
+                const matches = state.items.filter(work => work.workflow === 'wayfinder' && work.currentStepId === 'chart'
+                    && !work.closed && ['sending', 'awaiting-confirmation'].includes(work.status)
+                    && (work.deliverySessionId === sessionId || work.sessionId === sessionId));
+                requireValue(matches.length === 1, 'No active chart belongs to this session.', 'INVALID_STEP');
+                const work = matches[0];
+                requireValue(!work.trackerFolder || work.trackerFolder === input.trackerFolder,
+                    'This workflow already has a tracker folder.');
+                const linked = linkProjects(state.items, await scan()).projectByWork;
+                requireValue(![...linked].some(([id, project]) => id !== work.id && project.folder === input.trackerFolder),
+                    'That tracker folder is already linked to another workflow.');
+                await requireWorkflowCheckout(work);
+                work.trackerFolder = input.trackerFolder;
+                await withWayfinderLock(projectRoot, input.trackerFolder, async current => {
+                    await commit(state);
+                    for (const { ticket } of eligibleWayfinderTickets(current).filter(({ ticket }) => ticket.type === 'research'
+                        && ticket.status !== 'ready-for-human')) {
+                        const owner = randomUUID();
+                        const researchSessionId = randomUUID();
+                        const claimed = await claimWayfinderResearchTicket(projectRoot, current, ticket.source, owner);
+                        const research = { source: claimed.source, owner, sessionId: researchSessionId,
+                            parentSessionId: sessionId, contents: claimed.contents, status: 'running' };
+                        work.wayfinderResearch = [...(work.wayfinderResearch ?? []), research];
+                        try {
+                            await commit(state);
+                        } catch (error) {
+                            throw new WorkbenchError('TRACKER_CONFLICT',
+                                `Research was claimed but no agent was sent. Recover ${research.source}, claim ${owner}, and the dashboard before retrying. ${error.message}`);
+                        }
+                        dispatches.push({ ...research, workId: work.id });
                     }
-                    dispatches.push({ ...research, workId: work.id });
-                }
+                });
             });
-            return dispatches;
-        });
-        await Promise.all(dispatches.map(research => dispatchWayfinderResearch(research)));
+        } catch (error) {
+            claimError = error;
+        }
+        const dispatched = await Promise.allSettled(dispatches.map(research => dispatchWayfinderResearch(research)));
+        const dispatchErrors = dispatched.filter(result => result.status === 'rejected').map(result => result.reason);
+        if (dispatchErrors.length && claimError) {
+            throw new WorkbenchError('TRACKER_CONFLICT', `Research claim failed: ${claimError.message}. `
+                + `Could not record research dispatch failures: ${dispatchErrors.map(error => error.message).join('; ')}`);
+        }
+        if (dispatchErrors.length) throw dispatchErrors[0];
+        if (claimError && dispatches.length) throw new WorkbenchError(claimError.code ?? 'TRACKER_CONFLICT',
+            `${claimError.message} Dispatch was attempted for previously claimed research: ${dispatches.map(item => item.source).join(', ')}.`);
+        if (claimError) throw claimError;
         return getState();
     }
 
@@ -1289,6 +1297,18 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
         return input.nextStepId === null ? completeAcceptance(choose) : choose();
     }
 
+    function requireWayfinderFinishReady(work, project) {
+        const blocker = wayfinderFinishBlocker(work, project);
+        const reasons = {
+            confirmation: ['INVALID_STEP', 'Confirm the current Wayfinder step before finishing the route.'],
+            claims: ['TRACKER_CONFLICT', 'Recover active decision claims before finishing the route.'],
+            research: ['WAYFINDER_ROUTE_BLOCKED', 'Failed, interrupted, or ongoing research prevents finishing the route.'],
+            route: ['WAYFINDER_ROUTE_BLOCKED', 'Finish is blocked: unresolved, pending, failed, blocked, or claimed decisions and remaining fog keep the route unfinished.'],
+            'no-map': ['INVALID_STEP', 'Confirm a clear route with no map before finishing it.']
+        };
+        if (blocker) throw new WorkbenchError(...reasons[blocker]);
+    }
+
     async function finishWorkflow(input) {
         object(input, ['revision', 'workId', 'stepId']);
         requireValue(text(input.workId, 100), 'A work item is required.');
@@ -1304,19 +1324,13 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
                     requireValue(work.currentStepId === input.stepId && work.status === 'choosing'
                         && work.pendingOutcome?.inferred !== true,
                     'Confirm the current Wayfinder step before finishing the route.', 'INVALID_STEP');
-                    requireValue(!work.wayfinderClaim && !work.wayfinderParallelClaims?.length,
-                        'Recover active decision claims before finishing the route.', 'TRACKER_CONFLICT');
-                    requireValue(!wayfinderResearchIncomplete(work.wayfinderResearch),
-                        'Failed, interrupted, or ongoing research prevents finishing the route.', 'WAYFINDER_ROUTE_BLOCKED');
                     await requireWorkflowCheckout(work);
                     const linked = linkProjects(state.items, await scan()).projectByWork.get(work.id);
                     if (project || work.trackerFolder || linked) {
                         requireValue(project && linked?.source === project.source
                             && (!work.trackerFolder || project.folder === work.trackerFolder),
                         'The linked Wayfinder tracker changed.', 'TRACKER_CONFLICT');
-                        requireValue(wayfinderRouteClear(project),
-                            'Finish is blocked: unresolved, pending, failed, blocked, or claimed decisions and remaining fog keep the route unfinished.',
-                            'WAYFINDER_ROUTE_BLOCKED');
+                        requireWayfinderFinishReady(work, project);
                         const handoff = await createWayfinderHandoff(projectRoot, project, work.title);
                         let saved = false;
                         try {
@@ -1333,8 +1347,7 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
                             throw error;
                         }
                     } else {
-                        requireValue(work.currentStepId === 'chart',
-                            'Confirm a clear route with no map before finishing it.', 'INVALID_STEP');
+                        requireWayfinderFinishReady(work, null);
                         advance(work, transitionsFor(workflowFor(work.workflow), work.currentStepId), null, work.pendingOutcome);
                         delete work.chatRestore;
                         await commit(state, onSaved);
@@ -1399,22 +1412,28 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
         const work = currentWork(state, input);
         requireValue(work.workflow === 'wayfinder' && work.status === 'choosing' && !work.pendingOutcome?.inferred,
             'Confirm a Wayfinder step before proposing roadmap entries.', 'INVALID_STEP');
-        requireValue(!work.wayfinderClaim && !work.wayfinderParallelClaims?.length && !wayfinderResearchIncomplete(work.wayfinderResearch),
-            'Resolve active decisions and research before finishing.', 'WAYFINDER_ROUTE_BLOCKED');
         await requireWorkflowCheckout(work);
         const project = linkProjects(state.items, await scan()).projectByWork.get(work.id);
-        if (work.trackerFolder || project) {
-            requireValue(project && wayfinderRouteClear(project), 'The Wayfinder route is not clear.', 'WAYFINDER_ROUTE_BLOCKED');
-        } else {
-            requireValue(work.currentStepId === 'chart', 'A linked tracker is required.', 'INVALID_STEP');
-        }
+        requireWayfinderFinishReady(work, project);
         return { work, project };
+    }
+
+    async function withWayfinderRoadmapContext(input, operation) {
+        const initial = (await getState()).items.find(work => work.id === input.workId);
+        const folder = initial?.trackerFolder ?? initial?.project?.folder;
+        const check = project => locked(async () => {
+            const context = await wayfinderRoadmapContext(input);
+            requireValue(project ? context.project?.source === project.source : !context.project && !context.work.trackerFolder,
+                'The linked Wayfinder tracker changed.', 'TRACKER_CONFLICT');
+            return operation(context);
+        });
+        return folder ? withWayfinderLock(projectRoot, folder, check) : check(null);
     }
 
     async function proposeWayfinderRoadmap(input) {
         object(input, ['revision', 'workId', 'stepId']);
         return storage.deliver(input.workId, async () => {
-            const { work, project } = await locked(() => wayfinderRoadmapContext(input));
+            const { work, project } = await withWayfinderRoadmapContext(input, context => context);
             requireValue(proposeRoadmap && work.sessionId, 'The last agent session is required to propose roadmap entries.', 'SESSION_UNAVAILABLE');
             const documents = project ? await Promise.all([project.source, ...project.tickets
                 .filter(ticket => ticket.status === 'resolved').map(ticket => ticket.source)]
@@ -1432,7 +1451,7 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
                 `Work item: ${JSON.stringify(work.title)}. Tracker data: ${JSON.stringify(documents)}`
             ].join('\n'));
             requireValue(validRoadmapEntries(proposal), 'The agent proposal must contain one or more level-two roadmap entries.', 'SUMMARY_FAILED');
-            await locked(() => wayfinderRoadmapContext(input));
+            await withWayfinderRoadmapContext(input, context => context);
             return { entries: proposal };
         });
     }
@@ -1441,8 +1460,7 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
         object(input, ['revision', 'workId', 'stepId', 'entries', 'confirmed']);
         requireValue(input.confirmed === true && validRoadmapEntries(input.entries),
             'Review roadmap entries with level-two headings before adding them.', 'INVALID_INPUT');
-        return storage.deliver(input.workId, () => locked(async () => {
-            const { work } = await wayfinderRoadmapContext(input);
+        return storage.deliver(input.workId, () => withWayfinderRoadmapContext(input, async ({ work }) => {
             const currentBranch = await currentWorkflowBranch(projectRoot);
             const branch = work.workflowBranch ?? currentBranch;
             requireValue(branch, 'Check out a named branch before adding roadmap entries.', 'INVALID_INPUT');

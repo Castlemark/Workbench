@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createWorkflowCompletion } from '../src/workflow-completion.mjs';
+import { createRoadmapReview, createWorkflowCompletion } from '../src/workflow-completion.mjs';
 
 test('retrying a failed push only resumes delivery', async () => {
     const calls = [];
@@ -37,8 +37,30 @@ test('finish only commits without delivery, even if a refresh confirmed a lost f
         },
         deliver: async method => calls.push(method)
     });
+
     const progress = () => {};
     assert.deepEqual(await completion.run(undefined, progress), { status: 'failed', phase: 'finish', error: failure });
     assert.deepEqual(await completion.run(undefined, progress), { status: 'complete', recordsCommitted: true });
     assert.deepEqual(calls, ['finish', 'commit']);
+});
+
+test('roadmap review retries saving with the originally reviewed delivery method', async () => {
+    const nodes = new Map([
+        ['#finish-roadmap-option', {}], ['#finish-roadmap-toggle', {}],
+        ['#finish-roadmap-review', {}], ['#finish-roadmap-entries', { focus() {} }],
+        ['#complete-workflow-description', {}], ['#finish-workflow-only', {}], ['#finish-and-deliver', {}]
+    ]);
+    let saves = 0;
+    const review = createRoadmapReview({
+        dialog: { querySelector: selector => nodes.get(selector) }, enabled: true,
+        propose: async () => ({ entries: '## Entry\nDetails.' }),
+        save: async () => { if (++saves === 1) throw new Error('Try again'); }
+    });
+    nodes.get('#finish-roadmap-toggle').checked = true;
+    assert.deepEqual(await review.prepare('merge', () => {}), { ready: false });
+    await assert.rejects(review.prepare(undefined, () => {}), /Try again/);
+    assert.equal(review.phase, 'review');
+    assert.deepEqual(await review.prepare(undefined, () => {}), { ready: true, method: 'merge' });
+    assert.deepEqual(await review.prepare(undefined, () => {}), { ready: true, method: 'merge' });
+    assert.equal(saves, 2);
 });

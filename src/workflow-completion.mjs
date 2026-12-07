@@ -40,8 +40,7 @@ export function createRoadmapReview({ dialog, enabled, propose, save }) {
     const description = dialog.querySelector('#complete-workflow-description');
     const finishOnly = dialog.querySelector('#finish-workflow-only');
     const finishAndDeliver = dialog.querySelector('#finish-and-deliver');
-    let reviewing = false;
-    let saved = false;
+    let phase = 'optional';
     let reviewedMethod;
 
     option.hidden = !enabled;
@@ -50,31 +49,33 @@ export function createRoadmapReview({ dialog, enabled, propose, save }) {
     entries.value = '';
 
     return {
-        get reviewing() { return reviewing; },
-        get pending() { return toggle.checked && !saved; },
-        method(selected) { return reviewing ? reviewedMethod : selected; },
-        async prepare(method) {
-            if (!toggle.checked || saved) return true;
-            if (!reviewing) {
-                description.textContent = 'Generating roadmap entries from the last agent session...';
-                const proposal = await propose();
-                reviewedMethod = method;
-                reviewing = true;
-                entries.value = proposal.entries;
-                option.hidden = true;
-                review.hidden = false;
-                description.textContent = 'Review the proposed entries. Approving them commits the entire roadmap before finishing.';
-                finishOnly.hidden = false;
-                finishOnly.textContent = method ? 'Add entries and deliver' : 'Add entries and finish';
-                finishAndDeliver.hidden = true;
-                entries.focus();
-                return false;
-            }
-            description.textContent = 'Adding and committing roadmap entries...';
-            await save(entries.value);
-            saved = true;
-            review.hidden = true;
-            return true;
+        get phase() { return phase; },
+        prepare(selected, onPending) {
+            if (!toggle.checked) return { ready: true, method: selected };
+            if (phase === 'saved') return { ready: true, method: reviewedMethod };
+            onPending();
+            return (async () => {
+                if (phase === 'optional') {
+                    description.textContent = 'Generating roadmap entries from the last agent session...';
+                    const proposal = await propose();
+                    reviewedMethod = selected;
+                    phase = 'review';
+                    entries.value = proposal.entries;
+                    option.hidden = true;
+                    review.hidden = false;
+                    description.textContent = 'Review the proposed entries. Approving them commits the entire roadmap before finishing.';
+                    finishOnly.hidden = false;
+                    finishOnly.textContent = selected ? 'Add entries and deliver' : 'Add entries and finish';
+                    finishAndDeliver.hidden = true;
+                    entries.focus();
+                    return { ready: false };
+                }
+                description.textContent = 'Adding and committing roadmap entries...';
+                await save(entries.value);
+                phase = 'saved';
+                review.hidden = true;
+                return { ready: true, method: reviewedMethod };
+            })();
         }
     };
 }

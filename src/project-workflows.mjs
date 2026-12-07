@@ -54,11 +54,18 @@ function ticketMetadata(contents, fallback, source, { strict = false } = {}) {
 }
 
 function wayfinderSections(contents) {
-    const headings = [...contents.matchAll(/^##[ \t]+(.+?)[ \t]*#*[ \t]*$/gm)];
-    return new Map(headings.map((heading, index) => [
-        heading[1].trim().toLowerCase().replace(/[-_]+/g, ' '),
-        contents.slice(heading.index + heading[0].length, headings[index + 1]?.index ?? contents.length).trim()
-    ]));
+    const headings = [...contents.matchAll(/^##[ \t]+([^\r\n]+?)[ \t]*#*[ \t]*\r?$/gm)];
+    const sections = new Map();
+    for (const [index, heading] of headings.entries()) {
+        const name = heading[1].trim().toLowerCase().replace(/[-_]+/g, ' ');
+        let start = heading.index + heading[0].length;
+        if (contents[start] === '\n') start++;
+        const end = headings[index + 1]?.index ?? contents.length;
+        const matches = sections.get(name) ?? [];
+        matches.push({ start, end, body: contents.slice(start, end) });
+        sections.set(name, matches);
+    }
+    return sections;
 }
 
 export function projectWorkItem(project) {
@@ -136,13 +143,15 @@ export async function scanProjectWorkflows(root) {
         const sections = workflow === 'wayfinder' && document === 'map.md' ? wayfinderSections(contents) : null;
         const requiredSections = ['Destination', 'Notes', 'Decisions so far', 'Fog', 'Out of scope'];
         const wayfinderMapIssues = !sections ? ['A Wayfinder map.md is required.'] : [
+            ...[...sections].filter(([, matches]) => matches.length > 1)
+                .map(([name]) => `Duplicate section: ${name}.`),
             ...requiredSections.filter(section => !sections.has(section.toLowerCase()))
                 .map(section => `Missing section: ${section}.`),
             ...['Destination', 'Out of scope'].filter(section => sections.has(section.toLowerCase())
-                && !sections.get(section.toLowerCase()).trim()).map(section => `Empty section: ${section}.`)
+                && !sections.get(section.toLowerCase())[0].body.trim()).map(section => `Empty section: ${section}.`)
         ];
         const wayfinderCharted = wayfinderMapIssues.length === 0;
-        const wayfinderFog = sections?.get('fog') ?? '';
+        const wayfinderFog = sections?.get('fog')?.[0].body.trim() ?? '';
         const route = { workflow, wayfinderCharted, wayfinderFog, tickets };
         return {
             id: source, ...summary, workflow, source, folder: `.scratch/${directory.name}`, tickets,
@@ -353,15 +362,16 @@ function answerSection(contents, answer) {
 }
 
 function updateSection(contents, heading, update) {
-    const pattern = new RegExp(`^## ${heading}[ \\t]*\\r?\\n`, 'gmi');
-    const matches = [...contents.matchAll(pattern)];
+    const sections = wayfinderSections(contents);
+    const duplicate = [...sections].find(([, entries]) => entries.length > 1);
+    if (duplicate) throw new WorkbenchError('TRACKER_CONFLICT', `Duplicate ${duplicate[0]} sections in the map.`);
+    const matches = sections.get(heading.toLowerCase().replace(/[-_]+/g, ' ')) ?? [];
     if (matches.length !== 1) throw new WorkbenchError('TRACKER_CONFLICT',
         `Expected exactly one ${heading} section in the map.`);
-    const start = matches[0].index + matches[0][0].length;
-    const remainder = contents.slice(start);
-    const next = remainder.search(/^##[ \t]+/m);
-    const end = next < 0 ? contents.length : start + next;
-    return contents.slice(0, start) + update(contents.slice(start, end)) + contents.slice(end);
+    const { start, end, body } = matches[0];
+    const newline = start === contents.length && !contents.endsWith('\n')
+        ? (contents.includes('\r\n') ? '\r\n' : '\n') : '';
+    return contents.slice(0, start) + newline + update(body) + contents.slice(end);
 }
 
 function appendMapEntries(contents, heading, entries) {
@@ -555,8 +565,9 @@ export async function resolveWayfinderTicket(root, project, ticketSource, answer
     if (!original) throw new WorkbenchError('INVALID_TICKET', 'The ticket is not in the linked Wayfinder tracker.');
     if (original.status !== 'claimed') throw new WorkbenchError('INVALID_TICKET',
         'Only a ticket claimed by the current decision run can be resolved.');
-    if (options.humanInput !== undefined
-        && (typeof options.humanInput !== 'string' || !options.humanInput.trim() || options.humanInput.length > 12000)) {
+    const humanInputs = options.humanInputs ?? (options.humanInput === undefined ? [] : [options.humanInput]);
+    if (!Array.isArray(humanInputs) || humanInputs.some(input =>
+        typeof input !== 'string' || !input.trim() || input.length > 12000)) {
         throw new WorkbenchError('HUMAN_INPUT_REQUIRED',
             'Human input is required and must be at most 12000 characters.');
     }
@@ -589,7 +600,7 @@ export async function resolveWayfinderTicket(root, project, ticketSource, answer
             `Ticket ${ticketSource} changed externally; recheck it before resolving.`);
     }
     let ticketAfter = releaseTicketClaim(ticketBefore, 'resolved', ticketSource);
-    ticketAfter = answerSection(ticketAfter, `${answer.trim()}${options.humanInput ? `\n\nUser input: ${options.humanInput.trim()}` : ''}`);
+    ticketAfter = answerSection(ticketAfter, `${answer.trim()}${humanInputs.map(input => `\n\nUser input: ${input.trim()}`).join('')}`);
 
     const mapSource = project.source;
     const mapTarget = await trackerFile(root, mapSource);
@@ -662,7 +673,7 @@ export async function createWayfinderHandoff(root, project, title) {
     const file = path.join(directory, 'workflow-handoff.md');
     const map = await readProjectDocument(root, project.source);
     const sections = wayfinderSections(map);
-    const destination = sections.get('destination')?.trim();
+    const destination = sections.get('destination')?.[0].body.trim();
     const decisions = (project.tickets ?? [])
         .filter(ticket => ticket.status === 'resolved')
         .map(ticket => `- [${String(ticket.number ?? 0).padStart(2, '0')}: ${ticket.title}](${markdownPath(path.posix.basename(ticket.source))})`);

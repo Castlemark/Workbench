@@ -656,7 +656,7 @@ and symbolic links are refused when updating files.
 
 Charting links the map as soon as Workbench receives its tracker folder, even
 when no research is dispatched. If needed, choose the tracker folder when
-confirming charting. Workbench flags missing or empty required map sections;
+confirming charting. Workbench flags missing, duplicate, or empty required map sections;
 correct them before finishing. A clear route without a map requires explicit
 confirmation that no map or decision tickets are needed.
 If an earlier chart was confirmed without its map linked, open its last chat,

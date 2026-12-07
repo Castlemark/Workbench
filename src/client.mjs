@@ -170,8 +170,8 @@ async function confirmWorkflowCompletion(work, step) {
     const submitCompletion = async event => {
         event.preventDefault();
         if (actions.hidden) return;
-        const method = roadmapReview.method(event.submitter === finishAndDeliver ? deliveryMethod : undefined);
-        if (event.submitter === finishAndDeliver && !method) return;
+        const selected = event.submitter === finishAndDeliver ? deliveryMethod : undefined;
+        if (event.submitter === finishAndDeliver && !selected) return;
         hideTip();
         confirmationSize = hasSummary ? measureBlockSize(completionDialog) : undefined;
         completionDialog.setAttribute('closedby', 'none');
@@ -180,12 +180,15 @@ async function confirmWorkflowCompletion(work, step) {
         try {
             badge.textContent = 'Working';
             badge.dataset.state = 'busy';
-            if (roadmapReview.pending) badge.hidden = false;
-            if (!await roadmapReview.prepare(method)) {
+            let prepared = roadmapReview.prepare(selected, () => { badge.hidden = false; });
+            // Skipping roadmap review must not delay the completion dialog's immediate feedback.
+            if (prepared instanceof Promise) prepared = await prepared;
+            if (!prepared.ready) {
                 badge.hidden = true;
                 actions.hidden = false;
                 return;
             }
+            const { method } = prepared;
             const outcome = await completion.run(method, phase => {
                 status.textContent = phase === 'commit' ? 'Committing completion records...'
                     : phase === 'merge' ? 'Merging the workflow branch...' : `Publishing ${work.workflowBranch} to origin...`;
@@ -245,7 +248,7 @@ async function confirmWorkflowCompletion(work, step) {
             error.textContent = failure.message;
             error.hidden = false;
             badge.hidden = true;
-            if (!roadmapReview.reviewing) description.textContent = completionDescription;
+            if (roadmapReview.phase !== 'review') description.textContent = completionDescription;
             actions.hidden = false;
             cancel.focus();
         } finally {

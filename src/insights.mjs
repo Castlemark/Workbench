@@ -31,6 +31,14 @@ export function wayfinderResearchIncomplete(research = []) {
     return [...latest.values()].some(entry => entry.status !== 'completed');
 }
 
+export function wayfinderFinishBlocker(work, project = work.project) {
+    if (work.pendingOutcome?.inferred) return 'confirmation';
+    if (work.wayfinderClaim || work.wayfinderParallelClaims?.length) return 'claims';
+    if (wayfinderResearchIncomplete(work.wayfinderResearch)) return 'research';
+    if (work.trackerFolder || project) return project?.wayfinderRouteClear ? null : 'route';
+    return work.currentStepId === 'chart' ? null : 'no-map';
+}
+
 export function ticketNumber(source) {
     const match = /\/issues\/(\d+)-[^/]+$/.exec(source);
     return match ? Number(match[1]) : null;

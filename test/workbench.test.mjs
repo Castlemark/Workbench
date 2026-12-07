@@ -720,6 +720,11 @@ test('Wayfinder roadmap failures leave the workflow open and report written but 
     const input = () => ({ revision: state.revision, workId, stepId: 'chart' });
     state = await board.startStep(input());
     state = await board.completeStep({ ...input(), confirmed: true, trackerFolder: '.scratch/route' });
+    await mkdir(path.join(folder, '.workbench-wayfinder.lock'));
+    await assert.rejects(board.proposeWayfinderRoadmap(input()), { code: 'TRACKER_BUSY' });
+    await assert.rejects(board.saveWayfinderRoadmap({ ...input(), entries: '## Migration\nProceed.', confirmed: true }),
+        { code: 'TRACKER_BUSY' });
+    await rmdir(path.join(folder, '.workbench-wayfinder.lock'));
     await board.proposeWayfinderRoadmap(input());
     assert.match(prompt, /Use JSON Lines/);
     assert.match(prompt, /\.scratch\/route\/map\.md/);
@@ -1047,6 +1052,8 @@ test('Wayfinder finish validates live tracker evidence and preserves existing ha
     await writeFile(ticketPath, ticket('resolved'));
     await writeFile(mapPath, map('<!-- template -->\nStill unresolved.'));
     await assert.rejects(board.finishWorkflow(input()), { code: 'WAYFINDER_ROUTE_BLOCKED' });
+    await writeFile(mapPath, map('Still unresolved.') + '\n## Fog\n\n');
+    await assert.rejects(board.finishWorkflow(input()), { code: 'WAYFINDER_ROUTE_BLOCKED' });
     await writeFile(mapPath, map('<!-- template -->'));
     await writeFile(ticketPath, '# Question\nType: research\nStatus: resolved\nBlocked by: None\n\n## Answer\n[Missing](../findings/missing.md)\n');
     await assert.rejects(board.finishWorkflow(input()), /missing|ENOENT/i);
@@ -1220,6 +1227,34 @@ test('Wayfinder charting keeps failed research unresolved and reports the failur
     const work = state.items.find(item => item.id === workId);
     assert.equal(work.wayfinderResearch[0].status, 'failed');
     assert.match(work.wayfinderResearch[0].error, /Research service unavailable/);
+});
+
+test('Wayfinder dispatches earlier research claims when a later claim fails', async t => {
+    const root = await mkdtemp(path.join(process.cwd(), '.wayfinder-partial-research-'));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const folder = path.join(root, '.scratch', 'route');
+    await mkdir(path.join(folder, 'issues'), { recursive: true });
+    await writeFile(path.join(folder, 'map.md'), '# Route\nWorkflow: wayfinder\nStatus: in progress\n');
+    await writeFile(path.join(folder, 'issues', '01-first.md'), '# First\nType: research\nStatus: open\nBlocked by: None\n');
+    await writeFile(path.join(folder, 'issues', '02-second.md'), '# Second\nType: research\nStatus: open\nStatus: open\nBlocked by: None\n');
+    const dispatched = [];
+    const board = createWorkbench(path.join(root, 'state.json'), async message => {
+        dispatched.push(message);
+        return { messageId: 'message', sessionId: message.acquireSessionId() };
+    }, { projectRoot: root });
+    await board.initialize();
+    let state = await board.createWork({ revision: (await board.getState()).revision,
+        workflow: 'wayfinder', title: 'Route', context: 'Research.' });
+    const workId = state.createdId;
+    state = await board.startStep({ revision: state.revision, workId, stepId: 'chart' });
+    await assert.rejects(board.chartWayfinderResearch(state.items.find(work => work.id === workId).sessionId,
+        { trackerFolder: '.scratch/route' }), { code: 'TRACKER_CONFLICT' });
+    state = await board.getState();
+    const research = state.items.find(work => work.id === workId).wayfinderResearch;
+    assert.equal(research.length, 1);
+    assert.equal(dispatched.length, 2, 'the successfully claimed research must be dispatched');
+    assert.equal(dispatched[1].acquireSessionId(), research[0].sessionId);
+    assert.match(await readFile(path.join(folder, 'issues', '02-second.md'), 'utf8'), /Status: open/);
 });
 
 test('Wayfinder research reports conflicted saves, retains external edits, and recovers interrupted sessions', async t => {
@@ -1546,7 +1581,8 @@ test('parallel Wayfinder decisions commit individually or report saved results w
             state = await board.startStep({ ...input('chart'), workflowBranch: 'route' });
             state = await board.completeStep({ ...input('chart'), confirmed: true, trackerFolder: '.scratch/route' });
             state = await board.choosePath({ ...input('chart'), nextStepId: 'parallel' });
-            state = await board.startStep(input('parallel'));
+            state = await board.startStep({ ...input('parallel'),
+                humanInputs: { '.scratch/route/issues/01-decision.md': 'Input before dispatch.' } });
             const claims = state.items.find(work => work.id === workId).wayfinderParallelClaims;
             for (const claim of claims) {
                 await board.submitWayfinderResult(claim.sessionId, { ticketSource: claim.source, answer: `Answer for ${claim.source}` });
@@ -1559,16 +1595,24 @@ test('parallel Wayfinder decisions commit individually or report saved results w
             }
             await writeFile(path.join(root, 'unrelated.txt'), 'staged unrelated\n');
             await git('add', 'unrelated.txt');
+            await assert.rejects(board.completeStep({ ...input('parallel'), confirmed: true, humanInput: 'Ambiguous.' }),
+                { code: 'INVALID_INPUT' });
+            await assert.rejects(board.completeStep({ ...input('parallel'), confirmed: true,
+                humanInput: { '.scratch/route/issues/99-unknown.md': 'Wrong ticket.' } }), { code: 'INVALID_TICKET' });
             if (failCommit) await git('config', 'user.name', '');
             if (failCommit) {
-                await assert.rejects(board.completeStep({ ...input('parallel'), confirmed: true }), { code: 'WAYFINDER_COMMIT_FAILED' });
+                await assert.rejects(board.completeStep({ ...input('parallel'), confirmed: true,
+                    humanInput: { '.scratch/route/issues/01-decision.md': 'First confirmation.',
+                        '.scratch/route/issues/02-decision.md': 'Second confirmation.' } }), { code: 'WAYFINDER_COMMIT_FAILED' });
                 state = await board.getState();
                 assert.match(state.items.find(work => work.id === workId).error, /was saved[\s\S]*manually commit/i);
                 const reopened = await createWorkbench(file, send, options).initialize();
                 assert.match(reopened.items.find(work => work.id === workId).error, /was saved/);
                 assert.equal((await git('rev-list', '--count', 'main..HEAD')).stdout.trim(), '0');
             } else {
-                state = await board.completeStep({ ...input('parallel'), confirmed: true });
+                state = await board.completeStep({ ...input('parallel'), confirmed: true,
+                    humanInput: { '.scratch/route/issues/01-decision.md': 'First confirmation.',
+                        '.scratch/route/issues/02-decision.md': 'Second confirmation.' } });
                 assert.equal((await git('rev-list', '--count', 'main..HEAD')).stdout.trim(), '2');
                 for (const claim of claims) {
                     assert.match((await git('show', `HEAD:${claim.source}`)).stdout, /Status: resolved/);
@@ -1578,6 +1622,12 @@ test('parallel Wayfinder decisions commit individually or report saved results w
             for (const claim of claims) {
                 assert.match(await readFile(path.join(root, ...claim.source.split('/')), 'utf8'), /Status: resolved/);
             }
+            const first = await readFile(path.join(tracker, 'issues', '01-decision.md'), 'utf8');
+            const second = await readFile(path.join(tracker, 'issues', '02-decision.md'), 'utf8');
+            assert.match(first, /Input before dispatch\.[\s\S]*First confirmation\./);
+            assert.doesNotMatch(first, /Second confirmation\./);
+            assert.match(second, /Second confirmation\./);
+            assert.doesNotMatch(second, /First confirmation\./);
             assert.equal((await git('diff', '--cached', '--name-only')).stdout.trim(), 'unrelated.txt');
             await assert.rejects(readFile(path.join(tracker, '.workbench-wayfinder-recovery.json')), { code: 'ENOENT' });
         });
@@ -1702,6 +1752,12 @@ test('Wayfinder indexes answers without dropping existing decisions or unrelated
     assert.doesNotMatch(await readFile(path.join(folder, 'map.md'), 'utf8'), /Keep the cache behind/);
     await assert.rejects(readFile(path.join(folder, 'issues', '03-select-eviction-policy.md')), { code: 'ENOENT' });
     await rmdir(collision);
+    const mapPath = path.join(folder, 'map.md');
+    const originalMap = await readFile(mapPath, 'utf8');
+    await writeFile(mapPath, `${originalMap}\n## Fog\n`);
+    await assert.rejects(board.completeStep({ ...operationForOne(), confirmed: true, notes: '' }), { code: 'TRACKER_CONFLICT' });
+    assert.match(await readFile(claimedPath, 'utf8'), /Status: claimed/);
+    await writeFile(mapPath, originalMap);
     state = await board.completeStep({ ...operationForOne(), confirmed: true, notes: '' });
     assert.equal(state.items[0].project.tickets[0].status, 'resolved');
     const resolvedTicket = await readFile(path.join(folder, 'issues', '01-cache.md'), 'utf8');
@@ -1777,10 +1833,12 @@ test('Wayfinder single decisions start without upfront answers and require confi
             await assert.rejects(board.completeStep({ ...input('one'), confirmed: true, notes: '' }), { code: 'TRACKER_CONFLICT' });
             assert.match(await readFile(ticket, 'utf8'), /External edit/);
             await writeFile(ticket, before);
-            state = await board.completeStep({ ...input('one'), confirmed: true, notes: '' });
+            state = await board.completeStep({ ...input('one'), confirmed: true, notes: '',
+                ...(type === 'grilling' ? { humanInput: { [source]: 'Confirmation input.' } } : {}) });
             const contents = await readFile(ticket, 'utf8');
             assert.match(contents, /Status: resolved/);
-            assert.doesNotMatch(contents, /User input:/);
+            if (type === 'grilling') assert.match(contents, /User input: Confirmation input\./);
+            else assert.doesNotMatch(contents, /User input:/);
         });
     }
 });
@@ -1851,7 +1909,7 @@ test('Wayfinder accepts independently valid maximum-length answer and human inpu
     state = await board.completeStep({ ...input('chart'), confirmed: true, trackerFolder: '.scratch/effort' });
     state = await board.choosePath({ ...input('chart'), nextStepId: 'one' });
     const humanInput = 'B'.repeat(12000);
-    state = await board.startStep({ ...input('one'), humanInputs: { '.scratch/effort/issues/01-first.md': humanInput } });
+    state = await board.startStep({ ...input('one'), humanInputs: { '.scratch/effort/issues/01-first.md': 'Original input.' } });
     const sessionId = state.items.find(work => work.id === workId).sessionId;
     const answer = 'A'.repeat(12000);
     await assert.rejects(board.submitWayfinderResult(sessionId, { answer: `${answer}A` }), { code: 'INVALID_INPUT' });
@@ -1862,6 +1920,7 @@ test('Wayfinder accepts independently valid maximum-length answer and human inpu
     const contents = await readFile(ticket, 'utf8');
     assert.match(contents, /Status: resolved/);
     assert.ok(contents.includes(answer));
+    assert.ok(contents.includes('Original input.'));
     assert.ok(contents.includes(humanInput));
 });
 
