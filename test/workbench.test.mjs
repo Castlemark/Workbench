@@ -628,6 +628,43 @@ async function add(board, workflow = 'feature', title = 'Example work') {
     return board.createWork({ revision: state.revision, workflow, title, context: 'Scope: preserve existing behavior.' });
 }
 
+test('Wayfinder charting persists a map without research and reports missing map sections', async t => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'workbench-wayfinder-link-'));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const folder = path.join(root, '.scratch', 'route');
+    await mkdir(path.join(folder, 'issues'), { recursive: true });
+    await writeFile(path.join(folder, 'map.md'),
+        '# Route\nWorkflow: wayfinder\nStatus: in progress\n\n## Destination\nDecide.\n\n## Notes\n\n## Decisions so far\n\n## Not yet specified\nUnknown.\n\n## Out of scope\nDelivery.\n');
+    await writeFile(path.join(folder, 'issues', '01-decision.md'),
+        '# Decision\nType: grilling\nStatus: open\nBlocked by: None\n');
+    const file = path.join(root, 'state.json');
+    const board = createWorkbench(file, async ({ acquireSessionId }) => ({
+        messageId: 'message', sessionId: acquireSessionId()
+    }), { projectRoot: root });
+    await board.initialize();
+    let state = await board.createWork({ revision: (await board.getState()).revision,
+        workflow: 'wayfinder', title: 'Route', context: 'Decide.' });
+    const workId = state.createdId;
+    const input = () => ({ revision: state.revision, workId, stepId: 'chart' });
+    state = await board.startStep(input());
+    state = await board.chartWayfinderResearch(state.items.find(work => work.id === workId).sessionId,
+        { trackerFolder: '.scratch/route' });
+    let work = state.items.find(item => item.id === workId);
+    assert.equal(work.trackerFolder, '.scratch/route');
+    assert.deepEqual(work.project.wayfinderMapIssues, ['Missing section: Fog.']);
+    const reopened = createWorkbench(file, async () => assert.fail('Unexpected dispatch'), { projectRoot: root });
+    work = (await reopened.initialize()).items.find(item => item.id === workId);
+    assert.equal(work.trackerFolder, '.scratch/route');
+    await writeFile(path.join(folder, 'map.md'), (await readFile(path.join(folder, 'map.md'), 'utf8'))
+        .replace('## Not yet specified', '## Fog'));
+    state = await board.getState();
+    assert.deepEqual(state.items.find(item => item.id === workId).project.wayfinderMapIssues, []);
+    state = await board.completeStep({ ...input(), confirmed: true });
+    work = state.items.find(item => item.id === workId);
+    assert.equal(projectGraph(workflows.find(flow => flow.id === 'wayfinder'), work).end.choice, null);
+    await assert.rejects(board.finishWorkflow(input()), { code: 'WAYFINDER_ROUTE_BLOCKED' });
+});
+
 test('Wayfinder charts a destination, links confirmed maps, and finishes a clear route without a map', async t => {
     const root = await mkdtemp(path.join(os.tmpdir(), 'workbench-wayfinder-'));
     t.after(() => rm(root, { recursive: true, force: true }));
@@ -3378,6 +3415,36 @@ test('git file references normalize Windows separators before validating and ded
     const notes = 'See Assets\\Code\\A.cs:12:3, Assets/Code/A.cs and Docs\\adr/0001.md. '
         + 'Skip ..\\Assets\\A.cs, Assets\\..\\secret and Assets/sub\\./file.';
     assert.deepEqual(referencedPaths(notes), ['Assets/Code/A.cs', 'Docs/adr/0001.md']);
+});
+
+test('Wayfinder decision prompts present submitted proposals for user confirmation', () => {
+    const workflow = workflows.find(candidate => candidate.id === 'wayfinder');
+    const work = { id: 'work', title: 'Find a route', workflow: workflow.id, history: [] };
+    for (const id of ['one', 'parallel']) {
+        const prompt = skillPrompt(work, workflow.steps.find(step => step.id === id), 'state.json');
+        assert.match(prompt, /After successfully submitting the result, post the exact proposed answer in your visible response/);
+        assert.match(prompt, /fog resolutions, new tickets, invalidations, and out-of-scope changes/);
+        assert.match(prompt, /if they agree with the proposed changes, they should press Complete step/);
+        assert.match(prompt, /Do not claim the decision has been saved or resolved before confirmation/);
+        if (id === 'parallel') assert.match(prompt, /review all proposals and wait for the batch to finish/);
+    }
+});
+
+test('shaping and spec prompts make the material for agreement visible', () => {
+    for (const [workflowId, stepId] of [['feature', 'shape'], ['architecture', 'design'],
+        ['feature', 'spec'], ['optimization', 'spec'], ['simplification', 'spec'], ['architecture', 'spec']]) {
+        const workflow = workflows.find(candidate => candidate.id === workflowId);
+        const work = { id: 'work', title: 'Example', workflow: workflowId, history: [] };
+        const prompt = skillPrompt(work, workflow.steps.find(step => step.id === stepId), 'state.json');
+        if (stepId === 'spec') {
+            assert.match(prompt, /Before asking the user to agree, post the complete proposed spec in the visible chat/);
+            assert.match(prompt, /At the end, post the final spec in the visible response/);
+            assert.match(prompt, /Clearly distinguish a proposal from an approved spec/);
+        } else {
+            assert.match(prompt, /Before asking the user to agree, present the proposed scope and domain decisions in the visible chat/);
+            assert.match(prompt, /At the end, post the agreed decisions, exclusions, and remaining questions in the visible response/);
+        }
+    }
 });
 
 test('workflow review prompts focus on acceptance and narrow re-review to fixes and their impact', () => {

@@ -1040,6 +1040,7 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
             work.trackerFolder = input.trackerFolder;
             const dispatches = [];
             await withWayfinderLock(projectRoot, input.trackerFolder, async current => {
+                await commit(state);
                 for (const { ticket } of eligibleWayfinderTickets(current).filter(({ ticket }) => ticket.type === 'research'
                     && ticket.status !== 'ready-for-human')) {
                     const owner = randomUUID();

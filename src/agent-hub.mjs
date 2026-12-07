@@ -611,7 +611,11 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
                     const state = await chartWayfinderResearch(invocation.sessionId, args);
                     const work = state.items.find(work => work.sessionId === invocation.sessionId
                         || work.deliverySessionId === invocation.sessionId);
-                    return JSON.stringify({ trackerFolder: work?.trackerFolder, research: work?.wayfinderResearch ?? [] });
+                    if (!work || work.trackerFolder !== args.trackerFolder || !work.project) {
+                        throw new Error('Charting did not return the linked Wayfinder tracker.');
+                    }
+                    return JSON.stringify({ trackerFolder: work.trackerFolder, research: work.wayfinderResearch ?? [],
+                        mapIssues: work.project.wayfinderMapIssues });
                 }
             }] : [])],
             onUserInputRequest, onExitPlanModeRequest,

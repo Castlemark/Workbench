@@ -225,7 +225,9 @@ test('SDK chart trigger dispatches only ready research and streams its lifecycle
     const trigger = client.sessions.get(parentId).config.tools.find(tool => tool.name === 'workbench_wayfinder_chart');
     assert.ok(trigger, 'The runtime exposes a session-bound chart trigger');
     await assert.rejects(trigger.handler({ trackerFolder: '.scratch/route' }, { sessionId: 'foreign' }), { code: 'INVALID_STEP' });
-    await trigger.handler({ trackerFolder: '.scratch/route' }, { sessionId: parentId });
+    const chart = JSON.parse(await trigger.handler({ trackerFolder: '.scratch/route' }, { sessionId: parentId }));
+    assert.equal(chart.trackerFolder, '.scratch/route');
+    assert.ok(chart.mapIssues.includes('Missing section: Destination.'));
     state = await board.getState();
     let work = state.items.find(work => work.id === workId);
     assert.equal(work.status, 'awaiting-confirmation');

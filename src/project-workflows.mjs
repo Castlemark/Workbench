@@ -134,16 +134,21 @@ export async function scanProjectWorkflows(root) {
             }
         }
         const sections = workflow === 'wayfinder' && document === 'map.md' ? wayfinderSections(contents) : null;
-        const wayfinderSectionsPresent = sections && ['destination', 'notes', 'decisions so far', 'fog', 'out of scope']
-            .every(section => sections.has(section));
-        const wayfinderCharted = Boolean(wayfinderSectionsPresent
-            && ['destination', 'out of scope'].every(section => sections.get(section).trim()));
+        const requiredSections = ['Destination', 'Notes', 'Decisions so far', 'Fog', 'Out of scope'];
+        const wayfinderMapIssues = !sections ? ['A Wayfinder map.md is required.'] : [
+            ...requiredSections.filter(section => !sections.has(section.toLowerCase()))
+                .map(section => `Missing section: ${section}.`),
+            ...['Destination', 'Out of scope'].filter(section => sections.has(section.toLowerCase())
+                && !sections.get(section.toLowerCase()).trim()).map(section => `Empty section: ${section}.`)
+        ];
+        const wayfinderCharted = wayfinderMapIssues.length === 0;
         const wayfinderFog = sections?.get('fog') ?? '';
         const route = { workflow, wayfinderCharted, wayfinderFog, tickets };
         return {
             id: source, ...summary, workflow, source, folder: `.scratch/${directory.name}`, tickets,
             ...(workflow === 'wayfinder' ? {
                 wayfinderCharted: Boolean(wayfinderCharted),
+                wayfinderMapIssues,
                 wayfinderFog,
                 wayfinderRouteClear: wayfinderRouteClear(route)
             } : {}),

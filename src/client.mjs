@@ -124,8 +124,11 @@ async function confirmWorkflowCompletion(work, step) {
     });
     $('#complete-workflow-heading').textContent = work.title;
     const needsCommit = completion.phase !== 'delivery';
+    const noMap = work.workflow === 'wayfinder' && !work.trackerFolder && !work.project;
     description.textContent = work.workflow === 'wayfinder' && !alreadyCompleted
-        ? 'Confirm the route is clear. Workbench will save a local handoff for a mapped route without implementing the destination.'
+        ? noMap
+            ? 'Confirm the route is clear and no map or decision tickets are needed. Workbench will finish without a tracker or local handoff.'
+            : 'Confirm the route is clear. Workbench will save a local handoff for a mapped route without implementing the destination.'
         : alreadyCompleted ? needsCommit
         ? 'The workflow is complete. Commit the completion records before delivering its branch.'
         : 'The workflow is complete and its records are committed. You can retry branch delivery.'
@@ -140,7 +143,7 @@ async function confirmWorkflowCompletion(work, step) {
     error.hidden = true;
     actions.hidden = false;
     cancel.textContent = 'Cancel';
-    finishOnly.textContent = alreadyCompleted ? 'Commit only' : 'Finish only';
+    finishOnly.textContent = alreadyCompleted ? 'Commit only' : noMap ? 'Finish without a map' : 'Finish only';
     finishOnly.hidden = alreadyCompleted && !needsCommit;
     finishOnly.disabled = false;
     finishOnly.className = 'primary';
@@ -401,7 +404,8 @@ function finishFor(work, step, workflow) {
     return {
         status: work.status,
         choosesPath: transitionsFor(workflow, step.id).length > 1,
-        tracker: ['shape', 'design', 'spec', 'tickets'].includes(step.id) || work.project
+        tracker: ['shape', 'design', 'spec', 'tickets'].includes(step.id)
+            || (workflow.id === 'wayfinder' && step.id === 'chart') || work.project
             ? () => {
                 const latest = liveWork(work);
                 return {
@@ -798,6 +802,9 @@ function renderActive(force = false) {
     const heading = element('div', undefined, 'active-heading');
     heading.append(element('h2', work.title, 'active-title'), closeControl(work));
     beforeGraph.append(heading, renderSummary(work, workflow, (prompt, button) => { void copyHandoff(prompt, button); }));
+    if (!work.closed && work.workflow === 'wayfinder' && work.project?.wayfinderMapIssues?.length) {
+        beforeGraph.append(element('p', `Wayfinder map needs attention: ${work.project.wayfinderMapIssues.join(' ')}`, 'hint'));
+    }
     if (work.workflowBranch && work.currentStepId !== null) {
         beforeGraph.append(element('p', state.currentBranch === work.workflowBranch ? `Workflow branch: ${work.workflowBranch}`
             : `Tickets may be out of date. Check out ${work.workflowBranch} before sending a workflow skill.`, 'hint'));

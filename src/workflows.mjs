@@ -9,8 +9,9 @@ export function acceptsStepSkillInput(skill) {
 const step = (id, title, skill, instruction, column, row) => ({ id, title, skill, instruction, column, row });
 const edge = (from, to, label = '') => ({ from, to, label });
 const artifactCommit = artifact => `Once the user approves ${artifact}, commit only ${artifact} from this step before handing off. Exclude the dashboard artifact and unrelated changes, including already-staged files. Record the commit SHA in the handoff. If the commit is blocked or still awaiting approval, report that the artifacts remain uncommitted.`;
+const shapePresentation = 'Before asking the user to agree, present the proposed scope and domain decisions in the visible chat. At the end, post the agreed decisions, exclusions, and remaining questions in the visible response, not only in the handoff block.';
 const spec = (column, row) => step('spec', 'Write the spec', 'to-spec',
-    `Synthesize the agreed scope and testing seams into a spec using the local issue tracker. ${artifactCommit('the spec')}`, column, row);
+    `Synthesize the agreed scope and testing seams into a spec using the local issue tracker. Before asking the user to agree, post the complete proposed spec in the visible chat. At the end, post the final spec in the visible response, not only a file link or handoff block. Clearly distinguish a proposal from an approved spec. ${artifactCommit('the spec')}`, column, row);
 const tickets = (column, row) => step('tickets', 'Slice the work', 'to-tickets',
     `Break the approved spec into tracer-bullet tickets with explicit blocking edges. ${artifactCommit('the tickets')}`, column, row);
 const implementation = (column, row) => [
@@ -52,10 +53,12 @@ const wayfinderInstruction = [
     'Use the local Markdown tracker under .scratch/<effort>/. The map must contain Destination, Notes, Decisions so far, Fog, and Out of scope. Create numbered decision tickets under issues/ with Type: research, prototype, grilling, or task, a Status, Blocked by dependencies, and a precise question.',
     'If the route is clear, do not create a map or tickets. Give the user a concise handoff and wait for confirmation; do not start implementation or another workflow.',
     'If you create a map, put Workflow: wayfinder and Status: in progress in its header. Start the handoff block with its project-relative tracker folder so Workbench can link it.',
-    'As soon as the map and question tickets are saved, call workbench_wayfinder_chart with trackerFolder. Workbench automatically claims and dispatches eligible research tickets during charting, before user confirmation. Call again when charting adds research questions. Do not dispatch them yourself. Research must save findings locally; failed or interrupted work remains unresolved and visible. These Workbench constraints supersede conflicting Wayfinder skill guidance, including its instruction to push or publish research.',
+    'As soon as the map and question tickets are saved, call workbench_wayfinder_chart with trackerFolder. Check its trackerFolder and mapIssues response; correct any map issues and call it again. Workbench automatically claims and dispatches eligible research tickets during charting, before user confirmation. Call again when charting adds research questions. Do not dispatch them yourself. Research must save findings locally; failed or interrupted work remains unresolved and visible. These Workbench constraints supersede conflicting Wayfinder skill guidance, including its instruction to push or publish research.',
     'Do not advance or report success based only on your own assertion. The user confirms the charting outcome in Workbench. A map with decisions or fog remains unfinished.',
     'Keep all tracker artifacts local. Do not push, publish, or open a pull request.'
 ].join(' ');
+
+const wayfinderProposalInstruction = 'After successfully submitting the result, post the exact proposed answer in your visible response, along with any proposed fog resolutions, new tickets, invalidations, and out-of-scope changes. Tell the user that, if they agree with the proposed changes, they should press Complete step in Workbench; otherwise, discuss changes before completing. Do not claim the decision has been saved or resolved before confirmation.';
 
 const wayfinder = {
     id: 'wayfinder', title: 'Find a way', accent: 'lavender',
@@ -65,9 +68,9 @@ const wayfinder = {
     steps: [
         step('chart', 'Chart the destination', 'mattpocock-skills:wayfinder', wayfinderInstruction, 0, 1),
         step('one', 'Resolve one decision', 'mattpocock-skills:wayfinder',
-            'Workbench has already selected and claimed one decision. Work only on that decision and do not edit the map or decision tickets directly. Submit the proposed answer, graduated fog, new questions and dependencies, and invalidations using workbench_wayfinder_result. Do not invent human preferences: grilling or other human-in-the-loop work requires actual user input. Workbench integrates the result only after the user confirms. Report failures and leave the work unresolved. Never implement the destination.', 1, 0),
+            `Workbench has already selected and claimed one decision. Work only on that decision and do not edit the map or decision tickets directly. Submit the proposed answer, graduated fog, new questions and dependencies, and invalidations using workbench_wayfinder_result. Do not invent human preferences: grilling or other human-in-the-loop work requires actual user input. Workbench integrates the result only after the user confirms. ${wayfinderProposalInstruction} Report failures and leave the work unresolved. Never implement the destination.`, 1, 0),
         step('parallel', 'Resolve independent decisions', 'mattpocock-skills:wayfinder',
-            'Workbench dispatches a separate session for each claimed independent decision. Work only on the ticket identified below; do not launch or delegate other tickets and never edit tracker Markdown. Use the actual user input supplied for human decisions and do not invent preferences. Submit your proposed answer through workbench_wayfinder_result with the exact ticketSource. Leave failures unresolved. Never implement the destination.', 1, 2)
+            `Workbench dispatches a separate session for each claimed independent decision. Work only on the ticket identified below; do not launch or delegate other tickets and never edit tracker Markdown. Use the actual user input supplied for human decisions and do not invent preferences. Submit your proposed answer through workbench_wayfinder_result with the exact ticketSource. ${wayfinderProposalInstruction} Identify your ticket and tell the user to review all proposals and wait for the batch to finish before pressing Complete step. Leave failures unresolved. Never implement the destination.`, 1, 2)
     ],
     edges: [
         { ...edge('chart', 'one', 'One decision at a time'), sourceSide: 'top', targetSide: 'left', targetOffset: 24 },
@@ -91,7 +94,7 @@ export const workflows = [
         start: 'shape', end: { column: 5, row: 0 },
         legacySteps: ['shape', 'spec', 'tickets', 'implement', 'review'],
         steps: [
-            step('shape', 'Shape the idea', 'grill-with-docs', 'Sharpen this feature with the user and retain the domain decisions. Do not implement yet.', 0, 1),
+            step('shape', 'Shape the idea', 'grill-with-docs', `Sharpen this feature with the user and retain the domain decisions. ${shapePresentation} Do not implement yet.`, 0, 1),
             spec(1, 1), tickets(2, 1), ...implementation(3, 0), ...review(4, 1)
         ],
         edges: [edge('shape', 'spec'), edge('spec', 'tickets'), ...implementationEdges, ...reviewEdges]
@@ -137,7 +140,7 @@ export const workflows = [
         legacySteps: ['survey', 'design', 'spec', 'tickets', 'implement', 'review'],
         steps: [
             step('survey', 'Survey the seams', 'improve-codebase-architecture', 'Survey the requested area for deepening opportunities and help the user choose a candidate. Do not implement yet.', 0, 1),
-            step('design', 'Shape the design', 'grill-with-docs', 'Sharpen the chosen architecture change and record agreed domain decisions. Do not implement yet.', 1, 1),
+            step('design', 'Shape the design', 'grill-with-docs', `Sharpen the chosen architecture change and record agreed domain decisions. ${shapePresentation} Do not implement yet.`, 1, 1),
             spec(2, 1), tickets(3, 1), ...implementation(4, 0), ...review(5, 1)
         ],
         edges: [edge('survey', 'design'), edge('design', 'spec'), edge('spec', 'tickets'), ...implementationEdges, ...reviewEdges]
