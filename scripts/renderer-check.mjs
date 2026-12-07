@@ -5759,18 +5759,10 @@ async function checkWayfinderParallel(contents) {
     await contents.executeJavaScript(`document.querySelector('#active-content > .graph-viewport .step.current').click()`);
     await until(`document.querySelector('#chat-dialog').open && !document.querySelector('#chat-start').hidden`);
     await until(`!document.querySelector('#chat-send').disabled`);
-    const field = '#chat-wayfinder-human-inputs textarea';
-    await until(`document.querySelector(${JSON.stringify(field)})`);
-    assert.ok(await contents.executeJavaScript(`(() => {
-        const field = document.querySelector(${JSON.stringify(field)});
-        return field.required && field.labels.length === 1 && field.labels[0].textContent.includes('Choose preference');
-    })()`), 'Human decision input is labelled and required');
+    assert.equal(await contents.executeJavaScript(`Boolean(document.querySelector('#chat-wayfinder-human-inputs'))`), false);
     await contents.executeJavaScript(`document.querySelector('#chat-send').click()`);
-    await until(`document.querySelector('#chat-error').textContent.includes('Enter your answer')`);
-    assert.equal(stepStarts.length, 0);
-    await contents.executeJavaScript(`document.querySelector(${JSON.stringify(field)}).value = 'I prefer option B.'; document.querySelector('#chat-send').click()`);
     await until(`document.querySelector('#chat-start').hidden`);
-    assert.equal(stepStarts[0].humanInputs['.scratch/fixture/issues/02-human.md'], 'I prefer option B.');
+    assert.equal(stepStarts[0].humanInputs, undefined);
     await contents.executeJavaScript(`document.querySelector('#refresh').click()`);
     await until(`document.querySelectorAll('.ticket-session-button:not([hidden])').length === 2`);
     assert.ok(await contents.executeJavaScript(`document.querySelector('.ticket-graph-node').textContent.includes('Decision agent: running')`));
@@ -5846,22 +5838,16 @@ async function checkWayfinderSingle(contents) {
     assert.match(await contents.executeJavaScript(`document.querySelector('#chat-wayfinder-recovery-result').textContent`), /original contents/);
     await contents.executeJavaScript(`window.confirm = () => true; document.querySelector('#chat-wayfinder-clear-journal').click()`);
     await until(`document.querySelector('#chat-wayfinder-recovery-result').textContent.includes('journal cleared')`);
-    assert.ok(await contents.executeJavaScript(`document.querySelector('#chat-wayfinder-human-inputs').hidden`));
+    assert.equal(await contents.executeJavaScript(`Boolean(document.querySelector('#chat-wayfinder-human-inputs'))`), false);
     await contents.executeJavaScript(`(() => {
         const choice = document.querySelector('#chat-wayfinder-ticket-choice');
         choice.value = '.scratch/fixture/issues/02-human.md';
         choice.dispatchEvent(new Event('change'));
     })()`);
-    const field = '#chat-wayfinder-human-inputs textarea';
-    await until(`document.querySelector(${JSON.stringify(field)})`);
-    assert.ok(await contents.executeJavaScript(`document.querySelector(${JSON.stringify(field)}).required`));
     await contents.executeJavaScript(`document.querySelector('#chat-send').click()`);
-    await until(`document.querySelector('#chat-error').textContent.includes('Enter your answer')`);
-    assert.equal(stepStarts.length, 0);
-    await contents.executeJavaScript(`document.querySelector(${JSON.stringify(field)}).value = 'I prefer option B.'; document.querySelector('#chat-send').click()`);
     await until(`document.querySelector('#chat-start').hidden`);
     assert.equal(stepStarts[0].ticketSource, '.scratch/fixture/issues/02-human.md');
-    assert.equal(stepStarts[0].humanInputs['.scratch/fixture/issues/02-human.md'], 'I prefer option B.');
+    assert.equal(stepStarts[0].humanInputs, undefined);
     await contents.executeJavaScript(`document.querySelector('#chat-close').click()`);
     await until(`!document.querySelector('#chat-dialog').open`);
     await contents.executeJavaScript(`document.querySelector('#active-content > .graph-viewport .step.current').click()`);

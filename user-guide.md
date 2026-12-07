@@ -307,6 +307,7 @@ the draft. The chat supports:
   with a slash when the model doesn't expose manual effort levels (for example, **Auto**).
   The model list shows active Copilot discounts and retirement notices when reported.
   When available for your account, **Copilot Fusion** appears first and picks or combines models for your task.
+  Automatic Wayfinder research does not change the saved model for new chats.
   Select the current model row to open its displayed effort and context settings.
 - **Session Info**: click the context percentage beside Send to see reported
   credits, the context window and response buffer, and the token breakdown.
@@ -666,16 +667,15 @@ the map as won't do but preserves decision tickets and their answers.
 
 After charting, choose the single-decision path or the independent-decisions
 path. The parallel path starts a separate Workbench agent session for each
-independent, ready, unclaimed ticket. Grilling, prototype, and ready-for-human
-decisions require your answers before either path starts; agents cannot supply
-them. Review all proposed
-results and confirm the batch before Workbench saves them. After a confirmed
+independent, ready, unclaimed ticket. Discuss grilling, prototype, and
+ready-for-human decisions with the agent in the decision chat; for a parallel
+batch, open each ticket's agent chat. Agents must not invent your preferences.
+Review all proposed results and confirm the batch before Workbench saves them. After a confirmed
 run, Workbench returns to the chart so you can repeat either path or switch.
 
 Workbench claims a ready decision before starting its agent. The agent submits a
-proposed result; review and explicitly confirm it before saving. Older single
-decision runs started before this rule need your input in Outcome notes when
-confirming. For parallel runs, each agent submits a result attributed to its
+proposed result; review and explicitly confirm it before saving. For parallel
+runs, each agent submits a result attributed to its
 claimed ticket and session. A failed or interrupted batch stays unfinished;
 successful results may be integrated while failed tickets remain unresolved.
 Do not edit the same tracker files externally while Workbench is saving.
@@ -685,8 +685,10 @@ and can race between a check and replacement. This is a bounded safeguard, not
 a guarantee against concurrent external edits.
 
 Wayfinder marks malformed dependency lists and duplicate ticket numbers as
-blocked. Fix the indicated tracker metadata before working on those tickets
-or finishing the route; other trackers keep their existing parsing rules.
+blocked. Use `None`, comma-separated ticket numbers, or Markdown links to
+numbered ticket files in the same issues folder in `Blocked by`. Fix the
+indicated tracker metadata before working on those tickets or finishing the
+route; other trackers keep their existing parsing rules.
 
 An interrupted claim or save requires recovery, not an automatic retry. Stop
 all sessions and close other Workbench instances using that tracker. The

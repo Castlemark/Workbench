@@ -256,7 +256,7 @@ test('SDK chart trigger dispatches only ready research and streams its lifecycle
     assert.match(await readFile(path.join(folder, 'map.md'), 'utf8'), /Keep this decision/);
 });
 
-test('Wayfinder dispatches independent SDK sessions concurrently with real human input', async t => {
+test('Wayfinder dispatches independent SDK sessions without upfront human answers', async t => {
     const root = await mkdtemp(path.join(process.cwd(), '.wayfinder-parallel-test-'));
     t.after(() => rm(root, { recursive: true, force: true }));
     const folder = path.join(root, '.scratch', 'effort');
@@ -313,7 +313,7 @@ test('Wayfinder dispatches independent SDK sessions concurrently with real human
     state = await board.choosePath({ ...input('chart'), nextStepId: 'parallel' });
     parallelDispatch = true;
     try {
-        const request = { ...input('parallel'), humanInputs: { [source2]: 'I prefer option B.' } };
+        const request = input('parallel');
         const attempts = await Promise.allSettled([board.startStep(request), board.startStep(request)]);
         const started = attempts.filter(attempt => attempt.status === 'fulfilled');
         assert.equal(started.length, 1, 'a concurrent duplicate start cannot claim or dispatch the same batch twice');
@@ -330,7 +330,16 @@ test('Wayfinder dispatches independent SDK sessions concurrently with real human
     const second = client.sessions.get(claims.find(claim => claim.source === source2).sessionId);
     assert.ok(first.calls.some(call => call[0] === 'send'));
     assert.ok(second.calls.some(call => call[0] === 'send'));
-    assert.match(JSON.stringify(second.calls), /I prefer option B/);
+    assert.match(JSON.stringify(second.calls), /ask the user/i);
+    const events = [];
+    const subscription = await hub.subscribe(second.sessionId, event => events.push(event));
+    t.after(() => subscription.close?.());
+    const answer = second.config.onUserInputRequest({ question: 'Which option?', choices: ['Option B'],
+        requestId: 'preference' }, { sessionId: second.sessionId });
+    const question = events.find(event => event.type === 'workbench.input');
+    assert.ok(question);
+    await hub.respond(second.sessionId, { requestId: question.data.requestId, kind: 'input', answer: 'Option B' });
+    assert.deepEqual(await answer, { answer: 'Option B', wasFreeform: false });
     assert.equal(work.project.tickets.filter(ticket => ticket.status === 'claimed').length, 2);
     assert.deepEqual(claims.map(claim => claim.status), ['running', 'running']);
     await assert.rejects(board.completeStep({ ...input('parallel'), confirmed: true, notes: '' }), { code: 'STEP_BUSY' });
@@ -351,7 +360,7 @@ test('Wayfinder dispatches independent SDK sessions concurrently with real human
     }
     state = await board.completeStep({ ...input('parallel'), confirmed: true, notes: 'Confirmed.' });
     assert.match(await readFile(path.join(folder, 'issues', '01-first.md'), 'utf8'), /Status: resolved/);
-    assert.match(await readFile(path.join(folder, 'issues', '02-second.md'), 'utf8'), /I prefer option B/);
+    assert.match(await readFile(path.join(folder, 'issues', '02-second.md'), 'utf8'), /Option B/);
     const map = await readFile(path.join(folder, 'map.md'), 'utf8');
     assert.match(map, /\[01: First\]\(issues\/01-first\.md\) — Option A\./);
     assert.match(map, /\[02: Second\]\(issues\/02-second\.md\) — Option B\./);
@@ -479,10 +488,7 @@ test('Wayfinder dispatch and SDK result tool integrate only after human confirma
     state = await board.startStep(input('chart'));
     state = await board.completeStep({ ...input('chart'), confirmed: true, trackerFolder: '.scratch/effort' });
     state = await board.choosePath({ ...input('chart'), nextStepId: 'one' });
-    const ticketSource = '.scratch/effort/issues/01-first.md';
-    await assert.rejects(board.startStep(input('one')), { code: 'HUMAN_INPUT_REQUIRED' });
-    assert.match(await readFile(ticket, 'utf8'), /Status: open/);
-    state = await board.startStep({ ...input('one'), humanInputs: { [ticketSource]: 'I prefer option A.' } });
+    state = await board.startStep(input('one'));
     const sessionId = state.items.find(work => work.id === workId).sessionId;
     assert.match(await readFile(ticket, 'utf8'), /Status: claimed/);
     const tool = client.sessions.get(sessionId).config.tools.find(item => item.name === 'workbench_wayfinder_result');
@@ -493,7 +499,7 @@ test('Wayfinder dispatch and SDK result tool integrate only after human confirma
     await assert.rejects(board.completeStep({ ...input('one'), confirmed: false, notes: 'Agent draft' }), { code: 'INVALID_INPUT' });
     state = await board.completeStep({ ...input('one'), confirmed: true, notes: '' });
     assert.match(await readFile(ticket, 'utf8'), /Status: resolved/);
-    assert.match(await readFile(ticket, 'utf8'), /User input: I prefer option A\./);
+    assert.match(await readFile(ticket, 'utf8'), /Option A is preferred\./);
 });
 
 test('Freestyle reopens the saved conversation after a delivery process exits abruptly', async t => {
@@ -3540,6 +3546,28 @@ test('Fusion leads the model list and selects the account-offered routing tier',
     const received = [];
     t.after(await hub.subscribe('resumed-fusion', event => received.push(event)));
     assert.equal(received[0].data.settings.model, 'fusion');
+});
+
+test('automatic Wayfinder research does not change the model for new workflows', async t => {
+    let saved = {};
+    const { hub, client } = await hubFixture(t, {
+        preferences: { load: async () => saved, save: async settings => { saved = settings; } }
+    });
+    client.rpc.models.list = async () => ({
+        models: await client.listModels(),
+        auto: { tiers: [{ id: 'everyday-route', fusionTier: 'standard', status: { enabled: true, pickerVisible: true } }] }
+    });
+    const { sessionId } = await hub.start({ settings: { model: 'auto' }, prompt: 'Start workflow' });
+    await hub.configure(sessionId, { model: 'fusion' });
+
+    const research = await hub.start({
+        settings: {}, prompt: 'Research the ticket',
+        generatedRequest: { kind: 'wayfinder-research', parentSessionId: sessionId, toolCallId: 'research' }
+    });
+    assert.equal(client.sessions.get(research.sessionId).config.model, undefined);
+
+    const next = await hub.start({ settings: (await hub.catalog()).defaults, prompt: 'Start another workflow' });
+    assert.equal(client.sessions.get(next.sessionId).config.model, 'fusion');
 });
 
 test('Fusion is not offered when its routing tiers are unavailable', async t => {

@@ -36,7 +36,11 @@ export function parseBlockers(value, { strict = false } = {}) {
             throw new SyntaxError(`Invalid dependency list: ${value}`);
         return [];
     }
-    const references = value.replace(/(^|[;,])\s*\[(#?\d+\b)[^\]\r\n]*\]\([^\r\n)]+\)/g, '$1 $2 ');
+    let references = value;
+    if (strict) {
+        references = references.replace(/(^|[;,])\s*\[[^\]\r\n]+\]\((?:\.\/)?(\d+)-[^/\\()\r\n]+\.md\)/gi, '$1 $2 ');
+    }
+    references = references.replace(/(^|[;,])\s*\[(#?\d+\b)[^\]\r\n]*\]\([^\r\n)]+\)/g, '$1 $2 ');
     if (strict && references.split(/[;,]/).some(part => !/^\s*#?\d+\b(?:\s*:\s*.+|\s*\.?)\s*$/.test(part)))
         throw new SyntaxError(`Invalid dependency list: ${value}`);
     return [...new Set(references.split(/[;,]/)

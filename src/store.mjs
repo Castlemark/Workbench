@@ -195,7 +195,7 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
         scan, commit, clearJournal: folder => clearWayfinderJournal(projectRoot, folder),
         resolve: (project, claim, result) => resolveWayfinderTicket(projectRoot, project, claim.source, result.answer, {
             ...result, owner: claim.owner, expectedContents: claim.contents, humanInput: claim.humanInput,
-            humanInputRequired: Boolean(claim.humanRequired), deferJournalCleanup: true
+            deferJournalCleanup: true
         })
     });
 
@@ -586,8 +586,6 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
                     claimWayfinderTicket(projectRoot, current, input.ticketSource, work.deliveryAttemptId, ticket => {
                         humanRequired = wayfinderHumanInputRequired(ticket);
                         humanInput = input.humanInputs?.[ticket.source];
-                        requireValue(!humanRequired || humanInput?.trim(),
-                            `Enter your answer for ${ticket.source} before starting this decision.`, 'HUMAN_INPUT_REQUIRED');
                     }));
                 work.trackerFolder = project.folder;
                 work.wayfinderClaim = { source: claimed.source, owner: work.deliveryAttemptId,
@@ -607,19 +605,10 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
                 const failures = [];
                 await withWayfinderLock(projectRoot, project.folder, async current => {
                     for (const { ticket } of eligibleWayfinderTickets(current)) {
-                        if (wayfinderHumanInputRequired(ticket)) {
-                            requireValue(input.humanInputs?.[ticket.source]?.trim(),
-                                `Enter your answer for ${ticket.source} before starting this batch.`, 'HUMAN_INPUT_REQUIRED');
-                        }
-                    }
-                    for (const { ticket } of eligibleWayfinderTickets(current)) {
                         const humanInput = input.humanInputs?.[ticket.source];
                         const humanRequired = wayfinderHumanInputRequired(ticket);
                         try {
-                            const claimed = await claimWayfinderTicket(projectRoot, current, ticket.source, work.deliveryAttemptId, observed => {
-                                requireValue(!wayfinderHumanInputRequired(observed) || humanInput?.trim(),
-                                    `Enter your answer for ${ticket.source} before starting this batch.`, 'HUMAN_INPUT_REQUIRED');
-                            });
+                            const claimed = await claimWayfinderTicket(projectRoot, current, ticket.source, work.deliveryAttemptId);
                             claims.push({ source: claimed.source, owner: work.deliveryAttemptId,
                                 sessionId: claims.length ? randomUUID() : work.deliverySessionId, contents: claimed.contents,
                                 status: 'pending', ...(humanInput ? { humanInput } : {}), humanRequired });
@@ -674,7 +663,7 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
 
     async function deliver(work, step, input) {
         const prompt = `${skillPrompt(work, step, file)}${work.wayfinderClaim
-            ? `\n\nWorkbench claimed decision: ${work.wayfinderClaim.source}. Work only on this ticket. Do not edit the map or decision tickets directly. Submit a structured result using workbench_wayfinder_result. Do not edit tracker files externally while Workbench saves them.${work.wayfinderClaim.humanInput ? `\n\nActual user input for this decision:\n${work.wayfinderClaim.humanInput}` : ''}`
+            ? `\n\nWorkbench claimed decision: ${work.wayfinderClaim.source}. Work only on this ticket. Do not edit the map or decision tickets directly. Submit a structured result using workbench_wayfinder_result. Do not edit tracker files externally while Workbench saves them.${work.wayfinderClaim.humanRequired ? ' Ask the user for their actual input in this decision session before proposing an answer; do not invent their preferences.' : ''}${work.wayfinderClaim.humanInput ? `\n\nActual user input for this decision:\n${work.wayfinderClaim.humanInput}` : ''}`
             : ''}`;
         const note = input.note?.trim();
         try {
@@ -947,14 +936,11 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
                 }
                 requireValue(work.wayfinderClaim && work.wayfinderResult, 'The agent must submit a structured decision result before confirmation.', 'INVALID_STEP');
                 const claim = work.wayfinderClaim;
-                const humanRequired = claim.humanRequired !== false;
                 const humanInput = claim.humanInput ?? (claim.humanRequired === undefined ? input.humanInput : undefined);
-                requireValue(!humanRequired || (typeof humanInput === 'string' && humanInput.trim()),
-                    'Actual human decision input is required before integrating the answer.', 'HUMAN_INPUT_REQUIRED');
                 requireValue(wayfinderProject, 'A linked Wayfinder tracker is required.', 'INVALID_STEP');
                 await resolveWayfinderTicket(projectRoot, wayfinderProject, claim.source, work.wayfinderResult.answer, {
                     ...work.wayfinderResult, owner: claim.owner, expectedContents: claim.contents,
-                    humanInput, humanInputRequired: humanRequired, deferJournalCleanup: true
+                    humanInput, deferJournalCleanup: true
                 });
                 delete work.wayfinderClaim;
                 delete work.wayfinderResult;

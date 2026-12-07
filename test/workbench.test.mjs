@@ -1475,7 +1475,7 @@ test('Wayfinder indexes answers without dropping existing decisions or unrelated
 
 });
 
-test('Wayfinder single decisions require real input only for human decisions across reopening and conflicts', async t => {
+test('Wayfinder single decisions start without upfront answers and require confirmation across reopening and conflicts', async t => {
     for (const [type, status, required] of [
         ['task', 'open', false], ['research', 'open', false],
         ['grilling', 'open', true], ['prototype', 'open', true], ['task', 'ready-for-human', true]
@@ -1504,16 +1504,11 @@ test('Wayfinder single decisions require real input only for human decisions acr
             state = await board.startStep(input('chart'));
             state = await board.completeStep({ ...input('chart'), confirmed: true, trackerFolder: '.scratch/effort' });
             state = await board.choosePath({ ...input('chart'), nextStepId: 'one' });
-            if (required) {
-                await assert.rejects(board.startStep(input('one')), { code: 'HUMAN_INPUT_REQUIRED' });
-                assert.match(await readFile(ticket, 'utf8'), new RegExp(`Status: ${status}`));
-                assert.equal(request, undefined);
-            }
-            const actual = 'I choose option B.';
-            state = await board.startStep({ ...input('one'), ...(required ? { humanInputs: { [source]: actual } } : {}) });
+            state = await board.startStep(input('one'));
             const claim = state.items.find(work => work.id === workId).wayfinderClaim;
-            if (required) assert.ok(JSON.stringify(request).includes(actual));
-            else assert.doesNotMatch(JSON.stringify(request), /Actual user input for this decision/);
+            assert.equal(claim.source, source);
+            if (required) assert.match(request.prompt, /ask the user/i);
+            await assert.rejects(board.completeStep({ ...input('one'), confirmed: true }), { code: 'INVALID_STEP' });
             await board.submitWayfinderResult(claim.sessionId, { answer: 'Proposed answer.' });
             board = createWorkbench(file, send, { projectRoot: root });
             state = await board.initialize();
@@ -1525,8 +1520,7 @@ test('Wayfinder single decisions require real input only for human decisions acr
             state = await board.completeStep({ ...input('one'), confirmed: true, notes: '' });
             const contents = await readFile(ticket, 'utf8');
             assert.match(contents, /Status: resolved/);
-            if (required) assert.ok(contents.includes(`User input: ${actual}`));
-            else assert.doesNotMatch(contents, /User input:/);
+            assert.doesNotMatch(contents, /User input:/);
         });
     }
 });
@@ -1546,7 +1540,7 @@ test('Wayfinder refuses a claim when ticket classification changes after scannin
     assert.equal(await readFile(ticket, 'utf8'), changed);
 });
 
-test('Wayfinder legacy single claims require real input after reopening', async t => {
+test('Wayfinder legacy single claims can be confirmed after reopening without an answer field', async t => {
     const root = await mkdtemp(path.join(process.cwd(), '.wayfinder-legacy-test-'));
     t.after(() => rm(root, { recursive: true, force: true }));
     const folder = path.join(root, '.scratch', 'effort');
@@ -1574,10 +1568,8 @@ test('Wayfinder legacy single claims require real input after reopening', async 
     await writeFile(file, JSON.stringify(saved));
     board = createWorkbench(file, send, { projectRoot: root });
     state = await board.initialize();
-    await assert.rejects(board.completeStep({ ...input('one'), confirmed: true, notes: 'Review.' }), { code: 'HUMAN_INPUT_REQUIRED' });
-    assert.match(await readFile(ticket, 'utf8'), /Status: claimed/);
-    await board.completeStep({ ...input('one'), confirmed: true, humanInput: 'My actual choice.' });
-    assert.match(await readFile(ticket, 'utf8'), /User input: My actual choice\./);
+    await board.completeStep({ ...input('one'), confirmed: true, notes: 'Review.' });
+    assert.match(await readFile(ticket, 'utf8'), /Status: resolved/);
 });
 
 test('Wayfinder accepts independently valid maximum-length answer and human input', async t => {
@@ -3188,6 +3180,34 @@ test('Wayfinder cannot finish while a resolved ticket has duplicate dependency d
     state = await board.completeStep({ ...input(), confirmed: true, trackerFolder: '.scratch/route' });
     await assert.rejects(board.finishWorkflow(input()), { code: 'WAYFINDER_ROUTE_BLOCKED' });
     assert.equal((await board.getState()).items.find(work => work.id === workId).currentStepId, 'chart');
+});
+
+test('Wayfinder accepts title-labelled ticket links as decision dependencies', async t => {
+    const { file } = await fixture(t);
+    const root = path.dirname(file);
+    await tracker(root, 'route', '# Route\nWorkflow: wayfinder\nStatus: in progress\n', {
+        '01-scenarios.md': '# Scenarios\nType: task\nStatus: resolved\nBlocked by: None\n',
+        '02-inventory.md': '# Inventory\nType: task\nStatus: open\nBlocked by: None\n',
+        '03-tracking.md': '# Tracking\nType: task\nStatus: open\nBlocked by: [Scenarios](01-scenarios.md), [Inventory](02-inventory.md)\n'
+    });
+    let project = (await scanProjectWorkflows(root)).find(item => item.folder === '.scratch/route');
+    let ticket = project.tickets.find(item => item.number === 3);
+    assert.deepEqual(ticket.blockedBy, [1, 2]);
+    assert.equal(ticket.dependencyError, undefined);
+    assert.equal(readyWayfinderTickets(project.tickets).some(item => item.number === 3), false);
+    await assert.rejects(claimWayfinderTicket(root, project, ticket.source, 'owner'), /blocked|ready/i);
+    const inventory = path.join(root, '.scratch', 'route', 'issues', '02-inventory.md');
+    await writeFile(inventory, (await readFile(inventory, 'utf8')).replace('Status: open', 'Status: resolved'));
+    project = (await scanProjectWorkflows(root)).find(item => item.folder === '.scratch/route');
+    ticket = project.tickets.find(item => item.number === 3);
+    assert.equal(readyWayfinderTickets(project.tickets).some(item => item.number === 3), true);
+    await claimWayfinderTicket(root, project, ticket.source, 'owner');
+    assert.match(await readFile(path.join(root, '.scratch', 'route', 'issues', '03-tracking.md'), 'utf8'), /Status: claimed/);
+    assert.deepEqual(parseBlockers('[2024 scenarios](01-scenarios.md)', { strict: true }), [1]);
+    for (const invalid of ['[Remote](https://example.com/01-scenarios.md)', '[Parent](../01-scenarios.md)',
+        '[Unnumbered](scenarios.md)', '[Scenarios](01-scenarios.md), unknown']) {
+        assert.throws(() => parseBlockers(invalid, { strict: true }), /Invalid dependency list/);
+    }
 });
 
 test('Wayfinder tracker blocks malformed dependencies and duplicate ticket numbers without breaking other trackers', async t => {

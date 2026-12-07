@@ -47,10 +47,6 @@ export function createDecisionLifecycle({ scan, resolve, commit, clearJournal })
                     failures.push({ source: claim.source, message: claim.error || 'Decision did not complete successfully.' });
                     continue;
                 }
-                if (claim.humanRequired && (typeof claim.humanInput !== 'string' || !claim.humanInput.trim())) {
-                    failures.push({ source: claim.source, message: 'Actual human input is required for this decision.' });
-                    continue;
-                }
                 try {
                     const current = (await scan()).find(candidate => candidate.folder === project.folder
                         && candidate.workflow === 'wayfinder');

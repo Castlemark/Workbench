@@ -2,7 +2,7 @@ import { lstat, mkdir, open, readdir, readFile, writeFile, rename, unlink, rmdir
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { inferWorkflowProgress, workflowFor } from './workflows.mjs';
-import { isDoneStatus, parseBlockers, ticketNumber, readyWayfinderTickets, wayfinderHumanInputRequired } from './insights.mjs';
+import { isDoneStatus, parseBlockers, ticketNumber, readyWayfinderTickets } from './insights.mjs';
 import { replaceFileAtomically } from './atomic-file.mjs';
 import { WorkbenchError } from './errors.mjs';
 
@@ -544,7 +544,7 @@ export async function resolveWayfinderTicket(root, project, ticketSource, answer
     if (!original) throw new WorkbenchError('INVALID_TICKET', 'The ticket is not in the linked Wayfinder tracker.');
     if (original.status !== 'claimed') throw new WorkbenchError('INVALID_TICKET',
         'Only a ticket claimed by the current decision run can be resolved.');
-    if ((options.humanInputRequired !== false || wayfinderHumanInputRequired(original) || options.humanInput !== undefined)
+    if (options.humanInput !== undefined
         && (typeof options.humanInput !== 'string' || !options.humanInput.trim() || options.humanInput.length > 12000)) {
         throw new WorkbenchError('HUMAN_INPUT_REQUIRED',
             'Human input is required and must be at most 12000 characters.');

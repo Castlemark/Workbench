@@ -1057,14 +1057,15 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
         requireValue(typeof prompt === 'string' && prompt.trim(), 'A prompt is required.');
         requireValue(skill === undefined || (typeof skill === 'string' && /^[\w.:-]{1,120}$/.test(skill)), 'Invalid skill name.');
         const rememberPermissionMode = generatedRequest?.kind !== 'setup' && requested?.permissionMode !== undefined;
+        const automaticResearch = generatedRequest?.kind === 'wayfinder-research';
         requireValue(previousSessionId === null || sessionIdText(previousSessionId), 'Invalid previous session.');
         requireValue(!reuse || previousSessionId, 'There is no previous session to continue.');
-        if (!reuse) await remember(settings, rememberPermissionMode);
+        if (!reuse && !automaticResearch) await remember(settings, rememberPermissionMode);
         const workflowChat = generatedRequest?.kind === 'step';
         const entry = reuse
             ? generatedRequest?.kind === 'setup' ? await attachWithoutDesktop(previousSessionId) : await attach(previousSessionId, { workflowChat })
             : await createSession(settings, { previousSessionId, acquireSessionId, workflowChat });
-        if (generatedRequest?.kind === 'wayfinder-research') {
+        if (automaticResearch) {
             entry.researchParent = { parentSessionId: generatedRequest.parentSessionId, toolCallId: generatedRequest.toolCallId };
             const parent = live.get(generatedRequest.parentSessionId);
             if (parent) {
