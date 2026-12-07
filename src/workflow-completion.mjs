@@ -31,3 +31,50 @@ export function createWorkflowCompletion({ isCompleted, hasBranch, finish, deliv
         }
     };
 }
+
+export function createRoadmapReview({ dialog, enabled, propose, save }) {
+    const option = dialog.querySelector('#finish-roadmap-option');
+    const toggle = dialog.querySelector('#finish-roadmap-toggle');
+    const review = dialog.querySelector('#finish-roadmap-review');
+    const entries = dialog.querySelector('#finish-roadmap-entries');
+    const description = dialog.querySelector('#complete-workflow-description');
+    const finishOnly = dialog.querySelector('#finish-workflow-only');
+    const finishAndDeliver = dialog.querySelector('#finish-and-deliver');
+    let reviewing = false;
+    let saved = false;
+    let reviewedMethod;
+
+    option.hidden = !enabled;
+    toggle.checked = false;
+    review.hidden = true;
+    entries.value = '';
+
+    return {
+        get reviewing() { return reviewing; },
+        get pending() { return toggle.checked && !saved; },
+        method(selected) { return reviewing ? reviewedMethod : selected; },
+        async prepare(method) {
+            if (!toggle.checked || saved) return true;
+            if (!reviewing) {
+                description.textContent = 'Generating roadmap entries from the last agent session...';
+                const proposal = await propose();
+                reviewedMethod = method;
+                reviewing = true;
+                entries.value = proposal.entries;
+                option.hidden = true;
+                review.hidden = false;
+                description.textContent = 'Review the proposed entries. Approving them commits the entire roadmap before finishing.';
+                finishOnly.hidden = false;
+                finishOnly.textContent = method ? 'Add entries and deliver' : 'Add entries and finish';
+                finishAndDeliver.hidden = true;
+                entries.focus();
+                return false;
+            }
+            description.textContent = 'Adding and committing roadmap entries...';
+            await save(entries.value);
+            saved = true;
+            review.hidden = true;
+            return true;
+        }
+    };
+}

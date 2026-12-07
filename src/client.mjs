@@ -14,7 +14,7 @@ import { createRequest, loadDocument } from './renderer-request.mjs';
 import { renderMarkdown } from './markdown.mjs';
 import { animateBlockSize, measureBlockSize, motionAllowed, onMotionChange } from './motion.mjs';
 import { attachTip, hideTip } from './tooltip.mjs';
-import { createWorkflowCompletion } from './workflow-completion.mjs';
+import { createRoadmapReview, createWorkflowCompletion } from './workflow-completion.mjs';
 
 const $ = selector => document.querySelector(selector);
 const token = $('meta[name="workbench-token"]').content;
@@ -90,18 +90,18 @@ async function confirmWorkflowCompletion(work, step) {
     const actions = form.querySelector('.dialog-actions');
     const cancel = actions.querySelector('button[type="button"]');
     const deliverLabel = finishAndDeliver.querySelector('span');
-    const roadmapOption = $('#finish-roadmap-option');
-    const roadmapToggle = $('#finish-roadmap-toggle');
-    const roadmapReview = $('#finish-roadmap-review');
-    const roadmapEntries = $('#finish-roadmap-entries');
     const alreadyCompleted = work.currentStepId === null;
     const hasSummary = Boolean(work.workflow !== 'wayfinder' && !alreadyCompleted && work.project && work.sessionId);
     const hasBranch = Boolean(work.workflowBranch);
     let deliveryMethod;
-    let reviewedMethod;
-    let reviewingRoadmap = false;
-    let roadmapSaved = false;
     let confirmationSize;
+    const roadmapReview = createRoadmapReview({
+        dialog: completionDialog, enabled: work.workflow === 'wayfinder' && !alreadyCompleted,
+        propose: () => request('wayfinder/roadmap/propose', operation(liveWork(work), step)),
+        save: entries => request('wayfinder/roadmap/save', {
+            ...operation(liveWork(work), step), entries, confirmed: true
+        })
+    });
     const completion = deliveryRecovery.get(work.id) ?? createWorkflowCompletion({
         isCompleted: () => liveWork(work)?.currentStepId === null,
         hasBranch,
@@ -132,10 +132,6 @@ async function confirmWorkflowCompletion(work, step) {
     $('#complete-workflow-heading').textContent = work.title;
     const needsCommit = completion.phase !== 'delivery';
     const noMap = work.workflow === 'wayfinder' && !work.trackerFolder && !work.project;
-    roadmapOption.hidden = work.workflow !== 'wayfinder' || alreadyCompleted;
-    roadmapToggle.checked = false;
-    roadmapReview.hidden = true;
-    roadmapEntries.value = '';
     description.textContent = work.workflow === 'wayfinder' && !alreadyCompleted
         ? noMap
             ? 'Confirm the route is clear and no map or decision tickets are needed. Workbench will finish without a tracker or local handoff.'
@@ -174,7 +170,7 @@ async function confirmWorkflowCompletion(work, step) {
     const submitCompletion = async event => {
         event.preventDefault();
         if (actions.hidden) return;
-        const method = reviewingRoadmap ? reviewedMethod : event.submitter === finishAndDeliver ? deliveryMethod : undefined;
+        const method = roadmapReview.method(event.submitter === finishAndDeliver ? deliveryMethod : undefined);
         if (event.submitter === finishAndDeliver && !method) return;
         hideTip();
         confirmationSize = hasSummary ? measureBlockSize(completionDialog) : undefined;
@@ -184,31 +180,11 @@ async function confirmWorkflowCompletion(work, step) {
         try {
             badge.textContent = 'Working';
             badge.dataset.state = 'busy';
-            if (roadmapToggle.checked && !roadmapSaved) {
-                badge.hidden = false;
-                if (!reviewingRoadmap) {
-                    description.textContent = 'Generating roadmap entries from the last agent session...';
-                    const proposal = await request('wayfinder/roadmap/propose', operation(liveWork(work), step));
-                    reviewedMethod = method;
-                    reviewingRoadmap = true;
-                    roadmapEntries.value = proposal.entries;
-                    roadmapOption.hidden = true;
-                    roadmapReview.hidden = false;
-                    description.textContent = 'Review the proposed entries. Approving them commits the entire roadmap before finishing.';
-                    badge.hidden = true;
-                    finishOnly.hidden = false;
-                    finishOnly.textContent = method ? 'Add entries and deliver' : 'Add entries and finish';
-                    finishAndDeliver.hidden = true;
-                    actions.hidden = false;
-                    roadmapEntries.focus();
-                    return;
-                }
-                description.textContent = 'Adding and committing roadmap entries...';
-                await request('wayfinder/roadmap/save', {
-                    ...operation(liveWork(work), step), entries: roadmapEntries.value, confirmed: true
-                });
-                roadmapSaved = true;
-                roadmapReview.hidden = true;
+            if (roadmapReview.pending) badge.hidden = false;
+            if (!await roadmapReview.prepare(method)) {
+                badge.hidden = true;
+                actions.hidden = false;
+                return;
             }
             const outcome = await completion.run(method, phase => {
                 status.textContent = phase === 'commit' ? 'Committing completion records...'
@@ -269,7 +245,7 @@ async function confirmWorkflowCompletion(work, step) {
             error.textContent = failure.message;
             error.hidden = false;
             badge.hidden = true;
-            if (!reviewingRoadmap) description.textContent = completionDescription;
+            if (!roadmapReview.reviewing) description.textContent = completionDescription;
             actions.hidden = false;
             cancel.focus();
         } finally {

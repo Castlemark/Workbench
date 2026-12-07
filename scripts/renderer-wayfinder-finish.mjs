@@ -7,6 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { app, BrowserWindow } from 'electron';
 import { createWorkbench } from '../src/store.mjs';
+import { WorkbenchError } from '../src/errors.mjs';
 import { createAgentHub } from '../src/agent-hub.mjs';
 import { serveWorkbench } from '../src/server.mjs';
 import { createWayfinderSessions } from './fixtures/wayfinder-session.mjs';
@@ -16,6 +17,7 @@ async function run(desktopWindow, mode) {
     const folder = path.join(root, '.scratch', 'route');
     const { client, sessions } = createWayfinderSessions(['wayfinder']);
     let board, hub, server, window;
+    let proposals = 0;
     try {
         await mkdir(path.join(folder, 'issues'), { recursive: true });
         const git = (...args) => promisify(execFile)('git', args, { cwd: root });
@@ -39,7 +41,10 @@ async function run(desktopWindow, mode) {
             projectRoot: root, release: id => hub.release(id),
             watchWayfinderSession: (id, listener) => hub.subscribe(id, listener),
             manageWorkflowBranches: mode === 'parallel', loadDeliveryMode: async () => 'merge',
-            proposeRoadmap: async () => '## Proposed migration\nAgent context.'
+            proposeRoadmap: async () => {
+                if (mode === 'one' && proposals++ === 0) throw new WorkbenchError('INVALID_INPUT', 'Proposal unavailable');
+                return '## Proposed migration\nAgent context.';
+            }
         });
         await board.initialize();
         let state = await board.createWork({ revision: (await board.getState()).revision,
@@ -119,7 +124,12 @@ async function run(desktopWindow, mode) {
         if (mode === 'parallel') await until(`!document.querySelector('#finish-and-deliver').hidden`);
         await contents.executeJavaScript(`document.querySelector('#finish-roadmap-toggle').click(); document.querySelector('#finish-workflow-only').click()`);
         await until(`!document.querySelector('#finish-roadmap-review').hidden || !document.querySelector('.completion-error').hidden`);
-        assert.equal(await contents.executeJavaScript(`document.querySelector('.completion-error').textContent`), '');
+        if (mode === 'one') {
+            assert.match(await contents.executeJavaScript(`document.querySelector('.completion-error').textContent`), /Proposal unavailable/);
+            await contents.executeJavaScript(`document.querySelector('#finish-workflow-only').click()`);
+            await until(`!document.querySelector('#finish-roadmap-review').hidden`);
+        }
+        assert.equal(await contents.executeJavaScript(`document.querySelector('.completion-error').hidden`), true);
         await contents.executeJavaScript(`document.querySelector('#complete-workflow-dialog .dialog-close').click()`);
         await until(`!document.querySelector('#complete-workflow-dialog').open`);
         await assert.rejects(readFile(path.join(root, 'ROADMAP.md'), 'utf8'), { code: 'ENOENT' });
@@ -129,11 +139,17 @@ async function run(desktopWindow, mode) {
         if (mode === 'parallel') await until(`!document.querySelector('#finish-and-deliver').hidden`);
         await contents.executeJavaScript(`document.querySelector('#finish-roadmap-toggle').click(); document.querySelector('${mode === 'parallel' ? '#finish-and-deliver' : '#finish-workflow-only'}').click()`);
         await until(`!document.querySelector('#finish-roadmap-review').hidden || !document.querySelector('.completion-error').hidden`);
-        assert.equal(await contents.executeJavaScript(`document.querySelector('.completion-error').textContent`), '');
+        assert.equal(await contents.executeJavaScript(`document.querySelector('.completion-error').hidden`), true);
+        if (mode === 'parallel') {
+            await contents.executeJavaScript(`document.querySelector('#finish-roadmap-entries').value = 'Invalid entry'; document.querySelector('#finish-workflow-only').click()`);
+            await until(`!document.querySelector('.completion-error').hidden`);
+            assert.match(await contents.executeJavaScript(`document.querySelector('.completion-error').textContent`), /level-two headings/);
+            assert.equal(await contents.executeJavaScript(`document.querySelector('#finish-roadmap-review').hidden`), false);
+        }
         await contents.executeJavaScript(`document.querySelector('#finish-roadmap-entries').value = '## Reviewed migration\\nReviewed context.'`);
         await contents.executeJavaScript(`document.querySelector('#finish-workflow-only').click()`);
         await until(`!document.querySelector('#complete-workflow-dialog').open || !document.querySelector('.completion-error').hidden`);
-        assert.equal(await contents.executeJavaScript(`document.querySelector('.completion-error').textContent`), '');
+        assert.equal(await contents.executeJavaScript(`document.querySelector('.completion-error').hidden`), true);
         assert.match((await git('show', 'HEAD:ROADMAP.md')).stdout, /## Reviewed migration\nReviewed context/);
         if (mode === 'parallel') assert.equal((await git('branch', '--show-current')).stdout.trim(), 'main');
         state = await board.getState();

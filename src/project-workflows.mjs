@@ -227,6 +227,9 @@ export function eligibleWayfinderTickets(project) {
     return readyWayfinderTickets(project?.tickets).map(ticket => ({ ticket }));
 }
 
+const wayfinderJournalPath = (root, folder) =>
+    path.join(root, ...folder.split('/'), '.workbench-wayfinder-recovery.json');
+
 export async function withWayfinderLock(root, folder, operation, { allowRecovery = false } = {}) {
     if (typeof folder !== 'string' || !/^\.scratch\/[^/\\:\x00-\x1f]+$/.test(folder)
         || ['.', '..', '.git'].includes(folder.slice('.scratch/'.length).toLowerCase()))
@@ -243,7 +246,7 @@ export async function withWayfinderLock(root, folder, operation, { allowRecovery
     }
     try {
         try {
-            await lstat(path.join(directory, '.workbench-wayfinder-recovery.json'));
+            await lstat(wayfinderJournalPath(root, folder));
             if (!allowRecovery) throw new WorkbenchError('TRACKER_CONFLICT', 'An interrupted tracker update needs manual recovery; inspect .workbench-wayfinder-recovery.json before retrying.');
         } catch (error) {
             if (error.code !== 'ENOENT') throw error;
@@ -261,7 +264,7 @@ export async function withWayfinderLock(root, folder, operation, { allowRecovery
 }
 
 export async function inspectWayfinderJournal(root, folder) {
-    const journal = path.join(root, ...folder.split('/'), '.workbench-wayfinder-recovery.json');
+    const journal = wayfinderJournalPath(root, folder);
     let contents;
     try {
         if ((await lstat(journal)).isSymbolicLink()) throw new WorkbenchError('TRACKER_CONFLICT', 'The recovery journal is a symbolic link.');
@@ -331,6 +334,11 @@ function replaceHeaderStatus(contents, status, source) {
     return contents.slice(0, match.index) + `${match[1]}${status}` + contents.slice(match.index + match[0].length);
 }
 
+function releaseTicketClaim(contents, status, source) {
+    return replaceHeaderStatus(contents, status, source)
+        .replace(/^Claimed by:[^\r\n]*(?:\r?\n|$)/mi, '');
+}
+
 function answerSection(contents, answer) {
     const answerIndex = contents.search(/^## Answer\s*$/mi);
     if (answerIndex >= 0) {
@@ -367,7 +375,7 @@ function decisionLink(ticket, folder) {
 }
 
 async function writeWayfinderChanges(root, folder, changes, { deferJournalCleanup = false, failure } = {}) {
-    const journal = path.join(root, ...folder.split('/'), '.workbench-wayfinder-recovery.json');
+    const journal = wayfinderJournalPath(root, folder);
     await writeFile(journal, JSON.stringify({ version: 1, changes }), { flag: 'wx' });
     const written = [];
     try {
@@ -480,9 +488,7 @@ export async function failWayfinderResearch(root, folder, ticketSource, owner, s
             || !before.split(/^## /m, 1)[0].split(/\r?\n/).includes(`Claimed by: ${owner}`)) {
             throw new WorkbenchError('TRACKER_CONFLICT', 'The research ticket belongs to another run.');
         }
-        let after = replaceHeaderStatus(before, status, ticketSource);
-        after = after.replace(/^Claimed by:[^\r\n]*(?:\r?\n|$)/mi, '');
-        after = researchOutcomeSection(after, status,
+        const after = researchOutcomeSection(releaseTicketClaim(before, status, ticketSource), status,
             `Research did not complete safely.\n\nError: ${String(error || 'Unknown research failure').slice(0, 4000)}`);
         await replaceFileAtomically(target.file, after, { expectedContents: before });
         return { ticketSource, status };
@@ -502,9 +508,7 @@ export async function recordWayfinderResearchResult(root, folder, ticketSource, 
             throw new WorkbenchError('TRACKER_CONFLICT', 'The research ticket changed or belongs to another run.');
         }
         if (status === 'failed' || status === 'interrupted') {
-            let ticketAfter = replaceHeaderStatus(before, status, ticketSource)
-                .replace(/^Claimed by:[^\r\n]*(?:\r?\n|$)/mi, '');
-            ticketAfter = researchOutcomeSection(ticketAfter, status,
+            const ticketAfter = researchOutcomeSection(releaseTicketClaim(before, status, ticketSource), status,
                 `Research did not complete safely.\n\nError: ${String(error || (status === 'interrupted'
                     ? 'Research was interrupted.' : 'Research failed.')).slice(0, 4000)}`);
             await replaceFileAtomically(target.file, ticketAfter, { expectedContents: before });
@@ -527,8 +531,7 @@ export async function recordWayfinderResearchResult(root, folder, ticketSource, 
             new Map(project.tickets.map(ticket => [ticket.number, ticket]))).length)
             throw new WorkbenchError('TRACKER_CONFLICT', 'A research prerequisite is no longer resolved.');
 
-        let ticketAfter = replaceHeaderStatus(before, 'resolved', ticketSource)
-            .replace(/^Claimed by:[^\r\n]*(?:\r?\n|$)/mi, '');
+        let ticketAfter = releaseTicketClaim(before, 'resolved', ticketSource);
         ticketAfter = answerSection(ticketAfter,
             `${findings.trim()}\n\nLocal artifact: [${path.posix.basename(artifactPath)}](../findings/${markdownPath(path.posix.basename(artifactPath))})`);
 
@@ -585,8 +588,7 @@ export async function resolveWayfinderTicket(root, project, ticketSource, answer
         throw new WorkbenchError('TRACKER_CONFLICT',
             `Ticket ${ticketSource} changed externally; recheck it before resolving.`);
     }
-    let ticketAfter = replaceHeaderStatus(ticketBefore, 'resolved', ticketSource)
-        .replace(/^Claimed by:[^\r\n]*(?:\r?\n|$)/mi, '');
+    let ticketAfter = releaseTicketClaim(ticketBefore, 'resolved', ticketSource);
     ticketAfter = answerSection(ticketAfter, `${answer.trim()}${options.humanInput ? `\n\nUser input: ${options.humanInput.trim()}` : ''}`);
 
     const mapSource = project.source;
@@ -732,7 +734,7 @@ export async function createWayfinderHandoff(root, project, title) {
 }
 
 export async function clearWayfinderJournal(root, folder) {
-    const journal = path.join(root, ...folder.split('/'), '.workbench-wayfinder-recovery.json');
+    const journal = wayfinderJournalPath(root, folder);
     try {
         await unlink(journal);
     } catch (error) {
