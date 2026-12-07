@@ -193,11 +193,25 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
     const decisionEvents = trackDecisionEvents(recordParallelEvent, reportError);
     const decisions = createDecisionLifecycle({
         scan, commit, clearJournal: folder => clearWayfinderJournal(projectRoot, folder),
+        commitDecision: commitWayfinderDecision,
         resolve: (project, claim, result) => resolveWayfinderTicket(projectRoot, project, claim.source, result.answer, {
             ...result, owner: claim.owner, expectedContents: claim.contents, humanInput: claim.humanInput,
             deferJournalCleanup: true
         })
     });
+
+    async function commitWayfinderDecision(work, saved) {
+        if (!work.workflowBranch && !manageWorkflowBranches) return null;
+        try {
+            requireValue(work.workflowBranch, 'No workflow branch is recorded; choose a branch and commit the tracker files manually.');
+            await commitWorkflowRecords(projectRoot, work.workflowBranch, saved.files,
+                `docs: record Wayfinder decision ${saved.ticketSource.split('/').pop()}`, false, { wholeFiles: true });
+            return null;
+        } catch (error) {
+            const files = saved.files.join(', ');
+            return `Decision ${saved.ticketSource} was saved, but its Git commit could not be confirmed. Check Git history and manually commit its affected tracker files if needed. Inspect ${work.trackerFolder} and Git status. Files: ${files.slice(0, 800)}${files.length > 800 ? '...' : ''}. ${String(error.message).slice(0, 400)}`;
+        }
+    }
 
     async function mutationState(input, { delivering = false } = {}) {
         const state = await read();
@@ -886,9 +900,7 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
             const work = state.items.find(item => item.id === input.workId);
             if (work?.workflow === 'wayfinder' && work.currentStepId === 'one' && work.trackerFolder) {
                 return withWayfinderLock(projectRoot, work.trackerFolder, async project => {
-                    const result = await completeAndRelease(input, outcome, { nextStepId, deferChoice, project });
-                    await clearWayfinderJournal(projectRoot, project.folder);
-                    return result;
+                    return completeAndRelease(input, outcome, { nextStepId, deferChoice, project });
                 });
             }
             if (work?.workflow === 'wayfinder' && work.currentStepId === 'parallel' && work.trackerFolder) {
@@ -904,6 +916,8 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
         let sessionId;
         let delivery;
         let partialError;
+        let singleDecision;
+        let commitWarnings = [];
         if (findStepDelivery) {
             const state = await read();
             if (state.revision === input.revision) {
@@ -938,7 +952,7 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
                 const claim = work.wayfinderClaim;
                 const humanInput = claim.humanInput ?? (claim.humanRequired === undefined ? input.humanInput : undefined);
                 requireValue(wayfinderProject, 'A linked Wayfinder tracker is required.', 'INVALID_STEP');
-                await resolveWayfinderTicket(projectRoot, wayfinderProject, claim.source, work.wayfinderResult.answer, {
+                singleDecision = await resolveWayfinderTicket(projectRoot, wayfinderProject, claim.source, work.wayfinderResult.answer, {
                     ...work.wayfinderResult, owner: claim.owner, expectedContents: claim.contents,
                     humanInput, deferJournalCleanup: true
                 });
@@ -950,14 +964,16 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
                 requireValue(!work.wayfinderParallelClaims.some(claim => ['pending', 'running'].includes(claim.status)),
                     'Wait for all parallel decisions to finish before confirming.', 'STEP_BUSY');
                 requireValue(wayfinderProject, 'A linked Wayfinder tracker is required.', 'INVALID_STEP');
-                const failures = await decisions.integrateParallel(state, work, wayfinderProject);
+                const integrated = await decisions.integrateParallel(state, work, wayfinderProject);
+                const { failures } = integrated;
+                commitWarnings = integrated.commitWarnings;
                 if (failures.length) {
                     const remainingClaims = work.wayfinderParallelClaims;
                     work.wayfinderParallelFailures = failures;
                     work.wayfinderParallelResults = Object.fromEntries(remainingClaims
                         .filter(claim => work.wayfinderParallelResults[claim.source])
                         .map(claim => [claim.source, work.wayfinderParallelResults[claim.source]]));
-                    work.error = `Parallel batch incomplete. Unresolved claims: ${remainingClaims.map(claim => claim.source).join(', ')}. ${failures.map(failure => `${failure.source}: ${failure.message}`).join(' ')} Close all sessions and recover claims as described in user-guide.md.`.slice(0, 2000);
+                    work.error = `${commitWarnings.join(' ')} Parallel batch incomplete. Unresolved claims: ${remainingClaims.map(claim => claim.source).join(', ')}. ${failures.map(failure => `${failure.source}: ${failure.message}`).join(' ')} Close all sessions and recover claims as described in user-guide.md.`.trim().slice(0, 2000);
                     partialError = work.error;
                     work.updatedAt = new Date().toISOString();
                     delete work.deliveryAttemptId;
@@ -989,6 +1005,7 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
             if (!deferChoice || transitions.length === 1) {
                 const next = nextStepId === undefined && transitions.length === 1 ? transitions[0].to : nextStepId;
                 advance(work, transitions, next, outcome);
+                if (commitWarnings.length) work.error = commitWarnings.join(' ').slice(0, 2000);
                 if (next === null) delete work.chatRestore;
                 return;
             }
@@ -996,14 +1013,35 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
             delete work.deliveryAttemptId;
             delete work.deliverySessionId;
             work.pendingOutcome = outcome;
-            work.error = null;
+            work.error = commitWarnings.length ? commitWarnings.join(' ').slice(0, 2000) : null;
             work.messageId = null;
             work.updatedAt = new Date().toISOString();
         }, { delivering: true });
+        if (singleDecision) {
+            let warning;
+            try {
+                warning = await locked(async () => {
+                    const state = await read();
+                    const work = state.items.find(item => item.id === input.workId);
+                    const result = await commitWayfinderDecision(work, singleDecision);
+                    if (result) {
+                        work.error = result.slice(0, 2000);
+                        await commit(state);
+                    }
+                    return result;
+                });
+            } catch (error) {
+                throw new WorkbenchError('TRACKER_CONFLICT',
+                    `Decision ${singleDecision.ticketSource} was saved, but its Git commit status or warning could not be recorded. Check Git history and inspect ${wayfinderProject.folder}/.workbench-wayfinder-recovery.json before recovery. ${error.message}`);
+            }
+            if (warning) commitWarnings.push(warning);
+            await clearWayfinderJournal(projectRoot, wayfinderProject.folder);
+        }
         if (partialError) throw new WorkbenchError('PARALLEL_INCOMPLETE', partialError);
         if (sessionId) {
             await release(sessionId);
         }
+        if (commitWarnings.length) throw new WorkbenchError('WAYFINDER_COMMIT_FAILED', commitWarnings.join(' '));
         return getState();
     }
 

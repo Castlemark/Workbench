@@ -37,21 +37,23 @@ export function recordDecisionSessionEvent(work, sessionId, event) {
     return true;
 }
 
-export function createDecisionLifecycle({ scan, resolve, commit, clearJournal }) {
+export function createDecisionLifecycle({ scan, resolve, commit, commitDecision, clearJournal }) {
     return {
         async integrateParallel(state, work, project) {
             const failures = [...(work.wayfinderParallelFailures ?? [])];
+            const commitWarnings = [];
             for (const claim of [...work.wayfinderParallelClaims]) {
                 const result = work.wayfinderParallelResults?.[claim.source];
                 if (!result || claim.status !== 'completed') {
                     failures.push({ source: claim.source, message: claim.error || 'Decision did not complete successfully.' });
                     continue;
                 }
+                let saved;
                 try {
                     const current = (await scan()).find(candidate => candidate.folder === project.folder
                         && candidate.workflow === 'wayfinder');
                     requireValue(current, 'The Wayfinder tracker changed during the parallel save.', 'TRACKER_CONFLICT');
-                    await resolve(current, claim, result);
+                    saved = await resolve(current, claim, result);
                 } catch (error) {
                     failures.push({ source: claim.source, message: String(error?.message || error).slice(0, 4000) });
                     break;
@@ -59,9 +61,15 @@ export function createDecisionLifecycle({ scan, resolve, commit, clearJournal })
                 work.wayfinderParallelClaims = work.wayfinderParallelClaims.filter(item => item.source !== claim.source);
                 delete work.wayfinderParallelResults[claim.source];
                 await commit(state);
+                const warning = await commitDecision(work, saved);
+                if (warning) {
+                    commitWarnings.push(warning);
+                    work.error = commitWarnings.join(' ').slice(0, 2000);
+                    await commit(state);
+                }
                 await clearJournal(project.folder);
             }
-            return failures;
+            return { failures, commitWarnings };
         }
     };
 }

@@ -678,6 +678,21 @@ proposed result; review and explicitly confirm it before saving. For parallel
 runs, each agent submits a result attributed to its
 claimed ticket and session. A failed or interrupted batch stays unfinished;
 successful results may be integrated while failed tickets remain unresolved.
+After confirmation, Workbench makes a local commit on the workflow branch for
+each saved decision: the map, the resolved ticket, and any tickets created or
+changed by that decision. These are whole-file commits, including any existing
+staged or unstaged edits in those files; unrelated files and staged changes
+remain untouched. Workbench does not push these commits. Automatic charting
+research is not committed by decision confirmation.
+
+If Git cannot confirm the commit, the decision remains saved and Workbench
+reports the affected files. Check the branch and Git history first, since the
+commit may have succeeded even if its confirmation failed; then inspect Git
+status and commit the tracker changes manually if needed. A failed attempt may
+leave new files marked intent-to-add in the index. If no workflow branch is
+recorded, Workbench does not choose one for you; commit manually on the intended
+branch. A crash between saving and committing leaves the recovery journal for
+inspection, so also check Git history before reconciling the journal.
 Do not edit the same tracker files externally while Workbench is saving.
 Workbench serializes its own tracker operations and checks for changes before
 replacing files, but external editors do not participate in that coordination

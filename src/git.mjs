@@ -38,12 +38,12 @@ async function requireClean(root, dashboardFile) {
     'Commit or set aside local changes before changing branches. Workbench will not stash or overwrite them.');
 }
 
-export async function commitWorkflowRecords(root, branch, files, message = 'Record workflow completion', readCommit = true) {
+export async function commitWorkflowRecords(root, branch, files, message = 'Record workflow completion', readCommit = true, { wholeFiles = false } = {}) {
     requireValue(await currentWorkflowBranch(root) === branch, `Check out ${branch} before committing completion records.`);
     const records = await workflowStatus(root, files);
     if (!records.length) return { commit: null };
     requireValue(records.every(record => files.includes(record.slice(3))
-        && ['??', ' M', 'M ', 'A ', ' A'].includes(record.slice(0, 2))),
+        && (wholeFiles ? ['??', ' M', 'M ', 'MM', 'A ', 'AM', ' A'] : ['??', ' M', 'M ', 'A ', ' A']).includes(record.slice(0, 2))),
     'Completion records are ignored, conflicted, deleted, or partially staged. Resolve and commit them manually.');
     const untracked = records.filter(record => record.startsWith('??')).map(record => record.slice(3));
     if (untracked.length) {

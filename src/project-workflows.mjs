@@ -563,7 +563,7 @@ export async function resolveWayfinderTicket(root, project, ticketSource, answer
         const target = await trackerFile(root, source);
         const before = await readFile(target.file, 'utf8');
         const status = (options.outOfScopeTicketSources ?? []).includes(source) ? 'out-of-scope' : 'invalidated';
-        invalidatedChanges.push({ target, before, after: replaceHeaderStatus(before, status, source) });
+        invalidatedChanges.push({ target, source, before, after: replaceHeaderStatus(before, status, source) });
     }
     const ticketTarget = await trackerFile(root, ticketSource);
     const ticketBefore = await readFile(ticketTarget.file, 'utf8');
@@ -636,14 +636,14 @@ export async function resolveWayfinderTicket(root, project, ticketSource, answer
             after: [`# ${link.title}`, `Type: ${link.type}`, 'Status: open',
                 `Blocked by: ${link.blockers}`, '', '## Question', link.question].join('\n')
         })),
-        ...invalidatedChanges.map(change => ({ file: change.target.file, source: change.target.file, before: change.before, after: change.after })),
+        ...invalidatedChanges.map(change => ({ file: change.target.file, source: change.source, before: change.before, after: change.after })),
         { file: mapTarget.file, source: mapSource, before: mapBefore, after: mapAfter },
         { file: ticketTarget.file, source: ticketSource, before: ticketBefore, after: ticketAfter }
     ];
     await writeWayfinderChanges(root, project.folder, changes, {
         deferJournalCleanup: options.deferJournalCleanup, failure: 'Tracker update failed'
     });
-    return { ticketSource, answer: answer.trim() };
+    return { ticketSource, answer: answer.trim(), files: changes.map(change => change.source) };
 }
 
 export async function createWayfinderHandoff(root, project, title) {

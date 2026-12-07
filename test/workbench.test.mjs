@@ -1334,6 +1334,148 @@ test('parallel event persistence failures remain visible until dashboard retry s
     assert.equal(state.items.find(work => work.id === workId).error, null);
 });
 
+test('confirmed Wayfinder decisions commit affected whole files and preserve unrelated staged work', async t => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'workbench-wayfinder-commit-'));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const git = (...args) => promisify(execFile)('git', args, { cwd: root });
+    await git('init', '-q', '-b', 'main');
+    await git('config', 'user.name', 'Test');
+    await git('config', 'user.email', 'test@example.com');
+    const folder = '.scratch/route';
+    const tracker = path.join(root, '.scratch', 'route');
+    await mkdir(path.join(tracker, 'issues'), { recursive: true });
+    await writeFile(path.join(tracker, 'map.md'), '# Route\nWorkflow: wayfinder\nStatus: in progress\n\n## Destination\nChoose.\n\n## Notes\n\n## Decisions so far\n\n## Fog\n\n## Out of scope\n\n');
+    await writeFile(path.join(tracker, 'issues', '01-first.md'), '# First\nType: task\nStatus: open\nBlocked by: None\n');
+    await writeFile(path.join(tracker, 'issues', '02-other.md'), '# Other\nType: task\nStatus: open\nBlocked by: None\n');
+    await writeFile(path.join(root, 'unrelated.txt'), 'original\n');
+    const file = path.join(root, 'state.json');
+    const send = async ({ acquireSessionId }) => ({ messageId: 'message', sessionId: acquireSessionId() });
+    const board = createWorkbench(file, send, { projectRoot: root, manageWorkflowBranches: true });
+    await board.initialize();
+    let state = await board.createWork({ revision: (await board.getState()).revision,
+        workflow: 'wayfinder', title: 'Route', context: 'Decide.' });
+    const workId = state.createdId;
+    await git('add', '.');
+    await git('commit', '-qm', 'Base');
+    const input = stepId => ({ revision: state.revision, workId, stepId });
+    state = await board.startStep({ ...input('chart'), workflowBranch: 'route' });
+    state = await board.completeStep({ ...input('chart'), confirmed: true, trackerFolder: folder });
+    state = await board.choosePath({ ...input('chart'), nextStepId: 'one' });
+    state = await board.startStep(input('one'));
+    const claim = state.items.find(work => work.id === workId).wayfinderClaim;
+    const map = path.join(tracker, 'map.md');
+    await writeFile(map, `${await readFile(map, 'utf8')}\nStaged note.\n`);
+    await git('add', `${folder}/map.md`);
+    await writeFile(map, `${await readFile(map, 'utf8')}Unstaged note.\n`);
+    await writeFile(path.join(root, 'unrelated.txt'), 'staged unrelated\n');
+    await git('add', 'unrelated.txt');
+    await board.submitWayfinderResult(claim.sessionId, {
+        answer: 'First answer.',
+        newTickets: [{ title: 'Follow up', type: 'task', question: 'What next?', blockedBy: [1] }],
+        outOfScopeTicketSources: [`${folder}/issues/02-other.md`]
+    });
+    state = await board.getState();
+    state = await board.completeStep({ ...input('one'), confirmed: true });
+    const committed = (await git('diff-tree', '--no-commit-id', '--name-only', '-r', 'HEAD')).stdout.trim().split(/\r?\n/).sort();
+    assert.deepEqual(committed, [`${folder}/issues/01-first.md`, `${folder}/issues/02-other.md`,
+        `${folder}/issues/03-follow-up.md`, `${folder}/map.md`].sort());
+    const committedMap = (await git('show', `HEAD:${folder}/map.md`)).stdout;
+    assert.match(committedMap, /Staged note\./);
+    assert.match(committedMap, /Unstaged note\./);
+    assert.equal((await git('diff', '--cached', '--name-only')).stdout.trim(), 'unrelated.txt');
+    assert.match((await git('show', `HEAD:${folder}/issues/01-first.md`)).stdout, /First answer\./);
+
+    state = await board.choosePath({ ...input('one'), nextStepId: 'one' });
+    state = await board.startStep(input('one'));
+    const next = state.items.find(work => work.id === workId).wayfinderClaim;
+    await board.submitWayfinderResult(next.sessionId, { answer: 'Second answer.',
+        newTickets: [{ title: 'Further question', type: 'task', question: 'What else?', blockedBy: [3] }] });
+    state = await board.getState();
+    await git('config', 'user.name', '');
+    await assert.rejects(board.completeStep({ ...input('one'), confirmed: true }), { code: 'WAYFINDER_COMMIT_FAILED' });
+    state = await board.getState();
+    assert.equal(state.items.find(work => work.id === workId).status, 'choosing');
+    assert.match(state.items.find(work => work.id === workId).error, /was saved[\s\S]*manually commit/i);
+    assert.match(await readFile(path.join(tracker, 'issues', '03-follow-up.md'), 'utf8'), /Status: resolved/);
+    assert.match(await readFile(path.join(tracker, 'issues', '04-further-question.md'), 'utf8'), /Status: open/);
+    assert.match((await git('status', '--porcelain', '--', '.scratch/route/issues/04-further-question.md')).stdout, /^ A /);
+    await assert.rejects(readFile(path.join(tracker, '.workbench-wayfinder-recovery.json')), { code: 'ENOENT' });
+    const reopened = await createWorkbench(file, send, { projectRoot: root, manageWorkflowBranches: true }).initialize();
+    assert.match(reopened.items.find(work => work.id === workId).error, /was saved[\s\S]*manually commit/i);
+    assert.equal((await git('diff', '--cached', '--name-only')).stdout.trim(), 'unrelated.txt');
+});
+
+test('parallel Wayfinder decisions commit individually or report saved results when Git fails', async t => {
+    for (const failCommit of [false, true]) {
+        await t.test(failCommit ? 'Git failure' : 'successful commits', async t => {
+            const root = await mkdtemp(path.join(os.tmpdir(), 'workbench-wayfinder-parallel-commit-'));
+            t.after(() => rm(root, { recursive: true, force: true }));
+            const git = (...args) => promisify(execFile)('git', args, { cwd: root });
+            await git('init', '-q', '-b', 'main');
+            await git('config', 'user.name', 'Test');
+            await git('config', 'user.email', 'test@example.com');
+            const tracker = path.join(root, '.scratch', 'route');
+            await mkdir(path.join(tracker, 'issues'), { recursive: true });
+            await writeFile(path.join(tracker, 'map.md'), '# Route\nWorkflow: wayfinder\nStatus: in progress\n\n## Destination\nChoose.\n\n## Notes\n\n## Decisions so far\n\n## Fog\n\n## Out of scope\n\n');
+            for (const number of ['01', '02']) {
+                await writeFile(path.join(tracker, 'issues', `${number}-decision.md`),
+                    `# Decision ${number}\nType: task\nStatus: open\nBlocked by: None\n`);
+            }
+            await writeFile(path.join(root, 'unrelated.txt'), 'original\n');
+            const file = path.join(root, 'state.json');
+            const watchers = new Map();
+            const send = async ({ acquireSessionId }) => ({ messageId: 'message', sessionId: acquireSessionId() });
+            const options = { projectRoot: root, manageWorkflowBranches: true,
+                watchWayfinderSession: async (id, listener) => watchers.set(id, listener) };
+            const board = createWorkbench(file, send, options);
+            await board.initialize();
+            let state = await board.createWork({ revision: (await board.getState()).revision,
+                workflow: 'wayfinder', title: 'Route', context: 'Decide.' });
+            const workId = state.createdId;
+            await git('add', '.');
+            await git('commit', '-qm', 'Base');
+            const input = stepId => ({ revision: state.revision, workId, stepId });
+            state = await board.startStep({ ...input('chart'), workflowBranch: 'route' });
+            state = await board.completeStep({ ...input('chart'), confirmed: true, trackerFolder: '.scratch/route' });
+            state = await board.choosePath({ ...input('chart'), nextStepId: 'parallel' });
+            state = await board.startStep(input('parallel'));
+            const claims = state.items.find(work => work.id === workId).wayfinderParallelClaims;
+            for (const claim of claims) {
+                await board.submitWayfinderResult(claim.sessionId, { ticketSource: claim.source, answer: `Answer for ${claim.source}` });
+                watchers.get(claim.sessionId)({ type: 'session.idle', data: {} });
+            }
+            for (let attempt = 0; attempt < 100; attempt++) {
+                state = await board.getState();
+                if (state.items.find(work => work.id === workId).wayfinderParallelClaims.every(claim => claim.status === 'completed')) break;
+                await new Promise(resolve => setTimeout(resolve, 10));
+            }
+            await writeFile(path.join(root, 'unrelated.txt'), 'staged unrelated\n');
+            await git('add', 'unrelated.txt');
+            if (failCommit) await git('config', 'user.name', '');
+            if (failCommit) {
+                await assert.rejects(board.completeStep({ ...input('parallel'), confirmed: true }), { code: 'WAYFINDER_COMMIT_FAILED' });
+                state = await board.getState();
+                assert.match(state.items.find(work => work.id === workId).error, /was saved[\s\S]*manually commit/i);
+                const reopened = await createWorkbench(file, send, options).initialize();
+                assert.match(reopened.items.find(work => work.id === workId).error, /was saved/);
+                assert.equal((await git('rev-list', '--count', 'main..HEAD')).stdout.trim(), '0');
+            } else {
+                state = await board.completeStep({ ...input('parallel'), confirmed: true });
+                assert.equal((await git('rev-list', '--count', 'main..HEAD')).stdout.trim(), '2');
+                for (const claim of claims) {
+                    assert.match((await git('show', `HEAD:${claim.source}`)).stdout, /Status: resolved/);
+                }
+            }
+            assert.equal(state.items.find(work => work.id === workId).status, 'choosing');
+            for (const claim of claims) {
+                assert.match(await readFile(path.join(root, ...claim.source.split('/')), 'utf8'), /Status: resolved/);
+            }
+            assert.equal((await git('diff', '--cached', '--name-only')).stdout.trim(), 'unrelated.txt');
+            await assert.rejects(readFile(path.join(tracker, '.workbench-wayfinder-recovery.json')), { code: 'ENOENT' });
+        });
+    }
+});
+
 test('Wayfinder claims a decision before dispatching its single-decision step', async t => {
     const root = await mkdtemp(path.join(process.cwd(), '.wayfinder-test-'));
     t.after(() => rm(root, { recursive: true, force: true }));
