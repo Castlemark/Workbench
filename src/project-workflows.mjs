@@ -35,7 +35,9 @@ function ticketMetadata(contents, fallback, source, { strict = false } = {}) {
     let blockedBy;
     let dependencyError;
     try {
-        blockedBy = parseBlockers(header.match(/^(?:\*\*)?Blocked by:(?:\*\*)?[ \t]*([^\r\n]*)$/mi)?.[1], { strict });
+        const dependencies = [...header.matchAll(/^(?:\*\*)?Blocked by:(?:\*\*)?[ \t]*([^\r\n]*)$/gmi)];
+        if (strict && dependencies.length > 1) throw new SyntaxError('Multiple Blocked by declarations; use one dependency list.');
+        blockedBy = parseBlockers(dependencies[0]?.[1], { strict });
     } catch (error) {
         if (!(error instanceof SyntaxError)) throw error;
         dependencyError = `${source}: ${error.message}`;
