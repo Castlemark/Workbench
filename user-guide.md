@@ -646,7 +646,7 @@ and symbolic links are refused when updating files.
 | Optimize performance | `diagnosing-bugs` (baseline/profile only) → `grilling` (approach/target) → small change: `tdd` (optimize/measure), OR larger change: `to-spec` → `to-tickets` → implementation choice. Both merge into code review. |
 | Simplify code | `codebase-design` (identify leverage) → `grilling` (scope) → small change: `tdd` (behavior-preserving refactor), OR larger change: `to-spec` → `to-tickets` → implementation choice. Both merge into code review. |
 | Improve architecture | `improve-codebase-architecture` → `grill-with-docs` → `to-spec` → `to-tickets` → implementation choice → `mattpocock-skills:code-review` |
-| Find a way | Chart a destination, resolve one or independent decisions, and hand off a clear route. |
+| Find a way (Experimental) | Chart a destination, resolve one or independent decisions, and hand off a clear route. |
 
 ### Wayfinder decision saves
 
@@ -672,6 +672,8 @@ ready-for-human decisions with the agent in the decision chat; for a parallel
 batch, open each ticket's agent chat. Agents must not invent your preferences.
 Review all proposed results and confirm the batch before Workbench saves them. After a confirmed
 run, Workbench returns to the chart so you can repeat either path or switch.
+Both decision paths are unavailable when no unblocked decision is ready; they
+become available again when the tracker contains a ready decision.
 
 Workbench claims a ready decision before starting its agent. The agent submits a
 proposed result; review and explicitly confirm it before saving. For parallel
@@ -780,6 +782,16 @@ available as their chat history loads.
 Every **code review** branches to **Accepted** (workflow complete), or **Findings to
 fix** → `tdd` → **Re-review**. Review runs can repeat until accepted. These are
 alternative paths, not parallel prerequisites: only the chosen path is unlocked.
+
+When finishing **Find a way**, optionally turn on **Propose roadmap entries**.
+The last agent session proposes entries from the route and resolved decisions;
+review and edit them before approving the selected finish action. Canceling the
+review leaves the roadmap unchanged. Approval adds the entries to `ROADMAP.md`
+(creating it if needed) and commits the whole file, including existing edits, on
+the workflow branch or the current named branch when no workflow branch exists.
+Other staged files are not included. If saving or committing fails, the workflow
+does not finish; if a commit cannot be confirmed after writing, inspect the
+roadmap and Git history before retrying to avoid duplicate entries.
 
 When you choose **Finish: Accepted** for a workflow with a linked tracker and a
 last session, either finish action lets you watch the agent write

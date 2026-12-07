@@ -286,6 +286,7 @@ p { line-height: 1.6; }
 @media (max-width: 700px) { header:has(#workflow-picker:not([hidden])) { flex-wrap: wrap; } }
 .workflow-card { text-align: left; padding: 10px 12px; background: var(--popover-surface); border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: 12px; }
 .orange { --accent: var(--orange); }.mint { --accent: var(--success); }.gold { --accent: var(--gold); }.lavender { --accent: var(--lavender); }
+.workflow-card-title { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; }
 .workflow-card h3 { margin: 4px 0; font-size: 16px; }
 .workflow-card p { color: var(--muted); font-size: 11px; line-height: 1.4; margin: 4px 0 6px; }
 .workflow-card .number, .workflow-card .choose { color: var(--accent); font-size: 10px; letter-spacing: .5px; }
@@ -350,8 +351,15 @@ aside > .list-group:not(:has(> details[open])) { flex-grow: 0; }
 .item:hover { background: color-mix(in srgb, var(--accent) 2%, transparent); }
 .item[data-selected="true"] { border-color: color-mix(in srgb, var(--accent) 50%, transparent); background: color-mix(in srgb, var(--accent) 2%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 50%, transparent); }
 .item small { display: block; color: var(--muted); margin-top: 5px; }
-.item-heading .workflow-badge { margin-left: auto; flex-shrink: 0; font-variant-numeric: tabular-nums; }
+.item-heading .workflow-badge { flex-shrink: 0; font-variant-numeric: tabular-nums; }
+.item-heading .experimental-badge { margin-left: auto; }
+.item-heading .experimental-badge[hidden] + .progress-badge { margin-left: auto; }
+.item-heading:has(.experimental-badge:not([hidden])) { flex-wrap: wrap; }
+.item-heading:has(.experimental-badge:not([hidden])) .item-select { flex: 1 1 100%; }
 .workflow-badge { padding: 1px 7px; border: 1px solid var(--accent); border-radius: 999px; background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); font-size: 11px; font-weight: 600; }
+.experimental-badge:not([hidden]) { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.experimental-badge svg { width: 12px; height: 12px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+.workflow-heading .workflow-badge { letter-spacing: normal; text-transform: none; }
 .item.completed:not([data-selected="true"]) { border-color: color-mix(in srgb, var(--accent) 15%, transparent); background: color-mix(in srgb, var(--accent) 2%, transparent); }
 /* Finished work recedes so the open list stands out; hover or selection restores it. */
 .item.completed { transition: opacity .15s ease, filter .15s ease; }

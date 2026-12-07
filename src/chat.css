@@ -134,6 +134,10 @@ dialog.completion-dialog:has(.completion-progress:not([hidden])) { height: min(5
 .completion-dialog :is(.completion-badge, .dialog-actions)[hidden] { display: none; }
 .completion-dialog form { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow: auto; }
 #complete-workflow-description { margin: 0; padding: 16px 20px; color: var(--muted); font-size: 13px; }
+#finish-roadmap-option { margin: 0 20px 12px; }
+#finish-roadmap-review { padding: 0 20px 12px; }
+#finish-roadmap-review label { display: block; margin-bottom: 6px; }
+#finish-roadmap-entries { box-sizing: border-box; width: 100%; }
 .completion-progress:not([hidden]) { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .completion-status { margin: 0; padding: 9px 20px; border-bottom: 1px solid var(--line); color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
 .completion-dialog .completion-error { margin: 8px 20px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; overflow-wrap: anywhere; }

@@ -1,4 +1,4 @@
-import { outcomeLines } from './insights.mjs';
+import { outcomeLines, workflowDisplayName } from './insights.mjs';
 
 const stepSkillsWithInput = new Set(['grill-me', 'grill-with-docs']);
 
@@ -61,7 +61,7 @@ const wayfinderInstruction = [
 const wayfinderProposalInstruction = 'After successfully submitting the result, post the exact proposed answer in your visible response, along with any proposed fog resolutions, new tickets, invalidations, and out-of-scope changes. Tell the user that, if they agree with the proposed changes, they should press Complete step in Workbench; otherwise, discuss changes before completing. Do not claim the decision has been saved or resolved before confirmation.';
 
 const wayfinder = {
-    id: 'wayfinder', title: 'Find a way', accent: 'lavender',
+    id: 'wayfinder', title: 'Find a way', accent: 'lavender', experimental: true,
     description: 'Agree on a destination, chart decisions and fog, and hand off a clear route.',
     start: 'chart', end: { column: 2, row: 1 },
     legacySteps: ['chart'],
@@ -185,7 +185,7 @@ export function skillPrompt(work, current, artifact) {
     return [
         `The user clicked "${current.title}" in Workbench, which invoked the "${current.skill}" skill for this work item. Follow that skill's instructions.`,
         `Work item: ${work.title}`,
-        `Workflow: ${workflowFor(work.workflow).title}; step: ${current.id}; work ID: ${work.id}`,
+        `Workflow: ${workflowDisplayName(workflowFor(work.workflow))}; step: ${current.id}; work ID: ${work.id}`,
         `Confirmed path so far: ${work.history.map(entry => entry.stepId).join(' -> ') || '(not started)'}`,
         ...(work.source ? [
             `Tracker source: ${work.source}`,

@@ -624,7 +624,11 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
             onPermissionRequest: () => ({ kind: 'no-result' }),
             hooks: {
                 onPreToolUse: (input, { sessionId }) => {
-                    if (input.sessionId === sessionId) return live.get(sessionId)?.turnEdits.before(input);
+                    if (input.sessionId === sessionId) {
+                        const entry = live.get(sessionId);
+                        if (entry?.roadmapProposal) return { permissionDecision: 'deny', permissionDecisionReason: 'Roadmap proposals must not use tools.' };
+                        return entry?.turnEdits.before(input);
+                    }
                 },
                 onPostToolUse: (input, { sessionId }) => {
                     if (input.sessionId === sessionId) return live.get(sessionId)?.turnEdits.after(input);
@@ -1501,6 +1505,44 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
         }
     }
 
+    async function proposeRoadmap(sessionId, prompt) {
+        const entry = await attachWithoutDesktop(sessionId);
+        requireValue(!entry.connection.client, 'Roadmap proposals are unavailable in desktop computer use chats.', 'FORBIDDEN');
+        const busy = () => entry.status === 'busy' || hasDelivery(entry) || entry.configuring
+            || entry.compacting || entry.pending.size || entry.assisting.size || entry.summarizing;
+        requireValue(!busy(), 'Wait for the current agent turn to finish before proposing roadmap entries.', 'SESSION_BUSY');
+        entry.summarizing = true;
+        entry.roadmapProposal = true;
+        try {
+            const { processing } = await entry.session.rpc.metadata.isProcessing();
+            requireValue(!processing, 'Wait for the current agent turn to finish before proposing roadmap entries.', 'SESSION_BUSY');
+            let response;
+            try {
+                response = await entry.session.sendAndWait({
+                    prompt, agentMode: 'interactive', clientTurnId: generatedTurnId({ kind: 'roadmap' }),
+                    responseSchema: { type: 'object', additionalProperties: false, required: ['entries'],
+                        properties: { entries: { type: 'string' } } }
+                }, 180000);
+            } catch (error) {
+                try { await entry.session.abort(); }
+                catch (abortError) {
+                    await release(sessionId);
+                    throw new AgentError('SUMMARY_FAILED', `Roadmap proposal failed: ${error.message}. Could not stop the agent: ${abortError.message}`);
+                }
+                throw new AgentError('SUMMARY_FAILED', `Roadmap proposal failed: ${error.message}`);
+            }
+            let result;
+            try { result = JSON.parse(response?.data?.content); }
+            catch { throw new AgentError('SUMMARY_FAILED', 'The agent did not return a valid roadmap proposal. Try again.'); }
+            requireValue(typeof result?.entries === 'string' && result.entries.trim(),
+                'The agent returned an empty roadmap proposal. Try again.', 'SUMMARY_FAILED');
+            return result.entries;
+        } finally {
+            entry.roadmapProposal = false;
+            entry.summarizing = false;
+        }
+    }
+
     function pendingEntry(entry, requestId, kind) {
         const pending = entry.pending.get(requestId);
         requireValue(pending && pending.kind === kind, 'That request is no longer pending.', 'NOT_FOUND');
@@ -1971,5 +2013,5 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
         return activityFor(research.sessionId);
     }
 
-    return { warmClient, catalog, listSkills, listCommands, start, findStepDelivery, send, configure, summarize, respond, subscribe, olderHistory, sessionInfo, mcpInfo, compact, abort, release, restartConversation, remove, hasSession, stop, busyCount, activity, activityFor, recoverWayfinderResearch, computerUseState, setComputerUseEnabled, enableDesktopForChat: id => setDesktopForChat(id, true), disableDesktopForChat: id => setDesktopForChat(id, false), closeDesktopSessions, readChatMedia: chatMedia.read, isLive: sessionId => live.has(sessionId) };
+    return { warmClient, catalog, listSkills, listCommands, start, findStepDelivery, send, configure, summarize, proposeRoadmap, respond, subscribe, olderHistory, sessionInfo, mcpInfo, compact, abort, release, restartConversation, remove, hasSession, stop, busyCount, activity, activityFor, recoverWayfinderResearch, computerUseState, setComputerUseEnabled, enableDesktopForChat: id => setDesktopForChat(id, true), disableDesktopForChat: id => setDesktopForChat(id, false), closeDesktopSessions, readChatMedia: chatMedia.read, isLive: sessionId => live.has(sessionId) };
 }

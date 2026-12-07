@@ -340,6 +340,16 @@
         </div>
         <form>
             <p id="complete-workflow-description"></p>
+            <label id="finish-roadmap-option" class="native-switch settings-switch-row" hidden>
+                <input id="finish-roadmap-toggle" type="checkbox" role="switch">
+                <span class="native-switch-track" aria-hidden="true"></span>
+                <span>Propose roadmap entries <span class="settings-switch-hint">Review entries before adding them. The entire roadmap, including existing edits, will be committed.</span></span>
+            </label>
+            <div id="finish-roadmap-review" hidden>
+                <label for="finish-roadmap-entries">Review and edit proposed roadmap entries</label>
+                <textarea id="finish-roadmap-entries" rows="10" maxlength="50000"></textarea>
+                <p class="hint">Use a level-two Markdown heading for each item.</p>
+            </div>
             <div class="completion-progress" hidden>
                 <p class="completion-status chat-start-progress" role="status" tabindex="-1"></p>
                 <div class="chat-log" role="log" aria-label="Summary agent progress"></div>

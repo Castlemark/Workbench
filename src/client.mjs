@@ -6,7 +6,7 @@ import { createAnchoredPreview, installDocumentPreviews } from './preview.mjs';
 import { createDocumentLoader } from './document-content.mjs';
 import { installDocumentNavigation } from './ticket.mjs';
 import { copyHandoff, persistentDetails, referenceContext, renderContext, renderSummary } from './context.mjs';
-import { workflowProgress } from './insights.mjs';
+import { readyWayfinderTickets, workflowDisplayName, workflowProgress } from './insights.mjs';
 import { installProjectPicker } from './project-picker.mjs';
 import { createDashboardRefresh } from './dashboard-refresh.mjs';
 import { positionOverlay } from './overlay-position.mjs';
@@ -90,10 +90,17 @@ async function confirmWorkflowCompletion(work, step) {
     const actions = form.querySelector('.dialog-actions');
     const cancel = actions.querySelector('button[type="button"]');
     const deliverLabel = finishAndDeliver.querySelector('span');
+    const roadmapOption = $('#finish-roadmap-option');
+    const roadmapToggle = $('#finish-roadmap-toggle');
+    const roadmapReview = $('#finish-roadmap-review');
+    const roadmapEntries = $('#finish-roadmap-entries');
     const alreadyCompleted = work.currentStepId === null;
     const hasSummary = Boolean(work.workflow !== 'wayfinder' && !alreadyCompleted && work.project && work.sessionId);
     const hasBranch = Boolean(work.workflowBranch);
     let deliveryMethod;
+    let reviewedMethod;
+    let reviewingRoadmap = false;
+    let roadmapSaved = false;
     let confirmationSize;
     const completion = deliveryRecovery.get(work.id) ?? createWorkflowCompletion({
         isCompleted: () => liveWork(work)?.currentStepId === null,
@@ -125,6 +132,10 @@ async function confirmWorkflowCompletion(work, step) {
     $('#complete-workflow-heading').textContent = work.title;
     const needsCommit = completion.phase !== 'delivery';
     const noMap = work.workflow === 'wayfinder' && !work.trackerFolder && !work.project;
+    roadmapOption.hidden = work.workflow !== 'wayfinder' || alreadyCompleted;
+    roadmapToggle.checked = false;
+    roadmapReview.hidden = true;
+    roadmapEntries.value = '';
     description.textContent = work.workflow === 'wayfinder' && !alreadyCompleted
         ? noMap
             ? 'Confirm the route is clear and no map or decision tickets are needed. Workbench will finish without a tracker or local handoff.'
@@ -163,7 +174,7 @@ async function confirmWorkflowCompletion(work, step) {
     const submitCompletion = async event => {
         event.preventDefault();
         if (actions.hidden) return;
-        const method = event.submitter === finishAndDeliver ? deliveryMethod : undefined;
+        const method = reviewingRoadmap ? reviewedMethod : event.submitter === finishAndDeliver ? deliveryMethod : undefined;
         if (event.submitter === finishAndDeliver && !method) return;
         hideTip();
         confirmationSize = hasSummary ? measureBlockSize(completionDialog) : undefined;
@@ -173,6 +184,32 @@ async function confirmWorkflowCompletion(work, step) {
         try {
             badge.textContent = 'Working';
             badge.dataset.state = 'busy';
+            if (roadmapToggle.checked && !roadmapSaved) {
+                badge.hidden = false;
+                if (!reviewingRoadmap) {
+                    description.textContent = 'Generating roadmap entries from the last agent session...';
+                    const proposal = await request('wayfinder/roadmap/propose', operation(liveWork(work), step));
+                    reviewedMethod = method;
+                    reviewingRoadmap = true;
+                    roadmapEntries.value = proposal.entries;
+                    roadmapOption.hidden = true;
+                    roadmapReview.hidden = false;
+                    description.textContent = 'Review the proposed entries. Approving them commits the entire roadmap before finishing.';
+                    badge.hidden = true;
+                    finishOnly.hidden = false;
+                    finishOnly.textContent = method ? 'Add entries and deliver' : 'Add entries and finish';
+                    finishAndDeliver.hidden = true;
+                    actions.hidden = false;
+                    roadmapEntries.focus();
+                    return;
+                }
+                description.textContent = 'Adding and committing roadmap entries...';
+                await request('wayfinder/roadmap/save', {
+                    ...operation(liveWork(work), step), entries: roadmapEntries.value, confirmed: true
+                });
+                roadmapSaved = true;
+                roadmapReview.hidden = true;
+            }
             const outcome = await completion.run(method, phase => {
                 status.textContent = phase === 'commit' ? 'Committing completion records...'
                     : phase === 'merge' ? 'Merging the workflow branch...' : `Publishing ${work.workflowBranch} to origin...`;
@@ -231,6 +268,8 @@ async function confirmWorkflowCompletion(work, step) {
         } catch (failure) {
             error.textContent = failure.message;
             error.hidden = false;
+            badge.hidden = true;
+            if (!reviewingRoadmap) description.textContent = completionDescription;
             actions.hidden = false;
             cancel.focus();
         } finally {
@@ -344,6 +383,18 @@ function element(tag, text, className) {
         node.className = className;
     }
     return node;
+}
+
+function experimentalBadge() {
+    const badge = element('span', undefined, 'workflow-badge experimental-badge');
+    const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    icon.setAttribute('viewBox', '0 0 16 16');
+    icon.setAttribute('aria-hidden', 'true');
+    const outline = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    outline.setAttribute('d', 'M8 1.5 15 14H1L8 1.5ZM8 5.5v4M8 11.5v.1');
+    icon.append(outline);
+    badge.append(icon, 'Experimental');
+    return badge;
 }
 
 function showError(error) {
@@ -525,7 +576,7 @@ function showItemPreview(row) {
     itemPreview.className = `item-preview preview-panel speech-bubble surface-reveal surface-fade ${workflow.accent}`;
     const body = element('div', undefined, 'item-preview-body surface-scroll-body');
     body.append(
-        element('p', `${workflow.title.toUpperCase()} / ${work.closed ? 'CLOSED' : work.currentStepId === null ? 'COMPLETED' : 'IN PROGRESS'}`, 'eyebrow'),
+        element('p', `${workflowDisplayName(workflow).toUpperCase()} / ${work.closed ? 'CLOSED' : work.currentStepId === null ? 'COMPLETED' : 'IN PROGRESS'}`, 'eyebrow'),
         element('h3', work.title),
         renderSummary(work, workflow, (prompt, button) => { void copyHandoff(prompt, button); }));
     itemPreview.replaceChildren(body);
@@ -571,8 +622,8 @@ function showWorkflowPreview(card, workflow) {
         return;
     }
     workflowPreview.className = `workflow-preview preview-panel speech-bubble surface-reveal surface-fade ${workflow.accent}`;
-    workflowPreview.setAttribute('aria-label', `${workflow.title} workflow preview`);
-    const heading = element('p', `${workflow.title} / WORKFLOW PREVIEW`, 'eyebrow');
+    workflowPreview.setAttribute('aria-label', `${workflowDisplayName(workflow)} workflow preview`);
+    const heading = element('p', `${workflowDisplayName(workflow)} / WORKFLOW PREVIEW`, 'eyebrow');
     const graph = renderGraph(workflow, null, { center: false });
     workflowPreview.style.setProperty('--preview-graph-width', graph.firstElementChild.style.width);
     workflowPreview.replaceChildren(heading, graph);
@@ -619,15 +670,18 @@ function renderCatalog() {
     const previous = select.value;
     select.replaceChildren();
     for (const [index, workflow] of state.workflows.entries()) {
-        const option = element('option', workflow.title);
+        const option = element('option', workflowDisplayName(workflow));
         option.value = workflow.id;
         select.append(option);
         const card = element('button', undefined, `workflow-card ${workflow.accent}`);
         card.type = 'button';
         card.disabled = Boolean(state.skillSetup);
+        const title = element('div', undefined, 'workflow-card-title');
+        title.append(element('h3', workflow.title));
+        if (workflow.experimental) title.append(experimentalBadge());
         card.append(element('span', hasWorkflowSteps(workflow)
-            ? `0${index + 1} / ${workflow.steps.length} SKILL NODES` : `0${index + 1} / CHAT`, 'number'),
-            element('h3', workflow.title), element('p', workflow.description),
+            ? `0${index + 1} / ${workflow.steps.length} SKILL NODES` : `0${index + 1} / CHAT`, 'number'), title);
+        card.append(element('p', workflow.description),
             element('span', 'Start a work item \u2192', 'choose'));
         card.onclick = () => {
             catalogPreview.hide();
@@ -672,7 +726,8 @@ function render() {
                 const heading = element('div', undefined, 'item-heading');
                 const button = element('button', undefined, 'item-select');
                 button.type = 'button';
-                heading.append(button, element('span', undefined, 'workflow-badge'));
+                const experimental = experimentalBadge();
+                heading.append(button, experimental, element('span', undefined, 'workflow-badge progress-badge'));
                 row.append(heading);
             }
             const button = row.querySelector('.item-select');
@@ -686,15 +741,16 @@ function render() {
             button.setAttribute('aria-pressed', String(work.id === selected));
             row.className = `item ${workflow.accent}${completed ? ' completed' : ''}`;
             row.dataset.selected = String(work.id === selected);
-            const badge = row.querySelector('.workflow-badge');
-            badge.className = `workflow-badge ${workflow.accent}`;
+            row.querySelector('.experimental-badge').hidden = !workflow.experimental;
+            const badge = row.querySelector('.progress-badge');
+            badge.className = `workflow-badge progress-badge ${workflow.accent}`;
             if (isFreestyle(work)) {
                 badge.textContent = workflow.title;
                 badge.title = workflow.title;
             } else {
                 const { percent } = workflowProgress(work, workflow);
                 if (badge.textContent !== `${percent}%`) badge.textContent = `${percent}%`;
-                badge.title = `${workflow.title}: ${percent}% workflow progress${work.closed ? ' (closed)' : ''}`;
+                badge.title = `${workflowDisplayName(workflow)}: ${percent}% workflow progress${work.closed ? ' (closed)' : ''}`;
             }
             button.setAttribute('aria-label', `${work.title}, ${badge.title}`);
             if (row !== next) items.insertBefore(row, next);
@@ -798,7 +854,9 @@ function renderActive(force = false) {
     const beforeGraph = document.createDocumentFragment();
     const afterGraph = document.createDocumentFragment();
     active.classList.add(workflow.accent);
-    beforeGraph.append(element('p', `${workflow.title.toUpperCase()} / ${work.closed ? 'CLOSED' : work.currentStepId === null ? 'COMPLETED' : 'IN PROGRESS'}`, 'eyebrow'));
+    const workflowHeading = element('p', `${workflow.title.toUpperCase()} / ${work.closed ? 'CLOSED' : work.currentStepId === null ? 'COMPLETED' : 'IN PROGRESS'}`, 'eyebrow workflow-heading');
+    if (workflow.experimental) workflowHeading.append(' ', experimentalBadge());
+    beforeGraph.append(workflowHeading);
     const heading = element('div', undefined, 'active-heading');
     heading.append(element('h2', work.title, 'active-title'), closeControl(work));
     beforeGraph.append(heading, renderSummary(work, workflow, (prompt, button) => { void copyHandoff(prompt, button); }));
@@ -861,7 +919,10 @@ function renderActive(force = false) {
                 detail.append(openChat('View previous chat'));
             }
         } else if (work.status === 'choosing') {
-            detail.append(element('p', `${work.pendingOutcome?.inferred ? 'Step completion inferred from tracker artifacts.' : 'Step complete.'} Click the next step in the chart (marked “Choose”) to take that path and start its session.`, 'hint'));
+            detail.append(element('p', `${work.pendingOutcome?.inferred ? 'Step completion inferred from tracker artifacts.' : 'Step complete.'} Choose an available path in the chart to continue.`, 'hint'));
+            if (work.workflow === 'wayfinder' && !readyWayfinderTickets(work.project?.tickets).length) {
+                detail.append(element('p', 'Decision paths are unavailable: no decisions are ready and unblocked.', 'hint'));
+            }
             if (work.sessionId) {
                 detail.append(openChat('View last chat'));
             }

@@ -3339,6 +3339,25 @@ test('a summary turn isolates Allow all and restores the session mode on success
     assert.deepEqual(saved.map(item => item.permissionMode), ['assisted']);
 });
 
+test('roadmap proposals deny tools without changing chat permissions', async t => {
+    const { hub, client } = await hubFixture(t);
+    const { sessionId } = await hub.start({ settings: { ...settings, permissionMode: 'assisted' }, prompt: 'Review' });
+    const session = client.sessions.get(sessionId);
+    const setMode = t.mock.method(session.rpc.permissions, 'setMode');
+    session.sendAndWait = async ({ responseSchema }) => {
+        assert.equal(responseSchema.properties.entries.type, 'string');
+        const decision = await session.config.hooks.onPreToolUse(
+            { sessionId, toolName: 'apply_patch' }, { sessionId });
+        assert.equal(decision.permissionDecision, 'deny');
+        return { data: { content: JSON.stringify({ entries: '## Migration\nUse JSON Lines.' }) } };
+    };
+    assert.equal(await hub.proposeRoadmap(sessionId, 'Propose'), '## Migration\nUse JSON Lines.');
+    assert.equal(setMode.mock.callCount(), 0);
+    session.sendAndWait = async () => ({ data: { content: 'not JSON' } });
+    await assert.rejects(hub.proposeRoadmap(sessionId, 'Propose'), /valid roadmap proposal/);
+    assert.equal(hub.busyCount(), 0);
+});
+
 test('a cold automatic summary never opens the saved desktop profile', async t => {
     const client = reconnectingClient();
     const resume = client.resumeSession;

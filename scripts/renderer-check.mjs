@@ -91,7 +91,9 @@ if (journey === 'wayfinder-routing') {
         workflow: 'wayfinder', currentStepId: 'one', status: 'choosing', sessionId: null,
         pendingOutcome: { confirmedAt: new Date(0).toISOString(), notes: 'Confirmed decision run.' },
         history: [{ stepId: 'chart', nextStepId: 'one', confirmedAt: new Date(0).toISOString() }],
-        project: { source: '.scratch/fixture/map.md', folder: '.scratch/fixture', tickets: [] }
+        project: { source: '.scratch/fixture/map.md', folder: '.scratch/fixture', tickets: [
+            { source: '.scratch/fixture/issues/01-agent.md', number: 1, title: 'Investigate', type: 'task', status: 'open', blockedBy: [], wayfinder: true }
+        ] }
     });
 }
 if (journey === 'roadmap' || journey === 'dashboard') {
@@ -5758,6 +5760,7 @@ async function checkWayfinderParallel(contents) {
     await assertWorkflowLabelsClear(contents);
     await contents.executeJavaScript(`document.querySelector('#active-content > .graph-viewport .step.current').click()`);
     await until(`document.querySelector('#chat-dialog').open && !document.querySelector('#chat-start').hidden`);
+    assert.match(await contents.executeJavaScript(`document.querySelector('#chat-eyebrow').textContent`), /FIND A WAY \(EXPERIMENTAL\)/);
     await until(`!document.querySelector('#chat-send').disabled`);
     assert.equal(await contents.executeJavaScript(`Boolean(document.querySelector('#chat-wayfinder-human-inputs'))`), false);
     await contents.executeJavaScript(`document.querySelector('#chat-send').click()`);

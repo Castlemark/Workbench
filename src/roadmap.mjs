@@ -46,6 +46,25 @@ function roadmapSections(contents) {
     });
 }
 
+export function validRoadmapEntries(contents) {
+    if (typeof contents !== 'string' || !contents.trim() || contents.length > 50000) return false;
+    const sections = roadmapSections(contents);
+    return sections.length > 0 && !contents.slice(0, sections[0].start).trim()
+        && sections.every(section => section.title && section.title.length <= 160);
+}
+
+export function appendRoadmapEntries(before, entries) {
+    if (!validRoadmapEntries(entries)) return null;
+    const prefix = before === null ? '# Roadmap\n\n'
+        : before + (before.endsWith('\n\n') ? '' : before.endsWith('\n') ? '\n' : '\n\n');
+    const after = `${prefix}${entries.trim()}\n`;
+    const expected = roadmapSections(entries.trim());
+    const appended = roadmapSections(after).filter(section => section.start >= prefix.length);
+    if (appended.length !== expected.length
+        || appended.some((section, index) => section.start !== prefix.length + expected[index].start)) return null;
+    return after;
+}
+
 export async function readRoadmapItems(projectRoot) {
     if (!projectRoot) return [];
     const file = path.join(projectRoot, 'ROADMAP.md');

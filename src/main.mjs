@@ -323,7 +323,8 @@ async function prepareProject(repository, server) {
             release: sessionId => hub.release(sessionId),
             watchWayfinderSession: (sessionId, listener) => hub.subscribe(sessionId, listener, { workflowChat: true }),
             findStepDelivery: checkpoint => hub.findStepDelivery(checkpoint),
-            summarize: (sessionId, prompt) => hub.summarize(sessionId, prompt)
+            summarize: (sessionId, prompt) => hub.summarize(sessionId, prompt),
+            proposeRoadmap: (sessionId, prompt) => hub.proposeRoadmap(sessionId, prompt)
         }
     );
     board.skillSetup = createProjectSkillSetup(repository, hub, attemptFile);

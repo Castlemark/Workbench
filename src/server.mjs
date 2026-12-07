@@ -523,6 +523,8 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
                 '/api/confirm': jsonRoute(board.confirmStep), '/api/retry': jsonRoute(board.allowRetry),
                 '/api/complete': jsonRoute(board.completeStep), '/api/restore-chat': jsonRoute(board.restoreChat), '/api/choose': jsonRoute(board.choosePath),
                 '/api/finish-workflow': jsonRoute(board.finishWorkflow),
+                '/api/wayfinder/roadmap/propose': jsonRoute(board.proposeWayfinderRoadmap),
+                '/api/wayfinder/roadmap/save': jsonRoute(board.saveWayfinderRoadmap, 512000),
                 '/api/workflow-delivery': jsonRoute(async input => {
                     assertActive();
                     requireValue(!hub.busyCount(), 'Wait for active Copilot work before delivering a workflow.', 'SESSION_BUSY');
@@ -610,7 +612,7 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
         } catch (error) {
             const status = ['FORBIDDEN', 'PERMISSION_MODE_REJECTED', 'BLOCKED_LINK'].includes(error.code) ? 403 : error.code === 'NOT_FOUND' ? 404
                 : ['STALE_STATE', 'STALE_ROADMAP', 'STORAGE_BUSY', 'STEP_BUSY', 'INVALID_STEP', 'SESSION_BUSY', 'SETUP_REQUIRED', 'PROJECT_BUSY',
-                    'WAYFINDER_ROUTE_BLOCKED', 'WAYFINDER_COMMIT_FAILED', 'TRACKER_BUSY', 'TRACKER_CONFLICT'].includes(error.code) ? 409
+                    'WAYFINDER_ROUTE_BLOCKED', 'WAYFINDER_COMMIT_FAILED', 'ROADMAP_COMMIT_FAILED', 'INVALID_TICKET', 'TRACKER_BUSY', 'TRACKER_CONFLICT'].includes(error.code) ? 409
                     : ['AGENT_UNAVAILABLE', 'SESSION_UNAVAILABLE'].includes(error.code) ? 503
                     : ['INVALID_INPUT', 'DELIVERY_VERIFICATION_REQUIRED', 'CLI_NOT_FOUND', 'SETUP_ACTION_FAILED'].includes(error.code) ? 400 : 500;
             // Rejected requests are answered to their caller; only report failures of the provider itself.

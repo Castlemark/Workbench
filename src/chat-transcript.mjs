@@ -1043,7 +1043,7 @@ export function createTranscriptRenderer({ log, summaryIcon, delegation, loadMed
 
     function userMessage(data, transcript, timestamp) {
         const request = data.request;
-        if (request?.kind === 'summary' || (!request && data.content.startsWith('Write a short Markdown completion summary for the Workbench workflow "'))) {
+        if (['summary', 'roadmap'].includes(request?.kind) || (!request && data.content.startsWith('Write a short Markdown completion summary for the Workbench workflow "'))) {
             const bubble = foldedRequest(request?.label ?? 'Workflow summary request', data.content);
             stampMessage(bubble, timestamp);
             append(bubble, transcript.log);

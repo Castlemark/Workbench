@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { promisify } from 'node:util';
 import { app, BrowserWindow } from 'electron';
 import { createWorkbench } from '../src/store.mjs';
 import { createAgentHub } from '../src/agent-hub.mjs';
@@ -16,24 +18,35 @@ async function run(desktopWindow, mode) {
     let board, hub, server, window;
     try {
         await mkdir(path.join(folder, 'issues'), { recursive: true });
+        const git = (...args) => promisify(execFile)('git', args, { cwd: root });
+        await git('init', '-q', '-b', 'main');
+        await git('config', 'user.name', 'Test');
+        await git('config', 'user.email', 'test@example.com');
+        await git('commit', '-q', '--allow-empty', '-m', 'Initial');
         await writeFile(path.join(folder, 'map.md'), '# Route\nWorkflow: wayfinder\nStatus: in progress\n\n## Destination\nDecide.\n\n## Notes\n\n## Decisions so far\n\n## Fog\n<!-- none -->\n\n## Out of scope\nDelivery.\n');
         await writeFile(path.join(folder, 'issues', '001-first.md'), '# First\nType: task\nStatus: open\nBlocked by: None\n');
         if (mode === 'parallel') await writeFile(path.join(folder, 'issues', '02-second.md'), '# Second\nType: task\nStatus: open\nBlocked by: None\n');
         await mkdir(path.join(folder, 'findings'));
         await writeFile(path.join(folder, 'findings', 'evidence source.md'), '# Verified local research\nEvidence from the fixture.\n');
         await writeFile(path.join(folder, 'issues', '007-evidence.md'), '# Evidence\nType: research\nStatus: resolved\nBlocked by: None\n\n## Answer\n[Evidence](../findings/evidence%20source.md)\n');
+        if (mode === 'parallel') {
+            await git('add', '--', '.scratch');
+            await git('commit', '-qm', 'Add tracker');
+        }
         hub = createAgentHub({ repo: root, createClient: async () => client,
             submitWayfinderResult: (id, args) => board.submitWayfinderResult(id, args) });
         board = createWorkbench(path.join(root, 'state.json'), input => hub.start(input), {
             projectRoot: root, release: id => hub.release(id),
-            watchWayfinderSession: (id, listener) => hub.subscribe(id, listener)
+            watchWayfinderSession: (id, listener) => hub.subscribe(id, listener),
+            manageWorkflowBranches: mode === 'parallel', loadDeliveryMode: async () => 'merge',
+            proposeRoadmap: async () => '## Proposed migration\nAgent context.'
         });
         await board.initialize();
         let state = await board.createWork({ revision: (await board.getState()).revision,
             workflow: 'wayfinder', title: 'Route', context: 'Decide.' });
         const workId = state.createdId;
         const input = stepId => ({ revision: state.revision, workId, stepId });
-        state = await board.startStep(input('chart'));
+        state = await board.startStep({ ...input('chart'), ...(mode === 'parallel' ? { workflowBranch: 'wayfinder-route' } : {}) });
         state = await board.completeStep({ ...input('chart'), confirmed: true, trackerFolder: '.scratch/route' });
         state = await board.choosePath({ ...input('chart'), nextStepId: mode });
         state = await board.startStep(input(mode));
@@ -68,15 +81,65 @@ async function run(desktopWindow, mode) {
         };
         await window.loadURL(server.url);
         await until(`document.querySelector('[data-work-id="${workId}"] .item-select')`);
+        assert.equal(await contents.executeJavaScript(`document.querySelector('[data-work-id="${workId}"] .experimental-badge').textContent`), 'Experimental');
+        assert.match(await contents.executeJavaScript(`document.querySelector('[data-work-id="${workId}"] .item-select').getAttribute('aria-label')`), /Experimental/);
+        assert.equal(await contents.executeJavaScript(`document.querySelector('#workflow option[value="wayfinder"]').textContent`), 'Find a way (Experimental)');
+        await contents.executeJavaScript(`document.querySelector('#workflow-button').click()`);
+        await until(`document.querySelector('#workflow-menu').matches(':popover-open')`);
+        assert.equal(await contents.executeJavaScript(`Array.from(document.querySelectorAll('.workflow-card')).find(card => card.querySelector('h3').textContent === 'Find a way').querySelector('.experimental-badge').textContent`), 'Experimental');
+        assert.ok(await contents.executeJavaScript(`(() => {
+            const card = Array.from(document.querySelectorAll('.workflow-card')).find(item => item.querySelector('h3').textContent === 'Find a way');
+            const title = card.querySelector('h3').getBoundingClientRect();
+            const badge = card.querySelector('.experimental-badge').getBoundingClientRect();
+            return badge.left >= title.right && badge.top < title.bottom && badge.bottom > title.top
+                && Boolean(card.querySelector('.experimental-badge svg[aria-hidden="true"]'));
+        })()`), 'The warning badge is beside the workflow title');
+        assert.equal(await contents.executeJavaScript(`Array.from(document.querySelectorAll('.workflow-card')).find(card => card.querySelector('h3').textContent === 'Create a feature').querySelector('.experimental-badge')`), null);
+        await contents.executeJavaScript(`document.querySelector('#workflow-menu').hidePopover()`);
+        window.setSize(400, 900);
+        await delay(100);
+        assert.ok(await contents.executeJavaScript(`(() => {
+            const row = document.querySelector('[data-work-id="${workId}"]');
+            const badge = row.querySelector('.experimental-badge').getBoundingClientRect();
+            const bounds = row.getBoundingClientRect();
+            return badge.width > 0 && badge.left >= bounds.left && badge.right <= bounds.right;
+        })()`), 'The experimental badge fits inside the narrow work queue');
+        window.setSize(1200, 900);
         await contents.executeJavaScript(`document.querySelector('[data-work-id="${workId}"] .item-select').click()`);
         await until(`document.querySelector('button.graph-end.candidate')`);
+        assert.match(await contents.executeJavaScript(`document.querySelector('#active-content .workflow-heading').textContent`), /FIND A WAY.*Experimental/);
+        for (const step of ['one', 'parallel']) {
+            assert.equal(await contents.executeJavaScript(`document.querySelector('button.step[data-step-id="${step}"]').disabled`), true);
+        }
+        assert.match(await contents.executeJavaScript(`document.querySelector('#active-content').textContent`),
+            /Decision paths are unavailable: no decisions are ready and unblocked/);
         await contents.executeJavaScript(`document.querySelector('button.graph-end.candidate').click()`);
         await until(`document.querySelector('#complete-workflow-dialog').open`);
-        await contents.executeJavaScript(`document.querySelector('#finish-workflow-only').click()`);
+        assert.equal(await contents.executeJavaScript(`document.querySelector('#finish-roadmap-toggle').checked`), false);
+        if (mode === 'parallel') await until(`!document.querySelector('#finish-and-deliver').hidden`);
+        await contents.executeJavaScript(`document.querySelector('#finish-roadmap-toggle').click(); document.querySelector('#finish-workflow-only').click()`);
+        await until(`!document.querySelector('#finish-roadmap-review').hidden || !document.querySelector('.completion-error').hidden`);
+        assert.equal(await contents.executeJavaScript(`document.querySelector('.completion-error').textContent`), '');
+        await contents.executeJavaScript(`document.querySelector('#complete-workflow-dialog .dialog-close').click()`);
         await until(`!document.querySelector('#complete-workflow-dialog').open`);
+        await assert.rejects(readFile(path.join(root, 'ROADMAP.md'), 'utf8'), { code: 'ENOENT' });
+        await contents.executeJavaScript(`document.querySelector('button.graph-end.candidate').click()`);
+        await until(`document.querySelector('#complete-workflow-dialog').open`);
+        assert.equal(await contents.executeJavaScript(`document.querySelector('#finish-roadmap-toggle').checked`), false);
+        if (mode === 'parallel') await until(`!document.querySelector('#finish-and-deliver').hidden`);
+        await contents.executeJavaScript(`document.querySelector('#finish-roadmap-toggle').click(); document.querySelector('${mode === 'parallel' ? '#finish-and-deliver' : '#finish-workflow-only'}').click()`);
+        await until(`!document.querySelector('#finish-roadmap-review').hidden || !document.querySelector('.completion-error').hidden`);
+        assert.equal(await contents.executeJavaScript(`document.querySelector('.completion-error').textContent`), '');
+        await contents.executeJavaScript(`document.querySelector('#finish-roadmap-entries').value = '## Reviewed migration\\nReviewed context.'`);
+        await contents.executeJavaScript(`document.querySelector('#finish-workflow-only').click()`);
+        await until(`!document.querySelector('#complete-workflow-dialog').open || !document.querySelector('.completion-error').hidden`);
+        assert.equal(await contents.executeJavaScript(`document.querySelector('.completion-error').textContent`), '');
+        assert.match((await git('show', 'HEAD:ROADMAP.md')).stdout, /## Reviewed migration\nReviewed context/);
+        if (mode === 'parallel') assert.equal((await git('branch', '--show-current')).stdout.trim(), 'main');
         state = await board.getState();
         const finished = state.items.find(item => item.id === workId);
         assert.equal(finished.currentStepId, null);
+        await until(`document.querySelector('#completed-work [data-work-id="${workId}"] .experimental-badge:not([hidden])')`);
         assert.equal(finished.completionSummary, '.scratch/route/issues/workflow-handoff.md');
         assert.match(await readFile(path.join(folder, 'issues', 'workflow-handoff.md'), 'utf8'), /001-first\.md/);
         await until(`document.querySelector('.workflow-completion-summary')?.textContent.includes('Confirmed decision') || document.querySelector('.workflow-completion-summary')?.textContent.includes('First')`);

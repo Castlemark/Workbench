@@ -6,7 +6,8 @@ const labels = {
     step: 'Skill request',
     setup: 'Skill request',
     resume: 'Session resumed',
-    summary: 'Workflow summary request'
+    summary: 'Workflow summary request',
+    roadmap: 'Roadmap proposal request'
 };
 
 // Copilot persists clientTurnId in user.message, including when a session is reopened.

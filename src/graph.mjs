@@ -1,5 +1,5 @@
 import { hasStepDelivery } from './step-state.mjs';
-import { blockerText, isDoneStatus, ticketLabel, ticketStatuses, wayfinderResearchIncomplete } from './insights.mjs';
+import { blockerText, isDoneStatus, readyWayfinderTickets, ticketLabel, ticketStatuses, wayfinderResearchIncomplete, workflowDisplayName } from './insights.mjs';
 import { documentHref } from './markdown.mjs';
 import { createMotionVisibilityObserver, foldTiming, motionAllowed } from './motion.mjs';
 import { height, rowGap, arrowheadRefX, arrowheadTipX, route, routeAroundCards, routeIntersectsBox } from './graph-routing.mjs';
@@ -316,7 +316,9 @@ export function projectGraph(workflow, work) {
     const nodes = [...workflow.steps, { id: '$complete', ...workflow.end }];
     const open = Boolean(work && !work.closed);
     const sessionStepId = open && hasStepDelivery(work.status) ? work.currentStepId : null;
+    const decisionsReady = workflow.id !== 'wayfinder' || readyWayfinderTickets(work?.project?.tickets).length > 0;
     const outgoing = open ? workflow.edges.filter(edge => edge.from === work.currentStepId
+        && (decisionsReady || !['one', 'parallel'].includes(edge.to))
         && !(workflow.id === 'wayfinder' && edge.to === null
             && (work.pendingOutcome?.inferred || wayfinderResearchIncomplete(work.wayfinderResearch)
                 || (work.trackerFolder || work.project ? !work.project?.wayfinderRouteClear : work.currentStepId !== 'chart')))) : [];
@@ -394,14 +396,14 @@ export function projectGraph(workflow, work) {
         return {
             step, point: positions.get(step.id), headed: headed(step), next: upNext.get(step.id),
             count, current, done, notChosen, status,
-            action: choices.has(step.id) ? 'choose' : !current || choices.size > 0 ? null
+            action: choices.has(step.id) ? 'choose' : !current || work.status === 'choosing' ? null
                 : work.status === 'ready' ? 'start' : work.sessionId ? 'resume' : null,
             choice: choices.get(step.id) ?? 'Next',
             artifact: showsTickets(step) ? 'tickets' : showsSpec(step) ? 'spec' : null
         };
     });
     return {
-        graphWidth, graphHeight, edges, steps, tickets, specSource, choosing: choices.size > 0,
+        graphWidth, graphHeight, edges, steps, tickets, specSource, choosing: open && work.status === 'choosing',
         current: positions.get(work?.currentStepId),
         end: { point: positions.get('$complete'), choice: choices.has('$complete') ? choices.get('$complete') ?? 'complete' : null,
             done: !work?.closed && work?.currentStepId === null }
@@ -647,7 +649,7 @@ export function renderGraph(workflow, work, { onStart, onResume, onChoose, activ
     const model = projectGraph(workflow, work);
     const { steps, tickets, specSource, choosing, current: currentPoint, end: endNode } = model;
     const statuses = ticketStatuses(tickets);
-    const { viewport, graph } = graphCanvas(model, `${workflow.title} workflow chart; scroll horizontally to inspect branches and loops`, onChoose);
+    const { viewport, graph } = graphCanvas(model, `${workflowDisplayName(workflow)} workflow chart; scroll horizontally to inspect branches and loops`, onChoose);
     if (work) graph.dataset.workId = work.id;
     const place = ({ headed, next, point }, element) => {
         if (!headed) {

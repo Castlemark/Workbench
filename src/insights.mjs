@@ -5,6 +5,8 @@ const failedStatuses = new Set(['failed', 'interrupted']);
 const droppedStatuses = new Set(["won't do", 'wontfix', 'invalidated', 'out-of-scope', 'out of scope', 'closed']);
 const waitingStatuses = new Set(['needs-triage', 'needs-info']);
 
+export const workflowDisplayName = workflow => `${workflow.title}${workflow.experimental ? ' (Experimental)' : ''}`;
+
 export const wayfinderHumanInputRequired = ticket =>
     ['grilling', 'prototype'].includes(ticket.type) || ticket.status === 'ready-for-human';
 
@@ -190,7 +192,7 @@ export function outcomeLines(work, workflow, { collapsed = false } = {}) {
 export function handoffPrompt(work, workflow) {
     const current = workflow.steps.find(step => step.id === work.currentStepId);
     const lines = [
-        `Resume the Workbench work item "${work.title}" (${workflow.title} workflow).`,
+        `Resume the Workbench work item "${work.title}" (${workflowDisplayName(workflow)} workflow).`,
         work.closed ? 'Status: this workflow is closed.'
             : current ? `Next step: ${current.title}. Invoke the "${current.skill}" skill. ${current.instruction}`
                 : 'Status: workflow complete. Only follow up if asked.'

@@ -56,7 +56,7 @@ test('the resumed Wayfinder graph hides completion for mapped work but keeps the
     const work = {
         workflow: 'wayfinder', trackerFolder: '.scratch/route', status: 'choosing', currentStepId: 'chart',
         pendingOutcome: { inferred: true }, history: [], inferredHistory: [],
-        project: { source: '.scratch/route/map.md', tickets: [] }
+        project: { source: '.scratch/route/map.md', tickets: [{ number: 1, status: 'open', blockedBy: [] }] }
     };
     const unfinished = projectGraph(wayfinder, work);
     assert.equal(unfinished.steps.find(({ step }) => step.id === 'chart').status, 'From artifacts');
@@ -65,6 +65,31 @@ test('the resumed Wayfinder graph hides completion for mapped work but keeps the
 
     const noMap = projectGraph(wayfinder, { ...work, trackerFolder: undefined, project: undefined, pendingOutcome: {} });
     assert.equal(noMap.end.choice, 'Clear route; no map needed');
+});
+
+test('Wayfinder enables decision paths only when a ticket is ready and unblocked', () => {
+    const workflow = workflows.find(item => item.id === 'wayfinder');
+    const work = { workflow: 'wayfinder', trackerFolder: '.scratch/route', status: 'choosing', currentStepId: 'one',
+        pendingOutcome: {}, history: [], project: { source: '.scratch/route/map.md', wayfinderRouteClear: true,
+            tickets: [{ number: 1, status: 'resolved', blockedBy: [] }] } };
+    const choices = value => projectGraph(workflow, value).steps.filter(step => step.action === 'choose').map(({ step }) => step.id);
+    assert.deepEqual(choices(work), ['chart']);
+    assert.notEqual(projectGraph(workflow, work).end.choice, null);
+    for (const ticket of [
+        { number: 2, status: 'claimed', blockedBy: [] },
+        { number: 2, status: 'open', blockedBy: [3] },
+        { number: 2, status: 'open', blockedBy: [], dependencyError: 'Invalid dependency' }
+    ]) {
+        assert.deepEqual(choices({ ...work, project: { ...work.project, tickets: [...work.project.tickets, ticket] } }), ['chart']);
+    }
+    const ready = { ...work, project: { ...work.project, wayfinderRouteClear: false,
+        tickets: [...work.project.tickets, { number: 2, status: 'ready-for-human', blockedBy: [1] }] } };
+    assert.deepEqual(choices(ready), ['chart', 'one', 'parallel']);
+    assert.equal(projectGraph(workflow, ready).end.choice, null);
+    assert.notEqual(graphRenderKey(workflow, work), graphRenderKey(workflow, ready));
+    const blockedChart = { ...work, currentStepId: 'chart', project: { ...work.project, wayfinderRouteClear: false } };
+    assert.equal(projectGraph(workflow, blockedChart).steps.find(({ step }) => step.id === 'chart').action, null);
+    assert.deepEqual(choices(blockedChart), []);
 });
 
 test('Wayfinder graph cache changes when route clarity or research changes the finish choice', () => {

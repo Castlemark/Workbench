@@ -14,7 +14,7 @@ import { acceptsStepSkillInput } from './workflows.mjs';
 import { readHandoffDraft } from './markdown.mjs';
 import { loadProjectFile } from './renderer-request.mjs';
 import { createMotionVisibilityObserver, motionAllowed } from './motion.mjs';
-import { readyWayfinderTickets } from './insights.mjs';
+import { readyWayfinderTickets, workflowDisplayName } from './insights.mjs';
 
 const $ = selector => document.querySelector(selector);
 const resumePrompt = 'Continue where you left off. If applicable, restart cancelled subagents so they may continue their work';
@@ -1960,7 +1960,7 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
         hideSkillMenu();
         skillLookup = undefined;
         session.reset();
-        $('#chat-eyebrow').textContent = `${workflow.title.toUpperCase()} / ${step ? `${step.title.toUpperCase()} \u00b7 /${step.skill}` : 'CHAT'}`;
+        $('#chat-eyebrow').textContent = `${workflowDisplayName(workflow).toUpperCase()} / ${step ? `${step.title.toUpperCase()} \u00b7 /${step.skill}` : 'CHAT'}`;
         $('#chat-title').textContent = work.title;
         context.latestWork = work;
         context.batchStep = step;
