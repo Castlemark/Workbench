@@ -160,11 +160,14 @@ unstaged edits appears in both lists; **Commit staged** records only the index,
 not those newer edits. Use **Stage**/**Unstage** on a file, or **Stage all** and
 **Unstage all**. Renames appear as their deleted and added paths. Untracked and
 conflicted files have explicit labels. Resolving a conflict still requires an
-external editor; ordinary commits are blocked during a Git recovery operation.
+external editor; unresolved conflicts cannot be unstaged, and ordinary commits
+are blocked during a Git recovery operation.
 
 Enter a nonempty commit message, then choose **Commit staged**. Commit never
 pushes, amends or creates an empty commit. Git's configured author identity,
-hooks and signing still apply; failures keep the draft. Progress and the last
+hooks and signing still apply; failures keep the draft. The last submitted
+message is also retained for a failed or running commit when reopening that
+checkout in a fresh project view during this Workbench process. Progress and the last
 operation's outcome survive closing the panel or switching projects during this
 Workbench process. Reopen the original checkout to see the result. A failed
 read can be retried with **Refresh**; after an uncertain mutation, inspect Git

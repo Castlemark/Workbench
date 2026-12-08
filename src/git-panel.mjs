@@ -21,10 +21,12 @@ export function installGitPanel(request) {
     let submitting = false;
     let poll;
     let submittedCommit;
+    let draftCheckout;
 
     const conflicted = change => change.index === 'U' || change.worktree === 'U'
         || ['AA', 'DD'].includes(change.index + change.worktree);
     const staged = change => ![' ', '?'].includes(change.index);
+    const canUnstage = change => staged(change) && !conflicted(change);
     const unstaged = change => change.worktree !== ' ';
 
     function updateActions() {
@@ -35,7 +37,7 @@ export function installGitPanel(request) {
         message.disabled = !available || busy;
         const files = snapshot?.changes ?? [];
         document.querySelector('#git-stage-all').disabled = !available || busy || !files.some(unstaged);
-        document.querySelector('#git-unstage-all').disabled = !available || busy || !files.some(staged);
+        document.querySelector('#git-unstage-all').disabled = !available || busy || !files.some(canUnstage);
         commit.disabled = !available || busy || !message.value.trim() || !files.some(staged)
             || files.some(conflicted) || Boolean(snapshot.activeOperation);
     }
@@ -43,6 +45,12 @@ export function installGitPanel(request) {
     function renderChanges() {
         changes.hidden = snapshot.state !== 'available';
         if (changes.hidden) return;
+        if (draftCheckout !== snapshot.checkout) {
+            message.value = snapshot.commitDraft ?? '';
+            draftCheckout = snapshot.checkout;
+            submittedCommit = snapshot.operation?.action === 'commit' && snapshot.operation.state === 'running'
+                ? { id: snapshot.operation.id, message: message.value } : undefined;
+        }
         for (const [id, filter, action] of [['git-staged', staged, 'unstage'], ['git-unstaged', unstaged, 'stage']]) {
             const list = document.getElementById(id);
             list.replaceChildren();
@@ -52,13 +60,18 @@ export function installGitPanel(request) {
                 const kind = conflicted(change) ? 'Conflicted' : change.index === '?' ? 'Untracked'
                     : `${change.index}${change.worktree}`;
                 label.textContent = `${kind}: ${change.path}`;
+                row.append(label);
+                if (action === 'unstage' && !canUnstage(change)) {
+                    list.append(row);
+                    continue;
+                }
                 const button = document.createElement('button');
                 button.type = 'button';
                 button.className = 'quiet';
                 button.textContent = action === 'stage' ? 'Stage' : 'Unstage';
                 button.setAttribute('aria-label', `${button.textContent} ${change.path}`);
                 button.addEventListener('click', () => { void act(action, [change.path]); });
-                row.append(label, button);
+                row.append(button);
                 list.append(row);
             }
         }
@@ -75,13 +88,14 @@ export function installGitPanel(request) {
         if (submitting) return;
         const id = generation;
         submitting = true;
+        if (changes.contains(document.activeElement)) heading.focus({ preventScroll: true });
         updateActions();
         try {
             const prepared = await request('repository/prepare', { action, version: snapshot.version,
                 ...(paths ? { paths } : {}), ...(action === 'commit' ? { message: message.value } : {}) });
             const operation = await request('repository/execute', { preparation: prepared.id });
             if (action === 'commit') submittedCommit = { id: operation.id, message: message.value };
-            if (id !== generation || panel.hidden) return;
+            if (panel.hidden) return;
             await load();
         } catch (error) {
             if (id !== generation || panel.hidden) return;

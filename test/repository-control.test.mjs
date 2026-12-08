@@ -119,10 +119,17 @@ test('commit failures honor hooks and signing and leave the index available for 
         let current;
         do { current = await request(); } while (current.operation.state === 'running');
         assert.equal(current.operation.state, 'failed');
+        assert.equal(current.commitDraft, 'Keep my draft');
         assert.match(await git('show', ':file.txt'), /staged content/);
         return current.operation;
     };
     assert.match((await failCommit()).message, /Fixture hook refused commit/);
+    const reopened = await serveWorkbench(createWorkbench(path.join(root, 'state.json'), assert.fail, { projectRoot: root }), assert.fail);
+    t.after(() => reopened.close());
+    const reopenedToken = (await (await fetch(reopened.url)).text()).match(/name="workbench-token" content="([^"]+)"/)[1];
+    const reopenedSnapshot = await (await fetch(new URL('api/repository', reopened.url),
+        { headers: { 'X-Workbench-Token': reopenedToken } })).json();
+    assert.equal(reopenedSnapshot.commitDraft, 'Keep my draft');
     await rm(path.join(hooks, 'pre-commit'));
     await git('config', 'commit.gpgsign', 'true');
     await git('config', 'gpg.program', 'workbench-nonexistent-signing-fixture');
@@ -332,6 +339,12 @@ test('repository snapshots expose active Git recovery state', async t => {
         body: JSON.stringify({ action: 'commit', version: snapshot.version, message: 'Must not continue a merge' }) });
     assert.equal(commit.status, 400);
     assert.match((await commit.json()).error, /active Git operation|conflicts/i);
+    const unstage = await fetch(new URL('api/repository/prepare', live.url), { method: 'POST',
+        headers: { 'X-Workbench-Token': token, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'unstage', version: snapshot.version, paths: ['file.txt'] }) });
+    assert.equal(unstage.status, 400, 'Unstage must not clear unresolved index entries');
+    assert.match((await unstage.json()).error, /select|conflict/i);
+    assert.match((await git('ls-files', '--unmerged')).stdout, /file.txt/);
 });
 
 test('repository snapshot reports non-repositories and missing Git without pretending they are empty', async t => {

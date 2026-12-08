@@ -5,6 +5,10 @@ import { acquireGitOperation, runGit } from './git.mjs';
 import { requireValue } from './errors.mjs';
 
 const operations = new Map();
+const commitDrafts = new Map();
+const conflicted = change => change.index === 'U' || change.worktree === 'U'
+    || ['AA', 'DD'].includes(change.index + change.worktree);
+const canUnstage = change => ![' ', '?'].includes(change.index) && !conflicted(change);
 
 export function createRepositoryControl(projectRoot, reportError) {
     const preparations = new Map();
@@ -16,23 +20,24 @@ export function createRepositoryControl(projectRoot, reportError) {
             requireValue(input && ['stage', 'unstage', 'commit'].includes(input.action), 'Choose a supported repository action.');
             requireValue(input.action === 'commit' ? input.paths === undefined : input.message === undefined,
                 'Unsupported fields for this repository action.');
+            requireValue(input.paths === undefined || Array.isArray(input.paths) && input.paths.length,
+                'Select changed files or omit paths for all eligible files.');
             const current = await control.snapshot();
             requireValue(current.state === 'available' && current.version === input.version,
                 'Repository changed. Refresh and retry.', 'STALE_REPOSITORY');
             requireValue(current.operation?.state !== 'running', 'A repository operation is already running.', 'REPOSITORY_BUSY');
             const paths = input.paths ?? current.changes.filter(change => input.action === 'stage'
-                ? change.worktree !== ' ' : ![' ', '?'].includes(change.index)).map(change => change.path);
+                ? change.worktree !== ' ' : canUnstage(change)).map(change => change.path);
             requireValue(input.action === 'commit' || Array.isArray(paths) && paths.length
                 && paths.every(file => typeof file === 'string' && !file.includes('\0')
                     && !file.split(/[\\/]/).some(part => part === '..' || part === '.')
                     && !path.isAbsolute(file) && current.changes.some(change => change.path === file
-                        && (input.action === 'stage' ? change.worktree !== ' ' : ![' ', '?'].includes(change.index)))),
+                        && (input.action === 'stage' ? change.worktree !== ' ' : canUnstage(change)))),
             'Select changed files from the current snapshot.');
             if (input.action === 'commit') {
                 requireValue(typeof input.message === 'string' && input.message.trim() && input.message.length <= 12000
                     && !input.message.includes('\0'), 'Enter a nonempty commit message of at most 12,000 characters.');
-                requireValue(!current.activeOperation && !current.changes.some(change => change.index === 'U' || change.worktree === 'U'
-                    || ['AA', 'DD'].includes(change.index + change.worktree)),
+                requireValue(!current.activeOperation && !current.changes.some(conflicted),
                     'Finish the active Git operation and resolve conflicts before committing.');
                 requireValue(current.changes.some(change => ![' ', '?'].includes(change.index)), 'Stage changes before committing.');
             }
@@ -54,13 +59,15 @@ export function createRepositoryControl(projectRoot, reportError) {
             let current;
             try {
                 current = await control.snapshot();
-                requireValue(current.version === prepared.version, 'Repository changed. Refresh and retry.', 'STALE_REPOSITORY');
+                requireValue(current.version === prepared.version && current.commonDirectory === lease.identity,
+                    'Repository changed. Refresh and retry.', 'STALE_REPOSITORY');
             } catch (error) {
                 lease.release();
                 throw error;
             }
             const record = { id: randomUUID(), action: prepared.action, state: 'running' };
             operations.set(current.checkout, record);
+            if (prepared.action === 'commit') commitDrafts.set(current.checkout, prepared.message);
             const args = prepared.action === 'commit' ? ['commit', '-m', prepared.message]
                 : prepared.action === 'stage' ? ['add', '--all', '--pathspec-from-file=-', '--pathspec-file-nul']
                     : current.head.kind === 'unborn'
@@ -70,6 +77,7 @@ export function createRepositoryControl(projectRoot, reportError) {
                 input: prepared.action === 'commit' ? undefined : `${prepared.paths.join('\0')}\0`,
                 env: { GIT_EDITOR: 'false', GIT_SEQUENCE_EDITOR: 'false' }
             }).then(() => {
+                if (prepared.action === 'commit') commitDrafts.delete(current.checkout);
                 record.state = 'succeeded';
                 record.message = `${prepared.action} completed.`;
             }, async error => {
@@ -93,7 +101,8 @@ export function createRepositoryControl(projectRoot, reportError) {
         },
         snapshot: async () => {
             const snapshot = await readSnapshot();
-            return snapshot.state === 'available' ? { ...snapshot, operation: operations.get(snapshot.checkout) ?? null } : snapshot;
+            return snapshot.state === 'available' ? { ...snapshot, operation: operations.get(snapshot.checkout) ?? null,
+                commitDraft: commitDrafts.get(snapshot.checkout) ?? '' } : snapshot;
         }
     };
     async function readSnapshot() {
@@ -158,6 +167,8 @@ export function createRepositoryControl(projectRoot, reportError) {
                     digest.update(await runGit(file, ['rev-parse', 'HEAD']));
                     continue;
                 }
+                requireValue(info.isFile() || info.isSymbolicLink(),
+                    `Cannot safely read freshness for ${change.path}: unsupported file type. Use Git externally.`);
                 bytes += info.size;
                 requireValue(bytes <= 64 * 1024 * 1024,
                     'Changed content exceeds the 64 MiB freshness-check limit. Use Git externally for these changes.');

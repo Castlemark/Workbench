@@ -36,6 +36,10 @@ Blocked by: 02
   response acknowledges a running operation, not success. Poll every 500 ms
   only while an open panel observes a running operation; this is not general
   external-change auto-refresh (later tickets).
+- Retain the last submitted commit message per checkout while a commit is
+  running, failed or uncertain, so a fresh project view can restore it. Clear it
+  on success. Unsubmitted edits stay in the mounted view across mode changes
+  and panel closure; this is not durable draft storage across app restarts.
 - Preserve configured identity, hooks and signing; close subprocess stdin and
   disable invisible Git editor waits. Mutations have a 120-second timeout and
   1 MiB output bound. Interrupted/output-limited commands and commit failures
@@ -45,8 +49,10 @@ Blocked by: 02
   literal NUL-delimited path input; unborn unstage changes only the index.
   Conflict resolution stays external; staging is allowed but ordinary commit
   cannot substitute for recovery Continue/Abort actions in ticket 09.
+  Exclude unresolved conflicts from both individual Unstage and Unstage all;
+  resetting their index entries must not masquerade as conflict resolution.
 
-## Verification in progress
+## Verification
 
 - TDD at the already-approved authenticated HTTP/real-repository and Electron
   renderer seams. Focused HTTP cases cover mixed-content commits, same-status
@@ -62,3 +68,29 @@ Blocked by: 02
 - User-approved review baseline: `86522e6b5503c36bf39f22b59892fcfebdcdc63d`.
   This separate commit records the previously approved toolbar icon/motion
   refinements, not another implementation ticket.
+- Full Node suite: **464 pass, 1 fail, 2 skip**. The unchanged pre-existing
+  `a preview activation cannot finish after a reopen or reanchor` still fails
+  with `panel.matches is not a function` in preview code outside this ticket.
+- Full Electron suite: **all 19 journeys passed**. After review corrections,
+  all **12** repository-control HTTP cases and the desktop/side-tab panel journey
+  pass again, including conflict-safe Unstage, draft restoration after a fresh
+  navigation and reopening during action preparation.
+- Evidence retained outside the checkout in
+  `C:\Users\Marc\.copilot\session-state\b7dd2266-23df-4f7d-ba77-a64158705653\files\`:
+  `ticket-03-node-tests.log`, `ticket-03-renderer-tests.log`,
+  `ticket-03-focused-node-tests.log`.
+
+## Review
+
+Review of `5434eb6` against user-approved `86522e6`:
+
+- **Standards:** no findings.
+- **Spec:** one medium finding: Unstage could clear unresolved conflict index
+  entries without resolving the worktree. Added a failing HTTP regression, then
+  excluded conflict paths from backend and UI unstage eligibility. Regression
+  verifies the unmerged index entries remain intact.
+- Additional lifecycle checks preserve submitted drafts in replacement project
+  services and refresh operation progress when the panel reopens while
+  preparation is still pending. These passed at the approved seams.
+- General graph/file browsing, push, discard/clean, recovery controls and external
+  auto-refresh remain excluded from this ticket and assigned to later tickets.

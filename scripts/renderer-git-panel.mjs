@@ -18,20 +18,28 @@ async function run(desktopWindow) {
         let readError;
         let delayedRead;
         let preparedAction;
+        let preparationGate;
         let completeAction;
         const board = {
             getState: async () => ({ revision: 1, items: [], workflows: workflowCatalog,
                 projectWorkflows: [], references: {}, currentBranch: 'main' }),
             prepareRepositoryAction: async input => {
                 preparedAction = input;
+                if (preparationGate) {
+                    preparationGate.started();
+                    await preparationGate.result;
+                    preparationGate = undefined;
+                }
                 return { id: 'fixture-preparation' };
             },
             executeRepositoryAction: async () => {
                 const action = preparedAction.action;
                 const operation = { id: `operation-${response.version}`, action, state: 'running' };
-                response = { ...response, operation };
+                response = { ...response, operation,
+                    commitDraft: action === 'commit' ? preparedAction.message : response.commitDraft };
                 completeAction = error => {
                     response = { ...response, version: `${response.version}-next`,
+                        commitDraft: action === 'commit' && !error ? '' : response.commitDraft,
                         operation: { ...operation, state: error ? 'failed' : 'succeeded', message: error ?? 'Completed.' },
                         changes: error ? response.changes : action === 'commit' ? [] : response.changes.map(change =>
                             !preparedAction.paths || preparedAction.paths.includes(change.path)
@@ -80,6 +88,7 @@ async function run(desktopWindow) {
         assert.ok(await evaluate(`document.querySelector('#git-staged').textContent.includes('mixed.txt')`));
         assert.ok(await evaluate(`document.querySelector('#git-unstaged').textContent.includes('Untracked')`));
         assert.ok(await evaluate(`document.querySelector('#git-unstaged').textContent.includes('Conflicted')`));
+        assert.equal(await evaluate(`document.querySelector('#git-staged button[aria-label="Unstage conflict.txt"]')`), null);
         await evaluate(`document.querySelector('#git-message').value = 'Keep draft';
             document.querySelector('#git-message').dispatchEvent(new Event('input'))`);
         assert.equal(await evaluate(`document.querySelector('#git-commit').disabled`), true);
@@ -97,10 +106,19 @@ async function run(desktopWindow) {
         completeAction('Fixture hook rejected');
         await until(`document.querySelector('#git-operation-status').textContent.includes('Fixture hook rejected')`);
         assert.equal(await evaluate(`document.querySelector('#git-message').value`), 'Keep draft');
+        await window.loadURL(server.url);
+        await until(`document.querySelector('#project-branch')?.hidden === false`);
+        await evaluate(`document.querySelector('#project-branch').click()`);
+        await until(`document.querySelector('#git-message').value === 'Keep draft'`);
         await until(`!document.querySelector('#git-commit').disabled`);
+        const preparing = Promise.withResolvers();
+        const preparation = Promise.withResolvers();
+        preparationGate = { started: preparing.resolve, result: preparation.promise };
         await evaluate(`document.querySelector('#git-commit').click()`);
-        await until(`document.querySelector('#git-operation-status').textContent.includes('commit: running')`);
+        await preparing.promise;
         await evaluate(`document.querySelector('#git-close').click(); document.querySelector('#project-branch').click()`);
+        await until(`!document.querySelector('#git-panel').hasAttribute('aria-busy')`);
+        preparation.resolve();
         await until(`document.querySelector('#git-operation-status').textContent.includes('commit: running')`);
         completeAction();
         await until(`document.querySelector('#git-operation-status').textContent.includes('commit: succeeded')`);
