@@ -98,6 +98,15 @@ async function run(desktopWindow) {
         assert.ok(detailsLayout.bottom >= -0.5);
         assert.equal(await evaluate(`document.querySelector('#project-branch').getAttribute('aria-expanded')`), 'true');
         assert.equal(await evaluate(`document.activeElement.id`), 'git-heading');
+        const statusPlacement = await evaluate(`(() => {
+            const heading = document.querySelector('#git-heading').getBoundingClientRect();
+            const status = document.querySelector('#git-status').getBoundingClientRect();
+            return { sameRow: heading.top < status.bottom && status.top < heading.bottom,
+                statusRightOfHeading: status.left >= heading.right,
+                heading: heading.toJSON(), status: status.toJSON() };
+        })()`);
+        assert.ok(statusPlacement.sameRow && statusPlacement.statusRightOfHeading,
+            `Repository status is beside the Git heading: ${JSON.stringify(statusPlacement)}`);
         response = { ...response, changes: [{ index: 'M', worktree: 'M', path: 'mixed.txt' },
             { index: '?', worktree: '?', path: 'new.txt' }, { index: 'U', worktree: 'U', path: 'conflict.txt' }] };
         await evaluate(`document.querySelector('#git-refresh').click()`);

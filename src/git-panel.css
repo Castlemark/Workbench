@@ -11,7 +11,8 @@
 #dashboard[data-git-expanded] #git-panel { inline-size: 100%; }
 #dashboard[data-git-expanded] > .workspace { visibility: hidden; }
 .git-panel-toolbar { display: flex; align-items: center; gap: 8px; min-inline-size: 0; }
-.git-panel-toolbar h2 { margin: 0; margin-inline-end: auto; font-size: 18px; }
+.git-panel-toolbar h2 { margin: 0; font-size: 18px; }
+.git-panel-toolbar #git-status { margin-inline-end: auto; min-inline-size: 0; color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .git-panel-toolbar .quiet { padding: 6px 8px; }
 .git-panel-toolbar .quiet svg { display: block; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.5; }
 #git-maximize { display: grid; place-items: center; }

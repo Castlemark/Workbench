@@ -35,6 +35,7 @@
         <section id="git-panel" class="surface-reveal" aria-labelledby="git-heading" hidden>
             <div class="git-panel-toolbar">
                 <h2 id="git-heading" tabindex="-1">Git</h2>
+                <span id="git-status" role="status"></span>
                 <button id="git-refresh" type="button" class="quiet" aria-label="Refresh repository" title="Refresh repository">
                     <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M13.5 6a5.8 5.8 0 1 0 .1 4M13.5 2.5V6H10"/></svg>
                 </button>
@@ -45,7 +46,6 @@
                 <button id="git-close" type="button" class="dialog-close" aria-label="Close Git panel"><span class="icon-plus icon-close" aria-hidden="true"></span></button>
             </div>
             <div id="git-scroll" class="surface-scroll-body scroll-edge-fade" tabindex="0" role="region" aria-label="Repository details">
-                <p id="git-status" role="status"></p>
                 <section id="git-changes" aria-label="Pending changes" hidden>
                     <p id="git-operation-status" role="status"></p>
                     <div class="git-changes-heading"><h3>Staged</h3><button id="git-unstage-all" class="quiet" type="button">Unstage all</button></div>
