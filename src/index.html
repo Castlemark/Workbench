@@ -32,6 +32,23 @@
             <section id="active" aria-label="Active workflow"><div id="active-content"></div></section>
         </section>
         <p id="error" role="alert" hidden></p>
+        <section id="git-panel" class="surface-reveal" aria-labelledby="git-heading" hidden>
+            <div class="git-panel-toolbar">
+                <h2 id="git-heading" tabindex="-1">Git</h2>
+                <button id="git-refresh" type="button" class="quiet">Refresh</button>
+                <button id="git-maximize" type="button" class="quiet" aria-pressed="false">Maximize</button>
+                <button id="git-close" type="button" class="dialog-close" aria-label="Close Git panel"><span class="icon-plus icon-close" aria-hidden="true"></span></button>
+            </div>
+            <div id="git-scroll" class="surface-scroll-body scroll-edge-fade" tabindex="0" role="region" aria-label="Repository details">
+                <p id="git-status" role="status"></p>
+                <dl id="git-details" hidden>
+                    <dt>Checkout</dt><dd id="git-checkout"></dd>
+                    <dt>Shared Git directory</dt><dd id="git-common-directory"></dd>
+                    <dt>HEAD</dt><dd id="git-head"></dd>
+                    <dt>Git operation</dt><dd id="git-operation"></dd>
+                </dl>
+            </div>
+        </section>
     </main>
     <dialog id="document-overlay" aria-labelledby="ticket-title"></dialog>
     <dialog id="link-error-dialog" class="neutral-dialog surface-reveal" aria-labelledby="link-error-title" aria-describedby="link-error-message">

@@ -15,10 +15,12 @@ import { renderMarkdown } from './markdown.mjs';
 import { animateBlockSize, measureBlockSize, motionAllowed, onMotionChange } from './motion.mjs';
 import { attachTip, hideTip } from './tooltip.mjs';
 import { createRoadmapReview, createWorkflowCompletion } from './workflow-completion.mjs';
+import { installGitPanel } from './git-panel.mjs';
 
 const $ = selector => document.querySelector(selector);
 const token = $('meta[name="workbench-token"]').content;
 const request = createRequest(token);
+installGitPanel(request);
 const loadLinkedDocument = createDocumentLoader(request);
 installDocumentPreviews(loadLinkedDocument);
 installDocumentNavigation(request, loadLinkedDocument);
@@ -1128,8 +1130,8 @@ function applySnapshot(next, { background = false } = {}) {
     state = next;
     chat.updateTickets(next.items);
     const branch = $('#project-branch');
-    const branchName = next.currentBranch ?? 'Detached HEAD or Git unavailable';
-    branch.hidden = !Object.hasOwn(next, 'currentBranch');
+    const branchName = next.currentBranch ?? 'Repository';
+    branch.hidden = false;
     if (!branch.hidden && branch.title !== branchName) {
         branch.title = branchName;
         $('#project-branch-name').textContent = branchName;

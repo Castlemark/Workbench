@@ -13,6 +13,8 @@ function git(root, args, maxBuffer = 1024 * 1024, timeout = 5000) {
     });
 }
 
+export { git as runGit };
+
 async function workflowGit(root, args, message) {
     try {
         return (await git(root, args)).trim();

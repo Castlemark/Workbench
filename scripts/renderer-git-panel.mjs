@@ -1,0 +1,173 @@
+import assert from 'node:assert/strict';
+import { app, BrowserWindow } from 'electron';
+import { mkdtemp, rm } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { serveWorkbench } from '../src/server.mjs';
+import { workflowCatalog } from '../src/workflows.mjs';
+
+app.on('window-all-closed', () => {});
+
+async function run(desktopWindow) {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'workbench-panel-renderer-'));
+    let window, server;
+    try {
+        let response = { state: 'available', version: 'v1', checkout: root,
+            commonDirectory: path.join(root, '.git'), head: { kind: 'branch', branch: 'main', oid: 'abc123' },
+            refs: [], changes: [] };
+        let readError;
+        let delayedRead;
+        const board = {
+            getState: async () => ({ revision: 1, items: [], workflows: workflowCatalog,
+                projectWorkflows: [], references: {}, currentBranch: 'main' }),
+            getRepositorySnapshot: async () => {
+                if (delayedRead) {
+                    const read = delayedRead;
+                    delayedRead = undefined;
+                    read.started();
+                    return read.result;
+                }
+                if (readError) throw readError;
+                return response;
+            }
+        };
+        const errors = [];
+        server = await serveWorkbench(board, error => { errors.push(error); }, undefined,
+            { list: async () => ({ current: root, projects: [{ path: root, name: 'Fixture', available: true }] }) },
+            { desktopWindow, motionPreference: { load: async () => 'reduce' },
+                checkSetup: async () => ({ ready: true, authenticated: true, missingSkills: [] }) });
+        window = new BrowserWindow({ show: false, width: 1400, height: 900,
+            webPreferences: { backgroundThrottling: false } });
+        const contents = window.webContents;
+        const evaluate = source => contents.executeJavaScript(source);
+        const until = expression => evaluate(`new Promise((resolve, reject) => {
+            const end = Date.now() + 5000;
+            const poll = () => (${expression}) ? resolve() : Date.now() > end
+                ? reject(new Error(${JSON.stringify(expression)})) : setTimeout(poll, 20);
+            poll();
+        })`);
+        await window.loadURL(server.url);
+        await until(`document.querySelector('#project-branch')?.hidden === false`);
+        await evaluate(`document.querySelector('#project-branch').click()`);
+        await until(`document.querySelector('#git-panel')?.hidden === false`);
+        await until(`document.querySelector('#git-checkout')?.textContent === ${JSON.stringify(root)}`);
+        assert.equal(await evaluate(`document.querySelector('#project-branch').getAttribute('aria-expanded')`), 'true');
+        assert.equal(await evaluate(`document.activeElement.id`), 'git-heading');
+        const bounds = await evaluate(`(() => {
+            const panel = document.querySelector('#git-panel').getBoundingClientRect();
+            return { width: panel.width, top: panel.top, headerBottom: document.querySelector('header').getBoundingClientRect().bottom };
+        })()`);
+        assert.equal(bounds.width, 480);
+        assert.ok(bounds.top >= bounds.headerBottom);
+        await evaluate(`document.querySelector('#git-maximize').click()`);
+        assert.equal(await evaluate(`document.querySelector('#git-maximize').textContent`), 'Restore');
+        assert.ok(await evaluate(`document.querySelector('#git-panel').getBoundingClientRect().width === document.documentElement.clientWidth`));
+        await evaluate(`document.querySelector('#git-maximize').click()`);
+        assert.equal(await evaluate(`document.querySelector('#git-panel').getBoundingClientRect().width`), 480);
+        const context = await evaluate(`(() => {
+            const workspace = document.querySelector('.workspace');
+            workspace.dataset.fixtureSelection = 'preserve-me';
+            const scroll = document.querySelector('#git-scroll');
+            const content = document.createElement('p');
+            content.textContent = 'Details '.repeat(4000);
+            scroll.append(content); scroll.scrollTop = scroll.scrollHeight;
+            return scroll.scrollTop;
+        })()`);
+        assert.ok(context > 0, 'Repository details must have a real scroll position to preserve');
+        await evaluate(`document.querySelector('#git-maximize').click()`);
+        await until(`document.querySelector('#git-panel').getBoundingClientRect().width === document.documentElement.clientWidth`);
+        await evaluate(`document.querySelector('#git-maximize').click()`);
+        assert.equal(await evaluate(`document.querySelector('#git-scroll').scrollTop`), context);
+        assert.equal(await evaluate(`document.querySelector('.workspace').dataset.fixtureSelection`), 'preserve-me');
+        readError = new Error('Fixture disk unavailable');
+        await evaluate(`document.querySelector('#git-refresh').click()`);
+        await until(`document.querySelector('#git-status').textContent.includes('Fixture disk unavailable')`);
+        assert.equal(await evaluate(`document.querySelector('#git-details').hidden`), true);
+        readError = undefined;
+        response = { state: 'unavailable', reason: 'missing-git', message: 'Git is not installed or is not available on PATH.' };
+        await evaluate(`document.querySelector('#git-refresh').click()`);
+        await until(`document.querySelector('#git-status').textContent.includes('Git is not installed')`);
+        response = { state: 'available', version: 'v2', checkout: root,
+            commonDirectory: path.join(root, '.git'), head: { kind: 'unborn', branch: 'topic', oid: null } };
+        await evaluate(`document.querySelector('#git-refresh').click()`);
+        await until(`document.querySelector('#git-head').textContent === 'topic (no commits yet)'`);
+        assert.equal(await evaluate(`document.querySelector('#git-details').hidden`), false);
+        assert.equal(errors.length, 1);
+        await evaluate(`(() => {
+            const fetch = window.fetch;
+            window.pendingRequests = 0;
+            window.observedHeads = [];
+            new MutationObserver(() => window.observedHeads.push(document.querySelector('#git-head').textContent))
+                .observe(document.querySelector('#git-head'), { childList: true });
+            window.fetch = async (...args) => {
+                window.pendingRequests++;
+                try { return await fetch(...args); } finally { window.pendingRequests--; }
+            };
+        })()`);
+        const started = Promise.withResolvers();
+        const delayed = Promise.withResolvers();
+        delayedRead = { started: started.resolve, result: delayed.promise };
+        await evaluate(`document.querySelector('#git-refresh').click()`);
+        await started.promise;
+        await evaluate(`document.querySelector('#git-close').click(); document.querySelector('#project-branch').click()`);
+        delayed.resolve({ ...response, head: { kind: 'branch', branch: 'stale-branch', oid: 'old' } });
+        await until(`window.pendingRequests === 0`);
+        await until(`document.querySelector('#git-status').textContent === 'Repository ready.'`);
+        assert.equal(await evaluate(`document.querySelector('#git-head').textContent`), 'topic (no commits yet)');
+        assert.equal(await evaluate(`window.observedHeads.includes('stale-branch')`), false);
+        await evaluate(`document.querySelector('#git-close').click()`);
+        assert.equal(await evaluate(`document.querySelector('#git-panel').hidden`), true);
+        assert.equal(await evaluate(`document.activeElement.id`), 'project-branch');
+        window.setSize(600, 900);
+        await evaluate(`document.querySelector('#project-branch').click()`);
+        await until(`document.querySelector('#git-panel').getBoundingClientRect().width === document.documentElement.clientWidth`);
+        assert.equal(await evaluate(`document.querySelector('#git-maximize').hidden`), true);
+        assert.equal(await evaluate(`document.querySelector('.workspace').inert`), true);
+        for (const appearance of ['light', 'dark']) {
+            for (const contrast of ['system', 'high']) {
+                await evaluate(`document.documentElement.dataset.appearance = '${appearance}';
+                    document.documentElement.dataset.contrast = '${contrast}'`);
+                const ratio = await evaluate(`(() => {
+                    const luminance = color => {
+                        const rgb = color.match(/[\\d.]+/g).slice(0, 3).map(Number).map(value => value / 255)
+                            .map(value => value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4);
+                        return rgb[0] * 0.2126 + rgb[1] * 0.7152 + rgb[2] * 0.0722;
+                    };
+                    const text = luminance(getComputedStyle(document.querySelector('#git-status')).color);
+                    const background = luminance(getComputedStyle(document.querySelector('#git-panel')).backgroundColor);
+                    return (Math.max(text, background) + 0.05) / (Math.min(text, background) + 0.05);
+                })()`);
+                assert.ok(ratio >= 4.5, `${appearance}/${contrast} status contrast ${ratio}`);
+            }
+        }
+        window.setSize(360, 800);
+        await until(`document.querySelector('#git-panel').getBoundingClientRect().width === document.documentElement.clientWidth`);
+        assert.equal(await evaluate(`(() => {
+            const panel = document.querySelector('#git-panel').getBoundingClientRect();
+            return ['git-refresh', 'git-close'].every(id => {
+                const button = document.getElementById(id).getBoundingClientRect();
+                return button.left >= panel.left && button.right <= panel.right;
+            });
+        })()`), true);
+        await evaluate(`document.querySelector('#git-panel').dispatchEvent(new KeyboardEvent('keydown',
+            { key: 'Escape', bubbles: true, cancelable: true }))`);
+        assert.equal(await evaluate(`document.querySelector('#git-panel').hidden`), true);
+        await evaluate(`document.documentElement.dataset.motionPreference = 'system';
+            document.querySelector('#project-branch').click()`);
+        await until(`!document.querySelector('#git-panel').hidden`);
+        await evaluate(`document.querySelector('#git-close').click()`);
+        await until(`document.querySelector('#git-panel').hidden`);
+        console.log(`Git panel journey passed: ${desktopWindow ? 'desktop' : 'side tab'}`);
+    } finally {
+        window?.destroy();
+        await server?.close();
+        await rm(root, { recursive: true, force: true });
+    }
+}
+
+app.whenReady().then(async () => {
+    for (const desktop of [true, false]) await run(desktop);
+}).catch(error => {
+    console.error(error);
+    process.exitCode = 1;
+}).finally(() => app.exit(process.exitCode ?? 0));

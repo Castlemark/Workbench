@@ -9,6 +9,7 @@ import { claimWayfinderTicket, claimWayfinderResearchTicket, eligibleWayfinderTi
     readProjectDocument, recordWayfinderResearchResult, failWayfinderResearch, scanProjectWorkflows, withWayfinderLock } from './project-workflows.mjs';
 import { dashboardItems, isTrackerFolder, linkProjects } from './dashboard-projection.mjs';
 import { createDashboardStorage } from './dashboard-storage.mjs';
+import { createRepositoryControl } from './repository-control.mjs';
 import { evidenceFields, wayfinderFinishBlocker } from './insights.mjs';
 import { commitRoadmapCreation, commitWorkflowRecords, createWorkflowBranch, currentWorkflowBranch, deliverWorkflowBranch, gitActivity,
     prepareRoadmapCreation, roadmapBranch, referencedPaths, repositoryWebUrl, workingTreeFiles } from './git.mjs';
@@ -190,6 +191,7 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
     reportError = error => console.error('[workbench]', error) } = {}) {
     const storage = createDashboardStorage(file, { format: stateFormat, validate, migrate, lockWaitMs });
     const { read, locked, commit } = storage;
+    const repository = createRepositoryControl(projectRoot);
     const decisionEvents = trackDecisionEvents(recordParallelEvent, reportError);
     const decisions = createDecisionLifecycle({
         scan, commit, clearJournal: folder => clearWayfinderJournal(projectRoot, folder),
@@ -1746,5 +1748,5 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
     return { initialize, ownsSession, getState, getRoadmapItems, roadmapCreationRestriction, createWork, freestyleConversation, restartFreestyle, sendFreestyle, startStep, confirmStep, completeStep, submitWayfinderResult, submitWayfinderResearchResult, chartWayfinderResearch, interruptWayfinderResearch, inspectWayfinderRecovery, clearRolledBackWayfinderJournal, recoverRejectedWayfinderClaim,
         restoreChat, choosePath, finishWorkflow, proposeWayfinderRoadmap, saveWayfinderRoadmap,
         workflowDelivery, workflowDeliveryMode: loadDeliveryMode, setWorkflowDeliveryMode, allowRetry, closeWork, getDocument,
-        updateContext, updateOutcomeNotes, getGitActivity, listProjectFiles, getProjectAttachment };
+        updateContext, updateOutcomeNotes, getGitActivity, getRepositorySnapshot: repository.snapshot, listProjectFiles, getProjectAttachment };
 }

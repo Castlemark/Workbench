@@ -140,8 +140,19 @@ Switching while an agent is busy asks for confirmation, because live sessions ar
 released (their chat history is kept). **File › Reveal Project** opens the current
 checkout.
 
-The Git branch label in the header shows the current checkout and updates with
-the dashboard. It shows **Detached HEAD** when no branch is checked out.
+Click the Git branch in the header to open the **Git panel** on the right.
+The label falls back to **Repository** when no branch name is available.
+The panel identifies the selected project's enclosing checkout, shared Git
+directory, branch or detached/unborn HEAD, and any Git recovery operation.
+Missing Git and non-repositories have explicit unavailable states; **Refresh**
+re-reads local repository state and retries failed reads without network access.
+
+The side panel is 480 pixels wide. **Maximize** fills the dashboard beneath
+the header; **Restore** returns to side mode. Windows narrower than 1,000 pixels
+use the expanded layout automatically. Close with the header branch, **Close**,
+or Escape from inside the panel; focus returns to the header branch without
+changing the active workflow. This initial panel is read-only: the commit graph,
+file browser and Git actions are not available yet.
 
 The workflow and chat dropdowns support keyboard navigation. Foldable sections
 animate by default and switch instantly when reduced motion is enabled.

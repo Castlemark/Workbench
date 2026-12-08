@@ -1,0 +1,27 @@
+#project-branch { -webkit-app-region: no-drag; border-color: transparent; background: transparent; }
+#project-branch:hover, #project-branch[aria-expanded="true"] { background: var(--surface-hover); color: var(--text); }
+#dashboard[data-git-open] { padding-inline-end: 518px; }
+#git-panel:not([hidden]) {
+    position: fixed; position-anchor: --workbench-header; inset-block-start: anchor(bottom); inset-block-end: 0;
+    inset-inline-end: 0; inline-size: 480px; max-inline-size: 100%; z-index: 20;
+    display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 12px; padding: 16px;
+    border-inline-start: 1px solid var(--line); background: var(--surface); color: var(--text);
+    --surface-hidden-transform: translateX(24px);
+}
+#dashboard[data-git-expanded] #git-panel { inline-size: 100%; }
+#dashboard[data-git-expanded] > .workspace { visibility: hidden; }
+.git-panel-toolbar { display: flex; align-items: center; gap: 8px; min-inline-size: 0; }
+.git-panel-toolbar h2 { margin: 0; margin-inline-end: auto; font-size: 18px; }
+.git-panel-toolbar .quiet { padding: 6px 8px; }
+#git-scroll { min-inline-size: 0; }
+#git-details { margin: 12px 0; }
+#git-details dt { color: var(--muted); font-size: 12px; margin-block-start: 16px; }
+#git-details dd { margin: 4px 0 0; overflow-wrap: anywhere; font-size: 13px; }
+#git-status { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+@container workbench-motion style(--motion: full) {
+    #git-panel { transition: inline-size var(--fold-duration) var(--fold-easing); }
+}
+@media (max-width: 999px) {
+    #dashboard[data-git-open] { padding-inline-end: 16px; }
+    #git-panel { padding: 12px; }
+}

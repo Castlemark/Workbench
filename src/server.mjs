@@ -23,6 +23,8 @@ const assets = {
     '/overlay-position.mjs': ['overlay-position.mjs', 'text/javascript; charset=utf-8'],
     '/vendor/markdown-it.mjs': ['vendor/markdown-it.mjs', 'text/javascript; charset=utf-8'],
     '/client.mjs': ['client.mjs', 'text/javascript; charset=utf-8'],
+    '/git-panel.mjs': ['git-panel.mjs', 'text/javascript; charset=utf-8'],
+    '/git-panel.css': ['git-panel.css', 'text/css; charset=utf-8'],
     '/renderer-request.mjs': ['renderer-request.mjs', 'text/javascript; charset=utf-8'],
     '/settings.mjs': ['settings.mjs', 'text/javascript; charset=utf-8'],
     '/download-card.mjs': ['download-card.mjs', 'text/javascript; charset=utf-8'],
@@ -457,6 +459,10 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
                 } } : {})
             };
             const queryReads = board ? {
+                '/api/repository': () => {
+                    requireValue(!url.search, 'Repository snapshots do not accept parameters.');
+                    return board.getRepositorySnapshot();
+                },
                 '/api/freestyle/conversation': () => board.freestyleConversation(parameter('workId', 'Provide exactly one work item.')),
                 '/api/agent/catalog': () => hub.catalog({ includePricing: url.searchParams.get('pricing') !== 'deferred' }),
                 '/api/settings/workflow-delivery': async () => ({ mode: await board.workflowDeliveryMode?.() ?? 'pr' }),
