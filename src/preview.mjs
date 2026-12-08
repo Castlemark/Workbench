@@ -69,10 +69,12 @@ export function suppressPreviewFocus(anchor) {
 function installPreviewDismissal() {
     document.addEventListener('keydown', event => {
         if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return;
-        const surface = event.target instanceof Element && event.target.closest(':modal, :popover-open');
-        if (!surface && document.querySelector(':modal, :popover-open')) return;
+        let surface = event.target instanceof Element && event.target.closest(':modal, :popover-open');
+        if (anchoredPreviews.has(surface)) surface = surface.parentElement?.closest(':modal, :popover-open');
+        if (!surface && [...document.querySelectorAll(':modal, :popover-open')]
+            .some(candidate => !anchoredPreviews.has(candidate) && candidate.getAttribute('role') !== 'tooltip')) return;
         for (const [panel, dismiss] of [...anchoredPreviews].reverse()) {
-            if (panel.hidden || panel.closest(':modal, :popover-open') !== (surface || null)) continue;
+            if (panel.hidden || panel.parentElement?.closest(':modal, :popover-open') !== (surface || null)) continue;
             event.preventDefault();
             dismiss();
             break;
@@ -101,6 +103,7 @@ export function createAnchoredPreview(panel, { onHide, closeDelay } = {}) {
         const previous = anchor;
         anchor = null;
         previewOrigins.delete(panel);
+        if (panel.matches(':popover-open')) panel.hidePopover();
         panel.hidden = true;
         onHide?.(previous);
     }
@@ -124,6 +127,9 @@ export function createAnchoredPreview(panel, { onHide, closeDelay } = {}) {
     document.addEventListener('close', event => {
         if (event.target.contains(panel)) hide();
     }, true);
+    document.addEventListener('toggle', event => {
+        if (event.newState === 'closed' && event.target !== panel && event.target.contains(panel)) hide();
+    }, true);
     return {
         get anchor() { return anchor; },
         setAnchor(next) {
@@ -140,6 +146,7 @@ export function createAnchoredPreview(panel, { onHide, closeDelay } = {}) {
 
 export function installDocumentPreviews(loadDocument) {
     const { panel, eyebrow, title, titleRow, meta, body } = previewPanel('document-preview');
+    panel.popover = 'manual';
     panel.classList.add('surface-reveal', 'surface-fade');
     panel.hidden = true;
     const open = document.createElement('a');
@@ -179,6 +186,7 @@ export function installDocumentPreviews(loadDocument) {
         link.setAttribute('aria-describedby', panel.id);
         const host = link.closest(':modal, :popover-open') ?? document.body;
         if (panel.parentElement !== host) {
+            if (panel.matches(':popover-open')) panel.hidePopover();
             host.append(panel);
         }
         eyebrow.textContent = `PREVIEW / ${documentKind(target)}`;
@@ -187,6 +195,7 @@ export function installDocumentPreviews(loadDocument) {
         open.href = link.href;
         body.textContent = 'Loading preview...';
         panel.hidden = false;
+        if (!panel.matches(':popover-open')) panel.showPopover({ source: link });
         body.scrollTop = 0;
         place();
         const result = await loadDocument(target, { preview: true });

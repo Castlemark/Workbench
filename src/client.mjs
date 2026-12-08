@@ -1068,7 +1068,7 @@ $('#new-work-button').onclick = openNewWork;
 $('#new-work-close').onclick = () => { $('#new-work-dialog').close(); };
 $('#new-work-dialog').addEventListener('close', () => { roadmapRequestId++; });
 $('#new-work-dialog').addEventListener('keydown', event => {
-    if (event.key === 'Escape' && !event.target.matches('select:open, select:open option')) {
+    if (event.key === 'Escape' && !event.defaultPrevented && !event.target.matches('select:open, select:open option')) {
         event.preventDefault();
         $('#new-work-dialog').close();
     }

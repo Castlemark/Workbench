@@ -1874,9 +1874,12 @@ async function checkRoadmapScrollFades(contents) {
 }
 
 async function checkRoadmapPicker(contents) {
+    await contents.debugger.sendCommand('Emulation.setDeviceMetricsOverride', {
+        width: 1400, height: 900, deviceScaleFactor: 0, mobile: false
+    });
     roadmapItems = [
         { id: 'first', title: 'Repeat', context: 'First item details.' },
-        { id: 'second', title: 'Repeat', context: 'Second item details.\n\n### Nested detail\n\n```md\n## not an item\n```\n' }
+        { id: 'second', title: 'Repeat', context: 'Second item details. [Ticket](.scratch/fixture/issues/heading.md)\n\n### Nested detail\n\n```md\n## not an item\n```\n' }
     ];
     const creates = createWorkCalls;
     roadmapRestriction = 'Cannot create from the roadmap on a detached or unnamed Git branch. The roadmap is still available for reference; create the work item manually.';
@@ -1942,8 +1945,48 @@ async function checkRoadmapPicker(contents) {
     assert.match(preview.html, /<h3>Nested detail<\/h3>/);
     assert.deepEqual(preview.pressed, ['false', 'true']);
     assert.deepEqual([preview.title, preview.context], ['Repeat', roadmapItems[1].context]);
+    await contents.executeJavaScript(`document.querySelector('#roadmap-preview a').focus()`);
+    await until(`!document.querySelector('#document-preview').hidden &&
+        document.querySelector('#document-preview article').textContent.includes('Tracker instructions.')`);
+    const previewHit = await contents.executeJavaScript(`(() => {
+        const panel = document.querySelector('#document-preview');
+        const rect = panel.getBoundingClientRect();
+        const x = rect.right - 12, y = rect.top + 20;
+        const hit = document.elementFromPoint(x, y);
+        return { right: rect.right, dialogRight: document.querySelector('#new-work-dialog').getBoundingClientRect().right,
+            visible: rect.right <= innerWidth && rect.bottom <= innerHeight && (hit === panel || panel.contains(hit)) };
+    })()`);
+    assert.ok(previewHit.right > previewHit.dialogRight && previewHit.visible,
+        `The document preview remains visible and interactive beyond the creation dialog: ${JSON.stringify(previewHit)}`);
+    await contents.executeJavaScript(`document.querySelector('#document-preview .preview-fullscreen').focus()`);
+    await inputControls(contents).escape();
+    const dismissal = await contents.executeJavaScript(`({
+        hidden: document.querySelector('#document-preview').hidden,
+        dialogOpen: document.querySelector('#new-work-dialog').open,
+        restored: document.activeElement === document.querySelector('#roadmap-preview a'),
+        active: document.activeElement.outerHTML.slice(0, 200)
+    })`);
+    assert.ok(dismissal.hidden && dismissal.dialogOpen && dismissal.restored,
+        `Escape dismisses the preview and restores focus without closing the creation dialog: ${JSON.stringify(dismissal)}`);
+    await contents.executeJavaScript(`document.querySelector('#roadmap-preview a').blur()`);
+    await contents.executeJavaScript(`(async () => {
+        const { attachTip } = await import('/tooltip.mjs');
+        const close = document.querySelector('#new-work-close');
+        close.dataset.tip = 'A long tooltip in the creation dialog that extends past the edge of its scrolling surface.';
+        attachTip(close);
+        close.focus();
+    })()`);
+    assert.ok(await contents.executeJavaScript(`(() => {
+        const tip = document.querySelector('#workbench-tooltip');
+        const dialog = document.querySelector('#new-work-dialog');
+        return tip.matches(':popover-open') && dialog.contains(tip)
+            && tip.getBoundingClientRect().right > dialog.getBoundingClientRect().right;
+    })()`), 'Tooltips in the scrolling dialog use the top layer beyond its edge');
+    await contents.executeJavaScript(`document.querySelector('#new-work-close').blur();
+        delete document.querySelector('#new-work-close').dataset.tip`);
     await contents.executeJavaScript(`document.querySelector('#new-work-close').click()`);
     await until(`!document.querySelector('#new-work-dialog').open`);
+    await contents.debugger.sendCommand('Emulation.clearDeviceMetricsOverride');
     assert.deepEqual(await contents.executeJavaScript(`[
         document.querySelector('#title').value,
         document.querySelector('#context').value

@@ -16,6 +16,7 @@
 .speech-bubble[data-wedge="left"]::before { left: calc(var(--wedge-height) / -2 - var(--wedge-width) / 2); }
 .speech-bubble[data-wedge="left"]::after { left: calc(1px + var(--wedge-height) / -2 - var(--wedge-width) / 2); }
 .document-preview { --preview-background: var(--popover-surface); position: fixed; z-index: 20; display: flex; flex-direction: column; width: min(560px, calc(100vw - 16px)); max-height: min(60vh, 520px); }
+.document-preview[popover] { inset: auto; margin: 0; color: inherit; }
 .document-preview[hidden] { display: none; }
 :is(#diff-preview, #subagent-preview) { inset: auto; margin: 0; color: inherit; }
 :is(#diff-preview, #subagent-preview):not(:popover-open) { display: none; }

@@ -11,7 +11,14 @@ export function showTip(target) {
         tip = document.createElement('div');
         tip.id = 'workbench-tooltip';
         tip.className = 'progress-tip speech-bubble';
+        tip.popover = 'manual';
         tip.setAttribute('role', 'tooltip');
+        document.addEventListener('close', event => {
+            if (event.target.contains(tip)) hideTip();
+        }, true);
+        document.addEventListener('toggle', event => {
+            if (event.newState === 'closed' && event.target !== tip && event.target.contains(tip)) hideTip();
+        }, true);
         document.addEventListener('keydown', event => {
             if (event.key === 'Escape') {
                 hideTip();
@@ -29,6 +36,7 @@ export function showTip(target) {
     }
     tip.textContent = target.dataset.tip;
     tip.hidden = false;
+    tip.showPopover({ source: target });
     positionOverlay(tip, target, { sides: ['above', 'below'], offset: 13, inset: 18, align: 'center' });
 }
 
@@ -42,6 +50,7 @@ export function hideTip(target = anchor) {
     } else {
         anchor.removeAttribute('aria-describedby');
     }
+    if (tip.matches(':popover-open')) tip.hidePopover();
     tip.hidden = true;
     anchor = undefined;
 }

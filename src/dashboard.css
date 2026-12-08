@@ -49,6 +49,7 @@
 .progress-bar > :last-child > .segment:last-child { border-top-right-radius: var(--segment-end-radius); border-bottom-right-radius: var(--segment-end-radius); }
 .progress-bar .segment:hover { filter: brightness(1.35); }
 .progress-tip { --bubble-bg: var(--popover-surface); --bubble-border: var(--overlay-border); position: fixed; z-index: 30; max-width: min(420px, calc(100vw - 16px)); padding: 5px 9px; border: 1px solid var(--overlay-border); border-radius: 6px; background: var(--popover-surface); color: var(--text); font-size: 12px; line-height: 1.4; overflow-wrap: anywhere; box-shadow: 0 6px 18px #0009; pointer-events: none; }
+.progress-tip[popover] { inset: auto; margin: 0; }
 .segment { background: var(--ticket-status-color, light-dark(var(--line), #343442)); }
 .segment.done { --ticket-status-color: var(--success); }
 :is(.segment, .count, .frontier-group).active { --ticket-status-color: var(--info); }

@@ -343,8 +343,13 @@ navigation that did not originate from a renderer link.
 
 Anchored previews share hover timing, ownership, and dismissal. Escape closes
 the topmost anchored preview in the active surface, and previews fade without
-moving their anchors (or appear instantly with reduced motion). A preview
-renders in the link's active dialog or popover. Dismissing or reanchoring it
+moving their anchors (or appear instantly with reduced motion). Document
+previews and tooltips use manual top-layer popovers hosted in the anchor's
+active dialog or popover. Use the same approach for anchored overlays that
+must extend beyond a scrollable modal or popover: merely appending a fixed
+element to that surface can still clip it. Keep ownership, focus restoration,
+Escape handling and cleanup tied to the originating surface.
+Dismissing or reanchoring a document preview
 invalidates both its pending content and any pending fullscreen open. The
 viewer keeps Back outside the document scroller. When opened from modal chat,
 it renders above the chat so Back preserves the session, draft, transcript,
