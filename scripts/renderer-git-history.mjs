@@ -82,6 +82,22 @@ async function run(desktopWindow) {
             { text: 'main', icon: '#git-branch-icon', current: true },
             { text: 'origin/main', icon: '#git-branch-icon', current: false }
         ]);
+        const headMarker = await evaluate(`(() => {
+            const head = document.querySelector('#git-history circle[data-vertex="${merge}"]');
+            const other = document.querySelector('#git-history circle[data-vertex="${topic}"]');
+            const marker = document.querySelector('#git-history [data-commit="${merge}"] .git-history-head-marker');
+            return { headRadius: Number(head.getAttribute('r')), otherRadius: Number(other.getAttribute('r')),
+                headFill: getComputedStyle(head).fill, headStroke: getComputedStyle(head).stroke,
+                markerBeforeBranch: marker?.nextElementSibling?.classList.contains('git-history-ref-current'),
+                markerColor: marker && getComputedStyle(marker).borderTopColor,
+                hidden: marker?.getAttribute('aria-hidden') };
+        })()`);
+        assert.ok(headMarker.headRadius > headMarker.otherRadius);
+        assert.notEqual(headMarker.headFill, headMarker.headStroke);
+        assert.equal(headMarker.markerBeforeBranch, true);
+        assert.equal(headMarker.markerColor, headMarker.headStroke);
+        assert.equal(headMarker.hidden, 'true');
+        assert.equal(await evaluate(`document.querySelectorAll('#git-history .git-history-head-marker').length`), 1);
         assert.ok(await evaluate(`document.querySelector('#git-history [data-commit="${merge}"]').textContent.includes('tags/v1')`));
         assert.ok(!(await evaluate(`document.querySelector('#git-history').textContent.includes('refs/agents/')`)));
         assert.ok(await evaluate(`document.querySelector('#git-history').textContent.includes('stash@{0}:')`));
@@ -106,8 +122,9 @@ async function run(desktopWindow) {
                         return .2126 * channels[0] + .7152 * channels[1] + .0722 * channels[2];
                     };
                     const background = luminance(getComputedStyle(document.querySelector('#git-history')).backgroundColor);
-                    return Array.from(document.querySelectorAll('#git-history circle'), circle => {
-                        const foreground = luminance(getComputedStyle(circle).fill);
+                    return Array.from(document.querySelectorAll('#git-history circle[data-vertex]'), circle => {
+                        const style = getComputedStyle(circle);
+                        const foreground = luminance(circle.classList.contains('git-history-head') ? style.stroke : style.fill);
                         return (Math.max(foreground, background) + .05) / (Math.min(foreground, background) + .05);
                     });
                 })()`);
@@ -158,6 +175,8 @@ async function run(desktopWindow) {
         await until(`document.querySelector('#git-panel').getBoundingClientRect().width === document.documentElement.clientWidth`);
         await git('checkout', '--detach', '-q');
         await until(`document.querySelector('#git-history [role="option"]').getAttribute('aria-label').includes('HEAD (detached)')`);
+        assert.ok(await evaluate(`document.querySelector('#git-history circle[data-vertex].git-history-head') !== null`));
+        assert.equal(await evaluate(`document.querySelectorAll('#git-history .git-history-head-marker').length`), 1);
         const linked = path.join(root, '.git', 'history-linked');
         await git('worktree', 'add', '-q', '-b', 'linked-history', linked);
         server.setProject(createWorkbench(path.join(root, '.git', 'linked-state.json'), assert.fail, { projectRoot: linked }));

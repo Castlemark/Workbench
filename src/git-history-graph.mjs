@@ -6,6 +6,7 @@ export function mountGraph(container, { onSelect = () => {} } = {}) {
     let lanes = 1;
     let complete = true;
     let badges = new Map();
+    let headOid;
     const rowHeight = 32;
     const namespace = 'http://www.w3.org/2000/svg';
     const svg = document.createElementNS(namespace, 'svg');
@@ -73,7 +74,8 @@ export function mountGraph(container, { onSelect = () => {} } = {}) {
             circle.dataset.vertex = commit.id;
             circle.setAttribute('cx', String(x));
             circle.setAttribute('cy', String(y));
-            circle.setAttribute('r', '4');
+            circle.setAttribute('r', commit.id === headOid ? '6' : '4');
+            if (commit.id === headOid) circle.classList.add('git-history-head');
             circle.style.setProperty('--git-lane-hue', `${(250 + commit.lane * 137.50776405003785) % 360}deg`);
             svg.append(circle);
             const row = document.createElement('button');
@@ -85,6 +87,12 @@ export function mountGraph(container, { onSelect = () => {} } = {}) {
             subject.className = 'git-history-subject';
             subject.textContent = commit.subject || '(no subject)';
             for (const ref of names) {
+                if (ref.current) {
+                    const marker = document.createElement('span');
+                    marker.className = 'git-history-head-marker';
+                    marker.setAttribute('aria-hidden', 'true');
+                    row.append(marker);
+                }
                 const badge = document.createElement('span');
                 badge.className = 'git-history-ref';
                 if (ref.branch) {
@@ -174,6 +182,7 @@ export function mountGraph(container, { onSelect = () => {} } = {}) {
         },
         metadata({ refs = [], stashes = [], head, complete: done = true } = {}) {
             complete = done;
+            headOid = head?.oid;
             badges = new Map();
             const add = (id, ref) => {
                 if (!id) return;
@@ -195,7 +204,7 @@ export function mountGraph(container, { onSelect = () => {} } = {}) {
             }
             if (head?.oid && (!head.branch || !(badges.get(head.oid) ?? []).some(ref => ref.current))) {
                 const label = head.branch ? `HEAD: ${head.branch}` : 'HEAD (detached)';
-                add(head.oid, { label, display: label });
+                add(head.oid, { label, display: label, current: true });
             }
             render();
         },

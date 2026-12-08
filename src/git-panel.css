@@ -84,9 +84,11 @@
 }
 .git-history-canvas > svg path { stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; }
 .git-history-canvas > svg circle { fill: currentColor; stroke: var(--canvas); }
+.git-history-canvas > svg circle.git-history-head { fill: var(--canvas); stroke: currentColor; stroke-width: 2; }
 @media (forced-colors: active) {
     .git-history-canvas > svg :is(path, circle) { color: CanvasText; }
     .git-history-canvas > svg circle { stroke: Canvas; }
+    .git-history-canvas > svg circle.git-history-head { fill: Canvas; stroke: CanvasText; }
 }
 .git-history-continuation { stroke-dasharray: 3 3; }
 .git-history-canvas button {
@@ -99,6 +101,10 @@
 .git-history-ref { display: inline-flex; align-items: center; flex: none; overflow: hidden; border: 1px solid var(--control-border); border-radius: 4px; background: var(--surface); }
 .git-history-ref-name { padding-inline: 4px; }
 .git-history-ref-current .git-history-ref-name { font-weight: 700; }
+.git-history-head-marker {
+    flex: none; inline-size: 12px; block-size: 12px; border: 2px solid;
+    border-radius: 50%; color: light-dark(oklch(52% .16 var(--git-lane-hue)), oklch(78% .16 var(--git-lane-hue)));
+}
 .git-history-ref-icon {
     display: grid; place-items: center; align-self: stretch; padding-inline: 3px;
     background: light-dark(oklch(52% .16 var(--git-lane-hue)), oklch(78% .16 var(--git-lane-hue)));
@@ -107,6 +113,7 @@
 .git-history-ref-icon svg { width: 14px; height: 14px; }
 @media (forced-colors: active) {
     .git-history-ref-icon { background: CanvasText; color: Canvas; }
+    .git-history-head-marker { color: CanvasText; }
 }
 .git-history-subject { overflow: hidden; text-overflow: ellipsis; }
 .git-history-hash { margin-inline-start: auto; font-family: monospace; color: var(--muted); }

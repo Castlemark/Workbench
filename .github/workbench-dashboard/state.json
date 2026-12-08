@@ -1,7 +1,7 @@
 {
   "format": "workbench-dashboard",
   "version": 2,
-  "revision": 381,
+  "revision": 385,
   "items": [
     {
       "id": "6507286d-4dbe-4813-af45-c872ca1dee2e",
@@ -774,7 +774,7 @@
       "id": "50a1f0cb-1a0f-4a2b-9849-8dbb017b3682",
       "workflow": "feature",
       "title": "Add a Git control side panel",
-      "updatedAt": "2026-12-08T13:35:02.190Z",
+      "updatedAt": "2026-12-08T16:26:55.645Z",
       "context": "Show the repository tree and pending changes, and let users commit and push from the panel. Let users expand the panel to full screen. Show a git tree. The side panel should appear on the right when clicking on the branch on the header. I'd like the side panel to have the same UI/UX as https://github.com/mhutchie/vscode-git-graph, even though it's a vs code extension\n\n",
       "currentStepId": "implement",
       "history": [
@@ -807,10 +807,16 @@
           "nextStepId": "implement",
           "confirmedAt": "2026-12-08T13:34:48.568Z",
           "notes": "Completed exactly ticket 02: issues/02-open-git-panel.md.\nStatus: resolved on git-side-panel.\nCommits: cf81a8c (implementation), bf2bd4e (compatibility correction), e77baaf853059c5842c2817efb4fc12ec75400ea (resolution).\n\nRead spec.md and ticket 02 for contracts and evidence. Panel is 480 CSS px wide; below 1,000 px it expands beneath the header. Shared authenticated GET /api/repository discovers canonical checkout/common-directory/worktree identities and exposes read-only snapshots. Snapshot versions describe observed metadata/status/refs, not file-byte safety; later mutation tickets must revalidate exact targets.\n\nVerification: four HTTP integration cases pass; desktop/side-tab panel journeys pass. Full renderer run passed 18/19; corrected the header fallback regression, then completion and panel journeys passed again on committed bf2bd4e. Full Node suite: 456 pass, 1 known pre-existing preview failure (“panel.matches is not a function”), 2 skips. Syntax checks pass. No installed-package or screen-reader certification.\n\nTwo-axis review against user-approved 204218a: Standards one dismissed status-vocabulary finding overridden by explicit workflow instructions; Spec no findings. Full logs are in C:\\Users\\Marc\\.copilot\\session-state\\b7dd2266-23df-4f7d-ba77-a64158705653\\files\\ticket-02-node-tests.log and ticket-02-renderer-tests.log.\n\nRemaining frontier: 03 Stage and commit, 04 Browse commit graph, 05 Browse files and diffs. No other ticket started. Native renderer choice remains settled; Dagre remains removed.\n\nNo temporary worktrees, push, PR or dashboard advancement. Dashboard state is the only uncommitted file and remains excluded."
+        },
+        {
+          "stepId": "implement",
+          "nextStepId": "implement",
+          "confirmedAt": "2026-12-08T16:26:45.059Z",
+          "notes": "Work item: Add a Git control side panel\nFollow-up UI refinement committed on `git-side-panel`: `26146ac` (`fix(git): fold pending change groups`).\nStaged and Unstaged use native disclosures, start expanded, display live counts, and keep +/- actions beside the summaries. Commit message uses a single-line input.\nVerification: `npm run test:renderer -- git-panel` passed in desktop and side-tab; syntax and `git diff --check` passed. Standards and spec reviews found no significant issues.\nNo ticket statuses or dashboard progress changed. The pre-existing `.github/workbench-dashboard/state.json` modification remains uncommitted and was excluded from the commit. Ticket frontier remains unchanged: 04, 05, and 12."
         }
       ],
       "status": "awaiting-confirmation",
-      "messageId": "d7f9d1ec-db0a-4a03-9de9-07ddbba332df",
+      "messageId": "cf7cb2fc-3991-45be-87d1-42a23282ed68",
       "error": null,
       "targetBranch": "main",
       "workflowBranch": "git-side-panel",
