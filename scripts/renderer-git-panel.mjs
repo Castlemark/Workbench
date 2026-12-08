@@ -43,7 +43,8 @@ async function run(desktopWindow) {
             },
             executeRepositoryAction: async () => {
                 const action = preparedAction.action;
-                const operation = { id: `operation-${response.version}`, action, state: 'running' };
+                const operation = { id: `operation-${response.version}`, action, state: 'running',
+                    ...(action !== 'commit' && { scope: preparedAction.paths ? 'files' : 'all', paths: preparedAction.paths ?? [] }) };
                 response = { ...response, operation,
                     commitDraft: action === 'commit' ? preparedAction.message : response.commitDraft };
                 completeAction = error => {
@@ -246,18 +247,47 @@ async function run(desktopWindow) {
         await evaluate(`document.querySelector('#git-unstaged .symbol-button').click()`);
         await operationStarted.promise;
         await until(`!document.querySelector('#git-panel').hasAttribute('aria-busy') && document.querySelector('#git-stage-all').disabled`);
+        await until(`document.querySelector('#git-unstaged button[aria-label="Stage mixed.txt"]').getAttribute('aria-busy') === 'true'`);
+        assert.equal(await evaluate(`document.querySelector('#git-stage-all').hasAttribute('aria-busy')`), false);
+        assert.equal(await evaluate(`getComputedStyle(document.querySelector('#git-unstaged button[aria-label="Stage mixed.txt"]'), '::before').animationName`), 'none');
+        if (!await evaluate(`matchMedia('(prefers-reduced-motion: reduce)').matches`)) {
+            await evaluate(`document.documentElement.dataset.motionPreference = 'system'`);
+            await until(`getComputedStyle(document.querySelector('#git-unstaged button[aria-label="Stage mixed.txt"]'), '::before').animationName === 'spin'`);
+            await evaluate(`document.documentElement.dataset.motionPreference = 'reduce'`);
+        }
         assert.equal(await evaluate(`document.querySelector('#git-operation-status').textContent`), '');
         completeAction();
         await until(`document.querySelector('#git-staged').textContent.includes('mixed.txt')`);
         await until(`document.querySelector('#git-operation-status').textContent === ''`);
+        assert.equal(await evaluate(`document.querySelector('[data-git-progress]')`), null);
         assert.equal(await evaluate(`document.querySelector('#git-staged-count').textContent`), '1');
         assert.equal(await evaluate(`document.querySelector('#git-unstaged-count').textContent`), '0');
         assert.deepEqual(preparedAction.paths, ['mixed.txt']);
+        for (const [selector, destination] of [
+            ['#git-staged button[aria-label="Unstage mixed.txt"]', '#git-unstaged'],
+            ['#git-stage-all', '#git-staged'],
+            ['#git-unstage-all', '#git-unstaged'],
+            ['#git-unstaged button[aria-label="Stage mixed.txt"]', '#git-staged']
+        ]) {
+            operationStarted = Promise.withResolvers();
+            await evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);
+            await operationStarted.promise;
+            await until(`document.querySelector(${JSON.stringify(selector)})?.getAttribute('aria-busy') === 'true'`);
+            assert.equal(await evaluate(`document.querySelectorAll('[data-git-progress]').length`), 1);
+            assert.equal(await evaluate(`getComputedStyle(document.querySelector(${JSON.stringify(selector)}), '::before').animationName`), 'none');
+            completeAction();
+            await until(`document.querySelector(${JSON.stringify(destination)}).textContent.includes('mixed.txt')
+                && !document.querySelector('[data-git-progress]')`);
+        }
         await until(`!document.querySelector('#git-commit').disabled`);
         operationStarted = Promise.withResolvers();
         await evaluate(`document.querySelector('#git-commit').click()`);
         await operationStarted.promise;
         await until(`!document.querySelector('#git-panel').hasAttribute('aria-busy') && document.querySelector('#git-commit').disabled`);
+        await until(`document.querySelector('#git-commit').getAttribute('aria-busy') === 'true'`);
+        await evaluate(`document.querySelector('#git-close').click(); document.querySelector('#project-branch').click()`);
+        await until(`document.querySelector('#git-commit').getAttribute('aria-busy') === 'true'
+            && !document.querySelector('#git-panel').hasAttribute('aria-busy')`);
         assert.equal(await evaluate(`document.querySelector('#git-operation-status').textContent`), '');
         completeAction('Fixture hook rejected');
         await until(`document.querySelector('#git-operation-status').textContent.includes('Fixture hook rejected')`);
@@ -272,6 +302,7 @@ async function run(desktopWindow) {
         preparationGate = { started: preparing.resolve, result: preparation.promise };
         await evaluate(`document.querySelector('#git-commit').click()`);
         await preparing.promise;
+        assert.equal(await evaluate(`document.querySelector('#git-commit').getAttribute('aria-busy')`), 'true');
         await evaluate(`document.querySelector('#git-close').click(); document.querySelector('#project-branch').click()`);
         await until(`!document.querySelector('#git-panel').hasAttribute('aria-busy')`);
         operationStarted = Promise.withResolvers();

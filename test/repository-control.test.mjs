@@ -43,6 +43,10 @@ async function repositoryFixture(t, options = {}) {
         const prepared = await request('repository/prepare', { action, version: snapshot.version,
             ...(paths ? { paths } : {}), ...(message !== undefined ? { message } : {}) });
         const running = await request('repository/execute', { preparation: prepared.id });
+        if (action !== 'commit') {
+            assert.equal(running.scope, paths ? 'files' : 'all');
+            assert.deepEqual(running.paths, paths ?? []);
+        }
         let current;
         do {
             current = await request();

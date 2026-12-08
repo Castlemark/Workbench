@@ -65,7 +65,8 @@ export function createRepositoryControl(projectRoot, reportError) {
                 if (Date.now() - value.created > 60000) preparations.delete(key);
             }
             requireValue(preparations.size < 32, 'Too many prepared actions. Wait a minute, refresh and retry.');
-            preparations.set(id, { action: input.action, message: input.message, paths, version: current.version, created: Date.now() });
+            preparations.set(id, { action: input.action, message: input.message, paths,
+                scope: input.paths === undefined ? 'all' : 'files', version: current.version, created: Date.now() });
             return { id, action: input.action, paths };
         },
         async execute(input) {
@@ -84,7 +85,8 @@ export function createRepositoryControl(projectRoot, reportError) {
                 lease.release();
                 throw error;
             }
-            const record = { id: randomUUID(), action: prepared.action, state: 'running' };
+            const record = { id: randomUUID(), action: prepared.action, state: 'running',
+                ...(prepared.action !== 'commit' && { scope: prepared.scope, paths: prepared.scope === 'files' ? prepared.paths : [] }) };
             operations.set(current.checkout, record);
             if (prepared.action === 'commit') commitDrafts.set(current.checkout, prepared.message);
             const args = prepared.action === 'commit' ? ['commit', '-m', prepared.message]

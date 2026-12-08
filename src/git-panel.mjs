@@ -19,6 +19,7 @@ export function installGitPanel(request) {
     let expanded = false;
     let snapshot;
     let submitting = false;
+    let submittingAction;
     let poll;
     let backgroundPending = false;
     let submittedCommit;
@@ -41,6 +42,26 @@ export function installGitPanel(request) {
         document.querySelector('#git-unstage-all').disabled = !available || busy || !files.some(canUnstage);
         commit.disabled = !available || busy || !message.value.trim() || !files.some(staged)
             || files.some(conflicted) || Boolean(snapshot.activeOperation);
+        const progress = submittingAction ?? (snapshot?.operation?.state === 'running' ? snapshot.operation : undefined);
+        changes.querySelectorAll('[data-git-progress]').forEach(button => {
+            delete button.dataset.gitProgress;
+            button.removeAttribute('aria-busy');
+        });
+        if (progress) {
+            const mark = button => {
+                if (!button) return;
+                button.dataset.gitProgress = '';
+                button.setAttribute('aria-busy', 'true');
+            };
+            if (progress.action === 'commit') mark(commit);
+            else if (progress.scope === 'all') mark(document.querySelector(progress.action === 'stage' ? '#git-stage-all' : '#git-unstage-all'));
+            else {
+                const list = document.querySelector(progress.action === 'stage' ? '#git-unstaged' : '#git-staged');
+                for (const button of list.querySelectorAll('.symbol-button')) {
+                    if (progress.paths?.includes(button.dataset.path)) mark(button);
+                }
+            }
+        }
     }
 
     function renderChanges({ rebuild = true, updateOperation = true } = {}) {
@@ -84,6 +105,7 @@ export function installGitPanel(request) {
                 const button = document.createElement('button');
                 button.type = 'button';
                 button.className = 'quiet symbol-button';
+                button.dataset.path = change.path;
                 const actionLabel = action === 'stage' ? 'Stage' : 'Unstage';
                 button.setAttribute('aria-label', `${actionLabel} ${change.path}`);
                 button.title = `${actionLabel} ${change.path}`;
@@ -128,6 +150,7 @@ export function installGitPanel(request) {
         if (submitting) return;
         const id = ++generation;
         submitting = true;
+        submittingAction = { action, scope: paths ? 'files' : 'all', paths };
         if (changes.contains(document.activeElement)) heading.focus({ preventScroll: true });
         updateActions();
         try {
@@ -142,6 +165,7 @@ export function installGitPanel(request) {
             operationStatus.textContent = `${action} could not be confirmed: ${error.message} Refresh before retrying.`;
         } finally {
             submitting = false;
+            submittingAction = undefined;
             updateActions();
         }
     }

@@ -39,6 +39,7 @@
     border: 1px solid var(--line); border-radius: 8px; background: var(--canvas);
 }
 .git-changes-heading summary { display: flex; align-items: center; gap: 6px; min-block-size: 24px; padding-inline-end: 32px; }
+.git-changes-heading:has(> [data-git-progress]) summary { padding-inline-end: 48px; }
 .git-change-count { color: var(--muted); font-size: 12px; font-weight: 400; }
 .git-changes-heading > .symbol-button {
     position: absolute; inset-block-start: 6px; inset-inline-end: 8px; inline-size: 24px; block-size: 24px; padding: 0;
@@ -58,10 +59,20 @@
 #git-commit-form { display: grid; margin-block-start: 6px; }
 #git-message { border-end-start-radius: 0; border-end-end-radius: 0; }
 #git-commit-form .primary { margin-block-start: 0; padding-block: 6px; border-start-start-radius: 0; border-start-end-radius: 0; }
+#git-changes [data-git-progress]::before {
+    content: ''; display: inline-block; box-sizing: border-box; inline-size: 12px; block-size: 12px;
+    border: 2px solid var(--line); border-top-color: currentColor; border-radius: 50%;
+}
+.git-changes-heading [data-git-progress]::before {
+    position: absolute; inset-inline-end: calc(100% + 4px); inset-block-start: 50%; translate: 0 -50%;
+}
+.git-file-list li:has([data-git-progress]) .git-file-open { padding-inline-end: 16px; }
+#git-commit[data-git-progress]::before { margin-inline-end: 6px; vertical-align: middle; }
 @container workbench-motion style(--motion: full) {
     #git-panel { transition: inline-size var(--fold-duration) var(--fold-easing); }
     #git-panel[aria-busy="true"] #git-refresh svg { animation: spin .45s linear infinite; }
     #git-maximize svg { transition: opacity var(--fold-duration) var(--fold-easing), transform var(--fold-duration) var(--fold-easing); }
+    #git-changes [data-git-progress]::before { animation: spin .9s linear infinite; }
 }
 @media (max-width: 999px) {
     #dashboard[data-git-open] { padding-inline-end: 16px; }
