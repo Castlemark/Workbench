@@ -1749,5 +1749,6 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
         restoreChat, choosePath, finishWorkflow, proposeWayfinderRoadmap, saveWayfinderRoadmap,
         workflowDelivery, workflowDeliveryMode: loadDeliveryMode, setWorkflowDeliveryMode, allowRetry, closeWork, getDocument,
         updateContext, updateOutcomeNotes, getGitActivity, getRepositorySnapshot: repository.snapshot,
-        prepareRepositoryAction: repository.prepare, executeRepositoryAction: repository.execute, listProjectFiles, getProjectAttachment };
+        prepareRepositoryAction: repository.prepare, executeRepositoryAction: repository.execute,
+        getRepositoryFileToOpen: repository.fileToOpen, listProjectFiles, getProjectAttachment };
 }

@@ -198,6 +198,7 @@ async function startServer() {
         },
         updates,
         openExternal: dispatchBrowser,
+        openPath: file => shell.openPath(file),
         languageAdapters,
         motionPreference: {
             load: async () => (await readPrefs()).motion,

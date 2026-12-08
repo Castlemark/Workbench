@@ -83,7 +83,7 @@ function authorized(supplied, token) {
 
 export async function serveWorkbench(initialBoard, reportError, initialHub, projects, {
     checkSetup, signIn, signInStatus, cancelSignIn, installSkills, onLastTabClosed, port = 0, desktopWindow = false,
-    dictation = createNemotronDictation(), desktopZoom, languageAdapters, motionPreference, appearancePreference, updates, computerUse, openExternal
+    dictation = createNemotronDictation(), desktopZoom, languageAdapters, motionPreference, appearancePreference, updates, computerUse, openExternal, openPath
 } = {}) {
     let active = { board: initialBoard, hub: initialHub, token: randomBytes(32).toString('hex') };
     const streams = new Set();
@@ -496,6 +496,14 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
                 }
             }
             const workflowWrites = board ? {
+                '/api/repository/open': jsonRoute(async input => {
+                    requireValue(openPath, 'Opening files with the OS requires the Workbench desktop host.', 'UNAVAILABLE');
+                    const file = await board.getRepositoryFileToOpen(input);
+                    assertActive();
+                    const error = await openPath(file);
+                    requireValue(!error, `Cannot open file: ${error}`, 'OPEN_FAILED');
+                    return {};
+                }),
                 '/api/repository/prepare': jsonRoute(async input => {
                     const prepared = await board.prepareRepositoryAction(input);
                     assertActive();

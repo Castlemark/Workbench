@@ -176,7 +176,7 @@ header:has(#workflow-picker:not([hidden])) #project-button { flex: 0 1 auto; min
 .settings-details dt { color: var(--muted); }
 .settings-details dd { margin: 0; }
 .settings-zoom:not([hidden]) { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 13px; }
-.settings-zoom span { margin-inline-end: auto; }
+.settings-zoom > span { margin-inline-end: auto; }
 #settings-workflow-delivery:not([hidden]) { display: grid; grid-template-columns: max-content minmax(0, 1fr); align-items: center; gap: 10px; }
 #settings-workflow-delivery select { min-inline-size: 0; text-overflow: ellipsis; }
 :is(.settings-zoom, #settings-appearance):not([hidden]) + :is(#settings-appearance, #settings-motion):not([hidden]) { margin-block-start: 10px; }
@@ -394,6 +394,13 @@ aside > details + details, aside > .list-group + details { margin-top: 16px; }
 .icon-plus::before, .icon-plus::after { position: absolute; top: 5px; left: 0; width: 12px; height: 2px; border-radius: 1px; background: currentColor; content: ""; }
 .icon-plus::after { transform: rotate(90deg); }
 .icon-close { transform: rotate(45deg); }
+.symbol-button { position: relative; }
+.symbol-button > .symbol-icon { visibility: hidden; }
+.symbol-icon::before, .symbol-icon:not(.symbol-minus)::after {
+    content: ''; visibility: visible; position: absolute; inset-block-start: 50%; inset-inline-start: 50%;
+    width: 12px; height: 2px; border-radius: 1px; background: currentColor; transform: translate(-50%, -50%);
+}
+.symbol-icon:not(.symbol-minus)::after { transform: translate(-50%, -50%) rotate(90deg); }
 dialog.neutral-dialog.new-work-dialog { max-width: 900px; max-height: calc(100dvh - 24px); overflow: auto; }
 .new-work-dialog .primary { margin-top: 0; }
 #create-submit { background: var(--accent, var(--pink)); }

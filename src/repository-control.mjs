@@ -13,6 +13,25 @@ const canUnstage = change => ![' ', '?'].includes(change.index) && !conflicted(c
 export function createRepositoryControl(projectRoot, reportError) {
     const preparations = new Map();
     const control = {
+        async fileToOpen(input) {
+            requireValue(input && Object.keys(input).length === 1 && typeof input.path === 'string'
+                && input.path.length <= 4096 && !input.path.includes('\0') && !path.isAbsolute(input.path)
+                && !input.path.split(/[\\/]/).some(part => !part || ['..', '.'].includes(part)
+                    || part.toLowerCase() === '.git'), 'Select a changed file path.');
+            const current = await control.snapshot();
+            requireValue(current.state === 'available' && current.changes.some(change => change.path === input.path),
+                'Select a file from the current changes.');
+            const requested = path.resolve(current.checkout, input.path);
+            const relative = path.relative(current.checkout, requested);
+            requireValue(relative && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative),
+                'Select a file inside the checkout.');
+            requireValue(path.relative(requested, await realpath(requested)) === '',
+                'Workbench does not follow symbolic links when opening changed files.');
+            requireValue((await lstat(requested)).isFile(), 'Only existing regular files can be opened.');
+            requireValue(!/\.(?:exe|com|bat|cmd|ps1|vbs|vbe|js|jse|wsf|wsh|msi|msp|scr|cpl|lnk|url|desktop|app|application|command|sh)$/i.test(requested),
+                'Executable files and launchers cannot be opened from the Git panel. Open them in an editor instead.');
+            return requested;
+        },
         async prepare(input) {
             requireValue(input && typeof input === 'object' && !Array.isArray(input)
                 && Object.keys(input).every(key => ['action', 'version', 'paths', 'message'].includes(key)),

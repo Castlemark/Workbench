@@ -61,10 +61,15 @@ export function installGitPanel(request) {
             document.getElementById(countId).textContent = String(files.length);
             for (const change of files) {
                 const row = document.createElement('li');
-                const label = document.createElement('span');
+                const label = document.createElement('button');
+                label.type = 'button';
+                label.className = 'git-file-open';
+                label.title = `Open ${change.path} with the default application`;
+                label.setAttribute('aria-label', `Open ${change.path} with the default application`);
                 const kind = conflicted(change) ? 'Conflicted' : change.index === '?' ? 'Untracked'
                     : `${change.index}${change.worktree}`;
                 label.textContent = `${kind}: ${change.path}`;
+                label.addEventListener('click', () => { void openFile(change.path); });
                 row.append(label);
                 if (action === 'unstage' && !canUnstage(change)) {
                     list.append(row);
@@ -72,11 +77,12 @@ export function installGitPanel(request) {
                 }
                 const button = document.createElement('button');
                 button.type = 'button';
-                button.className = 'quiet';
+                button.className = 'quiet symbol-button';
                 const actionLabel = action === 'stage' ? 'Stage' : 'Unstage';
                 button.setAttribute('aria-label', `${actionLabel} ${change.path}`);
                 button.title = `${actionLabel} ${change.path}`;
                 const icon = document.createElement('span');
+                icon.className = action === 'stage' ? 'symbol-icon' : 'symbol-icon symbol-minus';
                 icon.setAttribute('aria-hidden', 'true');
                 icon.textContent = action === 'stage' ? '+' : '\u2212';
                 button.append(icon);
@@ -92,6 +98,16 @@ export function installGitPanel(request) {
             submittedCommit = undefined;
         }
         updateActions();
+    }
+
+    async function openFile(file) {
+        const id = generation;
+        try {
+            await request('repository/open', { path: file });
+        } catch (error) {
+            if (id !== generation || panel.hidden) return;
+            operationStatus.textContent = `Cannot open ${file}: ${error.message}`;
+        }
     }
 
     async function act(action, paths) {

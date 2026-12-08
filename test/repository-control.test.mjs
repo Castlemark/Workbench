@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdtemp, mkdir, readFile, realpath, rm, truncate, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, realpath, rm, symlink, truncate, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -19,7 +19,8 @@ async function repositoryFixture(t, options = {}) {
     const errors = [];
     const board = createWorkbench(path.join(root, 'state.json'), assert.fail,
         { projectRoot: root, reportError: error => errors.push(error), ...options });
-    const live = await serveWorkbench(board, error => errors.push(error), { busyCount: () => 0 });
+    const live = await serveWorkbench(board, error => errors.push(error), { busyCount: () => 0 },
+        undefined, { openPath: options.openPath });
     t.after(() => live.close());
     const token = (await (await fetch(live.url)).text()).match(/name="workbench-token" content="([^"]+)"/)[1];
     const request = async (route = 'repository', input) => {
@@ -53,6 +54,51 @@ async function repositoryFixture(t, options = {}) {
     };
     return { root, git, request, reject, act, live, board, token, errors };
 }
+
+test('panel opens only current regular changed files through the OS dispatcher', async t => {
+    const opened = [];
+    const { root, request, reject, git } = await repositoryFixture(t, {
+        openPath: async file => { opened.push(file); return file.endsWith('failed.txt') ? 'No application available.' : ''; }
+    });
+    await writeFile(path.join(root, 'changed.txt'), 'changed');
+    await writeFile(path.join(root, 'failed.txt'), 'failed');
+    await writeFile(path.join(root, 'launch.cmd'), 'exit');
+    await request('repository/open', { path: 'changed.txt' });
+    assert.deepEqual(opened, [path.join(await realpath(root), 'changed.txt')]);
+    await reject('repository/open', { path: '../outside.txt' }, /select|path/i);
+    await reject('repository/open', { path: '.git/config' }, /select|path/i);
+    await reject('repository/open', { path: 'launch.cmd' }, /executable|launcher/i);
+    await reject('repository/open', { path: 'failed.txt' }, /No application/);
+    await git('add', 'changed.txt');
+    await git('commit', '-qm', 'Initial');
+    await reject('repository/open', { path: 'changed.txt' }, /select|changed/i);
+    await rm(path.join(root, 'changed.txt'));
+    await reject('repository/open', { path: 'changed.txt' }, /no longer|exist|ENOENT/i);
+    assert.equal(opened.length, 2);
+});
+
+test('panel refuses OS opening without a host capability', async t => {
+    const { root, reject } = await repositoryFixture(t);
+    await writeFile(path.join(root, 'file.txt'), 'file');
+    await reject('repository/open', { path: 'file.txt' }, /desktop host/i);
+});
+
+test('panel does not follow changed symbolic links to open files', async t => {
+    const opened = [];
+    const { root, reject } = await repositoryFixture(t, {
+        openPath: async file => { opened.push(file); return ''; }
+    });
+    await writeFile(path.join(root, 'target.txt'), 'target');
+    try {
+        await symlink(path.join(root, 'target.txt'), path.join(root, 'link.txt'));
+    } catch (error) {
+        if (process.platform !== 'win32' || error.code !== 'EPERM') throw error;
+        t.skip('Windows denied file symbolic link creation.');
+        return;
+    }
+    await reject('repository/open', { path: 'link.txt' }, /symbolic links/i);
+    assert.deepEqual(opened, []);
+});
 
 test('panel stages whole files and commits exactly the index while preserving newer worktree content', async t => {
     const { root, git, act } = await repositoryFixture(t);

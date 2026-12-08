@@ -20,7 +20,14 @@ async function run(desktopWindow) {
         let preparedAction;
         let preparationGate;
         let completeAction;
+        const openedFiles = [];
+        const fileOpened = Promise.withResolvers();
+        let openError;
         const board = {
+            getRepositoryFileToOpen: async input => {
+                openedFiles.push(input.path);
+                return path.join(root, input.path);
+            },
             getState: async () => ({ revision: 1, items: [], workflows: workflowCatalog,
                 projectWorkflows: [], references: {}, currentBranch: 'main' }),
             prepareRepositoryAction: async input => {
@@ -62,7 +69,7 @@ async function run(desktopWindow) {
         const errors = [];
         server = await serveWorkbench(board, error => { errors.push(error); }, undefined,
             { list: async () => ({ current: root, projects: [{ path: root, name: 'Fixture', available: true }] }) },
-            { desktopWindow, motionPreference: { load: async () => 'reduce' },
+            { desktopWindow, openPath: async () => { fileOpened.resolve(); return openError ?? ''; }, motionPreference: { load: async () => 'reduce' },
                 checkSetup: async () => ({ ready: true, authenticated: true, missingSkills: [] }) });
         window = new BrowserWindow({ show: false, width: 1400, height: 900,
             webPreferences: { backgroundThrottling: false } });
@@ -114,12 +121,39 @@ async function run(desktopWindow) {
             { index: '?', worktree: '?', path: 'new.txt' }, { index: 'U', worktree: 'U', path: 'conflict.txt' }] };
         await evaluate(`document.querySelector('#git-refresh').click()`);
         await until(`document.querySelector('#git-unstaged')?.textContent.includes('mixed.txt')`);
+        assert.ok(await evaluate(`document.querySelector('#git-commit-form').compareDocumentPosition(
+            document.querySelector('#git-staged-group')) & Node.DOCUMENT_POSITION_FOLLOWING`));
         assert.equal(await evaluate(`document.querySelector('#git-message').type`), 'text');
+        assert.equal(await evaluate(`document.querySelector('#git-message').getAttribute('aria-label')`), 'Commit message');
         assert.equal(await evaluate(`document.querySelector('#git-message').getBoundingClientRect().height <= 44`), true);
+        assert.ok(await evaluate(`Math.abs(document.querySelector('#git-message').getBoundingClientRect().bottom
+            - document.querySelector('#git-commit').getBoundingClientRect().top) < 1`));
+        assert.equal(await evaluate(`document.querySelector('#git-changes-group').open`), true);
+        await evaluate(`document.querySelector('#git-message').value = 'Draft';
+            document.querySelector('#git-changes-group > summary').click()`);
+        assert.equal(await evaluate(`document.querySelector('#git-message').checkVisibility()`), false);
+        assert.equal(await evaluate(`document.querySelector('#git-staged').checkVisibility()`), false);
+        await evaluate(`document.querySelector('#git-changes-group > summary').click()`);
+        assert.equal(await evaluate(`document.querySelector('#git-message').value`), 'Draft');
+        assert.equal(await evaluate(`document.querySelector('#git-message').checkVisibility()`), true);
         assert.equal(await evaluate(`document.querySelector('#git-staged-group').open`), true);
         assert.equal(await evaluate(`document.querySelector('#git-unstaged-group').open`), true);
+        assert.ok(await evaluate(`['#git-staged-group', '#git-unstaged-group'].every(selector => {
+            const group = document.querySelector(selector).parentElement;
+            const style = getComputedStyle(group);
+            return style.backgroundColor !== 'rgba(0, 0, 0, 0)'
+                && style.backgroundColor !== getComputedStyle(document.querySelector('#git-panel')).backgroundColor
+                && group.contains(document.querySelector(selector + ' summary'))
+                && group.contains(document.querySelector(selector + ' ul'));
+        })`));
         assert.equal(await evaluate(`document.querySelector('#git-staged-count').textContent`), '2');
         assert.equal(await evaluate(`document.querySelector('#git-unstaged-count').textContent`), '3');
+        assert.ok(await evaluate(`['git-staged-group', 'git-unstaged-group'].every((id, index) => {
+            const group = document.querySelector('#' + id);
+            const action = document.querySelector(index ? '#git-stage-all' : '#git-unstage-all');
+            return Math.abs(action.getBoundingClientRect().top -
+                group.querySelector('summary').getBoundingClientRect().top) <= 4;
+        })`));
         await evaluate(`document.querySelector('#git-staged-group > summary').click()`);
         assert.equal(await evaluate(`document.querySelector('#git-staged-group').open`), false);
         assert.equal(await evaluate(`document.querySelector('#git-unstage-all').disabled`), false);
@@ -136,6 +170,49 @@ async function run(desktopWindow) {
         assert.equal(await evaluate(`document.querySelector('#git-staged button[aria-label="Unstage conflict.txt"]')`), null);
         assert.equal(await evaluate(`document.querySelector('#git-staged button[aria-label="Unstage mixed.txt"] span').textContent`), '\u2212');
         assert.equal(await evaluate(`document.querySelector('#git-unstaged button[aria-label="Stage mixed.txt"] span').textContent`), '+');
+        assert.ok(await evaluate(`[
+            ['#git-staged-group', '#git-unstage-all', 'Unstage mixed.txt'],
+            ['#git-unstaged-group', '#git-stage-all', 'Stage mixed.txt']
+        ].every(([group, all, label]) => {
+            const button = document.querySelector(group + ' button[aria-label="' + label + '"]');
+            const allButton = document.querySelector(all);
+            return Math.abs(button.getBoundingClientRect().right - allButton.getBoundingClientRect().right) < 1;
+        })`), 'Per-file actions align with the right edge of their section action');
+        await evaluate(`document.querySelector('#git-unstaged .git-file-open').click()`);
+        await fileOpened.promise;
+        assert.deepEqual(openedFiles, ['mixed.txt']);
+        assert.equal(preparedAction, undefined);
+        assert.ok(await evaluate(`(() => {
+            const file = document.querySelector('#git-unstaged .git-file-open');
+            file.focus();
+            return getComputedStyle(file.parentElement).backgroundColor !== 'rgba(0, 0, 0, 0)';
+        })()`), 'Changed-file rows highlight during keyboard interaction as well as hover');
+        openError = 'Fixture application unavailable';
+        await evaluate(`document.querySelector('#git-unstaged .git-file-open').click()`);
+        await until(`document.querySelector('#git-operation-status').textContent.includes('Fixture application unavailable')`);
+        openError = undefined;
+        assert.ok(await evaluate(`[
+            '#git-unstage-all', '#git-stage-all',
+            '#git-staged button[aria-label="Unstage mixed.txt"]',
+            '#git-unstaged button[aria-label="Stage mixed.txt"]'
+        ].every(selector => {
+            const button = document.querySelector(selector);
+            const icon = button.querySelector('span');
+            const buttonBefore = button.getBoundingClientRect();
+            const stroke = getComputedStyle(icon, '::before');
+            const centered = Math.abs(parseFloat(stroke.left) - button.clientWidth / 2) < 1
+                && Math.abs(parseFloat(stroke.top) - button.clientHeight / 2) < 1
+                && stroke.width === '8px';
+            const square = buttonBefore.width === buttonBefore.height;
+            return centered && square;
+        })`), 'Stage and unstage icons remain centered and action buttons remain square');
+        assert.deepEqual(await evaluate(`(() => {
+            const style = selector => getComputedStyle(document.querySelector(selector));
+            return [style('#git-panel').rowGap, style('#git-commit-form').rowGap,
+                style('#git-commit').marginTop, style('.git-changes-heading').marginTop,
+                style('.git-file-list').marginTop, style('.git-file-list li').paddingTop,
+                style('#git-details').rowGap, style('#git-details').paddingTop];
+        })()`), ['6px', 'normal', '0px', '9px', '4px', '1px', '3px', '6px']);
         assert.equal(await evaluate(`document.querySelector('#git-unstage-all').getAttribute('aria-label')`), 'Unstage all');
         assert.equal(await evaluate(`document.querySelector('#git-stage-all').getAttribute('aria-label')`), 'Stage all');
         await evaluate(`document.querySelector('#git-message').value = 'Keep draft';
@@ -144,7 +221,7 @@ async function run(desktopWindow) {
         response = { ...response, changes: [{ index: ' ', worktree: 'M', path: 'mixed.txt' }] };
         await evaluate(`document.querySelector('#git-refresh').click()`);
         await until(`!document.querySelector('#git-stage-all').disabled`);
-        await evaluate(`document.querySelector('#git-unstaged button').click()`);
+        await evaluate(`document.querySelector('#git-unstaged .symbol-button').click()`);
         await until(`document.querySelector('#git-operation-status').textContent.includes('stage: running')`);
         completeAction();
         await until(`document.querySelector('#git-staged').textContent.includes('mixed.txt')`);
@@ -216,7 +293,7 @@ async function run(desktopWindow) {
         await evaluate(`document.querySelector('#git-refresh').click()`);
         await until(`document.querySelector('#git-head').textContent === 'topic (no commits yet)'`);
         assert.equal(await evaluate(`document.querySelector('#git-details').hidden`), false);
-        assert.equal(errors.length, 1);
+        assert.equal(errors.length, 2);
         const motionStarted = Promise.withResolvers();
         const motionRead = Promise.withResolvers();
         delayedRead = { started: motionStarted.resolve, result: motionRead.promise };

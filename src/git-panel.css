@@ -4,7 +4,7 @@
 #git-panel:not([hidden]) {
     position: fixed; position-anchor: --workbench-header; inset-block-start: anchor(bottom); inset-block-end: 0;
     inset-inline-end: 0; inline-size: 480px; max-inline-size: 100%; z-index: 20;
-    display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 12px; padding: 16px;
+    display: grid; grid-template-rows: auto minmax(0, 1fr); row-gap: 6px; padding: 8px 16px;
     border-inline-start: 1px solid var(--line); background: var(--surface); color: var(--text);
     --surface-hidden-transform: translateX(24px);
 }
@@ -24,7 +24,7 @@
 #git-scroll { min-inline-size: 0; display: flex; flex-direction: column; }
 #git-details {
     display: grid; grid-template-columns: max-content minmax(0, 1fr); align-items: center;
-    column-gap: 8px; row-gap: 6px; margin: auto 0 0; padding-block-start: 12px;
+    column-gap: 8px; row-gap: 3px; margin: auto 0 0; padding-block-start: 6px;
     border-block-start: 1px solid var(--line); font-size: 13px;
 }
 #git-details[hidden] { display: none; }
@@ -34,18 +34,30 @@
     white-space: nowrap; font-size: 13px;
 }
 #git-status { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
-.git-changes-heading { display: flex; align-items: center; gap: 8px; margin-block-start: 18px; }
-.git-changes-heading details { flex: 1; min-inline-size: 0; }
-.git-changes-heading summary { display: flex; align-items: center; gap: 6px; }
+.git-changes-heading {
+    position: relative; margin-block-start: 9px; padding: 6px 8px;
+    border: 1px solid var(--line); border-radius: 8px; background: var(--canvas);
+}
+.git-changes-heading summary { display: flex; align-items: center; gap: 6px; min-block-size: 24px; padding-inline-end: 32px; }
 .git-change-count { color: var(--muted); font-size: 12px; font-weight: 400; }
-.git-changes-heading > button { flex: none; }
-.git-file-list { list-style: none; padding: 0; margin: 8px 0; }
-.git-file-list li { display: flex; align-items: center; gap: 8px; padding-block: 4px; font-size: 13px; }
+.git-changes-heading > .symbol-button {
+    position: absolute; inset-block-start: 6px; inset-inline-end: 8px; inline-size: 24px; block-size: 24px; padding: 0;
+}
+.git-file-list { list-style: none; padding: 0; margin: 4px 0; }
+.git-file-list li { display: flex; align-items: center; gap: 8px; padding-block: 1px; font-size: 13px; border-radius: 4px; }
+.git-file-list li:is(:hover, :focus-within) { background: var(--surface-hover); }
 .git-file-list span { min-inline-size: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
-.git-file-list button { flex: none; margin-inline-start: auto; }
-#git-operation-status { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; }
-#git-commit-form { display: grid; gap: 8px; margin-block-start: 20px; }
-#git-commit-form .hint { margin: 0; }
+.git-file-list .symbol-button { flex: none; margin-inline-start: auto; inline-size: 24px; block-size: 24px; padding: 0; }
+.git-file-list .git-file-open {
+    flex: 1; min-inline-size: 0; align-self: stretch; padding: 0; border: 0; background: transparent;
+    color: inherit; text-align: start; font: inherit; overflow-wrap: anywhere; white-space: pre-wrap;
+}
+.git-changes-heading .symbol-icon::before, .git-changes-heading .symbol-icon:not(.symbol-minus)::after { width: 8px; }
+#git-operation-status { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; margin-block: .5em; }
+#git-operation-status:empty { display: none; }
+#git-commit-form { display: grid; margin-block-start: 6px; }
+#git-message { border-end-start-radius: 0; border-end-end-radius: 0; }
+#git-commit-form .primary { margin-block-start: 0; padding-block: 6px; border-start-start-radius: 0; border-start-end-radius: 0; }
 @container workbench-motion style(--motion: full) {
     #git-panel { transition: inline-size var(--fold-duration) var(--fold-easing); }
     #git-panel[aria-busy="true"] #git-refresh svg { animation: spin .45s linear infinite; }
@@ -53,5 +65,5 @@
 }
 @media (max-width: 999px) {
     #dashboard[data-git-open] { padding-inline-end: 16px; }
-    #git-panel { padding: 12px; }
+    #git-panel:not([hidden]) { padding-block: 6px; }
 }

@@ -858,6 +858,13 @@ async function checkHeaderSettings(contents, desktop, inProject) {
     if (inProject) assert.ok(await contents.executeJavaScript(`document.querySelector('#dashboard')
         && document.querySelector('#settings-menu:popover-open')`));
     if (desktop) {
+        assert.ok(await contents.executeJavaScript(`['in', 'out'].every(direction => {
+            const button = document.querySelector('#settings-zoom [data-zoom="' + direction + '"]');
+            const stroke = getComputedStyle(button.querySelector('.symbol-icon'), '::before');
+            return stroke.visibility === 'visible' && stroke.width === '12px'
+                && Math.abs(parseFloat(stroke.left) - button.clientWidth / 2) < 1
+                && Math.abs(parseFloat(stroke.top) - button.clientHeight / 2) < 1;
+        })`));
         await contents.executeJavaScript(`document.querySelector('#settings-zoom [data-zoom="in"]').click()`);
         await until(`document.querySelector('#settings-zoom-value').value === '130%'`);
         assert.ok(Math.abs(contents.getZoomFactor() - 1.3) < 0.001);
