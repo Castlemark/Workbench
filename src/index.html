@@ -48,13 +48,23 @@
             <div id="git-scroll" class="surface-scroll-body scroll-edge-fade" tabindex="0" role="region" aria-label="Repository details">
                 <section id="git-changes" aria-label="Pending changes" hidden>
                     <p id="git-operation-status" role="status"></p>
-                    <div class="git-changes-heading"><h3>Staged</h3><button id="git-unstage-all" class="quiet" type="button" aria-label="Unstage all" title="Unstage all"><span aria-hidden="true">&minus;</span></button></div>
-                    <ul id="git-staged" class="git-file-list"></ul>
-                    <div class="git-changes-heading"><h3>Unstaged</h3><button id="git-stage-all" class="quiet" type="button" aria-label="Stage all" title="Stage all"><span aria-hidden="true">+</span></button></div>
-                    <ul id="git-unstaged" class="git-file-list"></ul>
+                    <div class="git-changes-heading">
+                        <details id="git-staged-group" open>
+                            <summary>Staged <span id="git-staged-count" class="git-change-count">0</span></summary>
+                            <ul id="git-staged" class="git-file-list"></ul>
+                        </details>
+                        <button id="git-unstage-all" class="quiet" type="button" aria-label="Unstage all" title="Unstage all"><span aria-hidden="true">&minus;</span></button>
+                    </div>
+                    <div class="git-changes-heading">
+                        <details id="git-unstaged-group" open>
+                            <summary>Unstaged <span id="git-unstaged-count" class="git-change-count">0</span></summary>
+                            <ul id="git-unstaged" class="git-file-list"></ul>
+                        </details>
+                        <button id="git-stage-all" class="quiet" type="button" aria-label="Stage all" title="Stage all"><span aria-hidden="true">+</span></button>
+                    </div>
                     <form id="git-commit-form">
                         <label for="git-message">Commit message</label>
-                        <textarea id="git-message" rows="3" maxlength="12000"></textarea>
+                        <input id="git-message" type="text" maxlength="12000">
                         <p class="hint">Commit records staged content only. It does not push.</p>
                         <button id="git-commit" type="submit" class="primary" disabled>Commit staged</button>
                     </form>

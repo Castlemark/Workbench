@@ -51,10 +51,15 @@ export function installGitPanel(request) {
             submittedCommit = snapshot.operation?.action === 'commit' && snapshot.operation.state === 'running'
                 ? { id: snapshot.operation.id, message: message.value } : undefined;
         }
-        for (const [id, filter, action] of [['git-staged', staged, 'unstage'], ['git-unstaged', unstaged, 'stage']]) {
+        for (const [id, countId, filter, action] of [
+            ['git-staged', 'git-staged-count', staged, 'unstage'],
+            ['git-unstaged', 'git-unstaged-count', unstaged, 'stage']
+        ]) {
             const list = document.getElementById(id);
             list.replaceChildren();
-            for (const change of (snapshot.changes ?? []).filter(filter)) {
+            const files = (snapshot.changes ?? []).filter(filter);
+            document.getElementById(countId).textContent = String(files.length);
+            for (const change of files) {
                 const row = document.createElement('li');
                 const label = document.createElement('span');
                 const kind = conflicted(change) ? 'Conflicted' : change.index === '?' ? 'Untracked'

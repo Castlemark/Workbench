@@ -34,8 +34,11 @@
     white-space: nowrap; font-size: 13px;
 }
 #git-status { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
-.git-changes-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-block-start: 18px; }
-.git-changes-heading h3 { margin: 0; font-size: 14px; }
+.git-changes-heading { display: flex; align-items: center; gap: 8px; margin-block-start: 18px; }
+.git-changes-heading details { flex: 1; min-inline-size: 0; }
+.git-changes-heading summary { display: flex; align-items: center; gap: 6px; }
+.git-change-count { color: var(--muted); font-size: 12px; font-weight: 400; }
+.git-changes-heading > button { flex: none; }
 .git-file-list { list-style: none; padding: 0; margin: 8px 0; }
 .git-file-list li { display: flex; align-items: center; gap: 8px; padding-block: 4px; font-size: 13px; }
 .git-file-list span { min-inline-size: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
