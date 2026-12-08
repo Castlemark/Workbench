@@ -1130,7 +1130,8 @@ function applySnapshot(next, { background = false } = {}) {
     state = next;
     chat.updateTickets(next.items);
     const branch = $('#project-branch');
-    const branchName = next.currentBranch ?? 'Repository';
+    const branchName = Object.hasOwn(next, 'currentBranch')
+        ? next.currentBranch ?? 'Detached HEAD or Git unavailable' : 'Repository';
     branch.hidden = false;
     if (!branch.hidden && branch.title !== branchName) {
         branch.title = branchName;

@@ -52,4 +52,19 @@ Blocked by: None (can start immediately)
   fails with `panel.matches is not a function`. It was reproduced before this
   ticket; preview code/tests are outside this change.
 - Two-axis review baseline approved by the user: `204218a` (Dagre removal).
-  Resolution and final renderer-suite evidence will follow review.
+  Reviewed implementation commit: `cf81a8c3e05bb8f4e84d8268a432cc05c17840f4`.
+- Full renderer run: 18 of 19 journeys passed; completion caught a changed header
+  fallback label. Preserved the existing fallback, then reran `completion` and
+  `git-panel`: both passed (panel in desktop and side-tab). All 19 journeys have
+  passing evidence, but not from a single all-green run. HTTP cases and client
+  syntax checks also passed again after the correction.
+
+## Review
+
+- **Standards:** one finding: `claimed` is absent from the general triage table.
+  Dismissed because this work item's explicit workflow instructions require
+  `claimed` before implementation and `resolved` after verified landing; changing
+  those statuses would violate the governing workflow. No smell findings.
+- **Spec:** no findings for this ticket's acceptance boundary.
+- No graph, file browser, staging, mutations, live refresh, or network actions
+  were added. Those remain with their numbered tickets.

@@ -141,7 +141,9 @@ released (their chat history is kept). **File › Reveal Project** opens the cur
 checkout.
 
 Click the Git branch in the header to open the **Git panel** on the right.
-The label falls back to **Repository** when no branch name is available.
+The label retains **Detached HEAD or Git unavailable** when the dashboard cannot
+read a branch name, or **Repository** when it has no branch information yet.
+Opening the panel distinguishes those states.
 The panel identifies the selected project's enclosing checkout, shared Git
 directory, branch or detached/unborn HEAD, and any Git recovery operation.
 Missing Git and non-repositories have explicit unavailable states; **Refresh**
