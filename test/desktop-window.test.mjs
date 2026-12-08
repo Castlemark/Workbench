@@ -1,0 +1,49 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import { readFile } from 'node:fs/promises';
+import { runInNewContext } from 'node:vm';
+
+test('desktop stays hidden until its first rendered frame is ready', async () => {
+    const source = (await readFile(new URL('../src/main.mjs', import.meta.url), 'utf8'))
+        .replaceAll('import.meta.url', 'moduleUrl');
+    let created;
+    class BrowserWindow extends EventEmitter {
+        constructor(options) {
+            super();
+            this.options = options;
+            this.shows = 0;
+            this.webContents = Object.assign(new EventEmitter(), { setWindowOpenHandler() {} });
+            created = this;
+        }
+        show() { this.shows += 1; }
+    }
+    runInNewContext(`${source.slice(source.indexOf('function createWindow()'), source.indexOf('async function startWorkbench()'))}\ncreateWindow();`, {
+        BrowserWindow, app: {}, fileURLToPath: () => 'icon.png', URL,
+        moduleUrl: new URL('../src/main.mjs', import.meta.url).href,
+        windowColors: () => ({ canvas: '#101119', overlay: {} }),
+        recordDiagnostic() {}, process: { platform: 'win32' },
+        window: undefined
+    });
+    assert.equal(created.options.show, false);
+    assert.equal(created.shows, 0);
+    created.webContents.emit('did-finish-load');
+    assert.equal(created.shows, 0, 'Navigation completion is not first-paint readiness');
+    created.emit('ready-to-show');
+    assert.equal(created.shows, 1);
+    created.emit('ready-to-show');
+    assert.equal(created.shows, 1);
+});
+
+test('startup errors reveal an unpainted desktop before showing its error dialog', async () => {
+    const source = await readFile(new URL('../src/main.mjs', import.meta.url), 'utf8');
+    const calls = [];
+    await runInNewContext(`${source.slice(source.indexOf('async function showFatal('), source.indexOf('function buildMenu('))}\nshowFatal(new Error('Startup failed'));`, {
+        sideTab: false,
+        reportError() {},
+        window: { isDestroyed: () => false, isVisible: () => false, show: () => calls.push('show') },
+        dialog: { showMessageBox: async () => calls.push('dialog') },
+        app: { quit: () => calls.push('quit') }
+    });
+    assert.deepEqual(calls, ['show', 'dialog', 'quit']);
+});

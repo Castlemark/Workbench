@@ -103,6 +103,12 @@ works even when `node` is not on the Agents terminal's `PATH`.
 
 ### First-run troubleshooting
 
+The desktop window appears after its first rendered frame is ready. If it stays
+blank or does not appear, startup, navigation, and renderer-exit diagnostics for
+the latest launch are saved in `startup-diagnostics.log` in Workbench's app data
+folder (`%APPDATA%\Workbench` on Windows). Copy the log before relaunching;
+each launch replaces it.
+
 Sign-in opens your browser through Copilot CLI. If the CLI is missing, Workbench
 offers a download link. Workbench rechecks setup after each action and whenever
 the home screen regains focus. Refreshing during sign-in cancels the pending

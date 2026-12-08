@@ -2,7 +2,7 @@ import { app, BrowserWindow, dialog, Menu, nativeTheme, session, shell, systemPr
 import { resolveAppearance } from './appearance.mjs';
 import { webUrl } from './link-target.mjs';
 import { openBrowser } from './open-browser.mjs';
-import { mkdir, readFile, realpath, rm } from 'node:fs/promises';
+import { appendFile, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
@@ -38,7 +38,16 @@ let running;
 let quitPending = false;
 let readyToQuit = false;
 let startup;
+let diagnosticFile;
+let diagnosticWrites = Promise.resolve();
 const activeSessionCount = () => running?.hub?.busyCount() ?? 0;
+
+function recordDiagnostic(event, details = {}) {
+    if (!diagnosticFile) return;
+    const entry = `${JSON.stringify({ time: new Date().toISOString(), event, ...details })}\n`;
+    diagnosticWrites = diagnosticWrites.then(() => appendFile(diagnosticFile, entry))
+        .catch(error => console.error('[workbench] Could not write desktop diagnostics:', error));
+}
 
 async function readPrefs(file = prefsFile()) {
     try {
@@ -118,6 +127,7 @@ const checkSetup = () => withSetupClient(inspectSetup);
 
 function reportError(error) {
     console.error('[workbench]', error);
+    recordDiagnostic('error', { name: error.name, code: error.code, message: error.message });
 }
 
 async function stopRunning() {
@@ -251,6 +261,7 @@ async function openHome() {
 }
 
 async function openProject(repository) {
+    recordDiagnostic('project.prepare');
     const previous = running;
     const { server, cancelSignIn } = previous;
     await activateProject({
@@ -266,12 +277,16 @@ async function openProject(repository) {
         },
         reportError
     });
+    recordDiagnostic('project.committed');
     const activeProject = running;
     await previous.dispose?.().catch(reportError);
     if (running !== activeProject || !activeProject) return;
     void activeProject.hub.warmClient().catch(reportError);
+    recordDiagnostic('project.client-warming');
     window?.setTitle(`Workbench \u2014 ${path.basename(repository)}`);
+    recordDiagnostic('window.load-requested');
     await window?.loadURL(server.url);
+    recordDiagnostic('window.load-completed');
 }
 
 async function prepareProject(repository, server) {
@@ -372,6 +387,7 @@ async function showFatal(error) {
         return;
     }
     const options = { type: 'error', message: 'Workbench could not start.', detail: error.message };
+    if (window && !window.isDestroyed() && !window.isVisible()) window.show();
     await (window ? dialog.showMessageBox(window, options) : dialog.showMessageBox(options));
     app.quit();
 }
@@ -418,6 +434,7 @@ function createWindow() {
     app.dock?.setIcon(icon);
     const { canvas, overlay } = windowColors();
     window = new BrowserWindow({
+        show: false,
         width: 1440, height: 960, minWidth: 900, minHeight: 600,
         title: 'Workbench', backgroundColor: canvas, icon,
         titleBarStyle: 'hidden',
@@ -425,6 +442,23 @@ function createWindow() {
         autoHideMenuBar: true,
         webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: true, zoomFactor: 1.2 }
     });
+    recordDiagnostic('window.created');
+    window.once('ready-to-show', () => {
+        recordDiagnostic('window.first-frame-ready');
+        window.show();
+    });
+    for (const event of ['did-start-loading', 'dom-ready', 'did-finish-load', 'did-stop-loading']) {
+        window.webContents.on(event, () => recordDiagnostic(`renderer.${event}`));
+    }
+    window.webContents.on('did-fail-load', (_event, code, description, _url, isMainFrame) => {
+        recordDiagnostic('renderer.did-fail-load', { code, description, isMainFrame });
+    });
+    window.webContents.on('render-process-gone', (_event, { reason, exitCode }) => {
+        recordDiagnostic('renderer.gone', { reason, exitCode });
+    });
+    for (const event of ['show', 'unresponsive', 'responsive']) {
+        window.on(event, () => recordDiagnostic(`window.${event}`));
+    }
     window.on('close', event => {
         if (!readyToQuit && (quitPending || activeSessionCount())) {
             event.preventDefault();
@@ -452,6 +486,13 @@ function createWindow() {
 }
 
 async function startWorkbench() {
+    diagnosticFile = path.join(app.getPath('userData'), 'startup-diagnostics.log');
+    diagnosticWrites = writeFile(diagnosticFile, '')
+        .catch(error => console.error('[workbench] Could not initialize startup diagnostics:', error));
+    recordDiagnostic('startup', { pid: process.pid, electron: process.versions.electron, sideTab });
+    app.on('child-process-gone', (_event, { type, reason, exitCode }) => {
+        recordDiagnostic('child-process.gone', { type, reason, exitCode });
+    });
     if (!sideTab) {
         appearance = resolveAppearance((await readPrefs()).appearance);
         buildMenu();
@@ -459,9 +500,12 @@ async function startWorkbench() {
         nativeTheme.on('updated', syncWindowAppearance);
     }
     const repository = await projects.startupProject();
+    recordDiagnostic('startup.project-selected', { hasProject: Boolean(repository) });
     await startServer();
+    recordDiagnostic('startup.server-started');
     void updates.launch();
     await (repository ? switchProject(repository) : window?.loadURL(running.server.url));
+    recordDiagnostic('startup.completed');
     if (sideTab) {
         console.log(`Workbench: ${running.server.url}`);
     }
