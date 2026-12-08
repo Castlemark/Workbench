@@ -71,7 +71,10 @@ async function run(desktopWindow) {
         const until = expression => evaluate(`new Promise((resolve, reject) => {
             const end = Date.now() + 5000;
             const poll = () => (${expression}) ? resolve() : Date.now() > end
-                ? reject(new Error(${JSON.stringify(expression)})) : setTimeout(poll, 20);
+                ? reject(new Error(JSON.stringify({ expected: ${JSON.stringify(expression)},
+                    branchHidden: document.querySelector('#project-branch')?.hidden,
+                    error: document.querySelector('#error')?.textContent,
+                    body: document.body.innerText.slice(0, 500) }))) : setTimeout(poll, 20);
             poll();
         })`);
         await window.loadURL(server.url);
@@ -115,6 +118,10 @@ async function run(desktopWindow) {
         assert.ok(await evaluate(`document.querySelector('#git-unstaged').textContent.includes('Untracked')`));
         assert.ok(await evaluate(`document.querySelector('#git-unstaged').textContent.includes('Conflicted')`));
         assert.equal(await evaluate(`document.querySelector('#git-staged button[aria-label="Unstage conflict.txt"]')`), null);
+        assert.equal(await evaluate(`document.querySelector('#git-staged button[aria-label="Unstage mixed.txt"] span').textContent`), '\u2212');
+        assert.equal(await evaluate(`document.querySelector('#git-unstaged button[aria-label="Stage mixed.txt"] span').textContent`), '+');
+        assert.equal(await evaluate(`document.querySelector('#git-unstage-all').getAttribute('aria-label')`), 'Unstage all');
+        assert.equal(await evaluate(`document.querySelector('#git-stage-all').getAttribute('aria-label')`), 'Stage all');
         await evaluate(`document.querySelector('#git-message').value = 'Keep draft';
             document.querySelector('#git-message').dispatchEvent(new Event('input'))`);
         assert.equal(await evaluate(`document.querySelector('#git-commit').disabled`), true);

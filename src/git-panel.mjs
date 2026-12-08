@@ -68,8 +68,13 @@ export function installGitPanel(request) {
                 const button = document.createElement('button');
                 button.type = 'button';
                 button.className = 'quiet';
-                button.textContent = action === 'stage' ? 'Stage' : 'Unstage';
-                button.setAttribute('aria-label', `${button.textContent} ${change.path}`);
+                const actionLabel = action === 'stage' ? 'Stage' : 'Unstage';
+                button.setAttribute('aria-label', `${actionLabel} ${change.path}`);
+                button.title = `${actionLabel} ${change.path}`;
+                const icon = document.createElement('span');
+                icon.setAttribute('aria-hidden', 'true');
+                icon.textContent = action === 'stage' ? '+' : '\u2212';
+                button.append(icon);
                 button.addEventListener('click', () => { void act(action, [change.path]); });
                 row.append(button);
                 list.append(row);
