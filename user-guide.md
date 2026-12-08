@@ -147,6 +147,12 @@ released (their chat history is kept). **File › Reveal Project** opens the cur
 checkout.
 
 Click the Git branch in the header to open the **Git panel** on the right.
+When maximized on a wide window, Changes occupies a left column and History
+fills the remaining space. Narrow windows keep the stacked layout.
+When files have uncommitted changes, History shows a working-tree row linked to
+HEAD; selecting it opens Changes. An unborn branch shows the row without a link.
+Push and Pull icons are placeholders and remain disabled until those operations
+are implemented.
 The label retains **Detached HEAD or Git unavailable** when the dashboard cannot
 read a branch name, or **Repository** when it has no branch information yet.
 Opening the panel distinguishes those states.
@@ -192,7 +198,11 @@ arrow keys, Home and End to navigate loaded commits. **Load older commits**
 adds 250 rows at a time without a fixed history cutoff. Scroll horizontally
 when the graph or ref labels exceed the panel width. Curved connections and
 distinct lane colors make parallel histories easier to follow; topology remains
-visible when the operating system overrides colors.
+visible when the operating system overrides colors. A local branch and its
+configured remote-tracking branch share one label when they point to the same
+commit; divergent branches and remote HEAD aliases remain separate. The hollow
+graph circle marks the working tree when dirty, or HEAD when clean. A separate
+circle beside the labels marks the checked-out commit, including detached HEAD.
 
 The open panel refreshes local state on the same visible-window three-second
 timer as the branch label. Loaded history, selection and scroll are retained

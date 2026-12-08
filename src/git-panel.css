@@ -4,13 +4,13 @@
 #git-panel:not([hidden]) {
     position: fixed; position-anchor: --workbench-header; inset-block-start: anchor(bottom); inset-block-end: 0;
     inset-inline-end: 0; inline-size: 480px; max-inline-size: 100%; z-index: 20;
-    display: grid; grid-template-rows: auto minmax(0, 1fr); row-gap: 6px; padding: 8px 16px;
+    display: grid; grid-template-rows: auto minmax(0, 1fr); row-gap: 6px; padding: 8px 0 8px 8px;
     border-inline-start: 1px solid var(--line); background: var(--surface); color: var(--text);
     --surface-hidden-transform: translateX(24px);
 }
 #dashboard[data-git-expanded] #git-panel { inline-size: 100%; }
 #dashboard[data-git-expanded] > .workspace { visibility: hidden; }
-.git-panel-toolbar { display: flex; align-items: center; gap: 8px; min-inline-size: 0; }
+.git-panel-toolbar { display: flex; align-items: center; gap: 8px; min-inline-size: 0; margin-inline-end: 8px; }
 .git-panel-toolbar h2 { margin: 0; font-size: 18px; }
 .git-panel-toolbar #git-status { margin-inline-end: auto; min-inline-size: 0; color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .git-panel-toolbar .quiet { padding: 6px 8px; }
@@ -21,7 +21,7 @@
 #git-maximize .git-restore-icon,
 #git-maximize[aria-pressed="true"] .git-maximize-icon { opacity: 0; transform: scale(.7); }
 #git-maximize[aria-pressed="true"] .git-restore-icon { opacity: 1; transform: scale(1); }
-#git-scroll { min-inline-size: 0; display: flex; flex-direction: column; }
+#git-scroll { min-inline-size: 0; display: flex; flex-direction: column; padding-inline-end: 8px; }
 #git-details {
     display: grid; grid-template-columns: max-content minmax(0, 1fr); align-items: center;
     column-gap: 8px; row-gap: 3px; margin: auto 0 0; padding-block-start: 6px;
@@ -34,6 +34,11 @@
     white-space: nowrap; font-size: 13px;
 }
 #git-status { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.git-changes-section { position: relative; }
+#git-changes-group > summary { min-block-size: 30px; padding-inline-end: 68px; }
+.git-network-actions { position: absolute; inset-block-start: 0; inset-inline-end: 0; display: flex; gap: 4px; }
+.git-network-actions .symbol-button { inline-size: 30px; block-size: 30px; padding: 5px; }
+.git-network-actions svg { display: block; inline-size: 16px; block-size: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 .git-changes-heading {
     position: relative; margin-block-start: 9px; padding: 6px 8px;
     border: 1px solid var(--line); border-radius: 8px; background: var(--canvas);
@@ -59,7 +64,7 @@
 #git-commit-form { display: grid; margin-block-start: 6px; }
 #git-message { border-end-start-radius: 0; border-end-end-radius: 0; }
 #git-commit-form .primary { margin-block-start: 0; padding-block: 6px; border-start-start-radius: 0; border-start-end-radius: 0; }
-#git-changes [data-git-progress]::before {
+#git-changes [data-git-progress]:not(.git-network-actions button)::before {
     content: ''; display: inline-block; box-sizing: border-box; inline-size: 12px; block-size: 12px;
     border: 2px solid var(--line); border-top-color: currentColor; border-radius: 50%;
 }
@@ -70,39 +75,61 @@
 #git-commit[data-git-progress]::before { margin-inline-end: 6px; vertical-align: middle; }
 #git-history-group { margin-block: 12px; }
 #git-history-group[hidden] { display: none; }
-#git-history-pending { margin-block-start: 6px; }
 #git-history-status, #git-history-selection { font-size: 12px; overflow-wrap: anywhere; }
 #git-history-selection:empty { display: none; }
 .git-history-viewport {
     position: relative; block-size: 384px; overflow: auto; margin-block-start: 6px;
     border: 1px solid var(--line); border-radius: 6px; background: var(--canvas);
 }
+@media (min-width: 1000px) {
+    #dashboard[data-git-expanded] #git-scroll {
+        display: grid; grid-template-columns: 480px minmax(0, 1fr);
+        grid-template-rows: minmax(0, 1fr) auto; column-gap: 12px; overflow: hidden;
+    }
+    #dashboard[data-git-expanded] #git-changes { min-block-size: 0; overflow: auto; }
+    #dashboard[data-git-expanded] #git-details { grid-column: 1; grid-row: 2; }
+    #dashboard[data-git-expanded] #git-history-group {
+        grid-column: 2; grid-row: 1 / 3; min-inline-size: 0; min-block-size: 0; margin: 0;
+    }
+    #dashboard[data-git-expanded] #git-history-group[open],
+    #dashboard[data-git-expanded] #git-history-group[open]::details-content {
+        display: flex; flex-direction: column; min-block-size: 0;
+    }
+    #dashboard[data-git-expanded] #git-history-group[open]::details-content { flex: 1; }
+    #dashboard[data-git-expanded] #git-history { flex: 1; min-block-size: 0; }
+}
 .git-history-canvas { position: relative; }
-.git-history-canvas > svg { position: absolute; inset: 0; pointer-events: none; }
+.git-history-canvas > svg { position: absolute; inset: 0; z-index: 1; pointer-events: none; }
 .git-history-canvas > svg :is(path, circle) {
     color: light-dark(oklch(52% .16 var(--git-lane-hue)), oklch(78% .16 var(--git-lane-hue)));
 }
 .git-history-canvas > svg path { stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; }
 .git-history-canvas > svg circle { fill: currentColor; stroke: var(--canvas); }
 .git-history-canvas > svg circle.git-history-head { fill: var(--canvas); stroke: currentColor; stroke-width: 2; }
+.git-history-canvas > svg .git-history-working-edge { stroke: var(--muted); }
+.git-history-canvas > svg circle.git-history-working-marker { fill: var(--canvas); stroke: var(--muted); stroke-width: 2; }
 @media (forced-colors: active) {
     .git-history-canvas > svg :is(path, circle) { color: CanvasText; }
     .git-history-canvas > svg circle { stroke: Canvas; }
     .git-history-canvas > svg circle.git-history-head { fill: Canvas; stroke: CanvasText; }
+    .git-history-canvas > svg .git-history-working-edge { stroke: CanvasText; }
+    .git-history-canvas > svg circle.git-history-working-marker { fill: Canvas; stroke: CanvasText; }
 }
 .git-history-continuation { stroke-dasharray: 3 3; }
 .git-history-canvas button {
     position: absolute; display: flex; align-items: center; gap: 6px; block-size: 32px;
-    min-inline-size: 340px; inline-size: calc(100% - var(--git-graph-width, 120px)); padding: 2px 6px;
+    min-inline-size: calc(var(--git-graph-width, 120px) + 340px); inline-size: 100%; padding: 2px 6px;
+    padding-inline-start: calc(var(--git-graph-width, 120px) + 6px);
     border: 0; border-radius: 3px; background: transparent; text-align: start; white-space: nowrap; font-size: 12px;
 }
 .git-history-canvas button:is(:hover, [aria-selected="true"]) { background: var(--surface-hover); }
 .git-history-canvas button[aria-selected="true"] { box-shadow: inset 3px 0 var(--pink); }
 .git-history-ref { display: inline-flex; align-items: center; flex: none; overflow: hidden; border: 1px solid var(--control-border); border-radius: 4px; background: var(--surface); }
 .git-history-ref-name { padding-inline: 4px; }
+.git-history-ref-remote { padding-inline: 4px; border-inline-start: 1px solid var(--control-border); font-style: italic; }
 .git-history-ref-current .git-history-ref-name { font-weight: 700; }
 .git-history-head-marker {
-    flex: none; inline-size: 12px; block-size: 12px; border: 2px solid;
+    flex: none; inline-size: 10px; block-size: 10px; border: 2px solid;
     border-radius: 50%; color: light-dark(oklch(52% .16 var(--git-lane-hue)), oklch(78% .16 var(--git-lane-hue)));
 }
 .git-history-ref-icon {
@@ -121,8 +148,12 @@
     #git-panel { transition: inline-size var(--fold-duration) var(--fold-easing); }
     #git-panel[aria-busy="true"] #git-refresh svg { animation: spin .45s linear infinite; }
     #git-maximize svg { transition: opacity var(--fold-duration) var(--fold-easing), transform var(--fold-duration) var(--fold-easing); }
-    #git-changes [data-git-progress]::before { animation: spin .9s linear infinite; }
+    #git-changes [data-git-progress]:not(.git-network-actions button)::before { animation: spin .9s linear infinite; }
+    #git-push[data-git-progress] svg { animation: git-push-progress .8s ease-in-out infinite; }
+    #git-pull[data-git-progress] svg { animation: git-pull-progress .8s ease-in-out infinite; }
 }
+@keyframes git-push-progress { 50% { transform: translateY(-3px); } }
+@keyframes git-pull-progress { 50% { transform: translateY(3px); } }
 @media (max-width: 999px) {
     #dashboard[data-git-open] { padding-inline-end: 16px; }
     #git-panel:not([hidden]) { padding-block: 6px; }

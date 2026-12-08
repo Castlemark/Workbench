@@ -14,7 +14,7 @@ function show(element, attribute) {
 function hide(element, attribute) {
     element.removeAttribute(attribute);
     if (motionAllowed() && !forcedColors.matches && !element.matches('[data-scrolling], [data-scrollbar-hover]')) {
-        fades.set(element, element.animate([{ [thumb]: 'var(--muted)' }, { [thumb]: 'transparent' }],
+        fades.set(element, element.animate([{ [thumb]: 'var(--muted)' }, { [thumb]: 'var(--scrollbar-idle-color)' }],
             { duration: 160, easing: 'ease-out' }));
     }
 }

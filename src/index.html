@@ -20,13 +20,13 @@
                 <div class="list-group">
                     <details id="open-work" data-fold-layout="work-queue" open>
                         <summary>Open workflows</summary>
-                        <div class="item-list scroll-edge-fade"></div>
+                        <div class="item-list scroll-gutters"></div>
                     </details>
                     <button id="new-work-button" type="button" class="add-work" aria-label="New work item" title="New work item" aria-haspopup="dialog" disabled><span class="icon-plus" aria-hidden="true"></span></button>
                 </div>
                 <details id="completed-work" data-fold-layout="work-queue" open>
                     <summary>Completed &amp; closed workflows</summary>
-                    <div class="item-list scroll-edge-fade"></div>
+                    <div class="item-list scroll-gutters"></div>
                 </details>
             </aside>
             <section id="active" aria-label="Active workflow"><div id="active-content"></div></section>
@@ -45,35 +45,44 @@
                 </button>
                 <button id="git-close" type="button" class="dialog-close" aria-label="Close Git panel"><span class="icon-plus icon-close" aria-hidden="true"></span></button>
             </div>
-            <div id="git-scroll" class="surface-scroll-body scroll-edge-fade" tabindex="0" role="region" aria-label="Repository details">
+            <div id="git-scroll" class="surface-scroll-body scroll-gutters" tabindex="0" role="region" aria-label="Repository details">
                 <section id="git-changes" aria-label="Pending changes" hidden>
                     <p id="git-operation-status" role="status"></p>
-                    <details id="git-changes-group" open>
-                        <summary>Changes</summary>
-                        <form id="git-commit-form">
-                            <input id="git-message" type="text" maxlength="12000" aria-label="Commit message" placeholder="Commit message">
-                            <button id="git-commit" type="submit" class="primary" disabled>Commit staged</button>
-                        </form>
-                        <div class="git-changes-heading">
-                            <details id="git-staged-group" open>
-                                <summary>Staged <span id="git-staged-count" class="git-change-count">0</span></summary>
-                                <ul id="git-staged" class="git-file-list"></ul>
-                            </details>
-                            <button id="git-unstage-all" class="quiet symbol-button" type="button" aria-label="Unstage all" title="Unstage all"><span class="symbol-icon symbol-minus" aria-hidden="true">&minus;</span></button>
+                    <div class="git-changes-section">
+                        <details id="git-changes-group" open>
+                            <summary>Changes</summary>
+                            <form id="git-commit-form">
+                                <input id="git-message" type="text" maxlength="12000" aria-label="Commit message" placeholder="Commit message">
+                                <button id="git-commit" type="submit" class="primary" disabled>Commit staged</button>
+                            </form>
+                            <div class="git-changes-heading">
+                                <details id="git-staged-group" open>
+                                    <summary>Staged <span id="git-staged-count" class="git-change-count">0</span></summary>
+                                    <ul id="git-staged" class="git-file-list"></ul>
+                                </details>
+                                <button id="git-unstage-all" class="quiet symbol-button" type="button" aria-label="Unstage all" title="Unstage all"><span class="symbol-icon symbol-minus" aria-hidden="true">&minus;</span></button>
+                            </div>
+                            <div class="git-changes-heading">
+                                <details id="git-unstaged-group" open>
+                                    <summary>Unstaged <span id="git-unstaged-count" class="git-change-count">0</span></summary>
+                                    <ul id="git-unstaged" class="git-file-list"></ul>
+                                </details>
+                                <button id="git-stage-all" class="quiet symbol-button" type="button" aria-label="Stage all" title="Stage all"><span class="symbol-icon" aria-hidden="true">+</span></button>
+                            </div>
+                        </details>
+                        <div class="git-network-actions">
+                            <button id="git-pull" class="quiet symbol-button" type="button" disabled data-not-available aria-label="Pull (not yet available)" title="Pull is not yet available">
+                                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v9M4.5 7.5 8 11l3.5-3.5M3 14h10"/></svg>
+                            </button>
+                            <button id="git-push" class="quiet symbol-button" type="button" disabled data-not-available aria-label="Push (not yet available)" title="Push is not yet available">
+                                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 11V2M4.5 5.5 8 2l3.5 3.5M3 14h10"/></svg>
+                            </button>
                         </div>
-                        <div class="git-changes-heading">
-                            <details id="git-unstaged-group" open>
-                                <summary>Unstaged <span id="git-unstaged-count" class="git-change-count">0</span></summary>
-                                <ul id="git-unstaged" class="git-file-list"></ul>
-                            </details>
-                            <button id="git-stage-all" class="quiet symbol-button" type="button" aria-label="Stage all" title="Stage all"><span class="symbol-icon" aria-hidden="true">+</span></button>
-                        </div>
-                    </details>
+                    </div>
                 </section>
                 <details id="git-history-group" hidden open>
                     <summary>History</summary>
-                    <button id="git-history-pending" type="button" class="quiet" hidden></button>
-                    <div id="git-history" class="scroll-edge-fade"></div>
+                    <div id="git-history" class="scroll-gutters"></div>
                     <p id="git-history-selection" class="hint" aria-live="polite"></p>
                     <p id="git-history-status" role="status"></p>
                     <button id="git-history-more" type="button" class="quiet" hidden>Load older commits</button>
@@ -93,7 +102,7 @@
         <div class="dialog-header">
             <div><p class="eyebrow">WORKBENCH / LINKS</p><h2 id="link-error-title"></h2></div>
         </div>
-        <div id="link-error-scroll" class="surface-scroll-body scroll-edge-fade" role="region" aria-label="Link details" tabindex="0">
+        <div id="link-error-scroll" class="surface-scroll-body scroll-gutters" role="region" aria-label="Link details" tabindex="0">
             <p id="link-error-message" role="status"></p>
             <section id="link-issue-preview" aria-labelledby="link-issue-heading" hidden>
                 <h3 id="link-issue-heading">GitHub issue preview</h3>
@@ -113,7 +122,7 @@
     </dialog>
     <main id="document-view" class="document-view" hidden>
         <button id="document-back" type="button" class="quiet">&larr; Back</button>
-        <div id="document-scroll" class="surface-scroll-body scroll-edge-fade">
+        <div id="document-scroll" class="surface-scroll-body scroll-gutters">
             <p id="document-kind" class="eyebrow">WORKBENCH / DOCUMENT</p>
             <h1 id="ticket-title" tabindex="-1">Loading document...</h1>
             <p id="ticket-source" class="hint" role="status"></p>
@@ -136,10 +145,10 @@
                             <button id="roadmap-refresh" type="button" class="quiet" hidden>Refresh roadmap</button>
                         </div>
                         <p id="roadmap-status" class="roadmap-status" role="status">Loading roadmap&hellip;</p>
-                        <ul id="roadmap-items" class="roadmap-items scroll-edge-fade"></ul>
+                        <ul id="roadmap-items" class="roadmap-items scroll-gutters"></ul>
                     </div>
                     <div class="roadmap-preview-panel surface-reveal surface-fade" hidden>
-                        <div class="roadmap-preview-scroll scroll-edge-fade">
+                        <div class="roadmap-preview-scroll scroll-gutters">
                             <p id="roadmap-preview-empty" class="hint" role="status">Choose an item to preview its details.</p>
                             <h3 id="roadmap-preview-title" hidden></h3>
                             <article id="roadmap-preview" class="markdown-body roadmap-preview" hidden></article>
@@ -262,7 +271,7 @@
                 <textarea id="chat-input" rows="3" maxlength="12000" aria-autocomplete="list" aria-controls="chat-skill-options" placeholder="Add context for this step, paste a screenshot, or drop files…"></textarea>
             </div>
             <div class="chat-skill-menu preview-panel speech-bubble surface-reveal" id="chat-skill-menu" popover="manual" data-wedge="bottom">
-                <div class="chat-skill-menu-body scroll-edge-fade">
+                <div class="chat-skill-menu-body scroll-gutters">
                     <p id="chat-skill-status" role="status" hidden></p>
                     <ul id="chat-skill-options" role="listbox" aria-label="Slash suggestions: actions, Copilot commands, and skills"></ul>
                 </div>

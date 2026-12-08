@@ -139,6 +139,24 @@ test('history excludes internal agent checkpoint refs and commits', async t => {
     assert.equal(history.version, before.version);
 });
 
+test('history exposes configured upstreams and invalidates on tracking changes', async t => {
+    const { git, request, live, token } = await repositoryFixture(t);
+    await git('commit', '--allow-empty', '-qm', 'Commit');
+    await git('remote', 'add', 'origin', 'https://example.invalid/repository');
+    await git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+    await git('branch', '--set-upstream-to=origin/main', 'main');
+    const first = await request('repository/history');
+    const branch = first.refs.find(ref => ref.name === 'refs/heads/main');
+    assert.equal(branch.upstream, 'refs/remotes/origin/main');
+    assert.equal(branch.upstreamRemote, 'origin');
+    await git('branch', '--unset-upstream', 'main');
+    const next = await request('repository/history');
+    assert.notEqual(next.version, first.version);
+    const stale = await fetch(new URL(`api/repository/history?offset=0&version=${first.version}`, live.url),
+        { headers: { 'X-Workbench-Token': token } });
+    assert.equal(stale.ok, false);
+});
+
 test('history loads all 10000 real commits without duplicates and rejects changed-ref continuations', async t => {
     const { root, git, request, live, token } = await repositoryFixture(t);
     const imports = Array.from({ length: 10000 }, (_, index) =>

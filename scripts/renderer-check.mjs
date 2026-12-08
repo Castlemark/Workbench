@@ -954,8 +954,14 @@ async function checkSetup(contents) {
             const log = document.querySelector('#chat-log');
             return [log, log.parentElement].map(element => getComputedStyle(element, '::-webkit-scrollbar-thumb').backgroundColor);
         })()`;
-        const idle = ['rgba(0, 0, 0, 0)', 'rgba(0, 0, 0, 0)'];
-        assert.deepEqual(await contents.executeJavaScript(thumbColors), idle);
+        const idle = await contents.executeJavaScript(thumbColors);
+        assert.ok(await contents.executeJavaScript(`(() => {
+            const canvas = document.createElement('canvas');
+            const context = canvas.getContext('2d');
+            context.fillStyle = getComputedStyle(document.querySelector('#chat-log'), '::-webkit-scrollbar-thumb').backgroundColor;
+            context.fillRect(0, 0, 1, 1);
+            return Math.abs(context.getImageData(0, 0, 1, 1).data[3] / 255 - 1 / 3) < 0.01;
+        })()`), 'Idle scrollbar thumbs retain one-third opacity');
         await contents.executeJavaScript(`(() => {
             const log = document.querySelector('#chat-log');
             log.scrollTop = log.scrollTop > 0 ? 0 : log.scrollHeight;
@@ -965,7 +971,7 @@ async function checkSetup(contents) {
         assert.notEqual(transcriptThumb, idle[0], 'Scrolling reveals the nested transcript thumb');
         assert.equal(dialogThumb, idle[1], 'The transcript does not reveal its parent scrollbar');
         await until(`!document.querySelector('#chat-log').hasAttribute('data-scrolling')`);
-        assert.deepEqual(await contents.executeJavaScript(thumbColors), idle, 'The nested thumb hides when idle');
+        assert.deepEqual(await contents.executeJavaScript(thumbColors), idle, 'The nested thumb dims when idle');
         await contents.executeJavaScript('document.scrollingElement.scrollTop = 100');
         await until(`(() => {
             const page = document.scrollingElement;
@@ -1236,11 +1242,6 @@ const resolveCssColor = `(scope, value) => {
     return color;
 }`;
 
-const edgeFades = `list => {
-    const style = getComputedStyle(list);
-    return ['--scroll-edge-fade-start', '--scroll-edge-fade-end'].map(edge => parseFloat(style.getPropertyValue(edge)));
-}`;
-
 async function checkWorkflowListScrollbar(contents) {
     const shortQueue = await contents.insertCSS('.item-list { min-height: 0; max-height: 70px; }');
     try {
@@ -1252,30 +1253,28 @@ async function checkWorkflowListScrollbar(contents) {
                 return [list.scrollHeight > list.clientHeight,
                     Math.round(card.left - queue.left), Math.round(queue.right - border - card.right)];
             })`), [[true, 12, 12], [true, 12, 12]], 'Both workflow lists keep equal card insets when scrolling');
-        await until(`Array.from(document.querySelectorAll('.item-list')).every(list => {
-            const [top, bottom] = (${edgeFades})(list);
-            return top === 0 && bottom === 16;
-        })`);
-        await contents.executeJavaScript(`document.querySelector('#open-work .item-list').scrollTop = 8`);
-        await until(`(() => {
-            const [open, completed] = Array.from(document.querySelectorAll('.item-list'), ${edgeFades});
-            return open[0] > 0 && open[0] < 16 && open[1] === 16 && completed[0] === 0;
-        })()`);
+        assert.ok(await contents.executeJavaScript(`Array.from(document.querySelectorAll('.workspace > aside .item-list'), list => {
+            const track = getComputedStyle(list, '::-webkit-scrollbar-track').backgroundColor;
+            return track !== 'rgba(0, 0, 0, 0)' && track !== 'transparent'
+                && parseFloat(getComputedStyle(list, '::-webkit-scrollbar-track').borderTopLeftRadius) > 0
+                && getComputedStyle(list, '::-webkit-scrollbar-corner').backgroundColor === track;
+        })`), 'Scrollbar tracks and corners have a visible background');
         await contents.executeJavaScript(`(() => {
             const list = document.querySelector('#open-work .item-list');
             list.scrollTop = list.scrollHeight;
         })()`);
         await until(`(() => {
             const list = document.querySelector('#open-work .item-list');
-            const [top, bottom] = (${edgeFades})(list);
             return list.scrollTop > 0 && list.hasAttribute('data-scrolling')
-                && top === 16 && bottom === 0
                 && getComputedStyle(list, '::-webkit-scrollbar-thumb').backgroundColor !== 'rgba(0, 0, 0, 0)';
         })()`);
         await until(`(() => {
             const list = document.querySelector('#open-work .item-list');
+            const context = document.createElement('canvas').getContext('2d');
+            context.fillStyle = getComputedStyle(list, '::-webkit-scrollbar-thumb').backgroundColor;
+            context.fillRect(0, 0, 1, 1);
             return !list.hasAttribute('data-scrolling')
-                && getComputedStyle(list, '::-webkit-scrollbar-thumb').backgroundColor === 'rgba(0, 0, 0, 0)';
+                && Math.abs(context.getImageData(0, 0, 1, 1).data[3] / 255 - 1 / 3) < 0.01;
         })()`);
         await contents.executeJavaScript(`document.querySelector('#open-work .item-list').scrollTop = 0`);
     } finally {
@@ -1409,14 +1408,14 @@ async function checkDashboard(contents) {
     await pointer('mouseMoved', 200, rail.top + 10);
     await until(`!document.querySelector('#dashboard').matches('[data-scrolling], [data-scrollbar-hover]')`);
     await delay(200);
-    assert.equal(await thumbPosition(), null, 'The idle scrollbar is not painted');
+    assert.equal(await thumbPosition(), null, 'The idle scrollbar is not painted at full opacity');
     await pointer('mouseWheel', 200, rail.top + 10, { deltaX: 0, deltaY: 400 });
     await until(`document.querySelector('#dashboard[data-scrolling]')?.scrollTop > 0`);
     await waitForPaintedThumb('Scrolling paints the native thumb');
     assert.equal(await contents.executeJavaScript(`document.querySelector('#dashboard').clientWidth`), rail.width);
     await until(`!document.querySelector('#dashboard').hasAttribute('data-scrolling')`);
     await delay(200);
-    assert.equal(await thumbPosition(), null, 'The scrollbar hides again after scrolling');
+    assert.equal(await thumbPosition(), null, 'The scrollbar dims again after scrolling');
     await pointer('mouseMoved', rail.x, rail.top);
     await until(`(() => {
         const page = document.querySelector('#dashboard');
@@ -1436,7 +1435,7 @@ async function checkDashboard(contents) {
     await pointer('mouseMoved', 200, rail.top + 10);
     await until(`!document.querySelector('#dashboard').matches('[data-scrolling], [data-scrollbar-hover]')`);
     await delay(200);
-    assert.equal(await thumbPosition(), null, 'The scrollbar hides after release and pointer exit');
+    assert.equal(await thumbPosition(), null, 'The scrollbar dims after release and pointer exit');
     await contents.executeJavaScript(`document.querySelector('#dashboard').scrollTop = 0`);
     await checkWorkflowListScrollbar(contents);
     await checkHeaderSettings(contents, true, true);
@@ -1601,20 +1600,7 @@ async function checkDashboard(contents) {
         const viewport = document.querySelector('.graph-viewport');
         return [viewport.scrollLeft, document.activeElement === viewport];
     })()`), [graphScroll, true], 'A same-work redraw restores graph scroll and focus');
-    await until(`(() => {
-        const [left, right] = (${edgeFades})(document.querySelector('.graph-viewport'));
-        return left > 0 && right === 0;
-    })()`);
-    await contents.executeJavaScript(`document.querySelector('.graph-viewport').scrollLeft = Math.floor(${graphScroll} / 2)`);
-    await until(`(() => {
-        const [left, right] = (${edgeFades})(document.querySelector('.graph-viewport'));
-        return left > 0 && right > 0;
-    })()`);
     await contents.executeJavaScript(`document.querySelector('.graph-viewport').scrollLeft = 0`);
-    await until(`(() => {
-        const [left, right] = (${edgeFades})(document.querySelector('.graph-viewport'));
-        return left === 0 && right > 0;
-    })()`);
     const refreshCenter = await contents.executeJavaScript(`(() => {
         document.querySelector('#refresh-status').textContent = '';
         const { left, top, width, height } = document.querySelector('#refresh').getBoundingClientRect();
@@ -1855,26 +1841,9 @@ async function checkRoadmapScrollFades(contents) {
         && [${panels.items}, ${panels.preview}].every(panel => {
             return panel.scrollHeight - panel.clientHeight > 64;
         })`);
-    const fades = {};
-    for (const [name, expression] of Object.entries(panels)) {
-        const samples = [];
-        for (const position of [0, 0.5, 1]) {
-            samples.push(await contents.executeJavaScript(`(async () => {
-                const panel = ${expression};
-                panel.scrollTop = (panel.scrollHeight - panel.clientHeight) * ${position};
-                await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-                return (${edgeFades})(panel);
-            })()`));
-        }
-        fades[name] = {
-            masked: await contents.executeJavaScript(`getComputedStyle(${expression}).maskImage !== 'none'`),
-            samples
-        };
-    }
-    assert.deepEqual(fades, {
-        items: { masked: true, samples: [[0, 16], [16, 16], [16, 0]] },
-        preview: { masked: true, samples: [[0, 16], [16, 16], [16, 0]] }
-    }, 'Both roadmap scroll surfaces fade at the edges with more content');
+    assert.ok(await contents.executeJavaScript(`[${panels.items}, ${panels.preview}]
+        .every(panel => getComputedStyle(panel).maskImage === 'none')`),
+    'Roadmap scroll surfaces keep their content unmasked');
     roadmapItems = items;
     await contents.executeJavaScript(`document.querySelector('#roadmap-refresh').click()`);
     await until(`document.querySelectorAll('#roadmap-items .roadmap-item').length === 2`);
@@ -2565,7 +2534,6 @@ async function checkLinkOpening(contents) {
         return { x, y, clickable: back.contains(document.elementFromPoint(x, y)) };
     })()`);
     assert.ok(sourceBack.clickable, 'Back is clickable after scrolling to a distant source citation');
-    await until(`(${edgeFades})(document.querySelector('#document-scroll'))[0] > 0`);
     await clickAt(sourceBack.x, sourceBack.y);
     await until(`location.pathname === '/' && document.querySelector('#chat-dialog').matches(':modal')
         && document.querySelector('#chat-input').value === 'Unsent ticket draft' && document.activeElement === ${sourceLink}`);
@@ -2653,7 +2621,7 @@ async function checkLinkOpening(contents) {
     await until(`(() => {
         const dialog = document.querySelector('#link-error-dialog');
         const body = document.querySelector('#link-error-scroll');
-        return body.scrollHeight > body.clientHeight && (${edgeFades})(body)[1] > 0
+        return body.scrollHeight > body.clientHeight
             && getComputedStyle(dialog).animationName === 'surface-reveal'
             && getComputedStyle(dialog).maskImage === 'none';
     })()`);
@@ -2661,7 +2629,6 @@ async function checkLinkOpening(contents) {
         const body = document.querySelector('#link-error-scroll');
         body.scrollTop = body.scrollHeight;
     })()`);
-    await until(`(${edgeFades})(document.querySelector('#link-error-scroll'))[0] > 0`);
     assert.ok(await contents.executeJavaScript(`Array.from(document.querySelectorAll('#link-error-dialog .dialog-actions > button')).every(button => {
         const { left, top, width, height } = button.getBoundingClientRect();
         return width > 0 && height > 0 && button.contains(document.elementFromPoint(left + width / 2, top + height / 2));
@@ -2732,15 +2699,11 @@ async function checkLinkOpening(contents) {
 }
 
 async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, pointer, clickAt, escape }) {
-    const transcriptEdges = `(${edgeFades})(document.querySelector('#chat-log'))`;
-    await contents.executeJavaScript(`document.querySelector('#chat-log').scrollTop = 0`);
-    await until(`${transcriptEdges}.join() === '0,16'`);
-    await contents.executeJavaScript(`document.querySelector('#chat-log').scrollTop = 24`);
-    await until(`${transcriptEdges}.join() === '16,16'`);
     await contents.executeJavaScript(`document.querySelector('#chat-log').scrollTop = document.querySelector('#chat-log').scrollHeight`);
-    await until(`${transcriptEdges}.join() === '16,0'`);
-    await until(`(${edgeFades})(document.querySelector('#chat-pending-requests')).join() === '0,0'`);
-    const requestFade = await contents.executeJavaScript(`(async () => {
+    assert.ok(await contents.executeJavaScript(`['#chat-log', '#chat-pending-requests']
+        .every(selector => getComputedStyle(document.querySelector(selector)).maskImage === 'none')`),
+    'Transcript and pending requests keep their content unmasked');
+    const requestScrollLayout = await contents.executeJavaScript(`(async () => {
         const panel = document.querySelector('#chat-pending-requests');
         const frame = panel.parentElement;
         const limit = panel.style.maxBlockSize;
@@ -2752,7 +2715,7 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
             const bodyStyle = getComputedStyle(panel);
             const frameStyle = getComputedStyle(frame);
             return {
-                fading: panel.scrollTop > 0 && parseFloat(bodyStyle.getPropertyValue('--scroll-edge-fade-start')) > 0,
+                scrolling: panel.scrollTop > 0,
                 insideBorder: parseFloat(frameStyle.borderTopWidth) > 0
                     && panel.getBoundingClientRect().top >= frame.getBoundingClientRect().top + parseFloat(frameStyle.borderTopWidth) - 0.5,
                 solidFrame: frameStyle.maskImage === 'none' && frameStyle.backgroundColor !== 'rgba(0, 0, 0, 0)',
@@ -2763,8 +2726,8 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
             panel.scrollTop = position;
         }
     })()`);
-    assert.deepEqual(requestFade, { fading: true, insideBorder: true, solidFrame: true, transparentBody: true },
-        'The request content fades inside its solid, unmasked panel frame');
+    assert.deepEqual(requestScrollLayout, { scrolling: true, insideBorder: true, solidFrame: true, transparentBody: true },
+        'The request content scrolls inside its solid panel frame');
     assert.deepEqual(await contents.executeJavaScript(`(() => {
         const dialog = document.querySelector('#chat-dialog');
         const log = dialog.querySelector('.chat-log');
@@ -3057,12 +3020,7 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
     });
     await contents.executeJavaScript(`document.querySelector('#chat-input').value = ''`);
     await contents.insertText('/example');
-    const autocompleteFade = `(() => {
-        const list = document.querySelector('.chat-skill-menu-body');
-        return (${edgeFades})(list);
-    })()`;
-    await until(`document.querySelector('#chat-skill-options li:last-child strong')?.textContent === '/example-11'
-        && ${autocompleteFade}.every((fade, index) => fade === (index === 0 ? 0 : 16))`);
+    await until(`document.querySelector('#chat-skill-options li:last-child strong')?.textContent === '/example-11'`);
     assert.deepEqual(await contents.executeJavaScript(`(() => {
         const list = document.querySelector('.chat-skill-menu-body');
         const panel = list.parentElement;
@@ -3077,8 +3035,7 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
     })()`), [12, 12, 12, 12], 'The scrollbar gutter and other three autocomplete insets match');
     contents.sendInputEvent({ type: 'keyDown', keyCode: 'Up' });
     contents.sendInputEvent({ type: 'keyUp', keyCode: 'Up' });
-    await until(`document.querySelector('#chat-skill-options li:last-child').getAttribute('aria-selected') === 'true'
-        && ${autocompleteFade}.every((fade, index) => fade === (index === 0 ? 16 : 0))`);
+    await until(`document.querySelector('#chat-skill-options li:last-child').getAttribute('aria-selected') === 'true'`);
     contents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
     contents.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' });
     await until(`!document.querySelector('#chat-skill-menu').checkVisibility()`);
@@ -3871,7 +3828,7 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
     assert.ok(requestLayout.attached, 'The request panel touches the composer and matches its width');
     const requestGap = await contents.executeJavaScript(`document.querySelector('.chat-pending-frame').getBoundingClientRect().top
         - document.querySelector('#chat-log').getBoundingClientRect().bottom`);
-    assert.ok(Math.abs(requestGap) < 1, `The transcript fade meets the request panel (gap: ${requestGap}px)`);
+    assert.ok(Math.abs(requestGap) < 1, `The transcript meets the request panel (gap: ${requestGap}px)`);
     const fieldGrowth = () => contents.executeJavaScript(`(() => {
         const panel = document.querySelector('#chat-pending-requests');
         const log = document.querySelector('#chat-log');
@@ -4240,16 +4197,16 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
         const composer = document.querySelector('#chat-composer').getBoundingClientRect();
         const visibleHeight = log.clientHeight;
         const clearance = parseFloat(getComputedStyle(log).paddingBlockEnd);
-        const fadeEdge = log.getBoundingClientRect().bottom;
+        const transcriptEdge = log.getBoundingClientRect().bottom;
         badge.hidden = true;
         const hiddenHeight = log.clientHeight;
         badge.hidden = false;
         return { visibleHeight, hiddenHeight, clearance, badgeHeight: badgeRect.height,
-            fadeGap: fadeEdge - composer.top, badgeGap: badgeRect.bottom - composer.top,
+            transcriptGap: transcriptEdge - composer.top, badgeGap: badgeRect.bottom - composer.top,
             centerOffset: (badgeRect.left + badgeRect.right - composer.left - composer.right) / 2 };
     })()`);
     assert.equal(readOnlyLayout.visibleHeight, readOnlyLayout.hiddenHeight, 'Only the read-only badge is outside the scrollport layout');
-    assert.ok(Math.abs(readOnlyLayout.fadeGap) < 1 && Math.abs(readOnlyLayout.badgeGap) < 1
+    assert.ok(Math.abs(readOnlyLayout.transcriptGap) < 1 && Math.abs(readOnlyLayout.badgeGap) < 1
         && Math.abs(readOnlyLayout.centerOffset) < 1 && readOnlyLayout.clearance > readOnlyLayout.badgeHeight,
         `The badge keeps its position while the transcript scrolls behind it and can clear it: ${JSON.stringify(readOnlyLayout)}`);
     assert.deepEqual(await contents.executeJavaScript(`${closedIcon}.map(([animation]) => animation)`), ['none', 'pickaxe-lock-in']);
@@ -4470,7 +4427,7 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
                 scrolls: viewport.scrollHeight > viewport.clientHeight,
                 belowCap: panel.offsetHeight * 2 < panel.closest('dialog').clientHeight,
                 insets: [node.offsetTop, graph.offsetHeight - node.offsetTop - node.offsetHeight],
-                horizontalFade: (${edgeFades})(viewport)[1],
+                mask: getComputedStyle(viewport).maskImage,
                 frame: [parseFloat(frame.borderRightWidth) > 0, frame.maskImage, frame.overflow]
             };
         } finally {
@@ -4480,8 +4437,8 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
     assert.ok(shortGraph.content > 0 && shortGraph.viewport === shortGraph.content && !shortGraph.scrolls && shortGraph.belowCap,
         `A short ticket graph fits without blank space or vertical scrolling: ${JSON.stringify(shortGraph)}`);
     assert.equal(shortGraph.insets[1], shortGraph.insets[0], 'The ticket canvas has equal top and bottom padding');
-    assert.ok(shortGraph.horizontalFade > 0, 'The fixture fades the horizontally overflowing graph content');
-    assert.deepEqual(shortGraph.frame, [true, 'none', 'clip'], 'The graph fade does not affect the surrounding frame');
+    assert.equal(shortGraph.mask, 'none', 'The graph content remains unmasked');
+    assert.deepEqual(shortGraph.frame, [true, 'none', 'clip'], 'The graph keeps its surrounding frame');
     const [previewVisible, previewDivider, headerDivider] = await contents.executeJavaScript(`(() => {
         const preview = document.querySelector('#chat-start');
         const header = document.querySelector('#chat-dialog .chat-header');

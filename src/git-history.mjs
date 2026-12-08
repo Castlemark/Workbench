@@ -7,13 +7,16 @@ export function installGitHistory(request) {
     const selection = document.querySelector('#git-history-selection');
     const more = document.querySelector('#git-history-more');
     const retry = document.querySelector('#git-history-retry');
-    const pending = document.querySelector('#git-history-pending');
     let page;
     let checkout;
     let generation = 0;
     let loading = false;
     const graph = mountGraph(viewport, { onSelect(commit) {
         selection.textContent = `${commit.subject || '(no subject)'} — ${commit.id} · ${commit.author ?? ''} ${commit.date ?? ''}`;
+    }, onSelectWorking() {
+        selection.textContent = '';
+        document.querySelector('#git-changes-group').open = true;
+        document.querySelector('#git-message').focus();
     } });
     function showPage() {
         status.textContent = page.complete ? graph.size ? `${graph.size} commits. All history loaded.` : 'No commits yet.'
@@ -38,6 +41,7 @@ export function installGitHistory(request) {
                 graph.append(next.commits);
             } else if (force || next.version !== page?.version) {
                 const previousSelection = graph.selectedId;
+                const workingSelected = graph.isWorkingSelected;
                 const hadSelection = selection.textContent !== '';
                 const previousScroll = viewport.scrollTop;
                 const previousLeft = viewport.scrollLeft;
@@ -56,6 +60,7 @@ export function installGitHistory(request) {
                 viewport.scrollTop = retained ? previousScroll : 0;
                 viewport.scrollLeft = previousLeft;
                 if (retained) graph.select(previousSelection);
+                else if (workingSelected) graph.selectWorking();
                 if (page) {
                     selection.textContent = hadSelection && !retained
                         ? 'Selected commit is no longer in the reloaded page. Load older history to find it, or select another commit.'
@@ -84,10 +89,6 @@ export function installGitHistory(request) {
     }
     more.addEventListener('click', () => { if (page?.next) void read({ older: true }); });
     retry.addEventListener('click', () => { void read({ force: true }); });
-    pending.addEventListener('click', () => {
-        document.querySelector('#git-changes-group').open = true;
-        document.querySelector('#git-message').focus();
-    });
     return {
         refresh(snapshot) {
             if (snapshot?.state !== 'available') {
@@ -98,9 +99,7 @@ export function installGitHistory(request) {
                 return;
             }
             section.hidden = false;
-            const count = snapshot.changes?.length ?? 0;
-            pending.textContent = `${count} working changes${snapshot.head.branch ? ` on ${snapshot.head.branch}` : ''}`;
-            pending.hidden = count === 0;
+            graph.workingChanges(snapshot.changes?.length ?? 0);
             if (checkout !== snapshot.checkout) {
                 generation++;
                 loading = false;

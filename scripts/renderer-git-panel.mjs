@@ -97,6 +97,30 @@ async function run(desktopWindow) {
         await evaluate(`document.querySelector('#project-branch').click()`);
         await until(`document.querySelector('#git-panel')?.hidden === false`);
         await until(`document.querySelector('#git-checkout')?.textContent === ${JSON.stringify(root)}`);
+        assert.ok(await evaluate(`(() => {
+            const summary = document.querySelector('#git-changes-group > summary').getBoundingClientRect();
+            return ['pull', 'push'].every(action => {
+                const button = document.querySelector('#git-' + action);
+                const box = button.getBoundingClientRect();
+                return button.disabled && button.title.includes('not yet available') && button.querySelector('svg')
+                    && box.top < summary.bottom && box.bottom > summary.top;
+            });
+        })()`), 'Unavailable push and pull icons sit beside Changes');
+        for (const action of ['push', 'pull']) {
+            response = { ...response, operation: { id: `fixture-${action}`, action, state: 'running' } };
+            await evaluate(`document.querySelector('#git-refresh').click()`);
+            await until(`document.querySelector('#git-${action}').hasAttribute('data-git-progress')`);
+            assert.equal(await evaluate(`document.querySelector('#git-${action}').getAttribute('aria-busy')`), 'true');
+            assert.equal(await evaluate(`getComputedStyle(document.querySelector('#git-${action} svg')).animationName`), 'none');
+            await evaluate(`document.documentElement.dataset.motionPreference = 'system'`);
+            assert.equal(await evaluate(`getComputedStyle(document.querySelector('#git-${action} svg')).animationName`),
+                `git-${action}-progress`);
+            await evaluate(`document.documentElement.dataset.motionPreference = 'reduce'`);
+            response = { ...response, operation: undefined };
+            await evaluate(`document.querySelector('#git-refresh').click()`);
+            await until(`!document.querySelector('#git-${action}').hasAttribute('data-git-progress')`);
+            assert.equal(await evaluate(`document.querySelector('#git-${action}').disabled`), true);
+        }
         const detailsLayout = await evaluate(`(() => {
             const details = document.querySelector('#git-details');
             const rows = [...details.querySelectorAll('dt')].map(label => {
@@ -159,6 +183,8 @@ async function run(desktopWindow) {
             document.querySelector('#git-changes-group > summary').click()`);
         assert.equal(await evaluate(`document.querySelector('#git-message').checkVisibility()`), false);
         assert.equal(await evaluate(`document.querySelector('#git-staged').checkVisibility()`), false);
+        assert.ok(await evaluate(`['#git-push', '#git-pull'].every(selector => document.querySelector(selector).checkVisibility())`),
+            'Push and pull remain beside the collapsed Changes title');
         await evaluate(`document.querySelector('#git-changes-group > summary').click()`);
         assert.equal(await evaluate(`document.querySelector('#git-message').value`), 'Draft');
         assert.equal(await evaluate(`document.querySelector('#git-message').checkVisibility()`), true);
@@ -323,6 +349,11 @@ async function run(desktopWindow) {
             return { width: panel.width, top: panel.top, headerBottom: document.querySelector('header').getBoundingClientRect().bottom };
         })()`);
         assert.equal(bounds.width, 480);
+        assert.ok(await evaluate(`(() => {
+            const panel = document.querySelector('#git-panel').getBoundingClientRect();
+            const scroll = document.querySelector('#git-scroll').getBoundingClientRect();
+            return Math.abs(panel.right - scroll.right) < 1;
+        })()`), 'The repository scrollbar reaches the right edge of the Git panel');
         assert.ok(await evaluate(`(() => {
             const panel = document.querySelector('#git-panel').getBoundingClientRect();
             const workspace = document.querySelector('.workspace').getBoundingClientRect();

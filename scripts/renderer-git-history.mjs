@@ -33,6 +33,13 @@ async function run(desktopWindow) {
         await git('update-ref', 'refs/heads/main', merge);
         await git('update-ref', 'refs/heads/topic', topic);
         await git('update-ref', 'refs/remotes/origin/main', merge);
+        await git('remote', 'add', 'origin', 'https://example.invalid/repository');
+        await git('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main');
+        await git('branch', '--set-upstream-to=origin/main', 'main');
+        await git('update-ref', 'refs/remotes/origin/other', topic);
+        await git('branch', '--set-upstream-to=origin/other', 'topic');
+        await git('update-ref', 'refs/heads/lonely', merge);
+        await git('update-ref', 'refs/remotes/origin/lonely', merge);
         await git('tag', '-a', 'v1', '-m', 'First version', merge);
         const agentTree = await git('rev-parse', 'HEAD^{tree}');
         const agentCommit = await git('commit-tree', agentTree, '-m', 'Agent host session checkpoint');
@@ -72,37 +79,122 @@ async function run(desktopWindow) {
         await until(`!document.querySelector('#project-branch').hidden`);
         await evaluate(`document.querySelector('#project-branch').click()`);
         await until(`document.querySelector('#git-history-status').textContent.includes('250 commits loaded')`);
+        assert.ok(await evaluate(`document.querySelector('#git-history [data-working-changes]')?.textContent.includes('Uncommitted Changes (1)')`),
+            'Working changes appear as a graph row');
+        assert.ok(await evaluate(`document.querySelector('#git-history path[data-working-head="${merge}"]')`),
+            'Working changes connect to HEAD');
+        assert.ok(await evaluate(`(() => {
+            const graph = document.querySelector('#git-history');
+            return graph.querySelector('.git-history-working-marker[r="4"]')
+                && !graph.querySelector('circle.git-history-head')
+                && Array.from(graph.querySelectorAll('svg > circle')).every(circle => circle.getAttribute('r') === '4');
+        })()`), 'Dirty history marks only the working tree as the latest local state');
+        await evaluate(`document.querySelector('#git-history [data-working-changes]').click()`);
+        assert.equal(await evaluate(`document.activeElement.id`), 'git-message');
+        assert.equal(await evaluate(`document.querySelector('#git-history [data-working-changes]').getAttribute('aria-selected')`), 'true');
+        await writeFile(path.join(root, 'second-pending.txt'), 'pending');
+        await evaluate(`document.querySelector('#git-refresh').click()`);
+        await until(`document.querySelector('#git-history [data-working-changes]')?.textContent.includes('(2)')`);
+        assert.equal(await evaluate(`document.querySelector('#git-history [data-working-changes]').getAttribute('aria-selected')`), 'true');
+        await git('add', 'second-pending.txt');
+        await git('add', 'pending.txt');
+        await git('commit', '-qm', 'Commit pending file');
+        await evaluate(`document.querySelector('#git-refresh').click()`);
+        await until(`!document.querySelector('#git-history [data-working-changes]')`);
+        await until(`document.querySelector('#git-history circle.git-history-head')?.getAttribute('r') === '4'`);
+        assert.equal(await evaluate(`document.querySelectorAll('#git-history circle.git-history-head').length`), 1);
+        await git('reset', '--soft', merge);
+        await git('reset', '-q', 'HEAD', '--', 'pending.txt', 'second-pending.txt');
+        await rm(path.join(root, 'second-pending.txt'));
+        await evaluate(`document.querySelector('#git-refresh').click()`);
+        await until(`document.querySelector('#git-history [data-working-changes]')?.textContent.includes('Uncommitted Changes (1)')`);
         assert.ok(await evaluate(`document.querySelector('#git-history').getAttribute('aria-label') === 'Commit history'`));
+        assert.equal(await evaluate(`getComputedStyle(document.querySelector('#git-history')).maskImage`), 'none',
+            'Commit history remains unmasked while scrolling');
+        assert.ok(await evaluate(`(() => {
+            const row = document.querySelector('#git-history [aria-selected="true"]');
+            const canvas = row.parentElement.getBoundingClientRect();
+            const box = row.getBoundingClientRect();
+            const graph = row.parentElement.querySelector(':scope > svg');
+            return Math.abs(box.left - canvas.left) < 1 && Math.abs(box.width - canvas.width) < 1
+                && Number(getComputedStyle(graph).zIndex) > 0;
+        })()`), 'Commit selection spans the graph lanes and full canvas width');
+        await evaluate(`document.querySelector('#git-maximize').click()`);
+        const expandedLayout = await evaluate(`(() => {
+            const changes = document.querySelector('#git-changes').getBoundingClientRect();
+            const history = document.querySelector('#git-history-group').getBoundingClientRect();
+            const graph = document.querySelector('#git-history').getBoundingClientRect();
+            const scroll = document.querySelector('#git-scroll').getBoundingClientRect();
+            return { changesWidth: changes.width, changesHeight: changes.height, historyWidth: history.width,
+                historyLeft: history.left, changesRight: changes.right, graphHeight: graph.height, availableHeight: scroll.height };
+        })()`);
+        assert.ok(expandedLayout.changesWidth <= 480 && expandedLayout.changesWidth >= 400, JSON.stringify(expandedLayout));
+        assert.ok(expandedLayout.historyLeft >= expandedLayout.changesRight && expandedLayout.historyWidth > expandedLayout.changesWidth,
+            JSON.stringify(expandedLayout));
+        assert.ok(expandedLayout.changesHeight > expandedLayout.availableHeight * 0.8
+            && expandedLayout.graphHeight > expandedLayout.availableHeight * 0.65, JSON.stringify(expandedLayout));
+        await until(`document.querySelectorAll('#git-history [role="option"]').length
+            >= Math.ceil(document.querySelector('#git-history').clientHeight / 32)`);
+        assert.ok(await evaluate(`(() => {
+            const changes = document.querySelector('#git-changes');
+            const graph = document.querySelector('#git-history');
+            const extra = document.createElement('div');
+            extra.style.height = '2000px';
+            changes.append(extra);
+            changes.scrollTop = 100;
+            graph.scrollTop = 160;
+            const independent = changes.scrollTop > 0 && graph.scrollTop > 0
+                && document.querySelector('#git-scroll').scrollTop === 0;
+            extra.remove();
+            graph.scrollTop = 0;
+            return independent;
+        })()`), 'Changes and history scroll independently when maximized');
+        await evaluate(`document.querySelector('#git-history-group').open = false`);
+        assert.ok(await evaluate(`!document.querySelector('#git-history').checkVisibility()`),
+            'History can still be collapsed');
+        await evaluate(`document.querySelector('#git-history-group').open = true`);
+        window.setSize(800, 900);
+        await until(`innerWidth <= 999`);
+        assert.ok(await evaluate(`(() => {
+            const changes = document.querySelector('#git-changes').getBoundingClientRect();
+            const history = document.querySelector('#git-history-group').getBoundingClientRect();
+            return history.top >= changes.bottom && Math.abs(history.left - changes.left) < 1;
+        })()`), 'Narrow layouts retain stacked Changes and History');
+        window.setSize(1400, 900);
+        await until(`innerWidth > 999`);
+        await evaluate(`document.querySelector('#git-maximize').click()`);
         const top = await evaluate(`document.querySelector('#git-history [data-commit="${merge}"]').getAttribute('aria-label')`);
         assert.ok(top.includes('Merge work') && top.includes('HEAD: main') && top.includes('tags/v1') && top.includes('remotes/origin/main'), top);
         const branches = await evaluate(`Array.from(document.querySelectorAll('#git-history [data-commit="${merge}"] .git-history-ref-branch'),
-            badge => ({ text: badge.textContent, icon: badge.querySelector('use')?.getAttribute('href'),
+            badge => ({ text: badge.textContent, remote: badge.querySelector('.git-history-ref-remote')?.textContent ?? null,
+                icon: badge.querySelector('use')?.getAttribute('href'),
                 current: badge.classList.contains('git-history-ref-current') }))`);
         assert.deepEqual(branches, [
-            { text: 'main', icon: '#git-branch-icon', current: true },
-            { text: 'origin/main', icon: '#git-branch-icon', current: false }
+            { text: 'lonely', remote: null, icon: '#git-branch-icon', current: false },
+            { text: 'mainorigin', remote: 'origin', icon: '#git-branch-icon', current: true },
+            { text: 'origin/HEAD', remote: null, icon: '#git-branch-icon', current: false },
+            { text: 'origin/lonely', remote: null, icon: '#git-branch-icon', current: false }
         ]);
+        assert.ok(await evaluate(`document.querySelector('#git-history [data-commit="${topic}"] .git-history-ref-remote')?.textContent === 'origin/other'`));
         const headMarker = await evaluate(`(() => {
             const head = document.querySelector('#git-history circle[data-vertex="${merge}"]');
             const other = document.querySelector('#git-history circle[data-vertex="${topic}"]');
             const marker = document.querySelector('#git-history [data-commit="${merge}"] .git-history-head-marker');
             return { headRadius: Number(head.getAttribute('r')), otherRadius: Number(other.getAttribute('r')),
-                headFill: getComputedStyle(head).fill, headStroke: getComputedStyle(head).stroke,
-                markerBeforeBranch: marker?.nextElementSibling?.classList.contains('git-history-ref-current'),
+                headColor: getComputedStyle(head).fill,
+                markerBeforeBranch: marker?.nextElementSibling?.classList.contains('git-history-ref'),
                 markerColor: marker && getComputedStyle(marker).borderTopColor,
                 hidden: marker?.getAttribute('aria-hidden') };
         })()`);
-        assert.ok(headMarker.headRadius > headMarker.otherRadius);
-        assert.notEqual(headMarker.headFill, headMarker.headStroke);
+        assert.equal(headMarker.headRadius, headMarker.otherRadius);
         assert.equal(headMarker.markerBeforeBranch, true);
-        assert.equal(headMarker.markerColor, headMarker.headStroke);
+        assert.equal(headMarker.markerColor, headMarker.headColor);
         assert.equal(headMarker.hidden, 'true');
         assert.equal(await evaluate(`document.querySelectorAll('#git-history .git-history-head-marker').length`), 1);
         assert.ok(await evaluate(`document.querySelector('#git-history [data-commit="${merge}"]').textContent.includes('tags/v1')`));
         assert.ok(!(await evaluate(`document.querySelector('#git-history').textContent.includes('refs/agents/')`)));
         assert.ok(await evaluate(`document.querySelector('#git-history').textContent.includes('stash@{0}:')`));
         assert.ok(await evaluate(`document.querySelector('#git-history').scrollWidth > document.querySelector('#git-history').clientWidth`));
-        assert.equal(await evaluate(`document.querySelector('#git-history-pending').hidden`), false);
         assert.equal(await evaluate(`document.querySelector('#git-history [role="option"]').getAttribute('aria-setsize')`), '-1');
         assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('#git-history path[data-from="${merge}"]'), edge => edge.dataset.to)`), [main, topic]);
         for (const appearance of ['light', 'dark']) {
@@ -132,6 +224,37 @@ async function run(desktopWindow) {
                     `${appearance}/${contrast} graph contrast: ${colorContrast}`);
             }
         }
+        await git('branch', '--unset-upstream', 'main');
+        await until(`Array.from(document.querySelectorAll('#git-history [data-commit="${merge}"] .git-history-ref-branch'))
+            .some(badge => badge.textContent === 'origin/main')`);
+        assert.ok(await evaluate(`document.querySelector('#git-history [data-commit="${merge}"] .git-history-head-marker')`),
+            'HEAD remains marked without an upstream');
+        await git('branch', '--set-upstream-to=origin/main', 'main');
+        await until(`document.querySelector('#git-history [data-commit="${merge}"] .git-history-ref-current .git-history-ref-remote')?.textContent === 'origin'`);
+        await git('update-ref', 'refs/remotes/origin/main', main);
+        await until(`document.querySelector('#git-history [data-commit="${main}"] .git-history-ref-branch')?.textContent === 'origin/HEAD'
+            && !document.querySelector('#git-history [data-commit="${merge}"] .git-history-ref-current .git-history-ref-remote')`);
+        assert.ok(await evaluate(`document.querySelector('#git-history [data-commit="${merge}"] .git-history-head-marker')
+            && !document.querySelector('#git-history [data-commit="${main}"] .git-history-head-marker')`),
+            'Marker follows HEAD rather than the diverged upstream');
+        assert.ok(await evaluate(`Array.from(document.querySelectorAll('#git-history [data-commit="${main}"] .git-history-ref-branch'))
+            .some(badge => badge.textContent === 'origin/main')`));
+        await git('remote', 'add', 'fork', 'https://example.invalid/fork');
+        await git('update-ref', 'refs/remotes/fork/main', main);
+        await git('branch', 'mirror', main);
+        await git('branch', '--set-upstream-to=fork/main', 'mirror');
+        await git('branch', '--set-upstream-to=fork/main', 'main');
+        await until(`document.querySelector('#git-history [data-commit="${main}"] .git-history-ref-remote')?.textContent === 'fork/main'`);
+        assert.ok(await evaluate(`document.querySelector('#git-history [data-commit="${merge}"] .git-history-head-marker')
+            && !document.querySelector('#git-history [data-commit="${main}"] .git-history-head-marker')`),
+            'HEAD remains marked when a non-origin upstream is grouped with another local branch');
+        assert.equal(await evaluate(`document.querySelectorAll('#git-history .git-history-head-marker').length`), 1);
+        await git('branch', '--set-upstream-to=origin/main', 'main');
+        await git('branch', '-D', 'mirror');
+        await git('update-ref', '-d', 'refs/remotes/fork/main');
+        await git('remote', 'remove', 'fork');
+        await git('update-ref', 'refs/remotes/origin/main', merge);
+        await until(`document.querySelector('#git-history [data-commit="${merge}"] .git-history-ref-current .git-history-ref-remote')?.textContent === 'origin'`);
         await git('branch', 'new-badge');
         await evaluate(`document.querySelector('#git-history-more').click()`);
         await until(`document.querySelector('#git-history-status').textContent.includes('History incomplete')`);
@@ -164,27 +287,44 @@ async function run(desktopWindow) {
         await evaluate(`document.querySelector('#git-close').click()`);
         await git('checkout', '--orphan', 'replacement');
         await git('commit', '--allow-empty', '-qm', 'Replacement history');
-        await git('branch', '-D', 'main', 'topic', 'new-badge');
+        await git('branch', '-D', 'main', 'topic', 'lonely', 'new-badge');
         await git('tag', '-d', 'v1');
         await git('stash', 'clear');
         await git('update-ref', '-d', 'refs/remotes/origin/main');
+        await git('update-ref', '-d', 'refs/remotes/origin/other');
+        await git('update-ref', '-d', 'refs/remotes/origin/lonely');
         await evaluate(`document.querySelector('#project-branch').click()`);
         await until(`document.querySelector('#git-history-selection').textContent.includes('Selected commit is no longer')`);
         assert.equal(await evaluate(`document.querySelector('#git-history-status').textContent.includes('1 commits')`), true);
         window.setSize(600, 900);
         await until(`document.querySelector('#git-panel').getBoundingClientRect().width === document.documentElement.clientWidth`);
         await git('checkout', '--detach', '-q');
-        await until(`document.querySelector('#git-history [role="option"]').getAttribute('aria-label').includes('HEAD (detached)')`);
-        assert.ok(await evaluate(`document.querySelector('#git-history circle[data-vertex].git-history-head') !== null`));
-        assert.equal(await evaluate(`document.querySelectorAll('#git-history .git-history-head-marker').length`), 1);
+        await until(`document.querySelector('#git-history [data-commit]')?.getAttribute('aria-label').includes('HEAD (detached)')`);
+        assert.ok(await evaluate(`document.querySelector('#git-history .git-history-working-marker') !== null`));
+        assert.equal(await evaluate(`document.querySelectorAll('#git-history [data-commit] .git-history-head-marker').length`), 1);
         const linked = path.join(root, '.git', 'history-linked');
         await git('worktree', 'add', '-q', '-b', 'linked-history', linked);
         server.setProject(createWorkbench(path.join(root, '.git', 'linked-state.json'), assert.fail, { projectRoot: linked }));
         await window.loadURL(server.url);
         await until(`!document.querySelector('#project-branch').hidden`);
         await evaluate(`document.querySelector('#project-branch').click()`);
-        await until(`document.querySelector('#git-history [role="option"]')?.getAttribute('aria-label').includes('HEAD: linked-history')`);
+        await until(`document.querySelector('#git-history [data-commit]')?.getAttribute('aria-label').includes('HEAD: linked-history')`);
         assert.equal(await evaluate(`document.querySelector('#git-history-selection').textContent`), '');
+        const unborn = path.join(root, '.git', 'unborn-history');
+        await git('init', '-q', '-b', 'unborn', unborn);
+        await writeFile(path.join(unborn, 'new.txt'), 'uncommitted');
+        server.setProject(createWorkbench(path.join(root, '.git', 'unborn-state.json'), assert.fail, { projectRoot: unborn }));
+        await window.loadURL(server.url);
+        await until(`!document.querySelector('#project-branch').hidden`);
+        await evaluate(`document.querySelector('#project-branch').click()`);
+        await until(`document.querySelector('#git-history [data-working-changes]')?.textContent.includes('(1)')`);
+        await until(`!document.querySelector('#git-panel').hasAttribute('aria-busy')
+            && !document.querySelector('#git-history-group').hasAttribute('aria-busy')`);
+        assert.equal(await evaluate(`document.querySelector('#git-history path[data-working-head]')`), null);
+        assert.ok(await evaluate(`document.querySelector('#git-history circle.git-history-working-marker[r="4"]')`));
+        assert.equal(await evaluate(`document.querySelectorAll('#git-history .git-history-head-marker').length`), 0);
+        await evaluate(`document.querySelector('#git-history [data-working-changes]').click()`);
+        assert.equal(await evaluate(`document.activeElement.id`), 'git-message');
         assert.equal(errors.length, 0, errors.map(error => error.message).join('\n'));
         console.log(`Real Git history journey passed: ${desktopWindow ? 'desktop' : 'side tab'}`);
     } finally {

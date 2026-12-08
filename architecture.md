@@ -151,16 +151,13 @@ Attachment previews use the transcript disclosure. An opened image preview
 reserves its frame before loading the bytes, so decoding does not resize the row.
 
 Scrollbars on the desktop and in the VS Code side tab share one implementation.
-They keep their native gutters and drag behavior; thumbs appear during scrolling
-or interaction with the scrollbar and hide when idle. Reduced motion skips the
+They keep their native gutters and drag behavior; tracks have a subtle background with rounded ends
+and thumbs become fully opaque during scrolling
+or interaction with the scrollbar and settle at one-third opacity when idle. Reduced motion skips the
 fade, and forced colors keep the native appearance. Thumbs stay visible if the
-shared scrollbar module has not loaded. App-owned scroll panels share a
-scroll-linked content-edge fade on their scroll axis; native inputs and the
-page viewport (including its desktop scroll container) keep only the thumb
-behavior. The fade leaves native scrollbar
-gutters opaque and disappears at the corresponding end of the scroll range.
-Popover bodies and the chat's attached request body scroll separately so
-their frames and backgrounds do not fade.
+shared scrollbar module has not loaded. Scrollable content stays unmasked.
+Popover bodies and the chat's attached request body scroll separately from
+their frames and backgrounds.
 Workflow lists balance their gutters within the Work queue padding. Autocomplete matches its vertical padding to the gutter width.
 
 Chat autocomplete and workflow previews share the preview panel and speech
@@ -358,7 +355,7 @@ it renders above the chat so Back preserves the session, draft, transcript,
 and invoking link.
 Back can also focus a replacement link in the same workflow graph and step
 after a redraw; the graph owns that lookup. The link outcome dialog animates its frame, while only its
-message and issue draft scroll and use edge fades. Its actions stay visible.
+message and issue draft scroll. Its actions stay visible.
 Blocked and missing destinations do not offer an issue draft. A valid citation
 to a heading or line that no longer exists still opens the document and shows
 a notice. Unsupported formats offer a previewable draft built from a
@@ -694,7 +691,7 @@ reader's anchor separately.
   group. The parent shows a count and a combined preview; each child still
   opens independently. A child shows its preview instead of repeating the
   icon and title, but keeps the title if it has no preview. Scroll-to-item
-  alignment leaves space for bubble tails clear of the transcript edge fade.
+  alignment leaves space for bubble tails within the transcript.
 - Pending requests share a full-width panel attached above the composer, outside
   the scrolling transcript. The panel slides open for the first request and
   closed after the last; paging or resolving an intermediate request does not

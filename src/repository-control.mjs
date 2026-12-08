@@ -162,12 +162,13 @@ export function createRepositoryControl(projectRoot, reportError) {
     async function historyIdentity(current) {
         requireValue(current.state === 'available', 'Repository history is unavailable.');
         const [refOutput, stashOutput] = await Promise.all([
-            runGit(current.checkout, ['for-each-ref', '--format=%(refname)%00%(objectname)%00%(objecttype)%00%(*objectname)%00%(*objecttype)']),
+            runGit(current.checkout, ['for-each-ref', '--format=%(refname)%00%(objectname)%00%(objecttype)%00%(*objectname)%00%(*objecttype)%00%(upstream)%00%(upstream:remotename)%00%(symref)']),
             runGit(current.checkout, ['stash', 'list', '--format=%H%x00%gd%x00%gs%x00'], 4 * 1024 * 1024)
         ]);
         const refs = refOutput.trimEnd().split('\n').filter(Boolean).map(line => {
-            const [name, oid, type, peeled, peeledType] = line.split('\0');
-            return { name, oid: type === 'commit' ? oid : peeledType === 'commit' ? peeled : null };
+            const [name, oid, type, peeled, peeledType, upstream, upstreamRemote, symbolicTarget] = line.split('\0');
+            return { name, oid: type === 'commit' ? oid : peeledType === 'commit' ? peeled : null,
+                ...(upstream && { upstream, upstreamRemote }), ...(symbolicTarget && { symbolicTarget }) };
         }).filter(ref => ref.oid && !ref.name.startsWith('refs/agents/'));
         const fields = stashOutput.split('\0');
         const stashes = [];

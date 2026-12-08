@@ -19,6 +19,7 @@ export function installGitPanel(request) {
     let generation = 0;
     let transition = 0;
     let expanded = false;
+    let stackedScrollTop = 0;
     let snapshot;
     let submitting = false;
     let submittingAction;
@@ -37,7 +38,7 @@ export function installGitPanel(request) {
         const available = snapshot?.state === 'available';
         const busy = submitting || snapshot?.operation?.state === 'running' || panel.hasAttribute('aria-busy');
         refresh.disabled = submitting || panel.hasAttribute('aria-busy');
-        changes.querySelectorAll('button').forEach(button => { button.disabled = !available || busy; });
+        changes.querySelectorAll('button').forEach(button => { button.disabled = button.hasAttribute('data-not-available') || !available || busy; });
         message.disabled = !available || busy;
         const files = snapshot?.changes ?? [];
         document.querySelector('#git-stage-all').disabled = !available || busy || !files.some(unstaged);
@@ -56,8 +57,10 @@ export function installGitPanel(request) {
                 button.setAttribute('aria-busy', 'true');
             };
             if (progress.action === 'commit') mark(commit);
-            else if (progress.scope === 'all') mark(document.querySelector(progress.action === 'stage' ? '#git-stage-all' : '#git-unstage-all'));
-            else {
+            else if (progress.action === 'push' || progress.action === 'pull') mark(document.querySelector(`#git-${progress.action}`));
+            else if ((progress.action === 'stage' || progress.action === 'unstage') && progress.scope === 'all') {
+                mark(document.querySelector(progress.action === 'stage' ? '#git-stage-all' : '#git-unstage-all'));
+            } else if (progress.action === 'stage' || progress.action === 'unstage') {
                 const list = document.querySelector(progress.action === 'stage' ? '#git-unstaged' : '#git-staged');
                 for (const button of list.querySelectorAll('.symbol-button')) {
                     if (progress.paths?.includes(button.dataset.path)) mark(button);
@@ -282,8 +285,11 @@ export function installGitPanel(request) {
         close();
     });
     maximize.addEventListener('click', () => {
+        const scroll = document.querySelector('#git-scroll');
+        if (!expanded) stackedScrollTop = scroll.scrollTop;
         expanded = !expanded;
         layout();
+        if (!expanded) scroll.scrollTop = stackedScrollTop;
     });
     refresh.addEventListener('click', () => { void load(); });
     document.querySelector('#git-stage-all').addEventListener('click', () => { void act('stage'); });
