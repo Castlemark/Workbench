@@ -131,13 +131,21 @@ export function installGitPanel(request) {
             details.hidden = snapshot.state !== 'available';
             status.textContent = snapshot.state === 'available' ? 'Repository ready.' : snapshot.message;
             if (snapshot.state === 'available') {
-                document.querySelector('#git-checkout').textContent = snapshot.checkout;
-                document.querySelector('#git-common-directory').textContent = snapshot.commonDirectory;
+                const checkout = document.querySelector('#git-checkout');
+                checkout.textContent = snapshot.checkout;
+                checkout.title = snapshot.checkout;
+                const commonDirectory = document.querySelector('#git-common-directory');
+                commonDirectory.textContent = snapshot.commonDirectory;
+                commonDirectory.title = snapshot.commonDirectory;
                 const { head } = snapshot;
-                document.querySelector('#git-head').textContent = head.kind === 'unborn'
+                const headValue = document.querySelector('#git-head');
+                headValue.textContent = head.kind === 'unborn'
                     ? `${head.branch} (no commits yet)` : head.kind === 'detached' ? `Detached HEAD at ${head.oid}` : head.branch;
+                headValue.title = headValue.textContent;
                 document.querySelector('#project-branch-name').textContent = head.branch ?? 'Detached HEAD';
-                document.querySelector('#git-operation').textContent = snapshot.activeOperation ?? 'None';
+                const operation = document.querySelector('#git-operation');
+                operation.textContent = snapshot.activeOperation ?? 'None';
+                operation.title = operation.textContent;
             }
             renderChanges();
             if (snapshot.operation?.state === 'running') poll = setTimeout(() => { void load(); }, 500);

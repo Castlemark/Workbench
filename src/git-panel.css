@@ -20,10 +20,18 @@
 #git-maximize .git-restore-icon,
 #git-maximize[aria-pressed="true"] .git-maximize-icon { opacity: 0; transform: scale(.7); }
 #git-maximize[aria-pressed="true"] .git-restore-icon { opacity: 1; transform: scale(1); }
-#git-scroll { min-inline-size: 0; }
-#git-details { margin: 12px 0; }
-#git-details dt { color: var(--muted); font-size: 12px; margin-block-start: 16px; }
-#git-details dd { margin: 4px 0 0; overflow-wrap: anywhere; font-size: 13px; }
+#git-scroll { min-inline-size: 0; display: flex; flex-direction: column; }
+#git-details {
+    display: grid; grid-template-columns: max-content minmax(0, 1fr); align-items: center;
+    column-gap: 8px; row-gap: 6px; margin: auto 0 0; padding-block-start: 12px;
+    border-block-start: 1px solid var(--line); font-size: 13px;
+}
+#git-details[hidden] { display: none; }
+#git-details dt { color: var(--muted); white-space: nowrap; }
+#git-details dd {
+    min-inline-size: 0; margin: 0; overflow: hidden; text-overflow: ellipsis;
+    white-space: nowrap; font-size: 13px;
+}
 #git-status { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
 .git-changes-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-block-start: 18px; }
 .git-changes-heading h3 { margin: 0; font-size: 14px; }

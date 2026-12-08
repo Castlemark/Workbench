@@ -79,6 +79,23 @@ async function run(desktopWindow) {
         await evaluate(`document.querySelector('#project-branch').click()`);
         await until(`document.querySelector('#git-panel')?.hidden === false`);
         await until(`document.querySelector('#git-checkout')?.textContent === ${JSON.stringify(root)}`);
+        const detailsLayout = await evaluate(`(() => {
+            const details = document.querySelector('#git-details');
+            const rows = [...details.querySelectorAll('dt')].map(label => {
+                const value = label.nextElementSibling;
+                const labelBox = label.getBoundingClientRect();
+                const valueBox = value.getBoundingClientRect();
+                return { sameLine: labelBox.top === valueBox.top,
+                    label: label.textContent, value: value.textContent,
+                    labelWidth: labelBox.width, valueWidth: valueBox.width };
+            });
+            const scroll = document.querySelector('#git-scroll').getBoundingClientRect();
+            const box = details.getBoundingClientRect();
+            return { rows, bottom: scroll.bottom - box.bottom, display: getComputedStyle(details).display };
+        })()`);
+        assert.equal(detailsLayout.display, 'grid');
+        assert.ok(detailsLayout.rows.every(row => row.sameLine));
+        assert.ok(detailsLayout.bottom >= -0.5);
         assert.equal(await evaluate(`document.querySelector('#project-branch').getAttribute('aria-expanded')`), 'true');
         assert.equal(await evaluate(`document.activeElement.id`), 'git-heading');
         response = { ...response, changes: [{ index: 'M', worktree: 'M', path: 'mixed.txt' },

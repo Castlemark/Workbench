@@ -46,12 +46,6 @@
             </div>
             <div id="git-scroll" class="surface-scroll-body scroll-edge-fade" tabindex="0" role="region" aria-label="Repository details">
                 <p id="git-status" role="status"></p>
-                <dl id="git-details" hidden>
-                    <dt>Checkout</dt><dd id="git-checkout"></dd>
-                    <dt>Shared Git directory</dt><dd id="git-common-directory"></dd>
-                    <dt>HEAD</dt><dd id="git-head"></dd>
-                    <dt>Git operation</dt><dd id="git-operation"></dd>
-                </dl>
                 <section id="git-changes" aria-label="Pending changes" hidden>
                     <p id="git-operation-status" role="status"></p>
                     <div class="git-changes-heading"><h3>Staged</h3><button id="git-unstage-all" class="quiet" type="button">Unstage all</button></div>
@@ -65,6 +59,12 @@
                         <button id="git-commit" type="submit" class="primary" disabled>Commit staged</button>
                     </form>
                 </section>
+                <dl id="git-details" hidden>
+                    <dt>Checkout</dt><dd id="git-checkout"></dd>
+                    <dt>Shared Git directory</dt><dd id="git-common-directory"></dd>
+                    <dt>HEAD</dt><dd id="git-head"></dd>
+                    <dt>Git operation</dt><dd id="git-operation"></dd>
+                </dl>
             </div>
         </section>
     </main>
