@@ -380,9 +380,17 @@ export function createTranscriptRenderer({ log, summaryIcon, delegation, loadMed
 
     function withTranscriptBatch(update) {
         if (transcriptBatch || replaying) return update();
-        const batch = transcriptBatch = { targets: new Map(), previews: new Set() };
+        const batch = transcriptBatch = { targets: new Map(), previews: new Set(), groups: new Map() };
         try {
-            return withMotion(update);
+            return withMotion(() => {
+                try {
+                    return update();
+                } finally {
+                    for (const [group, render] of batch.groups) {
+                        if (group.parentElement?.matches('.chat-summary-stack')) render(group);
+                    }
+                }
+            });
         } finally {
             transcriptBatch = undefined;
             for (const agent of batch.previews) subagentPreview.refresh(agent);
@@ -1339,6 +1347,15 @@ export function createTranscriptRenderer({ log, summaryIcon, delegation, loadMed
     }
 
     function updateToolGroup(group) {
+        refreshGroup(group, renderToolGroup);
+    }
+
+    function refreshGroup(group, render) {
+        if (transcriptBatch) transcriptBatch.groups.set(group, render);
+        else render(group);
+    }
+
+    function renderToolGroup(group) {
         const items = [...group.lastChild.children];
         group.querySelector(':scope > summary .chat-tool-title').textContent = toolGroupTitle(group.dataset.groupTitle, items.length);
         group.querySelector('.chat-group-count').textContent = `\u00d7${items.length}`;
@@ -1369,6 +1386,22 @@ export function createTranscriptRenderer({ log, summaryIcon, delegation, loadMed
     const pairItems = row => [...row.lastElementChild.children];
     const permissionCards = row => [...row.querySelectorAll('.chat-card.permission.resolved')];
 
+    function renderPairGroup(group) {
+        const { count } = pairGroups.get(group);
+        const badge = group.firstElementChild.querySelector('.chat-group-count');
+        badge.hidden = count === 1;
+        badge.textContent = count > 1 ? `\u00d7${count}` : '';
+        const previews = [...new Set(pairItems(group).filter(item => !item.matches('.chat-request'))
+            .flatMap(item => {
+                const { edit, preview } = records.get(item) ?? {};
+                return edit?.files ?? (preview ? [preview] : []);
+            }))];
+        const preview = group.firstElementChild.querySelector('.chat-tool-summary');
+        preview.hidden = !previews.length;
+        preview.textContent = previews.map(shortSummary).join(' \u00b7 ');
+        preview.title = previews.join(' \u00b7 ');
+    }
+
     function groupAdjacentPairs(stack, reopened) {
         const rows = [...stack.children];
         let run = [];
@@ -1395,19 +1428,8 @@ export function createTranscriptRenderer({ log, summaryIcon, delegation, loadMed
                     if (list.children[index] !== item) list.insertBefore(item, list.children[index] ?? null);
                 });
                 groups.slice(1).forEach(item => item.remove());
-                const badge = group.firstElementChild.querySelector('.chat-group-count');
-                badge.hidden = count === 1;
-                badge.textContent = count > 1 ? `\u00d7${count}` : '';
-                const previews = new Set(items.filter(item => !item.matches('.chat-request'))
-                    .flatMap(item => {
-                        const { edit, preview } = records.get(item) ?? {};
-                        return edit?.files ?? (preview ? [preview] : []);
-                    }));
-                const preview = group.firstElementChild.querySelector('.chat-tool-summary');
-                preview.hidden = !previews.size;
-                preview.textContent = [...previews].map(shortSummary).join(' \u00b7 ');
-                preview.title = [...previews].join(' \u00b7 ');
                 pairGroups.set(group, { key, kind, request, action, count });
+                refreshGroup(group, renderPairGroup);
             }
             run = [];
         }

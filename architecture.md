@@ -632,6 +632,9 @@ The [transcript
 renderer](src/chat-transcript.mjs) owns message rendering, summary grouping,
 resolved request placement and runtime-ID associations, and scroll following.
 Grouping uses row metadata; the text and labels in the DOM are presentation.
+Live transcript batches update group membership in event order, then refresh
+each surviving tool group heading once before measuring motion and following
+the scroll position.
 Generated setup, step, resume, and completion requests use metadata carried
 by the persisted Copilot turn ID. Only legacy history falls back to prompt
 text matching. [Runtime event normalization](src/agent-events.mjs) keeps

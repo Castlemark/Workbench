@@ -17,13 +17,6 @@ a CSS containment trial reduced summary unfold layout from roughly 100-170 ms
 to 14-21 ms. Verify scroll anchoring, keyboard focus, and history paging before
 shipping it.
 
-## Batch chat summary preview updates
-
-Refresh each changed tool group's preview once per transcript batch instead of
-rebuilding it for every result. In a desktop renderer fixture, 120 adjacent
-tool results rewrote the same preview 119 times. Reuse the existing transcript
-batch and preserve grouping, animations, and the reader's scroll position.
-
 ## Split dashboard state into multiple files
 
 Separate the dashboard's `state.json` into smaller files organized by concern.
