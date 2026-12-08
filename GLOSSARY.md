@@ -49,3 +49,9 @@ An application grant the user explicitly keeps for future sessions and can revok
 
 **Selected-window approval**:
 Permission for one requested desktop action in a window the user chooses. It does not authorize a sibling window or subsequent actions.
+
+## Repository control
+
+**Git panel**:
+Workbench's repository-control surface, combining a commit graph of history and branches with a file tree of current repository files and pending changes.
+_Avoid_: Git tree (ambiguous between history and files)
