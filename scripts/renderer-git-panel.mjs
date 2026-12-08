@@ -319,6 +319,12 @@ async function run(desktopWindow) {
             return { width: panel.width, top: panel.top, headerBottom: document.querySelector('header').getBoundingClientRect().bottom };
         })()`);
         assert.equal(bounds.width, 480);
+        assert.ok(await evaluate(`(() => {
+            const panel = document.querySelector('#git-panel').getBoundingClientRect();
+            const workspace = document.querySelector('.workspace').getBoundingClientRect();
+            const active = getComputedStyle(document.querySelector('#active'));
+            return Math.abs(panel.left - workspace.right - parseFloat(active.paddingRight) - 1) < 1;
+        })()`), 'Git panel gutter matches the dashboard graph inset');
         assert.ok(bounds.top >= bounds.headerBottom);
         await evaluate(`document.querySelector('#git-maximize').click()`);
         assert.equal(await evaluate(`document.querySelector('#git-maximize').getAttribute('aria-label')`), 'Restore');

@@ -1,6 +1,6 @@
 #project-branch { -webkit-app-region: no-drag; border-color: transparent; background: transparent; }
 #project-branch:hover, #project-branch[aria-expanded="true"] { background: var(--surface-hover); color: var(--text); }
-#dashboard[data-git-open] { padding-inline-end: 518px; }
+#dashboard[data-git-open] { padding-inline-end: 496px; }
 #git-panel:not([hidden]) {
     position: fixed; position-anchor: --workbench-header; inset-block-start: anchor(bottom); inset-block-end: 0;
     inset-inline-end: 0; inline-size: 480px; max-inline-size: 100%; z-index: 20;
