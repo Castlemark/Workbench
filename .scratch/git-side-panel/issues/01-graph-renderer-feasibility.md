@@ -1,15 +1,15 @@
 # 01: Graph renderer feasibility
 
-Status: claimed
+Status: resolved
 Blocked by: None (can start immediately)
 
 **What to build:** Establish a proven, distributable approach for the Git panel's interactive commit graph before graph-dependent implementation begins.
 
-- [ ] Compare an independently implemented native lane renderer with at least one maintained, license-compatible library. Check current maintenance, Workbench compatibility and license terms; do not copy Git Graph's implementation or restricted assets.
-- [ ] Exercise merge and branch topology across pagination, lane stability, commit selection and accessible row interaction in a bounded proof of feasibility.
-- [ ] Define and measure a reproducible large-history fixture and acceptance thresholds for responsiveness and resource use; record results, environment and limitations rather than claiming unmeasured performance.
-- [ ] Record the selected approach and evidence in this ticket. If neither candidate meets the criteria, document the blocker and do not claim the graph gate is complete.
-- [ ] Respect the [approved spec](../spec.md), including runtime parity and external reuse guidance. The proof is not a production feature or permission to expand scope.
+- [x] Compare an independently implemented native lane renderer with at least one maintained, license-compatible library. Check current maintenance, Workbench compatibility and license terms; do not copy Git Graph's implementation or restricted assets.
+- [x] Exercise merge and branch topology across pagination, lane stability, commit selection and accessible row interaction in a bounded proof of feasibility.
+- [x] Define and measure a reproducible large-history fixture and acceptance thresholds for responsiveness and resource use; record results, environment and limitations rather than claiming unmeasured performance.
+- [x] Record the selected approach and evidence in this ticket. If neither candidate meets the criteria, document the blocker and do not claim the graph gate is complete.
+- [x] Respect the [approved spec](../spec.md), including runtime parity and external reuse guidance. The proof is not a production feature or permission to expand scope.
 
 ## Answer
 
@@ -45,6 +45,8 @@ Windows x64, Electron 45.6.1, Chromium 156.0.8078.129, bundled Node 24.23.0. One
 
 These are local feasibility results, not cross-machine performance guarantees. The retained journey enforces the declared thresholds and prints fresh measurements on every run. Heap measurement uses Chromium's precise-memory flag and is not total RSS or GPU memory. Timing covers synchronous layout/DOM work, not a fully painted frame. Keyboard tests exercise DOM events and focus, not OS-level input or a screen reader.
 
+The native timing includes appending/rendering whereas Dagre's timing is layout-only: these are not like-for-like speed measurements and establish no comparative speed ratio. Selection rests on meeting the native feasibility criteria and Dagre's explicit full-history failure, not on a claim that one implementation is faster.
+
 The native lane proof preserves a row for each commit and exposes position/set-size labels while mounting only nearby rows; SVG paths crossing the viewport remain visible. Production work must still cover broader adversarial histories, horizontal overflow, filters/reordering, ref invalidation, reduced motion/themes, screen-reader verification and end-to-end Git/HTTP data. The proof is plain browser JavaScript without Electron/VS Code APIs; actual packaged desktop and side-tab integration remain ticket 04's responsibility.
 
 ### Alternatives and reuse research
@@ -61,3 +63,9 @@ The native lane proof preserves a row for each commit and exposes position/set-s
 ### Verification
 
 The renderer journey was developed red/green for initial rows, merge/pagination topology, accessible selection and bounded large-history rendering. Final verification and review results are recorded below before resolving this ticket.
+
+- Full Node suite: 452 passed, 1 failed, 2 skipped. The failure is the existing preview activation test (`panel.matches is not a function`); it reproduces in isolation and both involved files are unchanged from the ticket's baseline. It is not fixed by this ticket.
+- All 18 renderer journeys passed, including this proof. No repository-wide typecheck script is configured; JavaScript syntax checks passed for all three new modules.
+- Two-axis review against approved baseline `5589d15`: Standards reported no findings. Spec review identified a missing first-page 200 ms assertion, now added, and non-equivalent timing scopes, now explicitly qualified above. No production implementation was added.
+- Post-review focused journey passed with the explicit first-page bound: first append 0.4 ms, remaining pages 19.9 ms, max later append 0.8 ms, heap growth about 2.4 MiB, 20 keyboard steps 13.1 ms; Dagre again explicitly failed full-history layout with a stack overflow.
+- Proof landed on `git-side-panel` in `f156f29`; review corrections and this resolution record follow on the same branch. No temporary worktrees were created. Remaining frontier: ticket 02 only; ticket 04 still depends on 02 as well as this resolved feasibility gate.

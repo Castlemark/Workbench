@@ -115,6 +115,7 @@ try {
             mounted: element.querySelectorAll('[data-commit]').length };
     })()`);
     assert.ok(metrics.mounted <= 80, `Mount a bounded viewport, not every loaded row: ${metrics.mounted}`);
+    assert.ok(metrics.firstPageMs < 200, `First append exceeds 200 ms: ${metrics.firstPageMs}`);
     const large = await evaluate(`(() => {
         const start = performance.now();
         let maxAppendMs = 0;
