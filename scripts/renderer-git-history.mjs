@@ -34,6 +34,9 @@ async function run(desktopWindow) {
         await git('update-ref', 'refs/heads/topic', topic);
         await git('update-ref', 'refs/remotes/origin/main', merge);
         await git('tag', '-a', 'v1', '-m', 'First version', merge);
+        const agentTree = await git('rev-parse', 'HEAD^{tree}');
+        const agentCommit = await git('commit-tree', agentTree, '-m', 'Agent host session checkpoint');
+        await git('update-ref', 'refs/agents/test-session/checkpoints/turn/0', agentCommit);
         await writeFile(path.join(root, 'pending.txt'), 'pending');
         await git('stash', 'push', '-uqm', 'History stash');
         await writeFile(path.join(root, 'pending.txt'), 'pending');
@@ -72,6 +75,7 @@ async function run(desktopWindow) {
         assert.ok(await evaluate(`document.querySelector('#git-history').getAttribute('aria-label') === 'Commit history'`));
         const top = await evaluate(`document.querySelector('#git-history [data-commit="${merge}"]').getAttribute('aria-label')`);
         assert.ok(top.includes('Merge work') && top.includes('HEAD: main') && top.includes('tags/v1') && top.includes('remotes/origin/main'), top);
+        assert.ok(!(await evaluate(`document.querySelector('#git-history').textContent.includes('refs/agents/')`)));
         assert.ok(await evaluate(`document.querySelector('#git-history').textContent.includes('stash@{0}:')`));
         assert.ok(await evaluate(`document.querySelector('#git-history').scrollWidth > document.querySelector('#git-history').clientWidth`));
         assert.equal(await evaluate(`document.querySelector('#git-history-pending').hidden`), false);

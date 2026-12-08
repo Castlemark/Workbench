@@ -168,7 +168,7 @@ export function createRepositoryControl(projectRoot, reportError) {
         const refs = refOutput.trimEnd().split('\n').filter(Boolean).map(line => {
             const [name, oid, type, peeled, peeledType] = line.split('\0');
             return { name, oid: type === 'commit' ? oid : peeledType === 'commit' ? peeled : null };
-        }).filter(ref => ref.oid);
+        }).filter(ref => ref.oid && !ref.name.startsWith('refs/agents/'));
         const fields = stashOutput.split('\0');
         const stashes = [];
         for (let index = 0; index + 2 < fields.length; index += 3) {

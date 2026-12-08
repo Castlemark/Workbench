@@ -123,6 +123,22 @@ test('history pages preserve real merge parents and include refs, stashes and ch
     assert.equal(changed.status, 200);
 });
 
+test('history excludes internal agent checkpoint refs and commits', async t => {
+    const { root, git, request } = await repositoryFixture(t);
+    await git('commit', '--allow-empty', '-qm', 'Normal commit');
+    const normal = await git('rev-parse', 'HEAD');
+    const before = await request('repository/history');
+    const tree = await git('rev-parse', 'HEAD^{tree}');
+    const agent = await git('commit-tree', tree, '-m', 'Agent host session checkpoint');
+    await git('update-ref', 'refs/agents/test-session/checkpoints/turn/0', agent);
+
+    const history = await request('repository/history');
+    assert.ok(history.commits.some(commit => commit.id === normal));
+    assert.ok(!history.commits.some(commit => commit.id === agent));
+    assert.ok(!history.refs.some(ref => ref.name.startsWith('refs/agents/')));
+    assert.equal(history.version, before.version);
+});
+
 test('history loads all 10000 real commits without duplicates and rejects changed-ref continuations', async t => {
     const { root, git, request, live, token } = await repositoryFixture(t);
     const imports = Array.from({ length: 10000 }, (_, index) =>
