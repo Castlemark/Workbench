@@ -20,7 +20,7 @@ import { installGitPanel } from './git-panel.mjs';
 const $ = selector => document.querySelector(selector);
 const token = $('meta[name="workbench-token"]').content;
 const request = createRequest(token);
-installGitPanel(request);
+const gitPanel = installGitPanel(request);
 const loadLinkedDocument = createDocumentLoader(request);
 installDocumentPreviews(loadLinkedDocument);
 installDocumentNavigation(request, loadLinkedDocument);
@@ -1182,7 +1182,12 @@ refreshButton.onclick = async () => {
 };
 $('#workflow').onchange = syncCreateForm;
 await dashboardRefresh.refresh();
-setInterval(() => { if (!document.hidden) { void dashboardRefresh.refresh(); } }, 3000);
+setInterval(() => {
+    if (!document.hidden) {
+        void dashboardRefresh.refresh();
+        gitPanel.refreshBackground();
+    }
+}, 3000);
 
 function activeSession() {
     const work = state?.items.find(item => item.id === selected);

@@ -20,9 +20,11 @@ async function run(desktopWindow) {
         let preparedAction;
         let preparationGate;
         let completeAction;
+        let operationStarted;
         const openedFiles = [];
         const fileOpened = Promise.withResolvers();
         let openError;
+        let repositoryReads = 0;
         const board = {
             getRepositoryFileToOpen: async input => {
                 openedFiles.push(input.path);
@@ -53,9 +55,11 @@ async function run(desktopWindow) {
                                 ? action === 'stage' ? { ...change, index: 'M', worktree: ' ' }
                                     : { ...change, index: ' ', worktree: 'M' } : change) };
                 };
+                operationStarted?.resolve();
                 return operation;
             },
             getRepositorySnapshot: async () => {
+                repositoryReads++;
                 if (delayedRead) {
                     const read = delayedRead;
                     delayedRead = undefined;
@@ -85,6 +89,7 @@ async function run(desktopWindow) {
             poll();
         })`);
         await window.loadURL(server.url);
+        await evaluate(`void Object.defineProperty(document, 'hidden', { configurable: true, value: false })`);
         await until(`document.querySelector('#project-branch')?.hidden === false`);
         await evaluate(`document.querySelector('#project-branch').click()`);
         await until(`document.querySelector('#git-panel')?.hidden === false`);
@@ -108,6 +113,22 @@ async function run(desktopWindow) {
         assert.ok(detailsLayout.bottom >= -0.5);
         assert.equal(await evaluate(`document.querySelector('#project-branch').getAttribute('aria-expanded')`), 'true');
         assert.equal(await evaluate(`document.activeElement.id`), 'git-heading');
+        await evaluate(`document.querySelector('#git-message').value = 'Auto refresh draft';
+            document.querySelector('#git-message').focus()`);
+        response = { ...response, changes: [{ index: ' ', worktree: 'M', path: 'external.txt' }] };
+        await until(`document.querySelector('#git-unstaged').textContent.includes('external.txt')`);
+        assert.equal(await evaluate(`document.querySelector('#git-message').value`), 'Auto refresh draft');
+        assert.equal(await evaluate(`document.activeElement.id`), 'git-message');
+        await evaluate(`document.querySelector('#git-unstaged .git-file-open').focus()`);
+        response = { ...response, changes: [...response.changes, { index: ' ', worktree: 'M', path: 'second.txt' }] };
+        await until(`document.querySelector('#git-unstaged').textContent.includes('second.txt')`);
+        assert.equal(await evaluate(`document.activeElement.getAttribute('aria-label')`),
+            'Open external.txt with the default application');
+        await evaluate(`void Object.defineProperty(document, 'hidden', { configurable: true, value: true })`);
+        const readsWhileHidden = repositoryReads;
+        await new Promise(resolve => setTimeout(resolve, 3200));
+        assert.equal(repositoryReads, readsWhileHidden);
+        await evaluate(`void Object.defineProperty(document, 'hidden', { configurable: true, value: false })`);
         const statusPlacement = await evaluate(`(() => {
             const heading = document.querySelector('#git-heading').getBoundingClientRect();
             const status = document.querySelector('#git-status').getBoundingClientRect();
@@ -221,16 +242,23 @@ async function run(desktopWindow) {
         response = { ...response, changes: [{ index: ' ', worktree: 'M', path: 'mixed.txt' }] };
         await evaluate(`document.querySelector('#git-refresh').click()`);
         await until(`!document.querySelector('#git-stage-all').disabled`);
+        operationStarted = Promise.withResolvers();
         await evaluate(`document.querySelector('#git-unstaged .symbol-button').click()`);
-        await until(`document.querySelector('#git-operation-status').textContent.includes('stage: running')`);
+        await operationStarted.promise;
+        await until(`!document.querySelector('#git-panel').hasAttribute('aria-busy') && document.querySelector('#git-stage-all').disabled`);
+        assert.equal(await evaluate(`document.querySelector('#git-operation-status').textContent`), '');
         completeAction();
         await until(`document.querySelector('#git-staged').textContent.includes('mixed.txt')`);
+        await until(`document.querySelector('#git-operation-status').textContent === ''`);
         assert.equal(await evaluate(`document.querySelector('#git-staged-count').textContent`), '1');
         assert.equal(await evaluate(`document.querySelector('#git-unstaged-count').textContent`), '0');
         assert.deepEqual(preparedAction.paths, ['mixed.txt']);
         await until(`!document.querySelector('#git-commit').disabled`);
+        operationStarted = Promise.withResolvers();
         await evaluate(`document.querySelector('#git-commit').click()`);
-        await until(`document.querySelector('#git-operation-status').textContent.includes('commit: running')`);
+        await operationStarted.promise;
+        await until(`!document.querySelector('#git-panel').hasAttribute('aria-busy') && document.querySelector('#git-commit').disabled`);
+        assert.equal(await evaluate(`document.querySelector('#git-operation-status').textContent`), '');
         completeAction('Fixture hook rejected');
         await until(`document.querySelector('#git-operation-status').textContent.includes('Fixture hook rejected')`);
         assert.equal(await evaluate(`document.querySelector('#git-message').value`), 'Keep draft');
@@ -246,11 +274,15 @@ async function run(desktopWindow) {
         await preparing.promise;
         await evaluate(`document.querySelector('#git-close').click(); document.querySelector('#project-branch').click()`);
         await until(`!document.querySelector('#git-panel').hasAttribute('aria-busy')`);
+        operationStarted = Promise.withResolvers();
         preparation.resolve();
-        await until(`document.querySelector('#git-operation-status').textContent.includes('commit: running')`);
+        await operationStarted.promise;
+        await until(`!document.querySelector('#git-panel').hasAttribute('aria-busy')
+            && document.querySelector('#git-commit').disabled && document.querySelector('#git-operation-status').textContent === ''`);
+        assert.equal(await evaluate(`document.querySelector('#git-operation-status').textContent`), '');
         completeAction();
-        await until(`document.querySelector('#git-operation-status').textContent.includes('commit: succeeded')`);
-        assert.equal(await evaluate(`document.querySelector('#git-message').value`), '');
+        await until(`document.querySelector('#git-message').value === ''`);
+        assert.equal(await evaluate(`document.querySelector('#git-operation-status').textContent`), '');
         const bounds = await evaluate(`(() => {
             const panel = document.querySelector('#git-panel').getBoundingClientRect();
             return { width: panel.width, top: panel.top, headerBottom: document.querySelector('header').getBoundingClientRect().bottom };
@@ -338,6 +370,10 @@ async function run(desktopWindow) {
         await evaluate(`document.querySelector('#git-close').click()`);
         assert.equal(await evaluate(`document.querySelector('#git-panel').hidden`), true);
         assert.equal(await evaluate(`document.activeElement.id`), 'project-branch');
+        await evaluate(`void Object.defineProperty(document, 'hidden', { configurable: true, value: false })`);
+        const readsWhileClosed = repositoryReads;
+        await new Promise(resolve => setTimeout(resolve, 3200));
+        assert.equal(repositoryReads, readsWhileClosed);
         window.setSize(600, 900);
         await evaluate(`document.querySelector('#project-branch').click()`);
         await until(`document.querySelector('#git-panel').getBoundingClientRect().width === document.documentElement.clientWidth`);

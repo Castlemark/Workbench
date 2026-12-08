@@ -20,6 +20,7 @@ export function installGitPanel(request) {
     let snapshot;
     let submitting = false;
     let poll;
+    let backgroundPending = false;
     let submittedCommit;
     let draftCheckout;
 
@@ -42,7 +43,7 @@ export function installGitPanel(request) {
             || files.some(conflicted) || Boolean(snapshot.activeOperation);
     }
 
-    function renderChanges() {
+    function renderChanges({ rebuild = true, updateOperation = true } = {}) {
         changes.hidden = snapshot.state !== 'available';
         if (changes.hidden) return;
         if (draftCheckout !== snapshot.checkout) {
@@ -51,7 +52,12 @@ export function installGitPanel(request) {
             submittedCommit = snapshot.operation?.action === 'commit' && snapshot.operation.state === 'running'
                 ? { id: snapshot.operation.id, message: message.value } : undefined;
         }
-        for (const [id, countId, filter, action] of [
+        const focused = document.activeElement;
+        const focusList = focused?.closest('.git-file-list');
+        const focusLabel = focusList && focused.getAttribute('aria-label');
+        const scroll = document.querySelector('#git-scroll');
+        const scrollTop = scroll.scrollTop;
+        if (rebuild) for (const [id, countId, filter, action] of [
             ['git-staged', 'git-staged-count', staged, 'unstage'],
             ['git-unstaged', 'git-unstaged-count', unstaged, 'stage']
         ]) {
@@ -91,8 +97,16 @@ export function installGitPanel(request) {
                 list.append(row);
             }
         }
+        if (rebuild && focusList && focusLabel) {
+            [...focusList.querySelectorAll('button')].find(button => button.getAttribute('aria-label') === focusLabel)
+                ?.focus({ preventScroll: true });
+        }
+        if (rebuild) scroll.scrollTop = scrollTop;
         const operation = snapshot.operation;
-        operationStatus.textContent = operation ? `${operation.action}: ${operation.state}. ${operation.message ?? 'Git is running; closing the panel does not cancel it.'}` : '';
+        if (updateOperation) {
+            operationStatus.textContent = operation && ['failed', 'uncertain'].includes(operation.state)
+                ? `${operation.action}: ${operation.state}. ${operation.message ?? 'Check Git status before retrying.'}` : '';
+        }
         if (operation && submittedCommit && operation.id === submittedCommit.id && operation.state === 'succeeded') {
             if (message.value === submittedCommit.message) message.value = '';
             submittedCommit = undefined;
@@ -101,18 +115,18 @@ export function installGitPanel(request) {
     }
 
     async function openFile(file) {
-        const id = generation;
+        const id = transition;
         try {
             await request('repository/open', { path: file });
         } catch (error) {
-            if (id !== generation || panel.hidden) return;
+            if (id !== transition || panel.hidden) return;
             operationStatus.textContent = `Cannot open ${file}: ${error.message}`;
         }
     }
 
     async function act(action, paths) {
         if (submitting) return;
-        const id = generation;
+        const id = ++generation;
         submitting = true;
         if (changes.contains(document.activeElement)) heading.focus({ preventScroll: true });
         updateActions();
@@ -143,16 +157,23 @@ export function installGitPanel(request) {
         maximize.setAttribute('aria-pressed', String(expanded));
     }
 
-    async function load() {
-        clearTimeout(poll);
+    async function load({ background = false } = {}) {
+        if (background && (backgroundPending || submitting || panel.hidden || panel.hasAttribute('data-leaving')
+            || panel.hasAttribute('aria-busy') || snapshot?.operation?.state === 'running')) return;
+        if (!background) clearTimeout(poll);
+        else backgroundPending = true;
         const id = ++generation;
-        refresh.disabled = true;
-        panel.setAttribute('aria-busy', 'true');
-        status.textContent = 'Reading repository...';
-        updateActions();
+        if (!background) {
+            refresh.disabled = true;
+            panel.setAttribute('aria-busy', 'true');
+            status.textContent = 'Reading repository...';
+            updateActions();
+        }
         try {
             const next = await request('repository');
             if (id !== generation || panel.hidden) return;
+            const rebuild = !background || JSON.stringify(snapshot?.changes) !== JSON.stringify(next.changes);
+            const updateOperation = !background || JSON.stringify(snapshot?.operation) !== JSON.stringify(next.operation);
             snapshot = next;
             details.hidden = snapshot.state !== 'available';
             status.textContent = snapshot.state === 'available' ? 'Repository ready.' : snapshot.message;
@@ -173,7 +194,7 @@ export function installGitPanel(request) {
                 operation.textContent = snapshot.activeOperation ?? 'None';
                 operation.title = operation.textContent;
             }
-            renderChanges();
+            renderChanges({ rebuild, updateOperation });
             if (snapshot.operation?.state === 'running') poll = setTimeout(() => { void load(); }, 500);
         } catch (error) {
             if (id !== generation || panel.hidden) return;
@@ -182,7 +203,8 @@ export function installGitPanel(request) {
             snapshot = undefined;
             status.textContent = `Could not read repository: ${error.message} Use Refresh to retry.`;
         } finally {
-            if (id === generation) {
+            if (background) backgroundPending = false;
+            if (!background && id === generation) {
                 refresh.disabled = false;
                 panel.removeAttribute('aria-busy');
                 updateActions();
@@ -244,4 +266,5 @@ export function installGitPanel(request) {
     });
     narrow.addEventListener('change', layout);
     document.addEventListener('workbench:navigate', () => close({ focus: false }));
+    return { refreshBackground: () => { void load({ background: true }); } };
 }
