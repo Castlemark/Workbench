@@ -126,16 +126,18 @@ transcripts. The moving glow paints behind the text sweep on running summaries
 and task names, and a clipped base color keeps the letters visible throughout.
 These pauses affect presentation, not agent activity. Transcript
 resize animation transactions measure their rows before starting the animations.
-Consecutive live tool updates in the main transcript share a frame transaction;
-other stream events flush that batch first to preserve event order. A batch
-samples bottom-follow intent before mutating the transcript and follows once
-after the updates, rather than forcing layout to check each row.
-Live reply and reasoning chunks in the main transcript update the accumulated
-text immediately and batch rendering by animation frame. Collapsed reasoning
-updates its summary but defers Markdown for the body until it opens. Final
-events and turn end flush pending visible content without waiting for a frame;
-closing or rebuilding the transcript discards queued renders. History replay
-and auxiliary transcripts still render synchronously.
+Consecutive live tool updates share a frame transaction across main chat,
+subagent previews, and completion observers; other stream events flush that
+batch first to preserve event order. Each transcript independently samples
+bottom-follow intent before mutation and follows once after the updates.
+Live reply and reasoning chunks accumulate immediately and batch rendering by
+animation frame on every transcript. Collapsed reasoning updates its summary
+but defers Markdown for the body until it opens. Final events and turn end
+flush pending content without waiting for a frame. Closing or rebuilding a
+transcript does not discard another feed's queued renders. History replay
+remains synchronous. New transcript performance optimizations belong in the
+shared renderer and must be tested across chat variants, not added as
+surface-specific opt-ins.
 
 Backward workflow arrows run below cards within their horizontal span, so
 an expanded ticket list elsewhere does not push a review loop down.

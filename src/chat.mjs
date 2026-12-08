@@ -212,7 +212,7 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
     intent.prepend(pickaxe('busy'));
     const turnDiff = $('#chat-turn-diff');
     const { append: appendToTranscript, markdown, nearBottom: transcriptNearBottom, duringReplay, isReplaying, createTranscript, withMotion,
-        scrollToBottom, withTranscriptBatch,
+        scrollToBottom, createEventQueue,
         appendMessageAttachments, appendResumed, showProgress, clearProgress, stampMessage, renderTurnDiff,
         attachTicketPreview, syncDelegation, suspendDelegation, resetDelegation, hideSubagentPreview, placeSubagentPreview,
         dropQueuedTranscriptRenders, flushQueuedTranscriptRenders } =
@@ -1615,7 +1615,7 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
                 setStatus(sessionTurnStatus(target.status, event.type), target);
                 break;
             case 'assistant.turn_end':
-                flushQueuedTranscriptRenders();
+                flushQueuedTranscriptRenders(target.log);
                 if (!renderingOlderHistory) clearProgress();
                 break;
             case 'assistant.intent':
@@ -1706,7 +1706,7 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
                 break;
             case 'abort':
             case 'session.idle': {
-                flushQueuedTranscriptRenders();
+                flushQueuedTranscriptRenders(target.log);
                 if (!renderingOlderHistory) clearProgress();
                 if (event.type === 'abort') appendSessionAction('Session stopped', event.timestamp, target.log);
                 target.cancelRunningSubagents(event.timestamp, { preserveResumed: event.type === 'session.idle' });
@@ -1721,7 +1721,7 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
                 break;
             case 'workbench.released':
                 if (renderingOlderHistory) break;
-                flushQueuedTranscriptRenders();
+                flushQueuedTranscriptRenders(target.log);
                 if (context.completing) {
                     context.completing.released = true;
                 } else {
@@ -1847,23 +1847,9 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
         });
     }
 
-    let toolEventFrame;
-    let toolEvents = [];
-
-    function dropToolEvents() {
-        if (toolEventFrame !== undefined) cancelAnimationFrame(toolEventFrame);
-        toolEventFrame = undefined;
-        toolEvents = [];
-    }
-
-    function flushToolEvents() {
-        const events = toolEvents;
-        dropToolEvents();
-        if (!events.length) return;
-        withTranscriptBatch(() => {
-            for (const event of events) handle(event);
-        });
-    }
+    const toolEvents = createEventQueue(event => handle(event));
+    const dropToolEvents = () => toolEvents.drop();
+    const flushToolEvents = () => toolEvents.flush();
 
     function connect(sessionId = context.sessionId, preview = false) {
         dropToolEvents();
@@ -1892,13 +1878,7 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
                 measureTranscript('provisional');
             },
             onEvent(event) {
-                if (!view.isDelegated(event) && (event.type === 'tool.execution_start' || event.type === 'tool.execution_complete')) {
-                    toolEvents.push(event);
-                    toolEventFrame ??= requestAnimationFrame(flushToolEvents);
-                } else {
-                    flushToolEvents();
-                    withMotion(() => handle(event));
-                }
+                toolEvents.push(event);
             },
             onSnapshot(event, replay) {
                 const replayStartedAt = performance.now();
@@ -2862,21 +2842,33 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
     function watchCompletion(sessionId, target, reportProgress) {
         target.replaceChildren();
         const transcript = createTranscript(target);
+        const events = createEventQueue(event => {
+            if (event.type === 'assistant.intent' && event.data.intent) reportProgress(event.data.intent);
+            transcript.renderEvent(event);
+            if (['assistant.turn_end', 'session.idle', 'abort', 'workbench.released'].includes(event.type)) {
+                flushQueuedTranscriptRenders(target);
+            }
+        });
         const { promise: ready, resolve, reject } = Promise.withResolvers();
         const observer = createSessionFeed(token);
         observer.connect(sessionId, {
             mode: 'observe', timeout: 10000, onSnapshot: () => resolve(),
             onEvent(event) {
                 if (transcript.isDelegated(event)) return;
-                if (event.type === 'assistant.intent' && event.data.intent) reportProgress(event.data.intent);
-                transcript.renderEvent(event);
+                events.push(event);
             },
             onError(message, { initialized, terminal }) {
+                events.flush();
+                flushQueuedTranscriptRenders(target);
                 if (!initialized) reject(new Error(message));
                 else reportProgress(terminal ? message : 'Live updates interrupted. Waiting for the summary run to finish.');
             }
         });
-        return { ready, close: observer.close };
+        return { ready, close() {
+            events.flush();
+            flushQueuedTranscriptRenders(target);
+            observer.close();
+        } };
     }
 
     function openSetup(opening) {

@@ -3567,6 +3567,113 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
     await assertDelegatedResult();
     await assertDispatchLayout();
 
+    for (const pinned of [false, true]) {
+        await contents.executeJavaScript(`(() => {
+        const log = document.querySelector('#subagent-preview .chat-log');
+        const main = document.querySelector('#chat-log');
+        main.scrollTop = 0;
+        log.scrollTop = ${pinned ? 'log.scrollHeight' : '0'};
+        const { get } = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollHeight');
+        window.delegateBatchReads = 0;
+        Object.defineProperty(log, 'scrollHeight', { configurable: true, get() {
+            window.delegateBatchReads++;
+            return get.call(this);
+        } });
+    })()`);
+        for (let index = 0; index < 12; index++) {
+            const toolCallId = `delegate-burst-${pinned}-${index}`;
+            emit('tool.execution_start', { parentToolCallId: 'Interrupted assignment', toolCallId,
+                toolName: 'view', title: 'Delegated burst' });
+            emit('tool.execution_complete', { parentToolCallId: 'Interrupted assignment', toolCallId,
+                success: true, result: `Delegated burst result ${pinned}` });
+        }
+        emit('assistant.message', { parentToolCallId: 'Interrupted assignment',
+            messageId: `delegate-boundary-${pinned}`, content: `Delegated burst boundary ${pinned}` });
+        await until(`document.querySelector('#subagent-preview .chat-log').textContent.includes('Delegated burst boundary ${pinned}')`);
+        const delegateBurst = await contents.executeJavaScript(`(() => {
+        const log = document.querySelector('#subagent-preview .chat-log');
+        delete log.scrollHeight;
+        return { reads: window.delegateBatchReads, mainScrollTop: document.querySelector('#chat-log').scrollTop,
+            preserved: ${pinned ? 'log.scrollHeight - log.clientHeight - log.scrollTop <= 1' : 'log.scrollTop === 0'},
+            results: [...log.querySelectorAll('.chat-tool-result')].filter(row => row.textContent === 'Delegated burst result ${pinned}').length };
+    })()`);
+        assert.equal(delegateBurst.results, 12, 'Delegated tools complete before the following reply');
+        assert.ok(delegateBurst.preserved, 'A delegated tool burst preserves the preview reader’s scroll position');
+        assert.equal(delegateBurst.mainScrollTop, 0, 'A delegated tool burst does not scroll the main transcript');
+        assert.ok(delegateBurst.reads < 12, `A delegated burst batches scroll measurements: ${delegateBurst.reads}`);
+    }
+
+    await contents.executeJavaScript(`(() => {
+        const request = window.requestAnimationFrame, cancel = window.cancelAnimationFrame;
+        const frames = new Map();
+        let id = 0;
+        window.requestAnimationFrame = callback => { frames.set(--id, callback); return id; };
+        window.cancelAnimationFrame = id => id < 0 ? frames.delete(id) : cancel.call(window, id);
+        window.runDelegateFrame = () => {
+            const callbacks = [...frames.values()];
+            frames.clear();
+            for (const callback of callbacks) callback(performance.now());
+        };
+        window.restoreDelegateFrames = () => {
+            window.requestAnimationFrame = request;
+            window.cancelAnimationFrame = cancel;
+            delete window.runDelegateFrame;
+            delete window.restoreDelegateFrames;
+        };
+    })()`);
+    const child = `document.querySelector('#subagent-preview .chat-log')`;
+    const childReply = `${child}.querySelector('[data-text^="Delegated stream"]')`;
+    const childReasoning = `${child}.querySelector('[data-text^="Delegated reasoning"]')`;
+    const delegated = { parentToolCallId: 'Interrupted assignment' };
+    try {
+        emit('assistant.message_delta', { ...delegated, messageId: 'delegate-stream', delta: 'Delegated stream **first**' });
+        emit('assistant.reasoning_delta', { ...delegated, reasoningId: 'delegate-reasoning', delta: 'Delegated reasoning\n\n**body**' });
+        await until(`${childReply} && ${childReasoning}`);
+        assert.equal(await contents.executeJavaScript(`${childReply}.querySelector('strong')`), null,
+            'Delegated reply chunks wait for a frame');
+        assert.equal(await contents.executeJavaScript(`${childReasoning}.querySelector('.chat-tool-summary')`), null,
+            'Delegated reasoning chunks wait for a frame');
+        await contents.executeJavaScript('window.runDelegateFrame()');
+        assert.equal(await contents.executeJavaScript(`${childReply}.querySelector('strong')?.textContent`), 'first');
+        assert.equal(await contents.executeJavaScript(`${childReasoning}.lastElementChild.childElementCount`), 0,
+            'Collapsed delegated reasoning defers its body');
+        await contents.executeJavaScript(`${childReasoning}.open = true`);
+        await until(`${childReasoning}.lastElementChild.querySelector('strong')?.textContent === 'body'`);
+        await contents.executeJavaScript(`(() => {
+            const log = ${child}, { get } = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollHeight');
+            window.delegateStreamReads = 0;
+            Object.defineProperty(log, 'scrollHeight', { configurable: true, get() {
+                window.delegateStreamReads++;
+                return get.call(this);
+            } });
+        })()`);
+        for (let index = 0; index < 12; index++) {
+            emit('assistant.message_delta', { ...delegated, messageId: 'delegate-stream', delta: ' stale' });
+        }
+        await until(`${childReply}.dataset.text.endsWith(${JSON.stringify(' stale'.repeat(12))})`);
+        assert.ok(await contents.executeJavaScript(`window.delegateStreamReads < 4`),
+            'Delegated stream chunks do not repeatedly measure scroll geometry before rendering');
+        await contents.executeJavaScript(`delete ${child}.scrollHeight`);
+        emit('assistant.message', { ...delegated, messageId: 'delegate-stream', content: 'Delegated stream **final**' });
+        await until(`${childReply}.querySelector('strong')?.textContent === 'final'`);
+        await contents.executeJavaScript('window.runDelegateFrame()');
+        assert.equal(await contents.executeJavaScript(`${childReply}.querySelector('strong')?.textContent`), 'final',
+            'The delegated final reply supersedes queued chunks');
+
+        emit('assistant.message_delta', { ...delegated, messageId: 'delegate-hidden', delta: 'Hidden delegate **retained**' });
+        await until(`${child}.querySelector('[data-text^="Hidden delegate"]')`);
+        await contents.executeJavaScript(`${childReasoning}.querySelector('summary').focus()`);
+        await escape();
+        await until(`!document.querySelector('#subagent-preview:popover-open') && document.querySelector('#chat-dialog').open`);
+        await contents.executeJavaScript('window.runDelegateFrame()');
+        await openDelegatePreview('Interrupted assignment', 'running');
+        assert.equal(await contents.executeJavaScript(`${child}.querySelector('[data-text^="Hidden delegate"] strong')?.textContent`),
+            'retained', 'A detached preview retains queued streamed content');
+        await contents.executeJavaScript(`${childReasoning}.querySelector('summary').focus()`);
+    } finally {
+        await contents.executeJavaScript('window.restoreDelegateFrames()');
+    }
+
     await escape();
     await until(`!document.querySelector('#subagent-preview:popover-open') && document.querySelector('#chat-dialog').open`);
     await contents.executeJavaScript(`${restoredPermission}.querySelector('button.primary').click()`);
@@ -4694,6 +4801,25 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
     const reply = prefix => `document.querySelector('#chat-log [data-text^="${prefix}"]')`;
     const delta = (messageId, text) => publish(event('assistant.message_delta', { messageId, delta: text }));
     try {
+        assert.deepEqual(await contents.executeJavaScript(`(async () => {
+            const { createTranscriptRenderer } = await import('/chat-transcript.mjs');
+            const main = document.createElement('div'), observer = document.createElement('div');
+            main.className = observer.className = 'chat-log';
+            document.body.append(main, observer);
+            try {
+                const renderer = createTranscriptRenderer({ log: main, summaryIcon: () => document.createElement('span') });
+                const live = renderer.createTranscript(main, { surface: 'live' });
+                const preview = renderer.createTranscript(observer);
+                live.renderEvent({ type: 'assistant.message_delta', data: { messageId: 'live', delta: '**discarded**' } });
+                preview.renderEvent({ type: 'assistant.message_delta', data: { messageId: 'observer', delta: '**retained**' } });
+                renderer.dropQueuedTranscriptRenders(main);
+                window.runReplyFrame();
+                return [main.querySelector('strong')?.textContent ?? null, observer.querySelector('strong')?.textContent ?? null];
+            } finally {
+                main.remove();
+                observer.remove();
+            }
+        })()`), [null, 'retained'], 'Resetting the main transcript does not discard another feed’s queued content');
         await contents.executeJavaScript(`${logScroll} = 0`);
         delta('frame-test', 'Batch fixture');
         delta('frame-test', ' **latest**');
@@ -4943,6 +5069,71 @@ async function checkCompletion(contents) {
         return Math.abs(start - compact) <= 1 && start + 1 < middle && middle + 1 < expanded;
     })()`), 'The popup expands smoothly from the compact confirmation height');
     await until(`document.querySelector('${completionDialog} .chat-log').textContent.includes('Checking the verified changes.')`);
+    await contents.executeJavaScript(`(() => {
+        const log = document.querySelector('${completionDialog} .chat-log');
+        const { get } = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollHeight');
+        window.completionBatchReads = 0;
+        Object.defineProperty(log, 'scrollHeight', { configurable: true, get() {
+            window.completionBatchReads++;
+            return get.call(this);
+        } });
+    })()`);
+    for (let index = 0; index < 12; index++) {
+        const toolCallId = `completion-burst-${index}`;
+        publish(event('tool.execution_start', { toolCallId, toolName: 'view', title: 'Completion burst' }));
+        publish(event('tool.execution_complete', { toolCallId, success: true, result: 'Completion burst result' }));
+    }
+    publish(event('assistant.message', { messageId: 'completion-boundary', content: 'Completion burst boundary' }));
+    await until(`document.querySelector('${completionDialog} .chat-log').textContent.includes('Completion burst boundary')`);
+    const completionBurst = await contents.executeJavaScript(`(() => {
+        const log = document.querySelector('${completionDialog} .chat-log');
+        delete log.scrollHeight;
+        return { reads: window.completionBatchReads,
+            results: [...log.querySelectorAll('.chat-tool-result')].filter(row => row.textContent === 'Completion burst result').length };
+    })()`);
+    assert.equal(completionBurst.results, 12, 'Completion tools precede the following reply');
+    assert.ok(completionBurst.reads < 12, `Completion tools batch scroll measurements: ${completionBurst.reads}`);
+    await contents.executeJavaScript(`(() => {
+        const request = window.requestAnimationFrame, cancel = window.cancelAnimationFrame;
+        const frames = new Map();
+        let id = 0;
+        window.requestAnimationFrame = callback => { frames.set(--id, callback); return id; };
+        window.cancelAnimationFrame = id => id < 0 ? frames.delete(id) : cancel.call(window, id);
+        window.runCompletionFrame = () => {
+            const callbacks = [...frames.values()];
+            frames.clear();
+            for (const callback of callbacks) callback(performance.now());
+        };
+        window.restoreCompletionFrames = () => {
+            window.requestAnimationFrame = request;
+            window.cancelAnimationFrame = cancel;
+            delete window.runCompletionFrame;
+            delete window.restoreCompletionFrames;
+        };
+    })()`);
+    const completionReply = `document.querySelector('${completionDialog} .chat-log [data-text^="Completion stream"]')`;
+    const completionReasoning = `document.querySelector('${completionDialog} .chat-log [data-text^="Completion reasoning"]')`;
+    try {
+        publish(event('assistant.message_delta', { messageId: 'completion-stream', delta: 'Completion stream **first**' }));
+        publish(event('assistant.reasoning_delta', { reasoningId: 'completion-reasoning', delta: 'Completion reasoning\n\n**body**' }));
+        await until(`${completionReply} && ${completionReasoning}`);
+        assert.equal(await contents.executeJavaScript(`${completionReply}.querySelector('strong')`), null,
+            'Completion reply chunks wait for a frame');
+        await contents.executeJavaScript('window.runCompletionFrame()');
+        assert.equal(await contents.executeJavaScript(`${completionReply}.querySelector('strong')?.textContent`), 'first');
+        assert.equal(await contents.executeJavaScript(`${completionReasoning}.lastElementChild.childElementCount`), 0,
+            'Completion reasoning defers its collapsed body');
+        await contents.executeJavaScript(`${completionReasoning}.open = true`);
+        await until(`${completionReasoning}.lastElementChild.querySelector('strong')?.textContent === 'body'`);
+        publish(event('assistant.message_delta', { messageId: 'completion-stream', delta: ' stale' }));
+        await until(`${completionReply}.dataset.text.endsWith('stale')`);
+        publish(event('assistant.message', { messageId: 'completion-stream', content: 'Completion stream **final**' }));
+        await until(`${completionReply}.querySelector('strong')?.textContent === 'final'`);
+        await contents.executeJavaScript('window.runCompletionFrame()');
+        assert.equal(await contents.executeJavaScript(`${completionReply}.querySelector('strong')?.textContent`), 'final');
+    } finally {
+        await contents.executeJavaScript('window.restoreCompletionFrames()');
+    }
     assert.deepEqual(await contents.executeJavaScript(`(() => {
         const request = document.querySelector('${completionDialog} .chat-request-bubble > details');
         if (!request) return null;
