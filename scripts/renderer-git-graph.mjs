@@ -60,13 +60,38 @@ try {
     assert.deepEqual(await positions(), [
         ['merge', '12', '16'], ['main', '12', '48'], ['topic', '36', '80'], ['base', '12', '112']
     ]);
-    assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('path'),
-        edge => [edge.dataset.from, edge.dataset.to, edge.getAttribute('d')])`), [
-        ['merge', 'main', 'M12,16 L12,32 L12,48'],
-        ['merge', 'topic', 'M12,16 L36,32 L36,80'],
-        ['main', 'base', 'M12,48 L12,64 L12,112'],
-        ['topic', 'base', 'M36,80 L12,96 L12,112']
-    ]);
+    const appearance = await evaluate(`(() => {
+        const edge = (from, to) => document.querySelector(\`path[data-from="\${from}"][data-to="\${to}"]\`);
+        const vertex = id => document.querySelector(\`circle[data-vertex="\${id}"]\`);
+        return {
+            split: edge('merge', 'topic').getAttribute('d'),
+            join: edge('topic', 'base').getAttribute('d'),
+            main: getComputedStyle(vertex('main')).fill,
+            topic: getComputedStyle(vertex('topic')).fill,
+            splitColor: getComputedStyle(edge('merge', 'topic')).stroke,
+            joinColor: getComputedStyle(edge('topic', 'base')).stroke
+        };
+    })()`);
+    assert.match(appearance.split, /C/, 'A branch split is curved');
+    assert.match(appearance.join, /C/, 'A branch join is curved');
+    assert.notEqual(appearance.main, appearance.topic, 'Parallel lanes have distinct colors');
+    assert.equal(appearance.splitColor, appearance.topic, 'Split carries the new lane color');
+    assert.equal(appearance.joinColor, appearance.topic, 'Join carries the merging lane color');
+
+    const manyColors = await evaluate(`(() => {
+        const element = document.createElement('div');
+        document.body.append(element);
+        const many = mountGraph(element);
+        const parents = Array.from({ length: 64 }, (_, i) => 'branch' + i);
+        many.append([{ id: 'many-merge', parents, subject: 'Many branches' }]);
+        const before = Array.from(element.querySelectorAll('path'), edge => getComputedStyle(edge).stroke);
+        many.append(parents.map(id => ({ id, parents: [], subject: id })));
+        const after = Array.from(element.querySelectorAll('path[data-from="many-merge"]'), edge => getComputedStyle(edge).stroke);
+        element.remove();
+        return { before, after };
+    })()`);
+    assert.equal(new Set(manyColors.before).size, 64, 'Parallel lanes do not cycle a fixed palette');
+    assert.deepEqual(manyColors.after, manyColors.before, 'Colors stay stable when parent pages load');
     await evaluate(`document.querySelector('[data-commit="main"]').click()`);
     assert.equal(await evaluate(`document.querySelector('[aria-selected="true"]')?.dataset.commit`), 'main');
     assert.equal(await evaluate(`document.querySelector('[role="listbox"]')?.getAttribute('aria-label')`), 'Commit history');

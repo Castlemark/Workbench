@@ -75,12 +75,46 @@ async function run(desktopWindow) {
         assert.ok(await evaluate(`document.querySelector('#git-history').getAttribute('aria-label') === 'Commit history'`));
         const top = await evaluate(`document.querySelector('#git-history [data-commit="${merge}"]').getAttribute('aria-label')`);
         assert.ok(top.includes('Merge work') && top.includes('HEAD: main') && top.includes('tags/v1') && top.includes('remotes/origin/main'), top);
+        const branches = await evaluate(`Array.from(document.querySelectorAll('#git-history [data-commit="${merge}"] .git-history-ref-branch'),
+            badge => ({ text: badge.textContent, icon: badge.querySelector('use')?.getAttribute('href'),
+                current: badge.classList.contains('git-history-ref-current') }))`);
+        assert.deepEqual(branches, [
+            { text: 'main', icon: '#git-branch-icon', current: true },
+            { text: 'origin/main', icon: '#git-branch-icon', current: false }
+        ]);
+        assert.ok(await evaluate(`document.querySelector('#git-history [data-commit="${merge}"]').textContent.includes('tags/v1')`));
         assert.ok(!(await evaluate(`document.querySelector('#git-history').textContent.includes('refs/agents/')`)));
         assert.ok(await evaluate(`document.querySelector('#git-history').textContent.includes('stash@{0}:')`));
         assert.ok(await evaluate(`document.querySelector('#git-history').scrollWidth > document.querySelector('#git-history').clientWidth`));
         assert.equal(await evaluate(`document.querySelector('#git-history-pending').hidden`), false);
         assert.equal(await evaluate(`document.querySelector('#git-history [role="option"]').getAttribute('aria-setsize')`), '-1');
         assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('#git-history path[data-from="${merge}"]'), edge => edge.dataset.to)`), [main, topic]);
+        for (const appearance of ['light', 'dark']) {
+            for (const contrast of ['normal', 'high']) {
+                await evaluate(`document.documentElement.dataset.appearance = '${appearance}';
+                    document.documentElement.dataset.contrast = '${contrast}'`);
+                const colorContrast = await evaluate(`(() => {
+                    const canvas = document.createElement('canvas');
+                    canvas.width = canvas.height = 1;
+                    const context = canvas.getContext('2d', { willReadFrequently: true });
+                    const luminance = color => {
+                        context.fillStyle = color;
+                        context.fillRect(0, 0, 1, 1);
+                        const channels = Array.from(context.getImageData(0, 0, 1, 1).data).slice(0, 3)
+                            .map(value => value / 255)
+                            .map(value => value <= .04045 ? value / 12.92 : ((value + .055) / 1.055) ** 2.4);
+                        return .2126 * channels[0] + .7152 * channels[1] + .0722 * channels[2];
+                    };
+                    const background = luminance(getComputedStyle(document.querySelector('#git-history')).backgroundColor);
+                    return Array.from(document.querySelectorAll('#git-history circle'), circle => {
+                        const foreground = luminance(getComputedStyle(circle).fill);
+                        return (Math.max(foreground, background) + .05) / (Math.min(foreground, background) + .05);
+                    });
+                })()`);
+                assert.ok(colorContrast.length > 1 && colorContrast.every(value => value >= 3),
+                    `${appearance}/${contrast} graph contrast: ${colorContrast}`);
+            }
+        }
         await git('branch', 'new-badge');
         await evaluate(`document.querySelector('#git-history-more').click()`);
         await until(`document.querySelector('#git-history-status').textContent.includes('History incomplete')`);
@@ -122,13 +156,6 @@ async function run(desktopWindow) {
         assert.equal(await evaluate(`document.querySelector('#git-history-status').textContent.includes('1 commits')`), true);
         window.setSize(600, 900);
         await until(`document.querySelector('#git-panel').getBoundingClientRect().width === document.documentElement.clientWidth`);
-        for (const appearance of ['light', 'dark']) {
-            for (const contrast of ['normal', 'high']) {
-                await evaluate(`document.documentElement.dataset.appearance = '${appearance}';
-                    document.documentElement.dataset.contrast = '${contrast}'`);
-                assert.ok(await evaluate(`document.querySelector('#git-history [role="option"]').checkVisibility()`));
-            }
-        }
         await git('checkout', '--detach', '-q');
         await until(`document.querySelector('#git-history [role="option"]').getAttribute('aria-label').includes('HEAD (detached)')`);
         const linked = path.join(root, '.git', 'history-linked');

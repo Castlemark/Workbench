@@ -56,7 +56,15 @@ export function mountGraph(container, { onSelect = () => {} } = {}) {
                 const edge = document.createElementNS(namespace, 'path');
                 edge.dataset.from = commit.id;
                 edge.dataset.to = parent.id;
-                edge.setAttribute('d', `M${x},${y} L${parentX},${y + 16} L${parentX},${endY}`);
+                edge.style.setProperty('--git-lane-hue', `${(250 + parent.colorLane * 137.50776405003785) % 360}deg`);
+                if (x === parentX) {
+                    edge.setAttribute('d', `M${x},${y} L${parentX},${endY}`);
+                } else {
+                    const startY = parent.joins ? Math.max(y, endY - rowHeight) : y;
+                    const finishY = Math.min(endY, startY + rowHeight);
+                    const middleY = (startY + finishY) / 2;
+                    edge.setAttribute('d', `M${x},${y} L${x},${startY} C${x},${middleY} ${parentX},${middleY} ${parentX},${finishY} L${parentX},${endY}`);
+                }
                 if (!target) edge.classList.add('git-history-continuation');
                 svg.append(edge);
             }
@@ -66,18 +74,39 @@ export function mountGraph(container, { onSelect = () => {} } = {}) {
             circle.setAttribute('cx', String(x));
             circle.setAttribute('cy', String(y));
             circle.setAttribute('r', '4');
+            circle.style.setProperty('--git-lane-hue', `${(250 + commit.lane * 137.50776405003785) % 360}deg`);
             svg.append(circle);
             const row = document.createElement('button');
             row.type = 'button';
             row.dataset.commit = commit.id;
+            row.style.setProperty('--git-lane-hue', `${(250 + commit.lane * 137.50776405003785) % 360}deg`);
             const names = badges.get(commit.id) ?? [];
             const subject = document.createElement('span');
             subject.className = 'git-history-subject';
             subject.textContent = commit.subject || '(no subject)';
-            for (const name of names) {
+            for (const ref of names) {
                 const badge = document.createElement('span');
                 badge.className = 'git-history-ref';
-                badge.textContent = name;
+                if (ref.branch) {
+                    badge.classList.add('git-history-ref-branch');
+                    if (ref.current) badge.classList.add('git-history-ref-current');
+                    const icon = document.createElement('span');
+                    icon.className = 'git-history-ref-icon';
+                    icon.setAttribute('aria-hidden', 'true');
+                    const branch = document.createElementNS(namespace, 'svg');
+                    branch.classList.add('git-branch-icon');
+                    branch.setAttribute('viewBox', '0 0 16 16');
+                    branch.setAttribute('focusable', 'false');
+                    const use = document.createElementNS(namespace, 'use');
+                    use.setAttribute('href', '#git-branch-icon');
+                    branch.append(use);
+                    icon.append(branch);
+                    badge.append(icon);
+                }
+                const text = document.createElement('span');
+                text.className = 'git-history-ref-name';
+                text.textContent = ref.display;
+                badge.append(text);
                 row.append(badge);
             }
             row.append(subject);
@@ -86,8 +115,9 @@ export function mountGraph(container, { onSelect = () => {} } = {}) {
             hash.textContent = commit.id.slice(0, 8);
             row.append(hash);
             row.setAttribute('role', 'option');
-            row.setAttribute('aria-label', `${commit.subject || '(no subject)'} (${commit.id})${names.length ? `; ${names.join(', ')}` : ''}`);
-            row.title = `${commit.subject}\n${commit.id}\n${commit.author ?? ''} ${commit.date ?? ''}\n${names.join(', ')}`;
+            const labels = names.map(ref => ref.label);
+            row.setAttribute('aria-label', `${commit.subject || '(no subject)'} (${commit.id})${labels.length ? `; ${labels.join(', ')}` : ''}`);
+            row.title = `${commit.subject}\n${commit.id}\n${commit.author ?? ''} ${commit.date ?? ''}\n${labels.join(', ')}`;
             row.setAttribute('aria-selected', String(index === selected));
             row.setAttribute('aria-posinset', String(index + 1));
             row.setAttribute('aria-setsize', complete ? String(rows.length) : '-1');
@@ -119,12 +149,13 @@ export function mountGraph(container, { onSelect = () => {} } = {}) {
                 frontier[lane] = null;
                 const parents = commit.parents.map(id => {
                     let parentLane = frontier.indexOf(id);
+                    const joins = parentLane !== -1;
                     if (parentLane === -1) {
                         parentLane = frontier[lane] === null ? lane : frontier.indexOf(null);
                         if (parentLane === -1) parentLane = frontier.length;
                         frontier[parentLane] = id;
                     }
-                    return { id, lane: parentLane };
+                    return { id, lane: parentLane, joins, colorLane: joins ? lane : parentLane };
                 });
                 lanes = Math.max(lanes, frontier.length);
                 const row = { ...commit, parents, lane, index: rows.length };
@@ -144,16 +175,28 @@ export function mountGraph(container, { onSelect = () => {} } = {}) {
         metadata({ refs = [], stashes = [], head, complete: done = true } = {}) {
             complete = done;
             badges = new Map();
-            const add = (id, name) => {
+            const add = (id, ref) => {
                 if (!id) return;
                 if (!badges.has(id)) badges.set(id, []);
-                badges.get(id).push(name);
+                badges.get(id).push(ref);
             };
             for (const ref of refs) {
-                if (ref.name !== 'refs/stash') add(ref.oid, ref.name.replace(/^refs\/(heads|remotes|tags)\//, '$1/'));
+                if (ref.name === 'refs/stash') continue;
+                const label = ref.name.replace(/^refs\/(heads|remotes|tags)\//, '$1/');
+                const branch = /^refs\/(heads|remotes)\//.test(ref.name);
+                const current = Boolean(head?.branch && ref.oid === head.oid
+                    && ref.name === `refs/heads/${head.branch}`);
+                add(ref.oid, { label: current ? `${label}, HEAD: ${head.branch}` : label,
+                    display: branch ? ref.name.replace(/^refs\/(heads|remotes)\//, '') : label, branch, current });
             }
-            for (const stash of stashes) add(stash.oid, `${stash.name}: ${stash.subject}`);
-            add(head?.oid, head.branch ? `HEAD: ${head.branch}` : 'HEAD (detached)');
+            for (const stash of stashes) {
+                const label = `${stash.name}: ${stash.subject}`;
+                add(stash.oid, { label, display: label });
+            }
+            if (head?.oid && (!head.branch || !(badges.get(head.oid) ?? []).some(ref => ref.current))) {
+                const label = head.branch ? `HEAD: ${head.branch}` : 'HEAD (detached)';
+                add(head.oid, { label, display: label });
+            }
             render();
         },
         select(id) {

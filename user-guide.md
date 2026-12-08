@@ -190,7 +190,9 @@ other Git actions are not available yet.
 saved stashes. Select a row for its full commit ID, author and date; use the
 arrow keys, Home and End to navigate loaded commits. **Load older commits**
 adds 250 rows at a time without a fixed history cutoff. Scroll horizontally
-when the graph or ref labels exceed the panel width.
+when the graph or ref labels exceed the panel width. Curved connections and
+distinct lane colors make parallel histories easier to follow; topology remains
+visible when the operating system overrides colors.
 
 The open panel refreshes local state on the same visible-window three-second
 timer as the branch label. Loaded history, selection and scroll are retained
