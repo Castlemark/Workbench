@@ -20,7 +20,8 @@ export function installGitPanel(request) {
         dashboard.toggleAttribute('data-git-expanded', full);
         dashboard.querySelector('.workspace').inert = full;
         maximize.hidden = narrow.matches;
-        maximize.textContent = expanded ? 'Restore' : 'Maximize';
+        maximize.setAttribute('aria-label', expanded ? 'Restore' : 'Maximize');
+        maximize.title = expanded ? 'Restore' : 'Maximize';
         maximize.setAttribute('aria-pressed', String(expanded));
     }
 

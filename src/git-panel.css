@@ -13,6 +13,13 @@
 .git-panel-toolbar { display: flex; align-items: center; gap: 8px; min-inline-size: 0; }
 .git-panel-toolbar h2 { margin: 0; margin-inline-end: auto; font-size: 18px; }
 .git-panel-toolbar .quiet { padding: 6px 8px; }
+.git-panel-toolbar .quiet svg { display: block; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.5; }
+#git-maximize { display: grid; place-items: center; }
+#git-maximize[hidden] { display: none; }
+#git-maximize svg { grid-area: 1 / 1; }
+#git-maximize .git-restore-icon,
+#git-maximize[aria-pressed="true"] .git-maximize-icon { opacity: 0; transform: scale(.7); }
+#git-maximize[aria-pressed="true"] .git-restore-icon { opacity: 1; transform: scale(1); }
 #git-scroll { min-inline-size: 0; }
 #git-details { margin: 12px 0; }
 #git-details dt { color: var(--muted); font-size: 12px; margin-block-start: 16px; }
@@ -20,6 +27,8 @@
 #git-status { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
 @container workbench-motion style(--motion: full) {
     #git-panel { transition: inline-size var(--fold-duration) var(--fold-easing); }
+    #git-panel[aria-busy="true"] #git-refresh svg { animation: spin .45s linear infinite; }
+    #git-maximize svg { transition: opacity var(--fold-duration) var(--fold-easing), transform var(--fold-duration) var(--fold-easing); }
 }
 @media (max-width: 999px) {
     #dashboard[data-git-open] { padding-inline-end: 16px; }

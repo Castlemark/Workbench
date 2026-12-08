@@ -35,8 +35,13 @@
         <section id="git-panel" class="surface-reveal" aria-labelledby="git-heading" hidden>
             <div class="git-panel-toolbar">
                 <h2 id="git-heading" tabindex="-1">Git</h2>
-                <button id="git-refresh" type="button" class="quiet">Refresh</button>
-                <button id="git-maximize" type="button" class="quiet" aria-pressed="false">Maximize</button>
+                <button id="git-refresh" type="button" class="quiet" aria-label="Refresh repository" title="Refresh repository">
+                    <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M13.5 6a5.8 5.8 0 1 0 .1 4M13.5 2.5V6H10"/></svg>
+                </button>
+                <button id="git-maximize" type="button" class="quiet" aria-label="Maximize" title="Maximize" aria-pressed="false">
+                    <svg class="git-maximize-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10"/></svg>
+                    <svg class="git-restore-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M6 2.5v3.5H2.5M10 2.5v3.5h3.5M13.5 10H10v3.5M6 13.5V10H2.5"/></svg>
+                </button>
                 <button id="git-close" type="button" class="dialog-close" aria-label="Close Git panel"><span class="icon-plus icon-close" aria-hidden="true"></span></button>
             </div>
             <div id="git-scroll" class="surface-scroll-body scroll-edge-fade" tabindex="0" role="region" aria-label="Repository details">

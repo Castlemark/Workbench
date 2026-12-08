@@ -60,7 +60,10 @@ async function run(desktopWindow) {
         assert.equal(bounds.width, 480);
         assert.ok(bounds.top >= bounds.headerBottom);
         await evaluate(`document.querySelector('#git-maximize').click()`);
-        assert.equal(await evaluate(`document.querySelector('#git-maximize').textContent`), 'Restore');
+        assert.equal(await evaluate(`document.querySelector('#git-maximize').getAttribute('aria-label')`), 'Restore');
+        assert.equal(await evaluate(`getComputedStyle(document.querySelector('#git-maximize .git-restore-icon')).opacity`), '1');
+        assert.equal(await evaluate(`getComputedStyle(document.querySelector('#git-maximize .git-maximize-icon')).opacity`), '0');
+        assert.equal(await evaluate(`document.querySelector('#git-maximize .git-restore-icon').getAnimations().length`), 0);
         assert.ok(await evaluate(`document.querySelector('#git-panel').getBoundingClientRect().width === document.documentElement.clientWidth`));
         await evaluate(`document.querySelector('#git-maximize').click()`);
         assert.equal(await evaluate(`document.querySelector('#git-panel').getBoundingClientRect().width`), 480);
@@ -93,6 +96,25 @@ async function run(desktopWindow) {
         await until(`document.querySelector('#git-head').textContent === 'topic (no commits yet)'`);
         assert.equal(await evaluate(`document.querySelector('#git-details').hidden`), false);
         assert.equal(errors.length, 1);
+        const motionStarted = Promise.withResolvers();
+        const motionRead = Promise.withResolvers();
+        delayedRead = { started: motionStarted.resolve, result: motionRead.promise };
+        await evaluate(`document.querySelector('#git-refresh').click()`);
+        await motionStarted.promise;
+        assert.equal(await evaluate(`document.querySelector('#git-refresh svg').getAnimations().length`), 0);
+        await evaluate(`document.documentElement.dataset.motionPreference = 'system'`);
+        if (!await evaluate(`matchMedia('(prefers-reduced-motion: reduce)').matches`)) {
+            await until(`document.querySelector('#git-refresh svg').getAnimations().some(animation => animation.animationName === 'spin')`);
+            await evaluate(`document.querySelector('#git-maximize').click()`);
+            await until(`document.querySelector('#git-maximize .git-restore-icon').getAnimations().some(animation => animation.transitionProperty === 'opacity')`);
+            await until(`document.querySelector('#git-panel').getBoundingClientRect().width === document.documentElement.clientWidth`);
+            await evaluate(`document.querySelector('#git-maximize').click()`);
+            await until(`document.querySelector('#git-panel').getBoundingClientRect().width === 480`);
+        }
+        motionRead.resolve(response);
+        await until(`!document.querySelector('#git-refresh').disabled`);
+        assert.equal(await evaluate(`document.querySelector('#git-refresh svg').getAnimations().length`), 0);
+        await evaluate(`document.documentElement.dataset.motionPreference = 'reduce'`);
         await evaluate(`(() => {
             const fetch = window.fetch;
             window.pendingRequests = 0;
