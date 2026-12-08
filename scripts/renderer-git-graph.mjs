@@ -6,14 +6,9 @@ import { app, BrowserWindow } from 'electron';
 
 app.commandLine.appendSwitch('enable-precise-memory-info');
 const server = createServer(async (request, response) => {
-    const modules = {
-        '/proof.mjs': './fixtures/git-graph-proof.mjs',
-        '/dagre.mjs': '../node_modules/@dagrejs/dagre/dist/dagre.esm.js',
-        '/dagre-worker.mjs': './fixtures/git-graph-dagre-worker.mjs'
-    };
-    if (modules[request.url]) {
+    if (request.url === '/proof.mjs') {
         response.setHeader('Content-Type', 'text/javascript');
-        response.end(await readFile(new URL(modules[request.url], import.meta.url)));
+        response.end(await readFile(new URL('./fixtures/git-graph-proof.mjs', import.meta.url)));
     } else if (request.url === '/') {
         response.setHeader('Content-Type', 'text/html');
         response.end(`<!doctype html><meta charset="utf-8"><title>Git graph proof</title>
@@ -150,25 +145,9 @@ try {
     await evaluate(`largeElement.scrollTop = 320000; largeElement.dispatchEvent(new Event('scroll'))`);
     assert.equal(await evaluate(`largeElement.querySelector('[data-commit="r2499"]')?.getAttribute('aria-posinset')`), '10000');
     assert.ok(await evaluate(`largeElement.querySelectorAll('[data-commit]').length <= 80`));
-    const dagre = await evaluate(`new Promise((resolve, reject) => {
-        const worker = new Worker('/dagre-worker.mjs', { type: 'module' });
-        let progress;
-        const timer = setTimeout(() => {
-            worker.terminate();
-            resolve({ ...progress, fullHistory: 'exceeded 5000 ms worker budget' });
-        }, 5000);
-        worker.onmessage = ({ data }) => {
-            progress = data;
-            if (data.fullHistory) { clearTimeout(timer); worker.terminate(); resolve(data); }
-        };
-        worker.onerror = event => {
-            clearTimeout(timer); worker.terminate(); reject(new Error(event.message));
-        };
-        worker.postMessage(fixture);
-    })`);
     console.log(JSON.stringify({ environment: { electron: process.versions.electron, chromium: process.versions.chrome,
         node: process.versions.node, platform: process.platform, arch: process.arch },
-        native: { ...metrics, ...large, navigation }, dagre }));
+        native: { ...metrics, ...large, navigation } }));
 } finally {
     window?.destroy();
     server.close();

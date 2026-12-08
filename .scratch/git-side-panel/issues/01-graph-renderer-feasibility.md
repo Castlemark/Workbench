@@ -19,7 +19,7 @@ Use an independently implemented incremental commit-lane layout with SVG edges a
 
 The user approved this test seam and comparison, requested broader MIT-library research first, and then explicitly chose native lanes versus Dagre after seeing the alternatives. No upstream Git Graph code or assets were used.
 
-Reproducible evidence lives in the committed renderer journey and its two feasibility fixtures. Run `npm run test:renderer -- git-graph`. Dagre is pinned to 3.1.4 as a development-only comparator; it is not a production renderer dependency.
+The native proof remains reproducible with `npm run test:renderer -- git-graph`. After the comparison was resolved, the user requested removing Dagre and its comparison harness. The original comparison is preserved in commit `f156f29`; its results are recorded below.
 
 ### Scope and thresholds, declared before measurement
 
@@ -27,7 +27,7 @@ Reproducible evidence lives in the committed renderer journey and its two feasib
 - Selection and focus must survive appending history; named options and keyboard selection must work across virtualized row boundaries.
 - Deterministic generated history: 2,500 sequential diamonds, each comprising merge, main-side, topic-side and base commits; 10,000 commits total, 250 per page. This is a controlled topology fixture, not repository discovery or a random graph benchmark.
 - Native cumulative page processing, including rendering calls, below 1,000 ms; each append and a 20-step keyboard-navigation sequence below 200 ms; renderer JS heap growth below 128 MiB; no more than 80 mounted commit rows. Reach the final row without a history cutoff.
-- Dagre comparison runs in a renderer worker with a 5,000 ms total deadline; failure or timeout is reported explicitly, not treated as a successful layout.
+- The Dagre comparison ran in a renderer worker with a 5,000 ms total deadline; failure or timeout was reported explicitly, not treated as a successful layout.
 
 ### Observed evidence
 
