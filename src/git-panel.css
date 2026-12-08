@@ -25,6 +25,15 @@
 #git-details dt { color: var(--muted); font-size: 12px; margin-block-start: 16px; }
 #git-details dd { margin: 4px 0 0; overflow-wrap: anywhere; font-size: 13px; }
 #git-status { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.git-changes-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-block-start: 18px; }
+.git-changes-heading h3 { margin: 0; font-size: 14px; }
+.git-file-list { list-style: none; padding: 0; margin: 8px 0; }
+.git-file-list li { display: flex; align-items: center; gap: 8px; padding-block: 4px; font-size: 13px; }
+.git-file-list span { min-inline-size: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+.git-file-list button { flex: none; margin-inline-start: auto; }
+#git-operation-status { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; }
+#git-commit-form { display: grid; gap: 8px; margin-block-start: 20px; }
+#git-commit-form .hint { margin: 0; }
 @container workbench-motion style(--motion: full) {
     #git-panel { transition: inline-size var(--fold-duration) var(--fold-easing); }
     #git-panel[aria-busy="true"] #git-refresh svg { animation: spin .45s linear infinite; }

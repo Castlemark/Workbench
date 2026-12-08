@@ -1,12 +1,236 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdtemp, mkdir, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, realpath, rm, truncate, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { createWorkbench } from '../src/store.mjs';
 import { serveWorkbench } from '../src/server.mjs';
+
+async function repositoryFixture(t, options = {}) {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'workbench-git-actions-'));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const git = async (...args) => (await promisify(execFile)('git', args, { cwd: root })).stdout.trimEnd();
+    await git('init', '-q', '-b', 'main');
+    await git('config', 'user.name', 'Test');
+    await git('config', 'user.email', 'test@example.com');
+    await git('config', 'commit.gpgsign', 'false');
+    const errors = [];
+    const board = createWorkbench(path.join(root, 'state.json'), assert.fail,
+        { projectRoot: root, reportError: error => errors.push(error), ...options });
+    const live = await serveWorkbench(board, error => errors.push(error), { busyCount: () => 0 });
+    t.after(() => live.close());
+    const token = (await (await fetch(live.url)).text()).match(/name="workbench-token" content="([^"]+)"/)[1];
+    const request = async (route = 'repository', input) => {
+        const response = await fetch(new URL(`api/${route}`, live.url), {
+            headers: { 'X-Workbench-Token': token, ...(input ? { 'Content-Type': 'application/json' } : {}) },
+            ...(input ? { method: 'POST', body: JSON.stringify(input) } : {})
+        });
+        const body = await response.json();
+        assert.equal(response.status, 200, JSON.stringify(body));
+        return body;
+    };
+    const reject = async (route, input, pattern) => {
+        const response = await fetch(new URL(`api/${route}`, live.url), { method: 'POST',
+            headers: { 'X-Workbench-Token': token, 'Content-Type': 'application/json' }, body: JSON.stringify(input) });
+        assert.ok(!response.ok, `Expected rejection from ${route}`);
+        assert.match((await response.json()).error, pattern);
+    };
+    const act = async (action, paths, message) => {
+        const snapshot = await request();
+        const prepared = await request('repository/prepare', { action, version: snapshot.version,
+            ...(paths ? { paths } : {}), ...(message !== undefined ? { message } : {}) });
+        const running = await request('repository/execute', { preparation: prepared.id });
+        let current;
+        do {
+            current = await request();
+            if (current.operation?.state === 'running') await new Promise(resolve => setTimeout(resolve, 10));
+        } while (current.operation?.state === 'running');
+        assert.equal(current.operation.id, running.id);
+        assert.equal(current.operation.state, 'succeeded', JSON.stringify(current.operation));
+        return current;
+    };
+    return { root, git, request, reject, act, live, board, token, errors };
+}
+
+test('panel stages whole files and commits exactly the index while preserving newer worktree content', async t => {
+    const { root, git, act } = await repositoryFixture(t);
+    await writeFile(path.join(root, 'mixed.txt'), 'base\n');
+    await git('add', '.');
+    await git('commit', '-qm', 'Initial');
+    await writeFile(path.join(root, 'mixed.txt'), 'staged\n');
+    await act('stage', ['mixed.txt']);
+    await writeFile(path.join(root, 'mixed.txt'), 'newer unstaged\n');
+    const snapshot = await act('commit', undefined, 'Record staged version');
+    assert.equal(await git('show', 'HEAD:mixed.txt'), 'staged');
+    assert.equal(await readFile(path.join(root, 'mixed.txt'), 'utf8'), 'newer unstaged\n');
+    assert.equal(await git('diff', '--cached'), '');
+    assert.deepEqual(snapshot.changes, [{ index: ' ', worktree: 'M', path: 'mixed.txt' }]);
+});
+
+test('prepared staging rejects edits even when porcelain status has not changed', async t => {
+    const { root, git, request, reject } = await repositoryFixture(t);
+    await writeFile(path.join(root, 'file.txt'), 'first');
+    const snapshot = await request();
+    const prepared = await request('repository/prepare', { action: 'stage', version: snapshot.version, paths: ['file.txt'] });
+    await writeFile(path.join(root, 'file.txt'), 'other');
+    await reject('repository/execute', { preparation: prepared.id }, /changed/i);
+    assert.equal(await git('ls-files'), '');
+    await reject('repository/prepare', { action: 'stage', version: snapshot.version, paths: ['../outside'] }, /changed|select/i);
+    await git('add', '.');
+    const staged = await request();
+    const commit = await request('repository/prepare', { action: 'commit', version: staged.version, message: 'Stale index' });
+    await writeFile(path.join(root, 'file.txt'), 'new index');
+    await git('add', '.');
+    await reject('repository/execute', { preparation: commit.id }, /changed/i);
+    assert.equal(await git('show', ':file.txt'), 'new index');
+});
+
+test('oversized changed content is explicitly unavailable rather than an incomplete freshness check', async t => {
+    const { root, live, token } = await repositoryFixture(t);
+    const file = path.join(root, 'oversized.bin');
+    await writeFile(file, '');
+    await truncate(file, 64 * 1024 * 1024 + 1);
+    const response = await fetch(new URL('api/repository', live.url), { headers: { 'X-Workbench-Token': token } });
+    assert.equal(response.status, 400);
+    assert.match((await response.json()).error, /64 MiB.*externally/i);
+});
+
+test('commit preparation rejects empty messages, empty indexes and untrusted action fields', async t => {
+    const { request, reject } = await repositoryFixture(t);
+    const { version } = await request();
+    await reject('repository/prepare', { action: 'commit', version, message: '   ' }, /message/i);
+    await reject('repository/prepare', { action: 'commit', version, message: 'No staged files' }, /stage/i);
+    await reject('repository/prepare', { action: 'stage', version, paths: ['../outside'], root: 'elsewhere' }, /fields|parameters|select/i);
+    await reject('repository/prepare', { action: 'commit', version, message: 'No staged files', amend: true }, /fields|parameters/i);
+});
+
+test('commit failures honor hooks and signing and leave the index available for retry', async t => {
+    const { root, git, request, act } = await repositoryFixture(t);
+    await writeFile(path.join(root, 'file.txt'), 'staged content');
+    await act('stage');
+    const hooks = path.join(root, '.git', 'hooks');
+    await writeFile(path.join(hooks, 'pre-commit'), '#!/bin/sh\necho "Fixture hook refused commit" >&2\nexit 1\n', { mode: 0o755 });
+    const failCommit = async () => {
+        const { version } = await request();
+        const prepared = await request('repository/prepare', { action: 'commit', version, message: 'Keep my draft' });
+        await request('repository/execute', { preparation: prepared.id });
+        let current;
+        do { current = await request(); } while (current.operation.state === 'running');
+        assert.equal(current.operation.state, 'failed');
+        assert.match(await git('show', ':file.txt'), /staged content/);
+        return current.operation;
+    };
+    assert.match((await failCommit()).message, /Fixture hook refused commit/);
+    await rm(path.join(hooks, 'pre-commit'));
+    await git('config', 'commit.gpgsign', 'true');
+    await git('config', 'gpg.program', 'workbench-nonexistent-signing-fixture');
+    assert.match((await failCommit()).message, /sign|gpg/i);
+    await git('config', 'commit.gpgsign', 'false');
+    await git('config', 'user.name', '');
+    assert.match((await failCommit()).message, /ident|name|author/i);
+    await git('config', 'user.name', 'Test');
+    await act('commit', undefined, 'Successful retry');
+    assert.equal(await git('log', '-1', '--format=%s'), 'Successful retry');
+});
+
+test('excessive hook output is an uncertain outcome rather than a safe retry', async t => {
+    const { root, git, request, act } = await repositoryFixture(t);
+    await writeFile(path.join(root, 'file.txt'), 'content');
+    await act('stage');
+    await writeFile(path.join(root, '.git', 'hooks', 'pre-commit'),
+        '#!/bin/sh\nhead -c 1100000 /dev/zero | tr "\\000" x >&2\n', { mode: 0o755 });
+    const { version } = await request();
+    const prepared = await request('repository/prepare', { action: 'commit', version, message: 'Output limit' });
+    await request('repository/execute', { preparation: prepared.id });
+    let snapshot;
+    do { snapshot = await request(); } while (snapshot.operation.state === 'running');
+    assert.equal(snapshot.operation.state, 'uncertain');
+    assert.match(snapshot.operation.message, /check git status|inspect/i);
+    assert.equal(await git('show', ':file.txt'), 'content');
+});
+
+test('whole-file stage and unstage support unborn HEAD, literal names, renames and deletion', async t => {
+    const { root, git, act } = await repositoryFixture(t);
+    const files = ['-leading.txt', 'space name.txt', '[literal].txt', 'unicod\u00e9.txt'];
+    for (const file of files) await writeFile(path.join(root, file), 'new\n');
+    await act('stage');
+    assert.equal((await git('ls-files', '-z')).split('\0').filter(Boolean).length, 4);
+    await act('unstage', ['[literal].txt']);
+    assert.ok(!(await git('ls-files', '-z')).includes('[literal]'));
+    assert.equal(await readFile(path.join(root, '[literal].txt'), 'utf8'), 'new\n');
+    await act('stage', ['[literal].txt']);
+    await act('commit', undefined, 'Initial files');
+    await git('mv', '--', 'space name.txt', 'renamed.txt');
+    await rm(path.join(root, '-leading.txt'));
+    await act('stage');
+    await act('unstage');
+    assert.equal(await git('diff', '--cached'), '');
+    assert.equal(await readFile(path.join(root, 'renamed.txt'), 'utf8'), 'new\n');
+    await act('stage');
+    await act('commit', undefined, 'Rename and delete');
+    assert.match(await git('ls-tree', '--name-only', 'HEAD'), /renamed.txt/);
+    assert.ok(!(await git('ls-tree', '--name-only', 'HEAD')).includes('-leading.txt'));
+});
+
+test('repository operations are single-owner and survive replacement of the project view', async t => {
+    const { root, git, request, reject, live, token } = await repositoryFixture(t, { manageWorkflowBranches: true });
+    await writeFile(path.join(root, 'file.txt'), 'content');
+    await git('add', '.');
+    await git('commit', '-qm', 'Base');
+    const linked = path.join(root, '.git', 'linked-checkout');
+    await git('worktree', 'add', '-q', '-b', 'topic', linked);
+    const state = await request('state');
+    const created = await request('create', { revision: state.revision, workflow: 'feature', title: 'Ownership fixture', context: '' });
+    const work = created.items[0];
+    await writeFile(path.join(root, 'file.txt'), 'changed');
+    await git('add', '--', 'file.txt');
+    const hooks = path.join(root, '.git', 'hooks');
+    const gate = path.join(root, '.git', 'release-hook');
+    await writeFile(path.join(hooks, 'pre-commit'), '#!/bin/sh\nwhile ! test -f "$(git rev-parse --git-path release-hook)"; do sleep 0.1; done\n',
+        { mode: 0o755 });
+    const snapshot = await request();
+    const prepared = await request('repository/prepare', { action: 'commit', version: snapshot.version, message: 'Gated commit' });
+    const other = await request('repository/prepare', { action: 'commit', version: snapshot.version, message: 'Duplicate' });
+    const results = await Promise.all([prepared, other].map(preparation =>
+        fetch(new URL('api/repository/execute', live.url), { method: 'POST',
+            headers: { 'X-Workbench-Token': token, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ preparation: preparation.id }) })));
+    let read = request;
+    try {
+        assert.equal(results.filter(result => result.ok).length, 1, 'Only one execution may acquire repository ownership');
+        await reject('start', { revision: created.revision, workId: work.id, stepId: work.currentStepId,
+            workflowBranch: 'feature/blocked' }, /owns this repository/i);
+        const linkedBoard = createWorkbench(path.join(root, '.git', 'linked-state.json'), assert.fail, { projectRoot: linked });
+        live.setProject(linkedBoard);
+        let nextToken = (await (await fetch(live.url)).text()).match(/name="workbench-token" content="([^"]+)"/)[1];
+        await writeFile(path.join(linked, 'linked.txt'), 'linked content');
+        const linkedSnapshot = await (await fetch(new URL('api/repository', live.url),
+            { headers: { 'X-Workbench-Token': nextToken } })).json();
+        assert.equal(linkedSnapshot.operation, null, 'Operation outcomes stay scoped to their checkout');
+        const linkedPrepare = await fetch(new URL('api/repository/prepare', live.url), { method: 'POST',
+            headers: { 'X-Workbench-Token': nextToken, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'stage', version: linkedSnapshot.version, paths: ['linked.txt'] }) });
+        const linkedPreparation = await linkedPrepare.json();
+        const blocked = await fetch(new URL('api/repository/execute', live.url), { method: 'POST',
+            headers: { 'X-Workbench-Token': nextToken, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ preparation: linkedPreparation.id }) });
+        assert.equal(blocked.ok, false, 'Linked worktrees share mutation coordination');
+        assert.match((await blocked.json()).error, /owns this repository/i);
+        live.setProject(createWorkbench(path.join(root, 'state.json'), assert.fail, { projectRoot: root }));
+        nextToken = (await (await fetch(live.url)).text()).match(/name="workbench-token" content="([^"]+)"/)[1];
+        read = async () => (await fetch(new URL('api/repository', live.url), { headers: { 'X-Workbench-Token': nextToken } })).json();
+        assert.equal((await read()).operation.state, 'running');
+    } finally {
+        await writeFile(gate, 'release');
+    }
+    let current;
+    do { await new Promise(resolve => setTimeout(resolve, 20)); current = await read(); }
+    while (current.operation.state === 'running');
+    assert.equal(current.operation.state, 'succeeded');
+    assert.equal(await git('log', '-1', '--format=%s'), 'Gated commit');
+});
 
 test('repository snapshot discovers the enclosing checkout and distinguishes unborn and detached HEAD', async t => {
     const root = await mkdtemp(path.join(os.tmpdir(), 'workbench-git-panel-'));
@@ -103,6 +327,11 @@ test('repository snapshots expose active Git recovery state', async t => {
         { headers: { 'X-Workbench-Token': token } })).json();
     assert.equal(snapshot.activeOperation, 'merge');
     assert.deepEqual(snapshot.changes, [{ index: 'U', worktree: 'U', path: 'file.txt' }]);
+    const commit = await fetch(new URL('api/repository/prepare', live.url), { method: 'POST',
+        headers: { 'X-Workbench-Token': token, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'commit', version: snapshot.version, message: 'Must not continue a merge' }) });
+    assert.equal(commit.status, 400);
+    assert.match((await commit.json()).error, /active Git operation|conflicts/i);
 });
 
 test('repository snapshot reports non-repositories and missing Git without pretending they are empty', async t => {

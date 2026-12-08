@@ -1,62 +1,174 @@
-import { realpath, stat } from 'node:fs/promises';
-import { createHash } from 'node:crypto';
+import { lstat, readFile, readlink, realpath, stat } from 'node:fs/promises';
+import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
-import { runGit } from './git.mjs';
+import { acquireGitOperation, runGit } from './git.mjs';
 import { requireValue } from './errors.mjs';
 
-export function createRepositoryControl(projectRoot) {
-    return {
-        async snapshot() {
-            requireValue(projectRoot, 'Repository control needs an active project.', 'NOT_FOUND');
-            const project = await realpath(projectRoot);
-            let topLevel;
+const operations = new Map();
+
+export function createRepositoryControl(projectRoot, reportError) {
+    const preparations = new Map();
+    const control = {
+        async prepare(input) {
+            requireValue(input && typeof input === 'object' && !Array.isArray(input)
+                && Object.keys(input).every(key => ['action', 'version', 'paths', 'message'].includes(key)),
+            'Unsupported repository action fields.');
+            requireValue(input && ['stage', 'unstage', 'commit'].includes(input.action), 'Choose a supported repository action.');
+            requireValue(input.action === 'commit' ? input.paths === undefined : input.message === undefined,
+                'Unsupported fields for this repository action.');
+            const current = await control.snapshot();
+            requireValue(current.state === 'available' && current.version === input.version,
+                'Repository changed. Refresh and retry.', 'STALE_REPOSITORY');
+            requireValue(current.operation?.state !== 'running', 'A repository operation is already running.', 'REPOSITORY_BUSY');
+            const paths = input.paths ?? current.changes.filter(change => input.action === 'stage'
+                ? change.worktree !== ' ' : ![' ', '?'].includes(change.index)).map(change => change.path);
+            requireValue(input.action === 'commit' || Array.isArray(paths) && paths.length
+                && paths.every(file => typeof file === 'string' && !file.includes('\0')
+                    && !file.split(/[\\/]/).some(part => part === '..' || part === '.')
+                    && !path.isAbsolute(file) && current.changes.some(change => change.path === file
+                        && (input.action === 'stage' ? change.worktree !== ' ' : ![' ', '?'].includes(change.index)))),
+            'Select changed files from the current snapshot.');
+            if (input.action === 'commit') {
+                requireValue(typeof input.message === 'string' && input.message.trim() && input.message.length <= 12000
+                    && !input.message.includes('\0'), 'Enter a nonempty commit message of at most 12,000 characters.');
+                requireValue(!current.activeOperation && !current.changes.some(change => change.index === 'U' || change.worktree === 'U'
+                    || ['AA', 'DD'].includes(change.index + change.worktree)),
+                    'Finish the active Git operation and resolve conflicts before committing.');
+                requireValue(current.changes.some(change => ![' ', '?'].includes(change.index)), 'Stage changes before committing.');
+            }
+            const id = randomUUID();
+            for (const [key, value] of preparations) {
+                if (Date.now() - value.created > 60000) preparations.delete(key);
+            }
+            requireValue(preparations.size < 32, 'Too many prepared actions. Wait a minute, refresh and retry.');
+            preparations.set(id, { action: input.action, message: input.message, paths, version: current.version, created: Date.now() });
+            return { id, action: input.action, paths };
+        },
+        async execute(input) {
+            requireValue(input && Object.keys(input).length === 1 && typeof input.preparation === 'string',
+                'Provide only the prepared action identifier.');
+            const prepared = preparations.get(input?.preparation);
+            requireValue(prepared && Date.now() - prepared.created <= 60000, 'Prepare the repository action again.');
+            preparations.delete(input.preparation);
+            const lease = await acquireGitOperation(projectRoot);
+            let current;
             try {
-                topLevel = await runGit(project, ['rev-parse', '--show-toplevel']);
+                current = await control.snapshot();
+                requireValue(current.version === prepared.version, 'Repository changed. Refresh and retry.', 'STALE_REPOSITORY');
             } catch (error) {
-                if (error.cause?.code === 'ENOENT') return { state: 'unavailable', reason: 'missing-git',
-                    message: 'Git is not installed or is not available on PATH.' };
-                if (error.cause?.code === 128 && /not a git repository/i.test(error.message)) {
-                    return { state: 'unavailable', reason: 'not-repository',
-                        message: 'The selected project is not inside a Git working copy.' };
-                }
+                lease.release();
                 throw error;
             }
-            const checkout = await realpath(topLevel.replace(/\r?\n$/, ''));
-            const [commonDirectory, gitDirectory] = await Promise.all([
-                runGit(checkout, ['rev-parse', '--path-format=absolute', '--git-common-dir']).then(value => realpath(value.replace(/\r?\n$/, ''))),
-                runGit(checkout, ['rev-parse', '--absolute-git-dir']).then(value => realpath(value.replace(/\r?\n$/, '')))
-            ]);
-            const status = await runGit(checkout, ['status', '--porcelain=v2', '--branch', '-z', '--untracked-files=no']);
-            const records = status.split('\0');
-            const oid = records.find(record => record.startsWith('# branch.oid '))?.slice(13);
-            const branchName = records.find(record => record.startsWith('# branch.head '))?.slice(14);
-            requireValue(oid && branchName, 'Git did not return a readable HEAD state.');
-            const head = { kind: oid === '(initial)' ? 'unborn' : branchName === '(detached)' ? 'detached' : 'branch',
-                branch: branchName === '(detached)' ? null : branchName, oid: oid === '(initial)' ? null : oid };
-            const [fileStatus, refStatus] = await Promise.all([
-                runGit(checkout, ['status', '--porcelain=v1', '-z', '--no-renames', '--untracked-files=all']),
-                runGit(checkout, ['for-each-ref', '--format=%(objectname) %(refname)'])
-            ]);
-            const changes = fileStatus.split('\0').filter(Boolean).map(record => ({
-                index: record[0], worktree: record[1], path: record.slice(3)
-            }));
-            const refs = refStatus.trimEnd().split(/\r?\n/).filter(Boolean).map(record => ({
-                oid: record.slice(0, record.indexOf(' ')), name: record.slice(record.indexOf(' ') + 1)
-            }));
-            const operations = [['rebase-merge', 'rebase'], ['rebase-apply', 'rebase'],
-                ['MERGE_HEAD', 'merge'], ['CHERRY_PICK_HEAD', 'cherry-pick'], ['REVERT_HEAD', 'revert']];
-            let activeOperation = null;
-            for (const [file, kind] of operations) {
-                try {
-                    await stat(path.join(gitDirectory, file));
-                    activeOperation = kind;
-                    break;
-                } catch (error) {
-                    if (error.code !== 'ENOENT') throw error;
+            const record = { id: randomUUID(), action: prepared.action, state: 'running' };
+            operations.set(current.checkout, record);
+            const args = prepared.action === 'commit' ? ['commit', '-m', prepared.message]
+                : prepared.action === 'stage' ? ['add', '--all', '--pathspec-from-file=-', '--pathspec-file-nul']
+                    : current.head.kind === 'unborn'
+                        ? ['rm', '--cached', '-f', '--ignore-unmatch', '--pathspec-from-file=-', '--pathspec-file-nul']
+                        : ['reset', '--quiet', 'HEAD', '--pathspec-from-file=-', '--pathspec-file-nul'];
+            void runGit(current.checkout, args, undefined, 120000, {
+                input: prepared.action === 'commit' ? undefined : `${prepared.paths.join('\0')}\0`,
+                env: { GIT_EDITOR: 'false', GIT_SEQUENCE_EDITOR: 'false' }
+            }).then(() => {
+                record.state = 'succeeded';
+                record.message = `${prepared.action} completed.`;
+            }, async error => {
+                let outcome = error.cause?.killed || error.cause?.signal || error.cause?.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER'
+                    ? 'uncertain' : 'failed';
+                if (prepared.action === 'commit') {
+                    try {
+                        const after = await readSnapshot();
+                        if (after.state !== 'available' || after.head.oid !== current.head.oid
+                            || after.head.branch !== current.head.branch) outcome = 'uncertain';
+                    } catch (reconcileError) {
+                        outcome = 'uncertain';
+                        reportError?.(reconcileError);
+                    }
                 }
-            }
-            const snapshot = { state: 'available', checkout, commonDirectory, gitDirectory, head, changes, refs, activeOperation };
-            return { ...snapshot, version: createHash('sha256').update(JSON.stringify(snapshot)).digest('hex') };
+                record.message = `${error.message.slice(0, 4000)} Check Git status before retrying; do not retry an uncertain outcome blindly.`;
+                record.state = outcome;
+                reportError?.(error);
+            }).finally(() => lease.release());
+            return { ...record };
+        },
+        snapshot: async () => {
+            const snapshot = await readSnapshot();
+            return snapshot.state === 'available' ? { ...snapshot, operation: operations.get(snapshot.checkout) ?? null } : snapshot;
         }
     };
+    async function readSnapshot() {
+        requireValue(projectRoot, 'Repository control needs an active project.', 'NOT_FOUND');
+        const project = await realpath(projectRoot);
+        let topLevel;
+        try {
+            topLevel = await runGit(project, ['rev-parse', '--show-toplevel']);
+        } catch (error) {
+            if (error.cause?.code === 'ENOENT') return { state: 'unavailable', reason: 'missing-git',
+                message: 'Git is not installed or is not available on PATH.' };
+            if (error.cause?.code === 128 && /not a git repository/i.test(error.message)) {
+                return { state: 'unavailable', reason: 'not-repository',
+                    message: 'The selected project is not inside a Git working copy.' };
+            }
+            throw error;
+        }
+        const checkout = await realpath(topLevel.replace(/\r?\n$/, ''));
+        const [commonDirectory, gitDirectory] = await Promise.all([
+            runGit(checkout, ['rev-parse', '--path-format=absolute', '--git-common-dir']).then(value => realpath(value.replace(/\r?\n$/, ''))),
+            runGit(checkout, ['rev-parse', '--absolute-git-dir']).then(value => realpath(value.replace(/\r?\n$/, '')))
+        ]);
+        const status = await runGit(checkout, ['status', '--porcelain=v2', '--branch', '-z', '--untracked-files=no']);
+        const records = status.split('\0');
+        const oid = records.find(record => record.startsWith('# branch.oid '))?.slice(13);
+        const branchName = records.find(record => record.startsWith('# branch.head '))?.slice(14);
+        requireValue(oid && branchName, 'Git did not return a readable HEAD state.');
+        const head = { kind: oid === '(initial)' ? 'unborn' : branchName === '(detached)' ? 'detached' : 'branch',
+            branch: branchName === '(detached)' ? null : branchName, oid: oid === '(initial)' ? null : oid };
+        const [fileStatus, refStatus] = await Promise.all([
+            runGit(checkout, ['status', '--porcelain=v1', '-z', '--no-renames', '--untracked-files=all']),
+            runGit(checkout, ['for-each-ref', '--format=%(objectname) %(refname)'])
+        ]);
+        const changes = fileStatus.split('\0').filter(Boolean).map(record => ({
+            index: record[0], worktree: record[1], path: record.slice(3)
+        }));
+        const refs = refStatus.trimEnd().split(/\r?\n/).filter(Boolean).map(record => ({
+            oid: record.slice(0, record.indexOf(' ')), name: record.slice(record.indexOf(' ') + 1)
+        }));
+        const operations = [['rebase-merge', 'rebase'], ['rebase-apply', 'rebase'],
+            ['MERGE_HEAD', 'merge'], ['CHERRY_PICK_HEAD', 'cherry-pick'], ['REVERT_HEAD', 'revert']];
+        let activeOperation = null;
+        for (const [file, kind] of operations) {
+            try {
+                await stat(path.join(gitDirectory, file));
+                activeOperation = kind;
+                break;
+            } catch (error) {
+                if (error.code !== 'ENOENT') throw error;
+            }
+        }
+        const snapshot = { state: 'available', checkout, commonDirectory, gitDirectory, head, changes, refs, activeOperation };
+        const digest = createHash('sha256').update(JSON.stringify(snapshot));
+        digest.update(await runGit(checkout, ['ls-files', '--stage', '-z']));
+        let bytes = 0;
+        for (const change of changes) {
+            const file = path.join(checkout, change.path);
+            try {
+                const info = await lstat(file);
+                digest.update(`${info.mode}:`);
+                if (info.isDirectory()) {
+                    digest.update(await runGit(file, ['rev-parse', 'HEAD']));
+                    continue;
+                }
+                bytes += info.size;
+                requireValue(bytes <= 64 * 1024 * 1024,
+                    'Changed content exceeds the 64 MiB freshness-check limit. Use Git externally for these changes.');
+                const contents = info.isSymbolicLink() ? await readlink(file) : await readFile(file);
+                digest.update(createHash('sha256').update(contents).digest('hex'));
+            } catch (error) {
+                if (error.code !== 'ENOENT') throw error;
+                digest.update('missing');
+            }
+        }
+        return { ...snapshot, version: digest.digest('hex') };
+    }
+    return control;
 }

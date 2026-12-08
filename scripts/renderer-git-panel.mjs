@@ -17,9 +17,29 @@ async function run(desktopWindow) {
             refs: [], changes: [] };
         let readError;
         let delayedRead;
+        let preparedAction;
+        let completeAction;
         const board = {
             getState: async () => ({ revision: 1, items: [], workflows: workflowCatalog,
                 projectWorkflows: [], references: {}, currentBranch: 'main' }),
+            prepareRepositoryAction: async input => {
+                preparedAction = input;
+                return { id: 'fixture-preparation' };
+            },
+            executeRepositoryAction: async () => {
+                const action = preparedAction.action;
+                const operation = { id: `operation-${response.version}`, action, state: 'running' };
+                response = { ...response, operation };
+                completeAction = error => {
+                    response = { ...response, version: `${response.version}-next`,
+                        operation: { ...operation, state: error ? 'failed' : 'succeeded', message: error ?? 'Completed.' },
+                        changes: error ? response.changes : action === 'commit' ? [] : response.changes.map(change =>
+                            !preparedAction.paths || preparedAction.paths.includes(change.path)
+                                ? action === 'stage' ? { ...change, index: 'M', worktree: ' ' }
+                                    : { ...change, index: ' ', worktree: 'M' } : change) };
+                };
+                return operation;
+            },
             getRepositorySnapshot: async () => {
                 if (delayedRead) {
                     const read = delayedRead;
@@ -53,6 +73,38 @@ async function run(desktopWindow) {
         await until(`document.querySelector('#git-checkout')?.textContent === ${JSON.stringify(root)}`);
         assert.equal(await evaluate(`document.querySelector('#project-branch').getAttribute('aria-expanded')`), 'true');
         assert.equal(await evaluate(`document.activeElement.id`), 'git-heading');
+        response = { ...response, changes: [{ index: 'M', worktree: 'M', path: 'mixed.txt' },
+            { index: '?', worktree: '?', path: 'new.txt' }, { index: 'U', worktree: 'U', path: 'conflict.txt' }] };
+        await evaluate(`document.querySelector('#git-refresh').click()`);
+        await until(`document.querySelector('#git-unstaged')?.textContent.includes('mixed.txt')`);
+        assert.ok(await evaluate(`document.querySelector('#git-staged').textContent.includes('mixed.txt')`));
+        assert.ok(await evaluate(`document.querySelector('#git-unstaged').textContent.includes('Untracked')`));
+        assert.ok(await evaluate(`document.querySelector('#git-unstaged').textContent.includes('Conflicted')`));
+        await evaluate(`document.querySelector('#git-message').value = 'Keep draft';
+            document.querySelector('#git-message').dispatchEvent(new Event('input'))`);
+        assert.equal(await evaluate(`document.querySelector('#git-commit').disabled`), true);
+        response = { ...response, changes: [{ index: ' ', worktree: 'M', path: 'mixed.txt' }] };
+        await evaluate(`document.querySelector('#git-refresh').click()`);
+        await until(`!document.querySelector('#git-stage-all').disabled`);
+        await evaluate(`document.querySelector('#git-unstaged button').click()`);
+        await until(`document.querySelector('#git-operation-status').textContent.includes('stage: running')`);
+        completeAction();
+        await until(`document.querySelector('#git-staged').textContent.includes('mixed.txt')`);
+        assert.deepEqual(preparedAction.paths, ['mixed.txt']);
+        await until(`!document.querySelector('#git-commit').disabled`);
+        await evaluate(`document.querySelector('#git-commit').click()`);
+        await until(`document.querySelector('#git-operation-status').textContent.includes('commit: running')`);
+        completeAction('Fixture hook rejected');
+        await until(`document.querySelector('#git-operation-status').textContent.includes('Fixture hook rejected')`);
+        assert.equal(await evaluate(`document.querySelector('#git-message').value`), 'Keep draft');
+        await until(`!document.querySelector('#git-commit').disabled`);
+        await evaluate(`document.querySelector('#git-commit').click()`);
+        await until(`document.querySelector('#git-operation-status').textContent.includes('commit: running')`);
+        await evaluate(`document.querySelector('#git-close').click(); document.querySelector('#project-branch').click()`);
+        await until(`document.querySelector('#git-operation-status').textContent.includes('commit: running')`);
+        completeAction();
+        await until(`document.querySelector('#git-operation-status').textContent.includes('commit: succeeded')`);
+        assert.equal(await evaluate(`document.querySelector('#git-message').value`), '');
         const bounds = await evaluate(`(() => {
             const panel = document.querySelector('#git-panel').getBoundingClientRect();
             return { width: panel.width, top: panel.top, headerBottom: document.querySelector('header').getBoundingClientRect().bottom };

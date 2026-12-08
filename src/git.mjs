@@ -1,19 +1,45 @@
 import { execFile } from 'node:child_process';
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { WorkbenchError, requireValue } from './errors.mjs';
 
 const maxPaths = 40;
 const separator = '\x1f';
 
-function git(root, args, maxBuffer = 1024 * 1024, timeout = 5000) {
+function git(root, args, maxBuffer = 1024 * 1024, timeout = 5000, { input, env } = {}) {
     return new Promise((resolve, reject) => {
-        execFile('git', ['--no-pager', '--literal-pathspecs', ...args], { cwd: root, timeout, maxBuffer,
-            env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } },
+        const child = execFile('git', ['--no-pager', '--literal-pathspecs', ...args], { cwd: root, timeout, maxBuffer,
+            env: { ...process.env, GIT_TERMINAL_PROMPT: '0', ...env } },
             (error, stdout, stderr) => error ? reject(new Error(stderr.trim() || error.message, { cause: error })) : resolve(stdout));
+        child.stdin.on('error', error => {
+            if (error.code !== 'EPIPE' && error.code !== 'ERR_STREAM_DESTROYED') reject(error);
+        });
+        child.stdin.end(input);
     });
 }
 
 export { git as runGit };
+
+const gitOwners = new Map();
+const gitContext = new AsyncLocalStorage();
+
+export async function acquireGitOperation(root) {
+    const directory = await git(root, ['rev-parse', '--path-format=absolute', '--git-common-dir']);
+    const identity = await realpath(directory.replace(/\r?\n$/, ''));
+    if (gitContext.getStore() === identity) return { identity, release() {} };
+    requireValue(!gitOwners.has(identity),
+        'Another Workbench Git operation owns this repository. Wait for it to finish and refresh.', 'REPOSITORY_BUSY');
+    const owner = Symbol();
+    gitOwners.set(identity, owner);
+    return { identity, release() { if (gitOwners.get(identity) === owner) gitOwners.delete(identity); } };
+}
+
+async function withGitOperation(root, operation) {
+    const lease = await acquireGitOperation(root);
+    try { return await gitContext.run(lease.identity, operation); }
+    finally { lease.release(); }
+}
 
 async function workflowGit(root, args, message) {
     try {
@@ -41,19 +67,21 @@ async function requireClean(root, dashboardFile) {
 }
 
 export async function commitWorkflowRecords(root, branch, files, message = 'Record workflow completion', readCommit = true, { wholeFiles = false } = {}) {
-    requireValue(await currentWorkflowBranch(root) === branch, `Check out ${branch} before committing completion records.`);
-    const records = await workflowStatus(root, files);
-    if (!records.length) return { commit: null };
-    requireValue(records.every(record => files.includes(record.slice(3))
-        && (wholeFiles ? ['??', ' M', 'M ', 'MM', 'A ', 'AM', ' A'] : ['??', ' M', 'M ', 'A ', ' A']).includes(record.slice(0, 2))),
-    'Completion records are ignored, conflicted, deleted, or partially staged. Resolve and commit them manually.');
-    const untracked = records.filter(record => record.startsWith('??')).map(record => record.slice(3));
-    if (untracked.length) {
-        await workflowGit(root, ['add', '--intent-to-add', '--', ...untracked], 'Cannot add new completion records.');
-    }
-    await workflowGit(root, ['commit', '--only', '-m', message, '--', ...records.map(record => record.slice(3))],
-        'Cannot commit completion records. Check Git status and retry or commit manually.');
-    return { commit: readCommit ? await workflowGit(root, ['rev-parse', '--short', 'HEAD'], 'Cannot read the completion commit.') : null };
+    return withGitOperation(root, async () => {
+        requireValue(await currentWorkflowBranch(root) === branch, `Check out ${branch} before committing completion records.`);
+        const records = await workflowStatus(root, files);
+        if (!records.length) return { commit: null };
+        requireValue(records.every(record => files.includes(record.slice(3))
+            && (wholeFiles ? ['??', ' M', 'M ', 'MM', 'A ', 'AM', ' A'] : ['??', ' M', 'M ', 'A ', ' A']).includes(record.slice(0, 2))),
+        'Completion records are ignored, conflicted, deleted, or partially staged. Resolve and commit them manually.');
+        const untracked = records.filter(record => record.startsWith('??')).map(record => record.slice(3));
+        if (untracked.length) {
+            await workflowGit(root, ['add', '--intent-to-add', '--', ...untracked], 'Cannot add new completion records.');
+        }
+        await workflowGit(root, ['commit', '--only', '-m', message, '--', ...records.map(record => record.slice(3))],
+            'Cannot commit completion records. Check Git status and retry or commit manually.');
+        return { commit: readCommit ? await workflowGit(root, ['rev-parse', '--short', 'HEAD'], 'Cannot read the completion commit.') : null };
+    });
 }
 
 function roadmapGitError(error) {
@@ -86,109 +114,115 @@ export async function prepareRoadmapCreation(root, files) {
 }
 
 export async function commitRoadmapCreation(root, branch, expectedHead, files, expectedContents) {
-    requireValue(await currentWorkflowBranch(root) === branch,
-        `Cannot create from the roadmap because the checked-out branch changed. Check out ${branch} and retry.`);
-    requireValue((await git(root, ['rev-parse', '--verify', 'HEAD'])).trim() === expectedHead,
-        'Cannot create from the roadmap because Git history changed during creation. Refresh and retry.');
-    const records = await workflowStatus(root, files);
-    requireValue(records.length === files.length
-        && records.every(record => files.includes(record.slice(3)) && [' M', '??'].includes(record.slice(0, 2))),
-    'Cannot safely commit the roadmap removal and dashboard update. The target files changed during creation; recover them manually and retry.');
-    try {
-        return await commitWorkflowRecords(root, branch, files, 'Create work from roadmap item', false);
-    } catch (error) {
+    return withGitOperation(root, async () => {
+        requireValue(await currentWorkflowBranch(root) === branch,
+            `Cannot create from the roadmap because the checked-out branch changed. Check out ${branch} and retry.`);
+        requireValue((await git(root, ['rev-parse', '--verify', 'HEAD'])).trim() === expectedHead,
+            'Cannot create from the roadmap because Git history changed during creation. Refresh and retry.');
+        const records = await workflowStatus(root, files);
+        requireValue(records.length === files.length
+            && records.every(record => files.includes(record.slice(3)) && [' M', '??'].includes(record.slice(0, 2))),
+        'Cannot safely commit the roadmap removal and dashboard update. The target files changed during creation; recover them manually and retry.');
         try {
-            const head = (await git(root, ['rev-parse', '--verify', 'HEAD'])).trim();
-            if (head !== expectedHead
-                && (await git(root, ['rev-parse', '--verify', 'HEAD^'])).trim() === expectedHead
-                && (await currentWorkflowBranch(root)) === branch) {
-                const committedFiles = (await git(root, ['diff-tree', '--no-commit-id', '--name-only', '-r', '-z', 'HEAD']))
-                    .split('\0').filter(Boolean).sort();
-                if (JSON.stringify(committedFiles) === JSON.stringify([...files].sort())) {
-                    const contentsMatch = await Promise.all(files.map(async file => {
-                        const committed = await git(root, ['show', `HEAD:${file}`], 16 * 1024 * 1024);
-                        return committed.replace(/\r\n/g, '\n') === expectedContents[file].replace(/\r\n/g, '\n');
-                    }));
-                    if (contentsMatch.every(Boolean)) return { commit: null };
+            return await commitWorkflowRecords(root, branch, files, 'Create work from roadmap item', false);
+        } catch (error) {
+            try {
+                const head = (await git(root, ['rev-parse', '--verify', 'HEAD'])).trim();
+                if (head !== expectedHead
+                    && (await git(root, ['rev-parse', '--verify', 'HEAD^'])).trim() === expectedHead
+                    && (await currentWorkflowBranch(root)) === branch) {
+                    const committedFiles = (await git(root, ['diff-tree', '--no-commit-id', '--name-only', '-r', '-z', 'HEAD']))
+                        .split('\0').filter(Boolean).sort();
+                    if (JSON.stringify(committedFiles) === JSON.stringify([...files].sort())) {
+                        const contentsMatch = await Promise.all(files.map(async file => {
+                            const committed = await git(root, ['show', `HEAD:${file}`], 16 * 1024 * 1024);
+                            return committed.replace(/\r\n/g, '\n') === expectedContents[file].replace(/\r\n/g, '\n');
+                        }));
+                        if (contentsMatch.every(Boolean)) return { commit: null };
+                    }
                 }
+            } catch {
+                // Preserve the original commit error when Git cannot verify the outcome.
             }
-        } catch {
-            // Preserve the original commit error when Git cannot verify the outcome.
+            throw error;
         }
-        throw error;
-    }
+    });
 }
 
 export async function createWorkflowBranch(root, name, dashboardFile) {
-    requireValue(typeof name === 'string' && name.length <= 200 && !name.startsWith('-') && !name.includes('@{'), 'Enter a new workflow branch name.');
-    requireValue(await workflowGit(root, ['check-ref-format', '--branch', name], 'Invalid branch name.') === name, 'Enter a literal branch name.');
-    const refs = (await git(root, ['for-each-ref', '--format=%(refname)', 'refs/heads', 'refs/remotes'])).trim().split('\n');
-    requireValue(!refs.some(ref => {
-        const existing = ref.replace(/^refs\/(?:heads\/|remotes\/[^/]+\/)/, '').replace(/\r$/, '').toLowerCase();
-        const candidate = name.toLowerCase();
-        return existing === candidate || existing.startsWith(`${candidate}/`) || candidate.startsWith(`${existing}/`);
-    }), 'That branch name is already in use locally or in a known remote.');
-    const targetBranch = await currentWorkflowBranch(root);
-    requireValue(targetBranch, 'Check out a named base branch before starting the workflow.');
-    requireValue(targetBranch.length <= 200, 'The destination branch name must be at most 200 characters.');
-    await requireClean(root, dashboardFile);
-    await workflowGit(root, ['switch', '--no-track', '--no-overwrite-ignore', '-c', name, `refs/heads/${targetBranch}`], 'Cannot create the workflow branch.');
-    return targetBranch;
+    return withGitOperation(root, async () => {
+        requireValue(typeof name === 'string' && name.length <= 200 && !name.startsWith('-') && !name.includes('@{'), 'Enter a new workflow branch name.');
+        requireValue(await workflowGit(root, ['check-ref-format', '--branch', name], 'Invalid branch name.') === name, 'Enter a literal branch name.');
+        const refs = (await git(root, ['for-each-ref', '--format=%(refname)', 'refs/heads', 'refs/remotes'])).trim().split('\n');
+        requireValue(!refs.some(ref => {
+            const existing = ref.replace(/^refs\/(?:heads\/|remotes\/[^/]+\/)/, '').replace(/\r$/, '').toLowerCase();
+            const candidate = name.toLowerCase();
+            return existing === candidate || existing.startsWith(`${candidate}/`) || candidate.startsWith(`${existing}/`);
+        }), 'That branch name is already in use locally or in a known remote.');
+        const targetBranch = await currentWorkflowBranch(root);
+        requireValue(targetBranch, 'Check out a named base branch before starting the workflow.');
+        requireValue(targetBranch.length <= 200, 'The destination branch name must be at most 200 characters.');
+        await requireClean(root, dashboardFile);
+        await workflowGit(root, ['switch', '--no-track', '--no-overwrite-ignore', '-c', name, `refs/heads/${targetBranch}`], 'Cannot create the workflow branch.');
+        return targetBranch;
+    });
 }
 
 export async function deliverWorkflowBranch(root, source, target, action, records) {
-    requireValue(source !== target, 'The workflow and destination branches must be different.');
-    if (action === 'pr' && records?.length) {
-        requireValue(!(await workflowStatus(root, records)).length,
-            'Commit the workflow completion records before delivering.');
-    }
-    const sourceRef = `refs/heads/${source}`;
-    const targetRef = `refs/heads/${target}`;
-    let tip = await workflowGit(root, ['rev-parse', '--verify', '--end-of-options', `${sourceRef}^{commit}`], 'Cannot find the workflow branch.');
-    if (action === 'pr') {
-        const remote = await workflowGit(root, ['config', '--get', 'remote.origin.url'], 'A GitHub origin is required.');
-        const url = URL.parse(webUrl(remote) ?? '');
-        requireValue(url?.hostname === 'github.com' && /^\/[\w.-]+\/[\w.-]+\/?$/.test(url.pathname), 'Open pull request requires a GitHub origin.');
-        async function remoteBranches() {
-            let branches;
-            try {
-                branches = await git(root, ['ls-remote', '--heads', 'origin', sourceRef, targetRef]);
-            } catch {
-                throw new WorkbenchError('INVALID_INPUT', 'Cannot check branches on origin. Check your connection and Git credentials, then try again.');
-            }
-            const refs = new Map(branches.trimEnd().split(/\r?\n/).filter(Boolean).map(line => line.split('\t').reverse()));
-            requireValue(refs.has(targetRef), `Destination branch ${target} does not exist on origin.`);
-            requireValue(refs.get(targetRef) !== tip, 'The workflow commit is already the tip of the destination branch on origin.');
-            return refs;
+    return withGitOperation(root, async () => {
+        requireValue(source !== target, 'The workflow and destination branches must be different.');
+        if (action === 'pr' && records?.length) {
+            requireValue(!(await workflowStatus(root, records)).length,
+                'Commit the workflow completion records before delivering.');
         }
-        if ((await remoteBranches()).get(sourceRef) !== tip) {
-            try {
-                await git(root, ['push', '--no-force', '--no-follow-tags', '--recurse-submodules=no', 'origin', `${tip}:${sourceRef}`],
-                    undefined, 120_000);
-            } catch (error) {
-                throw new WorkbenchError('INVALID_INPUT', error.cause?.killed
-                    ? `Push of ${source} to origin timed out. Check the remote branch before retrying.`
-                    : `Could not push ${source} to origin. Check Git credentials, branch permissions, and whether the remote branch has changes to integrate.`);
+        const sourceRef = `refs/heads/${source}`;
+        const targetRef = `refs/heads/${target}`;
+        let tip = await workflowGit(root, ['rev-parse', '--verify', '--end-of-options', `${sourceRef}^{commit}`], 'Cannot find the workflow branch.');
+        if (action === 'pr') {
+            const remote = await workflowGit(root, ['config', '--get', 'remote.origin.url'], 'A GitHub origin is required.');
+            const url = URL.parse(webUrl(remote) ?? '');
+            requireValue(url?.hostname === 'github.com' && /^\/[\w.-]+\/[\w.-]+\/?$/.test(url.pathname), 'Open pull request requires a GitHub origin.');
+            async function remoteBranches() {
+                let branches;
+                try {
+                    branches = await git(root, ['ls-remote', '--heads', 'origin', sourceRef, targetRef]);
+                } catch {
+                    throw new WorkbenchError('INVALID_INPUT', 'Cannot check branches on origin. Check your connection and Git credentials, then try again.');
+                }
+                const refs = new Map(branches.trimEnd().split(/\r?\n/).filter(Boolean).map(line => line.split('\t').reverse()));
+                requireValue(refs.has(targetRef), `Destination branch ${target} does not exist on origin.`);
+                requireValue(refs.get(targetRef) !== tip, 'The workflow commit is already the tip of the destination branch on origin.');
+                return refs;
             }
-            requireValue((await remoteBranches()).get(sourceRef) === tip,
-                `Could not verify the pushed commit on origin/${source}. Check the remote branch before retrying.`);
+            if ((await remoteBranches()).get(sourceRef) !== tip) {
+                try {
+                    await git(root, ['push', '--no-force', '--no-follow-tags', '--recurse-submodules=no', 'origin', `${tip}:${sourceRef}`],
+                        undefined, 120_000);
+                } catch (error) {
+                    throw new WorkbenchError('INVALID_INPUT', error.cause?.killed
+                        ? `Push of ${source} to origin timed out. Check the remote branch before retrying.`
+                        : `Could not push ${source} to origin. Check Git credentials, branch permissions, and whether the remote branch has changes to integrate.`);
+                }
+                requireValue((await remoteBranches()).get(sourceRef) === tip,
+                    `Could not verify the pushed commit on origin/${source}. Check the remote branch before retrying.`);
+            }
+            return { url: `${url.origin}${url.pathname.replace(/\/$/, '')}/compare/${encodeURIComponent(target)}...${encodeURIComponent(source)}?expand=1` };
         }
-        return { url: `${url.origin}${url.pathname.replace(/\/$/, '')}/compare/${encodeURIComponent(target)}...${encodeURIComponent(source)}?expand=1` };
-    }
-    const current = await currentWorkflowBranch(root);
-    requireValue(current === source || current === target, `Check out ${source} or ${target} before merging.`);
-    const base = await workflowGit(root, ['rev-parse', '--verify', '--end-of-options', `${targetRef}^{commit}`], 'Cannot find the destination branch.');
-    await workflowGit(root, ['merge-base', '--is-ancestor', base, tip], 'A fast-forward is not possible. Integrate the destination changes on the workflow branch first.');
-    if (records?.length && (await workflowStatus(root, records)).length) {
-        await commitWorkflowRecords(root, source, records);
-        tip = await workflowGit(root, ['rev-parse', '--verify', '--end-of-options', `${sourceRef}^{commit}`], 'Cannot find the workflow branch.');
-    }
-    await requireClean(root);
-    if (current !== target) await workflowGit(root, ['switch', '--no-overwrite-ignore', '--', target], 'Cannot switch to the destination branch.');
-    requireValue(await currentWorkflowBranch(root) === target, `Check out ${target} before merging.`);
-    await workflowGit(root, ['merge', '--ff-only', '--no-autostash', '--no-overwrite-ignore', '--', tip],
-        `Cannot fast-forward ${target}. Check the current branch before retrying.`);
-    return { merged: true };
+        const current = await currentWorkflowBranch(root);
+        requireValue(current === source || current === target, `Check out ${source} or ${target} before merging.`);
+        const base = await workflowGit(root, ['rev-parse', '--verify', '--end-of-options', `${targetRef}^{commit}`], 'Cannot find the destination branch.');
+        await workflowGit(root, ['merge-base', '--is-ancestor', base, tip], 'A fast-forward is not possible. Integrate the destination changes on the workflow branch first.');
+        if (records?.length && (await workflowStatus(root, records)).length) {
+            await commitWorkflowRecords(root, source, records);
+            tip = await workflowGit(root, ['rev-parse', '--verify', '--end-of-options', `${sourceRef}^{commit}`], 'Cannot find the workflow branch.');
+        }
+        await requireClean(root);
+        if (current !== target) await workflowGit(root, ['switch', '--no-overwrite-ignore', '--', target], 'Cannot switch to the destination branch.');
+        requireValue(await currentWorkflowBranch(root) === target, `Check out ${target} before merging.`);
+        await workflowGit(root, ['merge', '--ff-only', '--no-autostash', '--no-overwrite-ignore', '--', tip],
+            `Cannot fast-forward ${target}. Check the current branch before retrying.`);
+        return { merged: true };
+    });
 }
 
 export async function workingTreeFiles(root, file) {

@@ -496,6 +496,16 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
                 }
             }
             const workflowWrites = board ? {
+                '/api/repository/prepare': jsonRoute(async input => {
+                    const prepared = await board.prepareRepositoryAction(input);
+                    assertActive();
+                    return prepared;
+                }),
+                '/api/repository/execute': jsonRoute(async input => {
+                    const operation = await board.executeRepositoryAction(input);
+                    assertActive();
+                    return operation;
+                }),
                 ...(workflowSelection ? {
                     '/api/workflow-selection': jsonRoute(async input => {
                         const workId = input?.workId;
@@ -618,7 +628,7 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
             json(200, result);
         } catch (error) {
             const status = ['FORBIDDEN', 'PERMISSION_MODE_REJECTED', 'BLOCKED_LINK'].includes(error.code) ? 403 : error.code === 'NOT_FOUND' ? 404
-                : ['STALE_STATE', 'STALE_ROADMAP', 'STORAGE_BUSY', 'STEP_BUSY', 'INVALID_STEP', 'SESSION_BUSY', 'SETUP_REQUIRED', 'PROJECT_BUSY',
+                : ['STALE_STATE', 'STALE_REPOSITORY', 'REPOSITORY_BUSY', 'STALE_ROADMAP', 'STORAGE_BUSY', 'STEP_BUSY', 'INVALID_STEP', 'SESSION_BUSY', 'SETUP_REQUIRED', 'PROJECT_BUSY',
                     'WAYFINDER_ROUTE_BLOCKED', 'WAYFINDER_COMMIT_FAILED', 'ROADMAP_COMMIT_FAILED', 'INVALID_TICKET', 'TRACKER_BUSY', 'TRACKER_CONFLICT'].includes(error.code) ? 409
                     : ['AGENT_UNAVAILABLE', 'SESSION_UNAVAILABLE'].includes(error.code) ? 503
                     : ['INVALID_INPUT', 'DELIVERY_VERIFICATION_REQUIRED', 'CLI_NOT_FOUND', 'SETUP_ACTION_FAILED'].includes(error.code) ? 400 : 500;

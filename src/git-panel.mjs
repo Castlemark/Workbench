@@ -9,10 +9,88 @@ export function installGitPanel(request) {
     const maximize = document.querySelector('#git-maximize');
     const status = document.querySelector('#git-status');
     const details = document.querySelector('#git-details');
+    const changes = document.querySelector('#git-changes');
+    const message = document.querySelector('#git-message');
+    const commit = document.querySelector('#git-commit');
+    const operationStatus = document.querySelector('#git-operation-status');
     const narrow = matchMedia('(max-width: 999px)');
     let generation = 0;
     let transition = 0;
     let expanded = false;
+    let snapshot;
+    let submitting = false;
+    let poll;
+    let submittedCommit;
+
+    const conflicted = change => change.index === 'U' || change.worktree === 'U'
+        || ['AA', 'DD'].includes(change.index + change.worktree);
+    const staged = change => ![' ', '?'].includes(change.index);
+    const unstaged = change => change.worktree !== ' ';
+
+    function updateActions() {
+        const available = snapshot?.state === 'available';
+        const busy = submitting || snapshot?.operation?.state === 'running' || panel.hasAttribute('aria-busy');
+        refresh.disabled = submitting || panel.hasAttribute('aria-busy');
+        changes.querySelectorAll('button').forEach(button => { button.disabled = !available || busy; });
+        message.disabled = !available || busy;
+        const files = snapshot?.changes ?? [];
+        document.querySelector('#git-stage-all').disabled = !available || busy || !files.some(unstaged);
+        document.querySelector('#git-unstage-all').disabled = !available || busy || !files.some(staged);
+        commit.disabled = !available || busy || !message.value.trim() || !files.some(staged)
+            || files.some(conflicted) || Boolean(snapshot.activeOperation);
+    }
+
+    function renderChanges() {
+        changes.hidden = snapshot.state !== 'available';
+        if (changes.hidden) return;
+        for (const [id, filter, action] of [['git-staged', staged, 'unstage'], ['git-unstaged', unstaged, 'stage']]) {
+            const list = document.getElementById(id);
+            list.replaceChildren();
+            for (const change of (snapshot.changes ?? []).filter(filter)) {
+                const row = document.createElement('li');
+                const label = document.createElement('span');
+                const kind = conflicted(change) ? 'Conflicted' : change.index === '?' ? 'Untracked'
+                    : `${change.index}${change.worktree}`;
+                label.textContent = `${kind}: ${change.path}`;
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.className = 'quiet';
+                button.textContent = action === 'stage' ? 'Stage' : 'Unstage';
+                button.setAttribute('aria-label', `${button.textContent} ${change.path}`);
+                button.addEventListener('click', () => { void act(action, [change.path]); });
+                row.append(label, button);
+                list.append(row);
+            }
+        }
+        const operation = snapshot.operation;
+        operationStatus.textContent = operation ? `${operation.action}: ${operation.state}. ${operation.message ?? 'Git is running; closing the panel does not cancel it.'}` : '';
+        if (operation && submittedCommit && operation.id === submittedCommit.id && operation.state === 'succeeded') {
+            if (message.value === submittedCommit.message) message.value = '';
+            submittedCommit = undefined;
+        }
+        updateActions();
+    }
+
+    async function act(action, paths) {
+        if (submitting) return;
+        const id = generation;
+        submitting = true;
+        updateActions();
+        try {
+            const prepared = await request('repository/prepare', { action, version: snapshot.version,
+                ...(paths ? { paths } : {}), ...(action === 'commit' ? { message: message.value } : {}) });
+            const operation = await request('repository/execute', { preparation: prepared.id });
+            if (action === 'commit') submittedCommit = { id: operation.id, message: message.value };
+            if (id !== generation || panel.hidden) return;
+            await load();
+        } catch (error) {
+            if (id !== generation || panel.hidden) return;
+            operationStatus.textContent = `${action} could not be confirmed: ${error.message} Refresh before retrying.`;
+        } finally {
+            submitting = false;
+            updateActions();
+        }
+    }
 
     function layout() {
         dashboard.toggleAttribute('data-git-open', !panel.hidden);
@@ -26,13 +104,16 @@ export function installGitPanel(request) {
     }
 
     async function load() {
+        clearTimeout(poll);
         const id = ++generation;
         refresh.disabled = true;
         panel.setAttribute('aria-busy', 'true');
         status.textContent = 'Reading repository...';
+        updateActions();
         try {
-            const snapshot = await request('repository');
+            const next = await request('repository');
             if (id !== generation || panel.hidden) return;
+            snapshot = next;
             details.hidden = snapshot.state !== 'available';
             status.textContent = snapshot.state === 'available' ? 'Repository ready.' : snapshot.message;
             if (snapshot.state === 'available') {
@@ -44,19 +125,25 @@ export function installGitPanel(request) {
                 document.querySelector('#project-branch-name').textContent = head.branch ?? 'Detached HEAD';
                 document.querySelector('#git-operation').textContent = snapshot.activeOperation ?? 'None';
             }
+            renderChanges();
+            if (snapshot.operation?.state === 'running') poll = setTimeout(() => { void load(); }, 500);
         } catch (error) {
             if (id !== generation || panel.hidden) return;
             details.hidden = true;
+            changes.hidden = true;
+            snapshot = undefined;
             status.textContent = `Could not read repository: ${error.message} Use Refresh to retry.`;
         } finally {
             if (id === generation) {
                 refresh.disabled = false;
                 panel.removeAttribute('aria-busy');
+                updateActions();
             }
         }
     }
 
     function close({ focus = true } = {}) {
+        clearTimeout(poll);
         generation++;
         const id = ++transition;
         if (focus) trigger.focus({ preventScroll: true });
@@ -100,6 +187,13 @@ export function installGitPanel(request) {
         layout();
     });
     refresh.addEventListener('click', () => { void load(); });
+    document.querySelector('#git-stage-all').addEventListener('click', () => { void act('stage'); });
+    document.querySelector('#git-unstage-all').addEventListener('click', () => { void act('unstage'); });
+    message.addEventListener('input', updateActions);
+    document.querySelector('#git-commit-form').addEventListener('submit', event => {
+        event.preventDefault();
+        if (!commit.disabled) void act('commit');
+    });
     narrow.addEventListener('change', layout);
     document.addEventListener('workbench:navigate', () => close({ focus: false }));
 }

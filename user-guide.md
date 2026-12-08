@@ -153,8 +153,29 @@ The side panel is 480 pixels wide. **Maximize** fills the dashboard beneath
 the header; **Restore** returns to side mode. Windows narrower than 1,000 pixels
 use the expanded layout automatically. Close with the header branch, **Close**,
 or Escape from inside the panel; focus returns to the header branch without
-changing the active workflow. This initial panel is read-only: the commit graph,
-file browser and Git actions are not available yet.
+changing the active workflow.
+
+**Staged** and **Unstaged** list pending whole-file changes. A file with newer
+unstaged edits appears in both lists; **Commit staged** records only the index,
+not those newer edits. Use **Stage**/**Unstage** on a file, or **Stage all** and
+**Unstage all**. Renames appear as their deleted and added paths. Untracked and
+conflicted files have explicit labels. Resolving a conflict still requires an
+external editor; ordinary commits are blocked during a Git recovery operation.
+
+Enter a nonempty commit message, then choose **Commit staged**. Commit never
+pushes, amends or creates an empty commit. Git's configured author identity,
+hooks and signing still apply; failures keep the draft. Progress and the last
+operation's outcome survive closing the panel or switching projects during this
+Workbench process. Reopen the original checkout to see the result. A failed
+read can be retried with **Refresh**; after an uncertain mutation, inspect Git
+status and history before attempting it again.
+
+Actions are prepared against the displayed snapshot and revalidated before
+execution. Another Workbench Git operation in the same repository (including
+linked worktrees) blocks mutations; this does not lock out external Git tools.
+Changed-file freshness checks are limited to 64 MiB total, with an explicit error
+above that limit; use Git externally for those changes. The commit graph, file
+browser and other Git actions are not available yet.
 
 The workflow and chat dropdowns support keyboard navigation. Foldable sections
 animate by default and switch instantly when reduced motion is enabled.
