@@ -321,7 +321,12 @@ async function prepareProject(repository, server) {
             loadDesktopDefault: async () => (await readPrefs()).desktopComputerUseDefault,
             saveDesktopDefault: enabled => updatePrefs(prefs => ({ ...prefs, desktopComputerUseDefault: enabled }))
         },
-        log: message => console.warn('[agent]', message)
+        log: message => {
+            if (message.startsWith('[DEBUG-chat-delivery] ')) {
+                recordDiagnostic('chat.delivery', { source: 'agent', message: message.slice('[DEBUG-chat-delivery] '.length) });
+            }
+            console.warn('[agent]', message);
+        }
     });
     const board = createWorkbench(
         path.join(repository, '.github', 'workbench-dashboard', 'state.json'),
@@ -455,6 +460,11 @@ function createWindow() {
     });
     window.webContents.on('render-process-gone', (_event, { reason, exitCode }) => {
         recordDiagnostic('renderer.gone', { reason, exitCode });
+    });
+    window.webContents.on('console-message', ({ message }) => {
+        if (message.startsWith('[DEBUG-chat-delivery] ')) {
+            recordDiagnostic('chat.delivery', { source: 'renderer', message: message.slice('[DEBUG-chat-delivery] '.length) });
+        }
     });
     for (const event of ['show', 'unresponsive', 'responsive']) {
         window.on(event, () => recordDiagnostic(`window.${event}`));

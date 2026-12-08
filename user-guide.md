@@ -109,6 +109,12 @@ the latest launch are saved in `startup-diagnostics.log` in Workbench's app data
 folder (`%APPDATA%\Workbench` on Windows). Copy the log before relaunching;
 each launch replaces it.
 
+Temporary chat timing diagnostics also appear in this log as `chat.delivery`
+entries. They distinguish request preparation and SDK acceptance from transcript
+receipt, DOM rendering, and a frame-based paint estimate. Browser runtimes expose
+the renderer checkpoints in the console and `workbench.chat.delivery` User Timing
+measurements. These entries contain timing metadata, not prompts or credentials.
+
 Sign-in opens your browser through Copilot CLI. If the CLI is missing, Workbench
 offers a download link. Workbench rechecks setup after each action and whenever
 the home screen regains focus. Refreshing during sign-in cancels the pending

@@ -2989,6 +2989,21 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
     await checkResumeDisclosure();
     resumeAck.resolve();
     await until(`!document.querySelector('#chat-input').disabled`);
+    await until(`performance.getEntriesByName('workbench.chat.delivery.frame').length > 0`);
+    const deliveryTiming = await contents.executeJavaScript(`(() => {
+        const entries = performance.getEntriesByType('measure').filter(entry => entry.name.startsWith('workbench.chat.delivery.'));
+        const traceId = entries.find(entry => entry.detail.kind === 'resume').detail.traceId;
+        return entries.filter(entry => entry.detail.traceId === traceId).map(entry => ({
+            stage: entry.detail.stage, duration: entry.duration, detail: entry.detail
+        }));
+    })()`);
+    const deliveryStages = deliveryTiming.map(entry => entry.stage);
+    assert.deepEqual([...deliveryStages].sort(), ['accepted', 'frame', 'received', 'rendered', 'submitted']);
+    assert.ok(deliveryStages.indexOf('received') < deliveryStages.indexOf('rendered')
+        && deliveryStages.indexOf('rendered') < deliveryStages.indexOf('accepted'),
+        'Transcript receipt and DOM rendering are measured even before the send response arrives');
+    assert.ok(deliveryTiming.every(entry => entry.duration >= 0
+        && !('prompt' in entry.detail) && !('token' in entry.detail)));
     assert.equal(await contents.executeJavaScript(`document.querySelector('#chat-input').value`), 'Keep this draft');
     const composerTop = await contents.executeJavaScript(`document.querySelector('#chat-input').getBoundingClientRect().top`);
     const autocompleteLayout = [];

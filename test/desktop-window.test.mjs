@@ -8,6 +8,7 @@ test('desktop stays hidden until its first rendered frame is ready', async () =>
     const source = (await readFile(new URL('../src/main.mjs', import.meta.url), 'utf8'))
         .replaceAll('import.meta.url', 'moduleUrl');
     let created;
+    const diagnostics = [];
     class BrowserWindow extends EventEmitter {
         constructor(options) {
             super();
@@ -22,7 +23,7 @@ test('desktop stays hidden until its first rendered frame is ready', async () =>
         BrowserWindow, app: {}, fileURLToPath: () => 'icon.png', URL,
         moduleUrl: new URL('../src/main.mjs', import.meta.url).href,
         windowColors: () => ({ canvas: '#101119', overlay: {} }),
-        recordDiagnostic() {}, process: { platform: 'win32' },
+        recordDiagnostic: (...args) => diagnostics.push(args), process: { platform: 'win32' },
         window: undefined
     });
     assert.equal(created.options.show, false);
@@ -31,6 +32,12 @@ test('desktop stays hidden until its first rendered frame is ready', async () =>
     assert.equal(created.shows, 0, 'Navigation completion is not first-paint readiness');
     created.emit('ready-to-show');
     assert.equal(created.shows, 1);
+    created.webContents.emit('console-message', { message: 'Unrelated sensitive console output' });
+    created.webContents.emit('console-message', { message: '[DEBUG-chat-delivery] {"stage":"received","elapsedMs":42}' });
+    assert.deepEqual(diagnostics.filter(([event]) => event === 'chat.delivery')
+        .map(([, data]) => ({ ...data })), [{
+        source: 'renderer', message: '{"stage":"received","elapsedMs":42}'
+    }], 'Only the explicitly tagged timing checkpoints are persisted');
     created.emit('ready-to-show');
     assert.equal(created.shows, 1);
 });

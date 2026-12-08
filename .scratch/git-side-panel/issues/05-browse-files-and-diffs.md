@@ -1,6 +1,6 @@
 # 05: Browse current files and diffs
 
-Status: ready-for-agent
+Status: claimed
 Blocked by: 02
 
 **What to build:** A user explores the current repository file tree and inspects pending changes without editing files in Workbench.

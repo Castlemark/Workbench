@@ -274,6 +274,7 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
     let pricedCatalog;
     let settingsInitialized = false;
     let context;
+    const deliveryTimings = new Map();
     const session = createChatSession(token, syncSessionControls);
     const attachments = createComposerAttachments($('#chat-attachments'), {
         getScope: () => context,
@@ -1329,6 +1330,15 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
             session.acknowledge(event.data.clientTurnId);
         }
         view.renderEvent(event, options);
+        const timing = submittedTurnTiming(event);
+        if (timing && !timing.rendered) {
+            timing.rendered = true;
+            measureDelivery(timing, 'rendered');
+            requestAnimationFrame(() => requestAnimationFrame(() => {
+                if (context === timing.opening && dialog.open) measureDelivery(timing, 'frame');
+            }));
+            deliveryTimings.delete(timing.key);
+        }
     }
 
     function permissionCard(data) {
@@ -1869,6 +1879,7 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
         session.connect(sessionId, {
             mode: preview ? 'preview' : 'live',
             onHistory(event) {
+                event.data.events.forEach(receiveSubmittedTurn);
                 resetView();
                 duringReplay(() => {
                     for (const past of event.data.events) renderMainTranscriptEvent(past, { provisional: true });
@@ -1878,9 +1889,11 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
                 measureTranscript('provisional');
             },
             onEvent(event) {
+                receiveSubmittedTurn(event);
                 toolEvents.push(event);
             },
             onSnapshot(event, replay) {
+                event.data.events.forEach(receiveSubmittedTurn);
                 const replayStartedAt = performance.now();
                 if (!preview) {
                     handle(event, false, replay);
@@ -1941,6 +1954,7 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
         hideSkillMenu();
         skillLookup = undefined;
         session.reset();
+        deliveryTimings.clear();
         $('#chat-eyebrow').textContent = `${workflowDisplayName(workflow).toUpperCase()} / ${step ? `${step.title.toUpperCase()} \u00b7 /${step.skill}` : 'CHAT'}`;
         $('#chat-title').textContent = work.title;
         context.latestWork = work;
@@ -2129,6 +2143,33 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
 
     const pendingSkillTurn = Symbol();
 
+    function measureDelivery(timing, stage) {
+        const end = performance.now();
+        const detail = { traceId: timing.traceId, sessionId: timing.opening.sessionId,
+            kind: timing.kind, stage, elapsedMs: Math.round(end - timing.startedAt) };
+        performance.measure(`workbench.chat.delivery.${stage}`, { start: timing.startedAt, end, detail });
+        console.info(`[DEBUG-chat-delivery] ${JSON.stringify(detail)}`);
+    }
+
+    function submittedTurnTiming(event) {
+        if (event.type !== 'user.message' || event.agentId || event.data.parentToolCallId) return;
+        const direct = deliveryTimings.get(event.data.clientTurnId);
+        if (direct?.opening === context) return direct;
+        const skill = deliveryTimings.get(pendingSkillTurn);
+        if (skill?.opening === context && Date.parse(event.timestamp) >= context.skillSubmittedAt
+            && (context.setup ? event.data.request?.kind === 'setup'
+                : event.data.request?.kind === 'step' && event.data.request.workId === context.workId
+                    && event.data.request.stepId === context.stepId)) return skill;
+    }
+
+    function receiveSubmittedTurn(event) {
+        const timing = submittedTurnTiming(event);
+        if (timing && !timing.received) {
+            timing.received = true;
+            measureDelivery(timing, 'received');
+        }
+    }
+
     function connectStartedSession(sessionId, pending) {
         Object.assign(context, { sessionId, starting: false });
         session.trackPending(pendingSkillTurn, pending);
@@ -2306,6 +2347,15 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
         if (pendingSkill) opening.skillSubmittedAt = Date.now();
         const clientTurnId = pendingSkill || commandOutput ? null : crypto.randomUUID();
         const pendingMessage = clientTurnId ? showPendingMessage(clientTurnId, message, files, resume) : null;
+        const timing = (pendingSkill || pendingMessage) && {
+            key: clientTurnId ?? pendingSkillTurn, traceId: crypto.randomUUID(), opening,
+            kind: pendingSkill ? 'skill-start' : skill ? 'skill' : resume ? 'resume' : 'message',
+            startedAt: performance.now()
+        };
+        if (timing) {
+            deliveryTimings.set(timing.key, timing);
+            measureDelivery(timing, 'submitted');
+        }
         const payload = files.map(({ size, ...item }) => item);
         const clearSubmittedDraft = () => {
             if (resume) return;
@@ -2330,30 +2380,37 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
                     attachments: payload, workflowBranch,
                     ...(!$('#chat-wayfinder-ticket').hidden && $('#chat-wayfinder-ticket-choice').value
                         ? { ticketSource: $('#chat-wayfinder-ticket-choice').value } : {}) });
+                measureDelivery(timing, 'accepted');
                 if (context !== opening || !dialog.open) return;
                 pendingSkill.status.textContent = 'Loading session\u2026';
                 connectStartedSession(sessionId, pendingSkill);
             } else {
                 const firstTurn = opening.freestyle && !opening.sessionId;
-                const send = () => {
+                const send = async () => {
                     const turn = { prompt: message, clientTurnId: clientTurnId ?? undefined,
                         attachments: payload, skill, command: command?.name, resume: resume ? true : undefined
                     };
-                    return firstTurn ? request('freestyle/send', { ...turn, workId: opening.workId, settings })
-                        : request('agent/send', { ...turn, sessionId: opening.sessionId });
+                    const result = await (firstTurn ? request('freestyle/send', { ...turn, workId: opening.workId, settings })
+                        : request('agent/send', { ...turn, sessionId: opening.sessionId }));
+                    if (timing) measureDelivery(timing, 'accepted');
+                    return result;
                 };
                 if (pendingMessage) {
                     function showDelivery(delivery) {
                         if (!delivery || context !== opening || !dialog.open) return;
                         if (delivery.state === 'sent') {
+                            measureDelivery(timing, 'waiting');
                             pendingMessage.status.className = 'chat-notice';
                             pendingMessage.status.textContent = 'Sent \u00b7 waiting for transcript';
                         } else if (delivery.state === 'rejected') {
+                            measureDelivery(timing, 'rejected');
+                            deliveryTimings.delete(timing.key);
                             showError(delivery.error.message);
                             if (firstTurn && skill && ['SKILL_UNAVAILABLE', 'PERMISSION_MODE_REJECTED'].includes(delivery.error.code)) {
                                 opening.rejectedSkill = { draft, entry };
                             }
                         } else {
+                            measureDelivery(timing, 'uncertain');
                             pendingMessage.status.className = 'chat-error';
                             pendingMessage.status.setAttribute('role', 'alert');
                             pendingMessage.status.textContent = `Delivery unconfirmed. Check the conversation before resending. ${delivery.error.message}`;
@@ -2376,6 +2433,10 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
         }
 
         function showSubmissionError(error) {
+            if (timing) {
+                measureDelivery(timing, 'failed');
+                deliveryTimings.delete(timing.key);
+            }
             if (context !== opening || !dialog.open) return;
             if (pendingSkill) {
                 if (error.workflowBranchSaved) opening.needsBranch = false;

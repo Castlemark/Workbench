@@ -451,6 +451,10 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
         const turnDiff = entry.turnEdits.complete(event);
         if (normalized) {
             if (turnDiff) normalized.data.turnDiff = turnDiff;
+            if (event.type === 'user.message') {
+                log(`[DEBUG-chat-delivery] ${JSON.stringify({ sessionId: entry.sessionId,
+                    stage: 'transcript-published', runtimeTimestamp: event.timestamp })}`);
+            }
             emit(entry, normalized);
         }
     }
@@ -843,6 +847,13 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
     }
 
     async function sendTo(entry, { prompt, skill, command, displayPrompt = prompt, attachments = [], mode, clientTurnId, stepStart, assertActive }) {
+        const startedAt = performance.now();
+        const traceId = randomUUID();
+        const trace = stage => log(`[DEBUG-chat-delivery] ${JSON.stringify({
+            traceId, sessionId: entry.sessionId, stage, skill: Boolean(skill), command: Boolean(command),
+            attachmentCount: attachments.length, elapsedMs: Math.round(performance.now() - startedAt)
+        })}`);
+        trace('preparing');
         requireValue(!entry.desktopConnecting, 'Wait for desktop computer use to connect.', 'SESSION_BUSY');
         requireValue(!entry.deleting, 'Wait for the setup session to finish closing.', 'SESSION_BUSY');
         requireValue(!entry.compacting, 'Wait for conversation compaction to finish.', 'SESSION_BUSY');
@@ -850,6 +861,7 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
         try {
             const message = command ? { prompt: (await invokeCommand(entry, command, prompt)).prompt, displayPrompt }
                 : skill ? { prompt: await expandSkill(entry, skill, prompt), displayPrompt } : { prompt };
+            trace('expanded');
             if (mode && mode !== entry.settings.mode) {
                 await entry.session.rpc.mode.set({ mode });
                 entry.settings = { ...entry.settings, mode };
@@ -858,6 +870,7 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
                 throw new AgentError('DELIVERY_FAILED', error.message);
             });
             assertActive?.(entry);
+            trace('sdk-send');
             try {
                 const lastTurnEvent = entry.lastTurnEvent;
                 if (entry.fixture) requireOpenFixture(entry);
@@ -865,6 +878,7 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
                     ...message, ...(clientTurnId ? { clientTurnId } : {}),
                     attachments: files, agentMode: entry.settings.mode ?? 'interactive'
                 });
+                trace('sdk-accepted');
                 // A step can attach after send is acknowledged but before the runtime reports its turn.
                 if (stepStart && entry.lastTurnEvent === lastTurnEvent && entry.status !== 'busy') {
                     entry.queuedFromStopped = entry.status === 'stopped';
@@ -877,6 +891,7 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
             }
         } finally {
             entry.deliveries -= 1;
+            trace('finished');
         }
     }
 

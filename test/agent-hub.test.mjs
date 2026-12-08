@@ -156,6 +156,31 @@ async function hubFixture(t, options) {
 
 const settings = { agent: 'planner', mode: 'plan', permissionMode: 'manual', model: 'smart', effort: 'high' };
 
+test('delivery diagnostics distinguish SDK acceptance from transcript publication without logging prompts', async t => {
+    const logs = [];
+    const { hub, client } = await hubFixture(t, { log: message => logs.push(message) });
+    const { sessionId } = await hub.start({ settings, prompt: 'Initial private prompt' });
+    logs.length = 0;
+    const entered = Promise.withResolvers();
+    const accepted = Promise.withResolvers();
+    const session = client.sessions.get(sessionId);
+    session.send = async () => {
+        entered.resolve();
+        return accepted.promise;
+    };
+    const delivery = hub.send(sessionId, { prompt: 'Private follow-up', clientTurnId: 'private-correlation' });
+    await entered.promise;
+    const stages = () => logs.filter(message => message.startsWith('[DEBUG-chat-delivery] '))
+        .map(message => JSON.parse(message.slice('[DEBUG-chat-delivery] '.length)).stage);
+    assert.deepEqual(stages(), ['preparing', 'expanded', 'sdk-send']);
+    session.emit('user.message', { content: 'Private follow-up', clientTurnId: 'private-correlation' });
+    assert.equal(stages().at(-1), 'transcript-published');
+    accepted.resolve('accepted-message');
+    assert.equal((await delivery).messageId, 'accepted-message');
+    assert.deepEqual(stages().slice(-2), ['sdk-accepted', 'finished']);
+    assert.ok(logs.every(message => !message.includes('Private') && !message.includes('private-correlation')));
+});
+
 test('Wayfinder result tool forwards the actual SDK session identity', async t => {
     const calls = [];
     const { hub, client } = await hubFixture(t, {
