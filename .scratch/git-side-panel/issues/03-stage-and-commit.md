@@ -1,16 +1,16 @@
 # 03: Stage and commit changes
 
-Status: claimed
+Status: resolved
 Blocked by: 02
 
 **What to build:** A user reviews pending changes, stages whole files and commits exactly the index, without accidentally including newer unstaged edits.
 
-- [ ] Show staged, unstaged, untracked and conflicted states, including files with changes in both index and worktree. Stage/unstage individual whole files and all eligible files; preserve unrelated changes and handle unborn HEAD, renames, deletes and unusual filenames.
-- [ ] Commit only staged content with a nonempty message. Keep Commit separate from Push, preserve unstaged content and retain the draft on failure. Honor identity, hooks and signing; explain missing identity or failure without bypassing them. Do not offer hunk staging, amend or empty commits.
-- [ ] Introduce typed action preparation/execution, freshness validation, checkout-scoped mutation serialization and shared-repository coordination where applicable. Reject stale targets and block conflicting known Workbench operations; do not claim to lock out external processes.
-- [ ] Track running, successful, failed and uncertain outcomes independently of the view. Closing the panel does not cancel work; reopening shows its outcome and project switches cannot leak results. Surface progress and actionable errors.
-- [ ] Use structured arguments, literal paths, validated inputs and bounded output; prevent traversal and untrusted client roots. Apply the [approved spec](../spec.md) safety and runtime parity rules to this and later mutations.
-- [ ] Verify via authenticated server tests using temporary real repos/worktrees and renderer journeys, including mixed staged/unstaged files, failed hooks/signing, stale state, concurrent operations and panel/project lifecycle.
+- [x] Show staged, unstaged, untracked and conflicted states, including files with changes in both index and worktree. Stage/unstage individual whole files and all eligible files; preserve unrelated changes and handle unborn HEAD, renames, deletes and unusual filenames.
+- [x] Commit only staged content with a nonempty message. Keep Commit separate from Push, preserve unstaged content and retain the draft on failure. Honor identity, hooks and signing; explain missing identity or failure without bypassing them. Do not offer hunk staging, amend or empty commits.
+- [x] Introduce typed action preparation/execution, freshness validation, checkout-scoped mutation serialization and shared-repository coordination where applicable. Reject stale targets and block conflicting known Workbench operations; do not claim to lock out external processes.
+- [x] Track running, successful, failed and uncertain outcomes independently of the view. Closing the panel does not cancel work; reopening shows its outcome and project switches cannot leak results. Surface progress and actionable errors.
+- [x] Use structured arguments, literal paths, validated inputs and bounded output; prevent traversal and untrusted client roots. Apply the [approved spec](../spec.md) safety and runtime parity rules to this and later mutations.
+- [x] Verify via authenticated server tests using temporary real repos/worktrees and renderer journeys, including mixed staged/unstaged files, failed hooks/signing, stale state, concurrent operations and panel/project lifecycle.
 
 ## Implementation decisions
 
@@ -78,7 +78,7 @@ Blocked by: 02
 - Evidence retained outside the checkout in
   `C:\Users\Marc\.copilot\session-state\b7dd2266-23df-4f7d-ba77-a64158705653\files\`:
   `ticket-03-node-tests.log`, `ticket-03-renderer-tests.log`,
-  `ticket-03-focused-node-tests.log`.
+  `ticket-03-focused-node-tests.log`, `ticket-03-focused-renderer-tests.log`.
 
 ## Review
 
@@ -94,3 +94,16 @@ Review of `5434eb6` against user-approved `86522e6`:
   preparation is still pending. These passed at the approved seams.
 - General graph/file browsing, push, discard/clean, recovery controls and external
   auto-refresh remain excluded from this ticket and assigned to later tickets.
+
+## Resolution
+
+Landed on `git-side-panel` in `5434eb6` and corrected in
+`6baec6728953ae3e14b27e8f0d20d24e81b0fe17`. On that committed branch, all 12
+repository-control HTTP cases, the desktop/side-tab panel journey and changed
+module syntax checks passed before setting this ticket resolved.
+
+No temporary worktrees were created. Dashboard state remains excluded and
+uncommitted. No push, PR or dashboard advancement.
+
+Remaining unblocked frontier: **04: Browse the commit graph**, **05: Browse
+current files and diffs**, **12: Discard or clean pending changes**.
