@@ -1,4 +1,5 @@
 import { motionAllowed } from './motion.mjs';
+import { installGitHistory } from './git-history.mjs';
 
 export function installGitPanel(request) {
     const panel = document.querySelector('#git-panel');
@@ -14,6 +15,7 @@ export function installGitPanel(request) {
     const commit = document.querySelector('#git-commit');
     const operationStatus = document.querySelector('#git-operation-status');
     const narrow = matchMedia('(max-width: 999px)');
+    const history = installGitHistory(request);
     let generation = 0;
     let transition = 0;
     let expanded = false;
@@ -219,12 +221,14 @@ export function installGitPanel(request) {
                 operation.title = operation.textContent;
             }
             renderChanges({ rebuild, updateOperation });
+            history.refresh(snapshot);
             if (snapshot.operation?.state === 'running') poll = setTimeout(() => { void load(); }, 500);
         } catch (error) {
             if (id !== generation || panel.hidden) return;
             details.hidden = true;
             changes.hidden = true;
             snapshot = undefined;
+            history.refresh(undefined);
             status.textContent = `Could not read repository: ${error.message} Use Refresh to retry.`;
         } finally {
             if (background) backgroundPending = false;
@@ -237,6 +241,7 @@ export function installGitPanel(request) {
     }
 
     function close({ focus = true } = {}) {
+        history.close();
         clearTimeout(poll);
         generation++;
         const id = ++transition;

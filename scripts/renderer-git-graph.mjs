@@ -8,11 +8,14 @@ app.commandLine.appendSwitch('enable-precise-memory-info');
 const server = createServer(async (request, response) => {
     if (request.url === '/proof.mjs') {
         response.setHeader('Content-Type', 'text/javascript');
-        response.end(await readFile(new URL('./fixtures/git-graph-proof.mjs', import.meta.url)));
+        response.end(await readFile(new URL('../src/git-history-graph.mjs', import.meta.url)));
+    } else if (request.url === '/graph.css') {
+        response.setHeader('Content-Type', 'text/css');
+        response.end(await readFile(new URL('../src/git-panel.css', import.meta.url)));
     } else if (request.url === '/') {
         response.setHeader('Content-Type', 'text/html');
         response.end(`<!doctype html><meta charset="utf-8"><title>Git graph proof</title>
-            <div id="graph"></div><script type="module">
+            <link rel="stylesheet" href="/graph.css"><div id="graph"></div><script type="module">
             import { mountGraph } from '/proof.mjs';
             window.mountGraph = mountGraph;
             window.graph = mountGraph(document.querySelector('#graph'));

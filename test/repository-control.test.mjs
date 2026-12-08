@@ -5,6 +5,7 @@ import { mkdtemp, mkdir, readFile, realpath, rm, symlink, truncate, writeFile } 
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import { pathToFileURL } from 'node:url';
 import { createWorkbench } from '../src/store.mjs';
 import { serveWorkbench } from '../src/server.mjs';
 
@@ -79,6 +80,135 @@ test('panel opens only current regular changed files through the OS dispatcher',
     await rm(path.join(root, 'changed.txt'));
     await reject('repository/open', { path: 'changed.txt' }, /no longer|exist|ENOENT/i);
     assert.equal(opened.length, 2);
+});
+
+test('history pages preserve real merge parents and include refs, stashes and checkout identity', async t => {
+    const { root, git, request, live, token } = await repositoryFixture(t);
+    await writeFile(path.join(root, 'base.txt'), 'base');
+    await git('add', 'base.txt');
+    await git('commit', '-qm', 'Base');
+    const base = await git('rev-parse', 'HEAD');
+    await git('checkout', '-qb', 'topic');
+    await writeFile(path.join(root, 'topic.txt'), 'topic');
+    await git('add', 'topic.txt');
+    await git('commit', '-qm', 'Topic');
+    const topic = await git('rev-parse', 'HEAD');
+    await git('checkout', '-q', 'main');
+    await writeFile(path.join(root, 'main.txt'), 'main');
+    await git('add', 'main.txt');
+    await git('commit', '-qm', 'Main');
+    const main = await git('rev-parse', 'HEAD');
+    await git('merge', '--no-ff', '-qm', 'Merge topic', 'topic');
+    const merge = await git('rev-parse', 'HEAD');
+    await git('tag', '-a', 'v1', '-m', 'Version one');
+    await git('update-ref', 'refs/remotes/origin/main', merge);
+    await writeFile(path.join(root, 'base.txt'), 'stash one');
+    await git('stash', 'push', '-qm', 'First stash');
+    await writeFile(path.join(root, 'base.txt'), 'stash two');
+    await git('stash', 'push', '-qm', 'Second stash');
+    await git('tag', '-a', 'nested', '-m', 'Nested tag', 'v1');
+    const history = await request('repository/history');
+    assert.equal(history.checkout, await realpath(root));
+    assert.equal(history.next, null);
+    assert.equal(history.complete, true);
+    assert.deepEqual(history.commits.find(commit => commit.id === merge).parents, [main, topic]);
+    assert.deepEqual(history.commits.find(commit => commit.id === topic).parents, [base]);
+    assert.ok(history.refs.some(ref => ref.name === 'refs/tags/v1' && ref.oid === merge));
+    assert.ok(history.refs.some(ref => ref.name === 'refs/tags/nested' && ref.oid === merge));
+    assert.ok(history.refs.some(ref => ref.name === 'refs/remotes/origin/main' && ref.oid === merge));
+    assert.equal(history.stashes.length, 2);
+    assert.ok(history.stashes.every(stash => history.commits.some(commit => commit.id === stash.oid)));
+    const changed = await fetch(new URL(`api/repository/history?offset=250&version=${history.version}`, live.url),
+        { headers: { 'X-Workbench-Token': token } });
+    assert.equal(changed.status, 200);
+});
+
+test('history loads all 10000 real commits without duplicates and rejects changed-ref continuations', async t => {
+    const { root, git, request, live, token } = await repositoryFixture(t);
+    const imports = Array.from({ length: 10000 }, (_, index) =>
+        `commit refs/heads/main\nmark :${index + 1}\ncommitter Test <test@example.com> ${1700000000 + index} +0000\ndata ${`Commit ${index}`.length}\nCommit ${index}\n${index ? `from :${index}\n` : ''}\n`).join('');
+    await new Promise((resolve, reject) => {
+        const child = execFile('git', ['fast-import', '--quiet'], { cwd: root }, error => error ? reject(error) : resolve());
+        child.stdin.end(imports);
+    });
+    const ids = [];
+    const firstStarted = Date.now();
+    let page = await request('repository/history');
+    const firstMs = Date.now() - firstStarted;
+    assert.ok(firstMs < 5000, `First real-history page exceeds 5 seconds: ${firstMs} ms`);
+    const first = page;
+    assert.equal(page.commits.length, 250);
+    assert.equal(page.complete, false);
+    const started = Date.now();
+    let maxLaterMs = 0;
+    do {
+        ids.push(...page.commits.map(commit => commit.id));
+        if (!page.next) break;
+        const pageStarted = Date.now();
+        page = await request(`repository/history?${new URLSearchParams(page.next)}`);
+        maxLaterMs = Math.max(maxLaterMs, Date.now() - pageStarted);
+    } while (true);
+    assert.equal(ids.length, 10000);
+    assert.equal(new Set(ids).size, 10000);
+    assert.deepEqual(ids, (await git('rev-list', '--topo-order', '--all')).split('\n'));
+    assert.equal(page.complete, true);
+    assert.ok(maxLaterMs < 5000, `A later real-history page exceeds 5 seconds: ${maxLaterMs} ms`);
+    console.log(`History HTTP: first page ${firstMs} ms; 10000 real commits in ${Date.now() - started} ms; max later page ${maxLaterMs} ms (250 per page).`);
+    await writeFile(path.join(root, 'pending.txt'), 'pending');
+    assert.equal((await request(`repository/history?${new URLSearchParams(first.next)}`)).version, first.version);
+    await git('branch', 'new-ref');
+    const stale = await fetch(new URL(`api/repository/history?${new URLSearchParams(first.next)}`, live.url),
+        { headers: { 'X-Workbench-Token': token } });
+    assert.equal(stale.ok, false);
+    assert.match((await stale.json()).error, /history changed/i);
+    const unauthorized = await fetch(new URL('api/repository/history', live.url));
+    assert.equal(unauthorized.status, 403);
+    for (const query of ['offset=-1', 'offset=250', 'offset=9007199254740992', 'version=bad', 'limit=1', 'offset=0&offset=0']) {
+        const response = await fetch(new URL(`api/repository/history?${query}`, live.url),
+            { headers: { 'X-Workbench-Token': token } });
+        assert.equal(response.ok, false, query);
+    }
+});
+
+test('history handles unborn and detached HEAD and isolates linked-worktree roots', async t => {
+    const { root, git, request, live } = await repositoryFixture(t);
+    assert.deepEqual((await request('repository/history')).commits, []);
+    await git('commit', '--allow-empty', '-qm', 'Base');
+    const base = await git('rev-parse', 'HEAD');
+    await git('checkout', '--detach', '-q');
+    await git('commit', '--allow-empty', '-qm', 'Detached only');
+    const detached = await git('rev-parse', 'HEAD');
+    const history = await request('repository/history');
+    assert.equal(history.head.kind, 'detached');
+    assert.equal(history.commits[0].id, detached);
+    assert.deepEqual(history.commits[0].parents, [base]);
+    const linked = path.join(root, '.git', 'history-worktree');
+    await git('worktree', 'add', '-q', '-b', 'linked-history', linked, 'main');
+    live.setProject(createWorkbench(path.join(root, '.git', 'history-state.json'), assert.fail, { projectRoot: linked }));
+    const token = (await (await fetch(live.url)).text()).match(/name="workbench-token" content="([^"]+)"/)[1];
+    const page = await (await fetch(new URL('api/repository/history', live.url),
+        { headers: { 'X-Workbench-Token': token } })).json();
+    assert.equal(page.checkout, await realpath(linked));
+    assert.equal(page.head.branch, 'linked-history');
+    assert.ok(!page.commits.some(commit => commit.id === detached), 'Other worktree detached HEAD is not this checkout HEAD');
+});
+
+test('history continuations are invalidated when a shallow boundary changes without moving refs', async t => {
+    const { root, git, live } = await repositoryFixture(t);
+    await git('commit', '--allow-empty', '-qm', 'Root');
+    await git('commit', '--allow-empty', '-qm', 'Tip');
+    const shallow = path.join(root, '.git', 'shallow-history');
+    await git('clone', '--quiet', '--depth=1', pathToFileURL(root).href, shallow);
+    live.setProject(createWorkbench(path.join(root, '.git', 'shallow-state.json'), assert.fail, { projectRoot: shallow }));
+    const token = (await (await fetch(live.url)).text()).match(/name="workbench-token" content="([^"]+)"/)[1];
+    const read = query => fetch(new URL(`api/repository/history${query}`, live.url), { headers: { 'X-Workbench-Token': token } });
+    const before = await (await read('')).json();
+    assert.equal(before.commits.length, 1);
+    await promisify(execFile)('git', ['fetch', '--quiet', '--deepen=1'], { cwd: shallow });
+    const stale = await read(`?offset=0&version=${before.version}`);
+    assert.equal(stale.ok, false);
+    assert.match((await stale.json()).error, /history changed/i);
+    assert.equal((await (await read('')).json()).commits.length, 2);
 });
 
 test('panel refuses OS opening without a host capability', async t => {
@@ -341,17 +471,18 @@ test('repository snapshot discovers the enclosing checkout and distinguishes unb
     assert.ok(changed.refs.some(ref => ref.name === 'refs/heads/topic' && ref.oid === stdout.trim()));
 });
 
-test('repository requests reject late results when the active project changes', async t => {
+for (const route of ['repository', 'repository/history']) test(`${route} requests reject late results when the active project changes`, async t => {
     let started;
     const reading = new Promise(resolve => { started = resolve; });
     let release;
     const pending = new Promise(resolve => { release = resolve; });
     const live = await serveWorkbench({
-        getRepositorySnapshot: async () => { started(); return pending; }
+        getRepositorySnapshot: async () => { started(); return pending; },
+        getRepositoryHistory: async () => { started(); return pending; }
     }, assert.fail);
     t.after(() => live.close());
     const token = (await (await fetch(live.url)).text()).match(/name="workbench-token" content="([^"]+)"/)[1];
-    const response = fetch(new URL('api/repository', live.url), { headers: { 'X-Workbench-Token': token } });
+    const response = fetch(new URL(`api/${route}`, live.url), { headers: { 'X-Workbench-Token': token } });
     await reading;
     live.setProject({ getRepositorySnapshot: async () => ({ state: 'available', checkout: 'new-project' }) });
     release({ state: 'available', checkout: 'old-project' });

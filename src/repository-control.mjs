@@ -13,6 +13,39 @@ const canUnstage = change => ![' ', '?'].includes(change.index) && !conflicted(c
 export function createRepositoryControl(projectRoot, reportError) {
     const preparations = new Map();
     const control = {
+        async history(input = {}) {
+            requireValue(Object.keys(input).every(key => ['offset', 'version'].includes(key))
+                && (input.offset === undefined || /^(0|[1-9]\d*)$/.test(input.offset)
+                    && Number.isSafeInteger(Number(input.offset)))
+                && (input.version === undefined || /^[a-f0-9]{64}$/.test(input.version))
+                && (!Number(input.offset) || input.version), 'Provide a valid history continuation.');
+            const current = await readSnapshot();
+            requireValue(current.state === 'available', current.message ?? 'Repository history is unavailable.');
+            const before = await historyIdentity(current);
+            requireValue(!input.version || input.version === before.version,
+                'History changed. Reload history before loading older commits.', 'STALE_REPOSITORY');
+            const offset = Number(input.offset ?? 0);
+            const roots = [...new Set([current.head.oid, ...before.refs.map(ref => ref.oid),
+                ...before.stashes.map(stash => stash.oid)].filter(Boolean))];
+            const output = roots.length ? await runGit(current.checkout, ['log', '--topo-order', '--no-decorate',
+                '--no-show-signature', '--encoding=UTF-8', '-z', '--format=%H%x00%P%x00%s%x00%an%x00%aI',
+                '--max-count=251', `--skip=${offset}`, '--stdin'], 8 * 1024 * 1024, 15000,
+            { input: `${roots.join('\n')}\n` }) : '';
+            const fields = output.split('\0');
+            if (fields.at(-1) === '') fields.pop();
+            requireValue(fields.length % 5 === 0, 'Git returned incomplete history. Retry loading history.');
+            const commits = [];
+            for (let index = 0; index < fields.length; index += 5) {
+                commits.push({ id: fields[index], parents: fields[index + 1].split(' ').filter(Boolean),
+                    subject: fields[index + 2], author: fields[index + 3], date: fields[index + 4] });
+            }
+            const after = await historyIdentity(await readSnapshot());
+            requireValue(after.version === before.version,
+                'History changed while reading. Reload history.', 'STALE_REPOSITORY');
+            const complete = commits.length <= 250;
+            return { ...before, checkout: current.checkout, head: current.head, commits: commits.slice(0, 250),
+                complete, next: complete ? null : { offset: offset + 250, version: before.version } };
+        },
         async fileToOpen(input) {
             requireValue(input && Object.keys(input).length === 1 && typeof input.path === 'string'
                 && input.path.length <= 4096 && !input.path.includes('\0') && !path.isAbsolute(input.path)
@@ -126,6 +159,30 @@ export function createRepositoryControl(projectRoot, reportError) {
                 commitDraft: commitDrafts.get(snapshot.checkout) ?? '' } : snapshot;
         }
     };
+    async function historyIdentity(current) {
+        requireValue(current.state === 'available', 'Repository history is unavailable.');
+        const [refOutput, stashOutput] = await Promise.all([
+            runGit(current.checkout, ['for-each-ref', '--format=%(refname)%00%(objectname)%00%(objecttype)%00%(*objectname)%00%(*objecttype)']),
+            runGit(current.checkout, ['stash', 'list', '--format=%H%x00%gd%x00%gs%x00'], 4 * 1024 * 1024)
+        ]);
+        const refs = refOutput.trimEnd().split('\n').filter(Boolean).map(line => {
+            const [name, oid, type, peeled, peeledType] = line.split('\0');
+            return { name, oid: type === 'commit' ? oid : peeledType === 'commit' ? peeled : null };
+        }).filter(ref => ref.oid);
+        const fields = stashOutput.split('\0');
+        const stashes = [];
+        for (let index = 0; index + 2 < fields.length; index += 3) {
+            stashes.push({ oid: fields[index].trimStart(), name: fields[index + 1], subject: fields[index + 2] });
+        }
+        let shallow = '';
+        try {
+            shallow = await readFile(path.join(current.commonDirectory, 'shallow'), 'utf8');
+        } catch (error) {
+            if (error.code !== 'ENOENT') throw error;
+        }
+        const version = createHash('sha256').update(JSON.stringify([current.checkout, current.head, refs, stashes, shallow])).digest('hex');
+        return { version, refs, stashes };
+    }
     async function readSnapshot() {
         requireValue(projectRoot, 'Repository control needs an active project.', 'NOT_FOUND');
         const project = await realpath(projectRoot);

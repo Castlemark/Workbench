@@ -70,6 +70,15 @@
                         </div>
                     </details>
                 </section>
+                <details id="git-history-group" hidden open>
+                    <summary>History</summary>
+                    <button id="git-history-pending" type="button" class="quiet" hidden></button>
+                    <div id="git-history" class="scroll-edge-fade"></div>
+                    <p id="git-history-selection" class="hint" aria-live="polite"></p>
+                    <p id="git-history-status" role="status"></p>
+                    <button id="git-history-more" type="button" class="quiet" hidden>Load older commits</button>
+                    <button id="git-history-retry" type="button" class="quiet" hidden>Reload history</button>
+                </details>
                 <dl id="git-details" hidden>
                     <dt>Checkout</dt><dd id="git-checkout"></dd>
                     <dt>Shared Git directory</dt><dd id="git-common-directory"></dd>

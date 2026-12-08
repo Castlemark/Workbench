@@ -24,6 +24,8 @@ const assets = {
     '/vendor/markdown-it.mjs': ['vendor/markdown-it.mjs', 'text/javascript; charset=utf-8'],
     '/client.mjs': ['client.mjs', 'text/javascript; charset=utf-8'],
     '/git-panel.mjs': ['git-panel.mjs', 'text/javascript; charset=utf-8'],
+    '/git-history.mjs': ['git-history.mjs', 'text/javascript; charset=utf-8'],
+    '/git-history-graph.mjs': ['git-history-graph.mjs', 'text/javascript; charset=utf-8'],
     '/git-panel.css': ['git-panel.css', 'text/css; charset=utf-8'],
     '/renderer-request.mjs': ['renderer-request.mjs', 'text/javascript; charset=utf-8'],
     '/settings.mjs': ['settings.mjs', 'text/javascript; charset=utf-8'],
@@ -459,6 +461,11 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
                 } } : {})
             };
             const queryReads = board ? {
+                '/api/repository/history': () => {
+                    requireValue([...url.searchParams.keys()].every(key => ['offset', 'version'].includes(key)
+                        && url.searchParams.getAll(key).length === 1), 'Unsupported history parameters.');
+                    return board.getRepositoryHistory(Object.fromEntries(url.searchParams));
+                },
                 '/api/repository': () => {
                     requireValue(!url.search, 'Repository snapshots do not accept parameters.');
                     return board.getRepositorySnapshot();

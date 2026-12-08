@@ -4,13 +4,13 @@ import electron from 'electron';
 
 const available = ['setup', 'dashboard', 'roadmap', 'freestyle', 'chat', 'appearance', 'links', 'completion',
     'skill-recommendations', 'update-notifications', 'computer-use-download', 'computer-use-release',
-    'wayfinder-research', 'wayfinder-parallel', 'wayfinder-single', 'wayfinder-routing', 'wayfinder-finish', 'git-graph', 'git-panel'];
+    'wayfinder-research', 'wayfinder-parallel', 'wayfinder-single', 'wayfinder-routing', 'wayfinder-finish', 'git-graph', 'git-panel', 'git-history'];
 const journeys = process.argv.length > 2 ? process.argv.slice(2) : available;
 for (const name of journeys) {
     if (!available.includes(name)) throw new Error(`Unknown renderer journey: ${name}. Choose ${available.join(', ')}.`);
 }
 for (const name of journeys) {
-    const script = ['wayfinder-research', 'wayfinder-finish', 'git-graph', 'git-panel'].includes(name)
+    const script = ['wayfinder-research', 'wayfinder-finish', 'git-graph', 'git-panel', 'git-history'].includes(name)
         ? `./renderer-${name}.mjs` : './renderer-check.mjs';
     const result = spawnSync(electron, [fileURLToPath(new URL(script, import.meta.url)), name], { stdio: 'inherit' });
     if (result.error) throw result.error;

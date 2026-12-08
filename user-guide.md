@@ -183,8 +183,20 @@ Actions are prepared against the displayed snapshot and revalidated before
 execution. Another Workbench Git operation in the same repository (including
 linked worktrees) blocks mutations; this does not lock out external Git tools.
 Changed-file freshness checks are limited to 64 MiB total, with an explicit error
-above that limit; use Git externally for those changes. The commit graph, file
-browser and other Git actions are not available yet.
+above that limit; use Git externally for those changes. The file browser and
+other Git actions are not available yet.
+
+**History** shows commit relationships, HEAD, local and remote refs, tags and
+saved stashes. Select a row for its full commit ID, author and date; use the
+arrow keys, Home and End to navigate loaded commits. **Load older commits**
+adds 250 rows at a time without a fixed history cutoff. Scroll horizontally
+when the graph or ref labels exceed the panel width.
+
+The open panel refreshes local state on the same visible-window three-second
+timer as the branch label. Loaded history, selection and scroll are retained
+when possible. Ref or shallow-history changes restart pagination, with an
+explanation if the selected commit is absent. Failed or incomplete reads stay
+explicit; use **Reload history** to retry. History does not fetch from remotes.
 
 The workflow and chat dropdowns support keyboard navigation. Foldable sections
 animate by default and switch instantly when reduced motion is enabled.

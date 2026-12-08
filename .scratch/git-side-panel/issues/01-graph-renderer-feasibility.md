@@ -21,6 +21,8 @@ The user approved this test seam and comparison, requested broader MIT-library r
 
 The native proof remains reproducible with `npm run test:renderer -- git-graph`. After the comparison was resolved, the user requested removing Dagre and its comparison harness. The original comparison is preserved in commit `f156f29`; its results are recorded below.
 
+Ticket [04](04-browse-commit-graph.md) promotes the native renderer into the shared production module `src/git-history-graph.mjs`. The same journey now exercises that production module and styles, rather than a separate fixture implementation. Historical measurements below still describe this ticket's original proof.
+
 ### Scope and thresholds, declared before measurement
 
 - A worked four-commit diamond, a separate octopus/disconnected component and parents arriving in later pages must retain topology and earlier vertex positions.

@@ -26,6 +26,8 @@ async function run(desktopWindow) {
         let openError;
         let repositoryReads = 0;
         const board = {
+            getRepositoryHistory: async () => ({ checkout: response.checkout, version: 'fixture-history',
+                commits: [], refs: [], stashes: [], head: response.head, complete: true, next: null }),
             getRepositoryFileToOpen: async input => {
                 openedFiles.push(input.path);
                 return path.join(root, input.path);
@@ -107,7 +109,9 @@ async function run(desktopWindow) {
             });
             const scroll = document.querySelector('#git-scroll').getBoundingClientRect();
             const box = details.getBoundingClientRect();
-            return { rows, bottom: scroll.bottom - box.bottom, display: getComputedStyle(details).display };
+            return { rows, bottom: document.querySelector('#git-scroll').scrollHeight
+                - (box.bottom - scroll.top + document.querySelector('#git-scroll').scrollTop),
+                display: getComputedStyle(details).display };
         })()`);
         assert.equal(detailsLayout.display, 'grid');
         assert.ok(detailsLayout.rows.every(row => row.sameLine));

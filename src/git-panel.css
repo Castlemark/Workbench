@@ -68,6 +68,30 @@
 }
 .git-file-list li:has([data-git-progress]) .git-file-open { padding-inline-end: 16px; }
 #git-commit[data-git-progress]::before { margin-inline-end: 6px; vertical-align: middle; }
+#git-history-group { margin-block: 12px; }
+#git-history-group[hidden] { display: none; }
+#git-history-pending { margin-block-start: 6px; }
+#git-history-status, #git-history-selection { font-size: 12px; overflow-wrap: anywhere; }
+#git-history-selection:empty { display: none; }
+.git-history-viewport {
+    position: relative; block-size: 384px; overflow: auto; margin-block-start: 6px;
+    border: 1px solid var(--line); border-radius: 6px; background: var(--canvas);
+}
+.git-history-canvas { position: relative; }
+.git-history-canvas svg { position: absolute; inset: 0; pointer-events: none; color: var(--info); }
+.git-history-canvas path { stroke: currentColor; fill: none; stroke-width: 1.5; }
+.git-history-canvas circle { fill: currentColor; stroke: var(--canvas); }
+.git-history-continuation { stroke-dasharray: 3 3; }
+.git-history-canvas button {
+    position: absolute; display: flex; align-items: center; gap: 6px; block-size: 32px;
+    min-inline-size: 340px; inline-size: calc(100% - var(--git-graph-width, 120px)); padding: 2px 6px;
+    border: 0; border-radius: 3px; background: transparent; text-align: start; white-space: nowrap; font-size: 12px;
+}
+.git-history-canvas button:is(:hover, [aria-selected="true"]) { background: var(--surface-hover); }
+.git-history-canvas button[aria-selected="true"] { box-shadow: inset 3px 0 var(--pink); }
+.git-history-ref { flex: none; border: 1px solid currentColor; border-radius: 4px; padding-inline: 3px; }
+.git-history-subject { overflow: hidden; text-overflow: ellipsis; }
+.git-history-hash { margin-inline-start: auto; font-family: monospace; color: var(--muted); }
 @container workbench-motion style(--motion: full) {
     #git-panel { transition: inline-size var(--fold-duration) var(--fold-easing); }
     #git-panel[aria-busy="true"] #git-refresh svg { animation: spin .45s linear infinite; }
