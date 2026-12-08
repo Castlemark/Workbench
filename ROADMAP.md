@@ -55,11 +55,6 @@ Let users browse, manage, and delete older sessions from a side panel.
 Use native OS notifications and an app icon status indicator to show when
 agent work finishes or needs attention, even when Workbench is not in focus.
 
-## Add a Git control side panel
-
-Show the repository tree and pending changes, and let users commit and push
-from the panel. Let users expand the panel to full screen.
-
 ## Custom workflows
 
 Let users define workflows alongside the built-in ones: choose the steps,
