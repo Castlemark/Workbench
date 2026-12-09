@@ -2254,7 +2254,7 @@ test('a late link failure cannot replace a newer document or add history', async
 test('a preview activation cannot finish after a reopen or reanchor', async t => {
     globalThis.document = new EventTarget();
     t.after(() => { delete globalThis.document; });
-    const panel = { hidden: true };
+    const panel = { hidden: true, matches: () => false };
     const preview = createAnchoredPreview(panel);
     const show = anchor => {
         const origin = preview.setAnchor(anchor);

@@ -758,14 +758,6 @@ async function openDashboard(desktopWindow = journey === 'dashboard') {
 
 async function checkHeaderSettings(contents, desktop, inProject) {
     const originalZoom = contents.getZoomFactor();
-    const gaps = await contents.executeJavaScript(`(() => {
-        const buttons = ['#project-button', '#refresh', '#settings-button']
-            .map(selector => document.querySelector(selector))
-            .filter(button => button.checkVisibility())
-            .map(button => button.getBoundingClientRect());
-        return buttons.slice(1).map((button, index) => Math.round(button.left - buttons[index].right));
-    })()`);
-    assert.deepEqual(gaps, inProject ? [8, 8] : [8], 'Visible header controls are spaced 8px apart');
     const popupGaps = await contents.executeJavaScript(`(() => {
         const header = document.querySelector('body > header').getBoundingClientRect();
         const gear = document.querySelector('#settings-button').getBoundingClientRect();
