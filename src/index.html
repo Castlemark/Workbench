@@ -110,9 +110,11 @@
                     <summary>History</summary>
                     <div id="git-history" class="scroll-gutters"></div>
                     <p id="git-history-selection" class="hint" aria-live="polite"></p>
-                    <p id="git-history-status" role="status"></p>
-                    <button id="git-history-more" type="button" class="quiet" hidden>Load older commits</button>
-                    <button id="git-history-retry" type="button" class="quiet" hidden>Reload history</button>
+                    <div class="git-history-pagination">
+                        <p id="git-history-status" role="status"></p>
+                        <button id="git-history-more" type="button" class="quiet" hidden>Load older commits</button>
+                        <button id="git-history-retry" type="button" class="quiet" hidden>Reload history</button>
+                    </div>
                 </details>
                 <dl id="git-details" hidden>
                     <dt>Checkout</dt><dd id="git-checkout"></dd>

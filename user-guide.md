@@ -152,7 +152,12 @@ Switching while an agent is busy asks for confirmation, because live sessions ar
 released (their chat history is kept). **File › Reveal Project** opens the current
 checkout.
 
-Click the Git branch in the header to open the **Git panel** on the right.
+Click the **Git** branch button in the header to open the **Git panel** on the right.
+The button stays highlighted while the panel is open and shines when the branch
+changes or you refresh Git, unless reduced motion is enabled.
+Workbench remembers whether the Git panel is open per project and restores it
+in side-panel mode when the project is reopened. Maximization and panel contents
+are not restored.
 When maximized on a wide window, Changes occupies a left column and History
 fills the remaining space. Narrow windows keep the stacked layout.
 When files have uncommitted changes, History shows a working-tree row linked to
@@ -177,7 +182,9 @@ changing the active workflow.
 unstaged edits appears in both lists; **Commit staged** records only the index,
 not those newer edits. Use **Stage**/**Unstage** on a file, or **Stage all** and
 **Unstage all**. Per-file external-open and Stage/Unstage actions appear on hover or
-keyboard focus; touch devices keep them visible. Renames appear as their deleted and added paths. Untracked and
+keyboard focus; touch devices keep them visible. While staging or unstaging, the
+button's icon pulses inward or outward; reduced motion uses a static highlighted icon.
+Renames appear as their deleted and added paths. Untracked and
 conflicted files have explicit labels. Resolving a conflict still requires an
 external editor; unresolved conflicts cannot be unstaged, and ordinary commits
 are blocked during a Git recovery operation.
@@ -205,15 +212,19 @@ Content/Diff (when open), History. Changes and History remain visible.
 Drag the dividers or focus one and use the arrow keys to resize adjacent columns.
 Column headings stay open in maximized wide layouts; Staged, Unstaged and
 individual folders can still be folded. The preview header stays visible while
-its content scrolls.
+its content scrolls. Changes and History scroll independently; the outer Git
+panel does not scroll. Repository details appear only when maximized. Restoring
+the side-panel size also closes an open preview.
 In side mode, Files replaces Changes/History. **Files** lists tracked and non-ignored untracked checkout
 files, including hidden files; submodules are shown without browsing their contents.
 Untracked nested Git repositories are excluded, matching VS Code's Source Control view.
 The tree uses Material Icon Theme icons and Git status letters and colors.
+Hierarchy guides appear while hovering or focusing the tree; the selected or
+focused item's parent guide is highlighted, as is a focused expanded folder's guide.
 Changes shows each staged or unstaged status separately; Files favors the
 working-tree status when a file has both, and marks conflicts with `!`.
-Select a file for a read-only preview, or use **Diff** in Staged or Unstaged to
-inspect that side of a change. A preview maximizes the panel and appears beside
+Select a file for a read-only preview, or select a filename in Staged or Unstaged to
+inspect that side's diff. A preview maximizes the panel and appears beside
 the current view; close it to restore the previous side-panel size. On narrow
 windows the preview replaces the current view until closed. **Open in editor**
 launches the selected file through the

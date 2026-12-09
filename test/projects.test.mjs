@@ -13,6 +13,37 @@ import { createProjectSkillSetup, projectSetupSkill } from '../src/project-skill
 
 const [a, b, chosenPath, missing] = ['a', 'b', 'c with spaces', 'missing'].map(name => path.resolve('test projects', name));
 
+test('Git panel visibility is validated and isolated by project', async t => {
+    const saved = new Map();
+    const board = { getState: async () => ({}) };
+    const live = await serveWorkbench(board, assert.fail);
+    t.after(() => live.close());
+    const activate = async key => {
+        live.setProject(board, undefined, undefined, {
+            load: async () => saved.get(key) === true,
+            save: async open => { saved.set(key, open); }
+        });
+        const page = await (await fetch(live.url)).text();
+        return { 'X-Workbench-Token': page.match(/name="workbench-token" content="([^"]+)"/)[1] };
+    };
+    const state = headers => fetch(new URL('api/state', live.url), { headers }).then(response => response.json());
+    const save = (headers, input) => fetch(new URL('api/git-panel-visibility', live.url), {
+        method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify(input)
+    });
+    const first = await activate(a);
+    assert.equal((await state(first)).gitPanelOpen, false);
+    assert.equal((await save(first, { open: 'true' })).status, 400);
+    assert.equal((await save({}, { open: true })).status, 403);
+    assert.equal((await save(first, { open: true })).status, 200);
+    const second = await activate(b);
+    assert.equal((await state(second)).gitPanelOpen, false);
+    assert.equal((await save(first, { open: false })).status, 403);
+    const reopened = await activate(a);
+    assert.equal((await state(reopened)).gitPanelOpen, true);
+    assert.equal((await save(reopened, { open: false })).status, 200);
+    assert.equal((await state(reopened)).gitPanelOpen, false);
+});
+
 test('repository setup gates workflow creation until the skill writes its configuration and the session is deleted', async t => {
     const root = await mkdtemp(path.join(os.tmpdir(), 'workbench-project-setup-'));
     t.after(() => rm(root, { recursive: true, force: true }));

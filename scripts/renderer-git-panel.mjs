@@ -90,6 +90,16 @@ async function run(desktopWindow) {
             { list: async () => ({ current: root, projects: [{ path: root, name: 'Fixture', available: true }] }) },
             { desktopWindow, openPath: async () => openError ?? '', motionPreference: { load: async () => 'reduce' },
                 checkSetup: async () => ({ ready: true, authenticated: true, missingSkills: [] }) });
+        let savedGitPanelOpen = false;
+        const waitForVisibility = async expected => {
+            const end = Date.now() + 5000;
+            while (savedGitPanelOpen !== expected && Date.now() < end) await new Promise(resolve => setTimeout(resolve, 20));
+            assert.equal(savedGitPanelOpen, expected);
+        };
+        server.setProject(board, undefined, undefined, {
+            load: async () => savedGitPanelOpen,
+            save: async open => { savedGitPanelOpen = open; }
+        });
         window = new BrowserWindow({ show: false, width: 1400, height: 900,
             webPreferences: { backgroundThrottling: false } });
         const contents = window.webContents;
@@ -106,9 +116,64 @@ async function run(desktopWindow) {
         await window.loadURL(server.url);
         await evaluate(`void Object.defineProperty(document, 'hidden', { configurable: true, value: false })`);
         await until(`document.querySelector('#project-branch')?.hidden === false`);
+        assert.equal(await evaluate(`document.querySelector('#git-panel').hidden`), true);
+        assert.ok(await evaluate(`(() => {
+            const branch = document.querySelector('#project-branch');
+            const project = document.querySelector('#project-button');
+            const a = getComputedStyle(branch), b = getComputedStyle(project);
+            return branch.querySelector('.eyebrow').textContent === 'GIT'
+                && !branch.querySelector('.project-chevron') && branch.querySelector('.git-branch-icon')
+                && a.backgroundColor === b.backgroundColor && a.borderColor === b.borderColor
+                && a.borderRadius === b.borderRadius && a.minHeight === b.minHeight;
+        })()`), 'Git button shares picker styling with a label and no chevron');
         await evaluate(`document.querySelector('#project-branch').click()`);
         await until(`document.querySelector('#git-panel')?.hidden === false`);
         await until(`document.querySelector('#git-checkout')?.textContent === ${JSON.stringify(root)}`);
+        await waitForVisibility(true);
+        assert.equal(savedGitPanelOpen, true, 'Opening Git saves the project preference');
+        await evaluate(`document.querySelector('#git-maximize').click()`);
+        await window.loadURL(server.url);
+        await until(`!document.querySelector('#git-panel').hidden
+            && document.querySelector('#git-checkout').textContent === ${JSON.stringify(root)}`);
+        assert.ok(await evaluate(`!document.querySelector('#dashboard').hasAttribute('data-git-expanded')
+            && document.activeElement.id !== 'git-heading'`),
+        'Restoring Git opens in side mode without stealing focus');
+        assert.equal(savedGitPanelOpen, true, 'Restoring does not overwrite the saved preference');
+        await evaluate(`document.dispatchEvent(new Event('workbench:navigate'))`);
+        assert.equal(savedGitPanelOpen, true, 'Project navigation does not save a panel close');
+        await window.loadURL(server.url);
+        await until(`!document.querySelector('#git-panel').hidden
+            && document.querySelector('#git-checkout').textContent === ${JSON.stringify(root)}`);
+        await evaluate(`document.querySelector('#git-close').click()`);
+        await waitForVisibility(false);
+        assert.equal(savedGitPanelOpen, false, 'Closing Git saves the project preference');
+        await window.loadURL(server.url);
+        await until(`document.querySelector('#project-branch')?.hidden === false`);
+        assert.equal(await evaluate(`document.querySelector('#git-panel').hidden`), true, 'Closed Git stays closed after reload');
+        await evaluate(`void Object.defineProperty(document, 'hidden', { configurable: true, value: false });
+            document.querySelector('#project-branch').click()`);
+        await until(`document.querySelector('#git-checkout')?.textContent === ${JSON.stringify(root)}`);
+        assert.ok(await evaluate(`document.querySelector('#project-branch').getAttribute('aria-expanded') === 'true'
+            && getComputedStyle(document.querySelector('#project-branch')).borderColor
+                !== getComputedStyle(document.querySelector('#project-button')).borderColor`),
+        'The Git button visibly indicates the open panel');
+        if (!await evaluate(`matchMedia('(prefers-reduced-motion: reduce)').matches`)) {
+            await evaluate(`document.documentElement.dataset.motionPreference = 'system';
+                document.querySelector('#git-refresh').click()`);
+            await until(`document.querySelector('#project-branch').getAnimations().some(animation => animation.animationName === 'accent-wipe')`);
+            await until(`!document.querySelector('#git-panel').hasAttribute('aria-busy')`);
+            await until(`!document.querySelector('#project-branch').hasAttribute('data-shine')`);
+            response = { ...response, head: { ...response.head, branch: 'other-branch' } };
+            await until(`document.querySelector('#project-branch-name').textContent === 'other-branch'`);
+            await until(`document.querySelector('#project-branch').getAnimations().some(animation => animation.animationName === 'accent-wipe')`);
+            response = { ...response, head: { ...response.head, branch: 'main' } };
+            await evaluate(`document.documentElement.dataset.motionPreference = 'reduce';
+                document.querySelector('#git-refresh').click()`);
+            await until(`!document.querySelector('#git-panel').hasAttribute('aria-busy')`);
+            assert.equal(await evaluate(`document.querySelector('#project-branch').getAnimations()
+                .some(animation => animation.animationName === 'accent-wipe')`), false,
+            'Reduced motion disables the branch refresh shine');
+        }
         assert.equal(await evaluate(`document.activeElement.id`), 'git-heading');
         assert.ok(await evaluate(`['#git-staged-group', '#git-unstaged-group'].every(selector => {
             const group = document.querySelector(selector);
@@ -178,6 +243,8 @@ async function run(desktopWindow) {
             await until(`!document.querySelector('#git-${action}').hasAttribute('data-git-progress')`);
             assert.equal(await evaluate(`document.querySelector('#git-${action}').disabled`), true);
         }
+        assert.equal(await evaluate(`document.querySelector('#git-details').checkVisibility()`), false);
+        await evaluate(`document.querySelector('#git-maximize').click()`);
         const detailsLayout = await evaluate(`(() => {
             const details = document.querySelector('#git-details');
             const rows = [...details.querySelectorAll('dt')].map(label => {
@@ -197,6 +264,7 @@ async function run(desktopWindow) {
         assert.equal(detailsLayout.display, 'grid');
         assert.ok(detailsLayout.rows.every(row => row.sameLine));
         assert.ok(detailsLayout.bottom >= -0.5);
+        await evaluate(`document.querySelector('#git-maximize').click()`);
         assert.equal(await evaluate(`document.querySelector('#project-branch').getAttribute('aria-expanded')`), 'true');
         await evaluate(`document.querySelector('#git-message').value = 'Auto refresh draft';
             document.querySelector('#git-message').focus()`);
@@ -209,6 +277,7 @@ async function run(desktopWindow) {
             { path: 'readme.md', kind: 'file' },
             { path: '.github/dependabot.yml', kind: 'file', index: ' ', worktree: 'M' },
             { path: 'folder/child.txt', kind: 'file' },
+            { path: 'folder/nested/leaf.txt', kind: 'file' },
             { path: 'script.mjs', kind: 'file' },
             { path: 'constructor', kind: 'file' },
             ...repositoryFiles
@@ -237,6 +306,61 @@ async function run(desktopWindow) {
         })()`), 'Changed folders use a named icon and indicator');
         await until(`document.querySelector('#git-files [data-git-file=".github/dependabot.yml"] img')?.complete
             && document.querySelector('#git-files [data-git-file=".github/dependabot.yml"] img')?.naturalWidth > 0`);
+        contents.debugger.attach('1.3');
+        await contents.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true });
+        await evaluate(`document.activeElement?.blur()`);
+        const inactiveGuideColor = await evaluate(`(() => {
+            const folder = [...document.querySelectorAll('#git-files details')]
+                .find(item => item.querySelector('summary').title === '.github');
+            return getComputedStyle(folder.querySelector('ul'), '::before').borderLeftColor;
+        })()`);
+        assert.deepEqual(await evaluate(`(() => {
+            const list = document.querySelector('#git-files details[open] > ul');
+            const guide = getComputedStyle(list, '::before');
+            return { thinLine: parseFloat(guide.borderLeftWidth) > 0 && parseFloat(guide.borderLeftWidth) <= 1, pointerEvents: guide.pointerEvents,
+                position: guide.position, opacity: guide.opacity };
+        })()`), { thinLine: true, pointerEvents: 'none', position: 'absolute', opacity: '0' });
+        const treePoint = await evaluate(`(() => {
+            const box = document.querySelector('#git-files').getBoundingClientRect();
+            return { x: box.left + 2, y: box.top + 2 };
+        })()`);
+        await contents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', ...treePoint });
+        await until(`getComputedStyle(document.querySelector('#git-files details[open] > ul'), '::before').opacity === '1'`);
+        await contents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 0, y: 0 });
+        await until(`getComputedStyle(document.querySelector('#git-files details[open] > ul'), '::before').opacity === '0'`);
+        await evaluate(`[...document.querySelectorAll('#git-files summary')]
+            .find(summary => summary.title === '.github').focus()`);
+        assert.deepEqual(await evaluate(`(() => {
+            const folder = [...document.querySelectorAll('#git-files details')]
+                .find(item => item.querySelector('summary').title === '.github');
+            const guide = getComputedStyle(folder.querySelector('ul'), '::before');
+            return { focused: folder.querySelector('summary').matches(':focus'),
+                visible: guide.opacity, active: guide.borderLeftColor !== ${JSON.stringify(inactiveGuideColor)} };
+        })()`), { focused: true, visible: '1', active: true });
+        await evaluate(`[...document.querySelectorAll('#git-files summary')]
+            .find(summary => summary.title === 'folder').click()`);
+        await until(`document.querySelector('#git-files summary[title="folder/nested"]')`);
+        await evaluate(`document.querySelector('#git-files summary[title="folder/nested"]').click()`);
+        await until(`document.querySelector('#git-files [data-git-file="folder/nested/leaf.txt"]')`);
+        assert.ok(await evaluate(`(() => {
+            const outer = document.querySelector('#git-files summary[title="folder"]').nextElementSibling;
+            const inner = document.querySelector('#git-files summary[title="folder/nested"]').nextElementSibling;
+            const guide = getComputedStyle(inner, '::before');
+            return inner.getBoundingClientRect().left - outer.getBoundingClientRect().left === 16
+                && guide.top === '0px' && guide.bottom === '0px';
+        })()`), 'Each expanded hierarchy level has a guide bounded to its descendants');
+        await evaluate(`document.querySelector('#git-files [data-git-file="folder/nested/leaf.txt"]').focus()`);
+        assert.ok(await evaluate(`(() => {
+            const inner = document.querySelector('#git-files summary[title="folder/nested"]').nextElementSibling;
+            const outer = document.querySelector('#git-files summary[title="folder"]').nextElementSibling;
+            return getComputedStyle(inner, '::before').borderLeftColor
+                !== getComputedStyle(outer, '::before').borderLeftColor;
+        })()`), 'Keyboard focus highlights only the immediate parent guide');
+        await evaluate(`document.querySelector('#git-files summary[title="folder"]').click()`);
+        await until(`!document.querySelector('#git-files [data-git-file="folder/nested/leaf.txt"]')`);
+        await evaluate(`document.querySelector('#git-message').focus()`);
+        await contents.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: false });
+        contents.debugger.detach();
         assert.ok(await evaluate(`document.querySelector('#git-files [data-git-file=".github/dependabot.yml"] img').src.endsWith('/dependabot.svg')
             && document.querySelector('#git-files [data-git-file=".github/dependabot.yml"] .git-tree-file-status').textContent === 'M'
             && [...document.querySelectorAll('#git-files details')].find(item => item.querySelector('summary').title === '.github')
@@ -395,12 +519,10 @@ async function run(desktopWindow) {
         assert.ok(await evaluate(`document.querySelector('#git-file-title').checkVisibility()`),
             'The diff title is visible while maximized');
         await evaluate(`document.querySelector('#git-maximize').click()`);
-        assert.ok(await evaluate(`!document.querySelector('#git-file-title').checkVisibility()
-            && document.querySelector('#git-file-close').checkVisibility()
-            && document.querySelector('#git-file-content').textContent.includes('+changed')`),
-        'The diff title is hidden in side mode while the diff and close button remain available');
-        await evaluate(`document.querySelector('#git-file-close').click();
-            document.querySelector('#git-unstaged [data-git-diff="external.txt"]').click()`);
+        assert.ok(await evaluate(`document.querySelector('#git-file-preview').hidden
+            && !document.querySelector('#git-file-close').checkVisibility()`),
+        'Restoring side mode closes the diff and removes its close button');
+        await evaluate(`document.querySelector('#git-unstaged [data-git-diff="external.txt"]').click()`);
         await until(`document.querySelector('#git-file-content').textContent.includes('+changed')`);
         assert.ok(await evaluate(`(() => {
             const content = document.querySelector('#git-file-content');
@@ -718,6 +840,28 @@ async function run(desktopWindow) {
         response = { ...response, changes: [{ index: ' ', worktree: 'M', path: 'mixed.txt' }] };
         await evaluate(`document.querySelector('#git-refresh').click()`);
         await until(`!document.querySelector('#git-stage-all').disabled`);
+        const checkStageProgress = async (selector, action) => {
+            const target = `document.querySelector(${JSON.stringify(selector)})`;
+            assert.equal(await evaluate(`getComputedStyle(${target}, '::before').content`), 'none',
+                'Stage actions do not add a spinner outside the button');
+            assert.equal(await evaluate(`getComputedStyle(${target}.querySelector('.symbol-icon')).animationName`), 'none');
+            if (!await evaluate(`matchMedia('(prefers-reduced-motion: reduce)').matches`)) {
+                await evaluate(`document.documentElement.dataset.motionPreference = 'system'`);
+                await until(`getComputedStyle(${target}.querySelector('.symbol-icon')).animationName === 'git-${action}-progress'`);
+                assert.ok(await evaluate(`(() => {
+                    const button = ${target};
+                    const icon = button.querySelector('.symbol-icon');
+                    const animation = icon.getAnimations()[0];
+                    animation.pause();
+                    return [0, 200, 400, 600, 800].every(time => {
+                        animation.currentTime = time;
+                        const a = icon.getBoundingClientRect(), b = button.getBoundingClientRect();
+                        return a.left >= b.left && a.right <= b.right && a.top >= b.top && a.bottom <= b.bottom;
+                    });
+                })()`), 'Animated icons stay inside their button and away from adjacent actions');
+                await evaluate(`document.documentElement.dataset.motionPreference = 'reduce'`);
+            }
+        };
         operationStarted = Promise.withResolvers();
         await evaluate(`document.querySelector('#git-unstaged .symbol-button').click()`);
         await operationStarted.promise;
@@ -726,12 +870,7 @@ async function run(desktopWindow) {
         assert.equal(await evaluate(`getComputedStyle(document.querySelector('#git-unstaged button[aria-label="Stage mixed.txt"]')).opacity`), '1',
             'A running file action remains visible without hover or focus');
         assert.equal(await evaluate(`document.querySelector('#git-stage-all').hasAttribute('aria-busy')`), false);
-        assert.equal(await evaluate(`getComputedStyle(document.querySelector('#git-unstaged button[aria-label="Stage mixed.txt"]'), '::before').animationName`), 'none');
-        if (!await evaluate(`matchMedia('(prefers-reduced-motion: reduce)').matches`)) {
-            await evaluate(`document.documentElement.dataset.motionPreference = 'system'`);
-            await until(`getComputedStyle(document.querySelector('#git-unstaged button[aria-label="Stage mixed.txt"]'), '::before').animationName === 'spin'`);
-            await evaluate(`document.documentElement.dataset.motionPreference = 'reduce'`);
-        }
+        await checkStageProgress('#git-unstaged button[aria-label="Stage mixed.txt"]', 'stage');
         assert.equal(await evaluate(`document.querySelector('#git-operation-status').textContent`), '');
         completeAction();
         await until(`document.querySelector('#git-staged').textContent.includes('mixed.txt')`);
@@ -751,7 +890,7 @@ async function run(desktopWindow) {
             await operationStarted.promise;
             await until(`document.querySelector(${JSON.stringify(selector)})?.getAttribute('aria-busy') === 'true'`);
             assert.equal(await evaluate(`document.querySelectorAll('[data-git-progress]').length`), 1);
-            assert.equal(await evaluate(`getComputedStyle(document.querySelector(${JSON.stringify(selector)}), '::before').animationName`), 'none');
+            await checkStageProgress(selector, destination === '#git-staged' ? 'stage' : 'unstage');
             completeAction();
             await until(`document.querySelector(${JSON.stringify(destination)}).textContent.includes('mixed.txt')
                 && !document.querySelector('[data-git-progress]')`);
@@ -804,9 +943,8 @@ async function run(desktopWindow) {
         assert.ok(await evaluate(`(() => {
             const panel = document.querySelector('#git-panel').getBoundingClientRect();
             const workspace = document.querySelector('.workspace').getBoundingClientRect();
-            const active = getComputedStyle(document.querySelector('#active'));
-            return Math.abs(panel.left - workspace.right - parseFloat(active.paddingRight) - 1) < 1;
-        })()`), 'Git panel gutter matches the dashboard graph inset');
+            return Math.abs(panel.left - workspace.right - 8) < 1;
+        })()`), 'The dashboard and Git panel have an 8-pixel gutter');
         assert.ok(bounds.top >= bounds.headerBottom);
         await evaluate(`document.querySelector('#git-maximize').click()`);
         assert.equal(await evaluate(`document.querySelector('#git-maximize').getAttribute('aria-label')`), 'Restore');
@@ -819,17 +957,30 @@ async function run(desktopWindow) {
         const context = await evaluate(`(() => {
             const workspace = document.querySelector('.workspace');
             workspace.dataset.fixtureSelection = 'preserve-me';
-            const scroll = document.querySelector('#git-scroll');
+            const scroll = document.querySelector('#git-changes');
             const content = document.createElement('p');
             content.textContent = 'Details '.repeat(4000);
             scroll.append(content); scroll.scrollTop = scroll.scrollHeight;
             return scroll.scrollTop;
         })()`);
-        assert.ok(context > 0, 'Repository details must have a real scroll position to preserve');
+        assert.ok(context > 0, 'Changes scrolls independently');
+        assert.equal(await evaluate(`document.querySelector('#git-scroll').scrollTop`), 0);
+        assert.ok(await evaluate(`(() => {
+            const scroll = document.querySelector('#git-scroll');
+            const history = document.querySelector('#git-history').getBoundingClientRect();
+            const panel = document.querySelector('#git-panel').getBoundingClientRect();
+            const changes = document.querySelector('#git-changes').getBoundingClientRect();
+            const pagination = document.querySelector('.git-history-pagination').getBoundingClientRect();
+            return scroll.scrollHeight <= scroll.clientHeight + 1
+                && history.height > 0 && history.top >= changes.bottom
+                && pagination.bottom <= panel.bottom
+                && getComputedStyle(scroll).overflowY === 'hidden';
+        })()`), 'Overflowing Changes leaves History and its pagination accessible without scrolling the outer panel');
         await evaluate(`document.querySelector('#git-maximize').click()`);
         await until(`document.querySelector('#git-panel').getBoundingClientRect().width === document.documentElement.clientWidth`);
         await evaluate(`document.querySelector('#git-maximize').click()`);
-        assert.equal(await evaluate(`document.querySelector('#git-scroll').scrollTop`), context);
+        assert.ok(await evaluate(`document.querySelector('#git-changes').scrollTop > 0`),
+            'Changes retains scroll context within the resized viewport');
         assert.equal(await evaluate(`document.querySelector('.workspace').dataset.fixtureSelection`), 'preserve-me');
         readError = new Error('Fixture disk unavailable');
         await evaluate(`document.querySelector('#git-refresh').click()`);
@@ -889,6 +1040,10 @@ async function run(desktopWindow) {
         await evaluate(`document.querySelector('#git-close').click()`);
         assert.equal(await evaluate(`document.querySelector('#git-panel').hidden`), true);
         assert.equal(await evaluate(`document.activeElement.id`), 'project-branch');
+        assert.ok(await evaluate(`document.querySelector('#project-branch').getAttribute('aria-expanded') === 'false'
+            && getComputedStyle(document.querySelector('#project-branch')).borderColor
+                === getComputedStyle(document.querySelector('#project-button')).borderColor`),
+        'Closing the panel clears the Git button selected style');
         await evaluate(`void Object.defineProperty(document, 'hidden', { configurable: true, value: false })`);
         const readsWhileClosed = repositoryReads;
         await new Promise(resolve => setTimeout(resolve, 3200));

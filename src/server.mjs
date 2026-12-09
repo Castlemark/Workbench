@@ -285,7 +285,7 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
     let origin;
     const server = http.createServer(async (request, response) => {
         const context = active;
-        const { board, hub, token, workflowSelection } = context;
+        const { board, hub, token, workflowSelection, gitPanelVisibility } = context;
         const pageAssets = board ? assets : homeAssets;
         response.setHeader('Cache-Control', 'no-store');
         response.setHeader('X-Content-Type-Options', 'nosniff');
@@ -451,7 +451,8 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
                 return {
                     ...state,
                     ...(board.skillSetup ? { skillSetup: await board.skillSetup.status() } : {}),
-                    ...(workflowSelection ? { lastOpenWorkflow: await workflowSelection.load() } : {})
+                    ...(workflowSelection ? { lastOpenWorkflow: await workflowSelection.load() } : {}),
+                    ...(gitPanelVisibility ? { gitPanelOpen: await gitPanelVisibility.load() } : {})
                 };
             }
             function parameter(name, message) {
@@ -552,6 +553,13 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
                         requireValue(typeof workId === 'string' && workId.trim(), 'Choose a workflow to remember.');
                         await workflowSelection.save(workId);
                         return { workId };
+                    })
+                } : {}),
+                ...(gitPanelVisibility ? {
+                    '/api/git-panel-visibility': jsonRoute(async input => {
+                        requireValue(typeof input?.open === 'boolean', 'Choose whether the Git panel is open.');
+                        await gitPanelVisibility.save(input.open);
+                        return { open: input.open };
                     })
                 } : {}),
                 '/api/create': jsonRoute(async input => {
@@ -691,9 +699,9 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
     return {
         url: `${origin}/`,
         desktopProfile: profile,
-        setProject(board, hub, workflowSelection) {
+        setProject(board, hub, workflowSelection, gitPanelVisibility) {
             acquisitionRequest?.download.cancel();
-            active = { board, hub, workflowSelection, token: randomBytes(32).toString('hex') };
+            active = { board, hub, workflowSelection, gitPanelVisibility, token: randomBytes(32).toString('hex') };
             for (const stream of streams) {
                 stream.end();
             }

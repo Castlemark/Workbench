@@ -133,7 +133,8 @@ body:has(> #dashboard:not([hidden])) #refresh { display: grid; }
 #refresh-status:not(:empty) { padding: 6px 10px; background: var(--popover-surface); border: 1px solid var(--line); border-radius: 7px; }
 :is(#refresh, #settings-button):is(:hover, [aria-busy="true"]), #settings-button:has(+ #settings-menu:popover-open) { color: var(--pink); border-color: var(--pink); }
 :is(#refresh, #settings-button) svg, .git-branch-icon { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
-#project-branch:not([hidden]) { order: -1; display: flex; align-items: center; gap: 4px; min-width: 0; max-width: 24vw; color: var(--muted); font-size: 13px; }
+#project-branch:not([hidden]) { order: -1; display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; max-width: 24vw; }
+.git-branch-label { display: flex; align-items: center; gap: 4px; min-width: 0; font-weight: 650; font-size: 15px; }
 #project-branch svg { flex: none; }
 #project-branch-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #settings-button { anchor-name: --settings-button; position: relative; }
@@ -146,15 +147,15 @@ body:has(> #dashboard:not([hidden])) #refresh { display: grid; }
 @container workbench-motion style(--motion: full) {
     #refresh[data-spinning] svg { animation: spin .45s linear infinite; }
 }
-:is(#project-button, #workflow-button) { display: grid; grid-template-columns: auto 12px; column-gap: 12px; align-items: center; min-height: var(--header-control-height); padding: 8px 14px; line-height: 1.25; text-align: left; background: var(--popover-surface); border: 1px solid var(--line); border-radius: 10px; }
+:is(#project-button, #workflow-button, #project-branch) { display: grid; grid-template-columns: auto 12px; column-gap: 12px; align-items: center; min-height: var(--header-control-height); padding: 8px 14px; line-height: 1.25; text-align: left; background: var(--popover-surface); border: 1px solid var(--line); border-radius: 10px; }
 #project-button { min-width: 180px; max-width: 320px; }
 header:has(#workflow-picker:not([hidden])) #project-button { flex: 0 1 auto; min-width: 42px; }
 #workflow-picker { flex: none; }
 #workflow-button { anchor-name: --workflow-button; }
 :is(#project-button, #workflow-button):disabled { background-color: var(--line); }
-:is(#project-button, #workflow-button):enabled { --wipe-image: linear-gradient(45deg, transparent 50%, var(--line) 50%); }
-:is(#project-button, #workflow-button):enabled:hover, #project-button:has(~ #project-menu:popover-open), #workflow-button:has(~ #workflow-menu:popover-open) { border-color: var(--pink); }
-:is(#project-button, #workflow-button) .eyebrow { grid-column: 1; font-size: 9px; }
+:is(#project-button, #workflow-button, #project-branch):enabled { --wipe-image: linear-gradient(45deg, transparent 50%, var(--line) 50%); }
+:is(#project-button, #workflow-button, #project-branch):enabled:hover, #project-button:has(~ #project-menu:popover-open), #workflow-button:has(~ #workflow-menu:popover-open), #project-branch[aria-expanded="true"] { border-color: var(--pink); }
+:is(#project-button, #workflow-button, #project-branch) .eyebrow { grid-column: 1; font-size: 9px; }
 .project-name { grid-column: 1; font-weight: 650; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .project-chevron { grid-column: 2; grid-row: 1 / span 2; width: 12px; height: 8px; background: var(--muted); clip-path: polygon(0 0, 50% 65%, 100% 0, 100% 35%, 50% 100%, 0 35%); rotate: 180deg; }
 :is(#project-button:has(~ #project-menu:popover-open), #workflow-button:has(~ #workflow-menu:popover-open)) .project-chevron { rotate: 0deg; }
@@ -373,7 +374,7 @@ dialog.neutral-dialog.new-work-dialog { max-width: 900px; max-height: calc(100dv
 }
 @container workbench-motion style(--motion: full) {
     #create-submit { transition: background-color var(--fold-duration) var(--fold-easing); }
-    #welcome-project:not([data-setup-locked]), :is(.welcome-step p, .welcome-status)[data-status="complete"], #project-button:enabled { animation: accent-wipe .45s ease-in-out; }
+    #welcome-project:not([data-setup-locked]), :is(.welcome-step p, .welcome-status)[data-status="complete"], #project-button:enabled, #project-branch[data-shine] { animation: accent-wipe .45s ease-in-out; }
 }
 #create-error { margin: 14px 0 0; padding: 10px 12px; border: 1px solid var(--error-border); border-radius: 8px; color: var(--danger-text); font-size: 12px; white-space: pre-wrap; }
 :root {

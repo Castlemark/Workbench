@@ -271,8 +271,8 @@ async function openProject(repository) {
             await projects.remember(repository);
             if (running !== previous) throw new Error('Workbench is shutting down.');
         },
-        commit: ({ board, hub, dispose, workflowSelection }) => {
-            server.setProject(board, hub, workflowSelection);
+        commit: ({ board, hub, dispose, workflowSelection, gitPanelVisibility }) => {
+            server.setProject(board, hub, workflowSelection, gitPanelVisibility);
             running = { hub, server, repository, cancelSignIn, dispose };
         },
         reportError
@@ -374,7 +374,16 @@ async function prepareProject(repository, server) {
             ...prefs, lastOpenWorkflow: { ...prefs.lastOpenWorkflow, [repositoryKey]: workId }
         }))
     };
-    return { board, hub, dispose, workflowSelection };
+    const gitPanelVisibility = {
+        async load() {
+            await pendingPrefs;
+            return (await readPrefs()).gitPanelOpen?.[repositoryKey] === true;
+        },
+        save: open => updatePrefs(prefs => ({
+            ...prefs, gitPanelOpen: { ...prefs.gitPanelOpen, [repositoryKey]: open }
+        }))
+    };
+    return { board, hub, dispose, workflowSelection, gitPanelVisibility };
 }
 
 async function addProject() {

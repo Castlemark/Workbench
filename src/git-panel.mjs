@@ -3,7 +3,7 @@ import { installGitHistory } from './git-history.mjs';
 import { installGitFiles } from './git-files.mjs';
 import { appendGitFileLabel, gitFileStatus } from './git-file-icons.mjs';
 
-export function installGitPanel(request) {
+export function installGitPanel(request, { onError } = {}) {
     const panel = document.querySelector('#git-panel');
     const dashboard = document.querySelector('#dashboard');
     const trigger = document.querySelector('#project-branch');
@@ -19,6 +19,17 @@ export function installGitPanel(request) {
     const message = document.querySelector('#git-message');
     const commit = document.querySelector('#git-commit');
     const operationStatus = document.querySelector('#git-operation-status');
+    const branchName = document.querySelector('#project-branch-name');
+    function shineBranch() {
+        trigger.removeAttribute('data-shine');
+        if (!motionAllowed() || trigger.hidden) return;
+        void trigger.offsetWidth;
+        trigger.dataset.shine = '';
+    }
+    new MutationObserver(shineBranch).observe(branchName, { childList: true, characterData: true, subtree: true });
+    trigger.addEventListener('animationend', event => {
+        if (event.target === trigger && event.animationName === 'accent-wipe') trigger.removeAttribute('data-shine');
+    });
     const narrow = matchMedia('(max-width: 999px)');
     const history = installGitHistory(request);
     const fileBrowser = installGitFiles(request, { onSelect: showPreview, onClose: hidePreview,
@@ -56,6 +67,15 @@ export function installGitPanel(request) {
     let backgroundPending = false;
     let submittedCommit;
     let draftCheckout;
+    let rememberVisibility = false;
+    let visibilityWrite = Promise.resolve();
+
+    function saveVisibility(open) {
+        if (!rememberVisibility) return;
+        visibilityWrite = visibilityWrite.then(() =>
+            request('git-panel-visibility', { open }, { keepalive: true }))
+            .catch(error => onError(new Error(`Could not save Git panel visibility: ${error.message}`, { cause: error })));
+    }
 
     const conflicted = change => change.index === 'U' || change.worktree === 'U'
         || ['AA', 'DD'].includes(change.index + change.worktree);
@@ -392,7 +412,8 @@ export function installGitPanel(request) {
                 headValue.textContent = head.kind === 'unborn'
                     ? `${head.branch} (no commits yet)` : head.kind === 'detached' ? `Detached HEAD at ${head.oid}` : head.branch;
                 headValue.title = headValue.textContent;
-                document.querySelector('#project-branch-name').textContent = head.branch ?? 'Detached HEAD';
+                const nextBranchName = head.branch ?? 'Detached HEAD';
+                if (branchName.textContent !== nextBranchName) branchName.textContent = nextBranchName;
                 const operation = document.querySelector('#git-operation');
                 operation.textContent = snapshot.activeOperation ?? 'None';
                 operation.title = operation.textContent;
@@ -421,7 +442,8 @@ export function installGitPanel(request) {
         }
     }
 
-    function close({ focus = true } = {}) {
+    function close({ focus = true, remember = true } = {}) {
+        if (remember) saveVisibility(false);
         history.close();
         fileBrowser.close();
         clearTimeout(poll);
@@ -446,16 +468,20 @@ export function installGitPanel(request) {
         } else finish();
     }
 
-    trigger.addEventListener('click', () => {
-        if (!panel.hidden && !panel.hasAttribute('data-leaving')) return close();
+    function open({ focus = true, remember = true } = {}) {
+        if (remember) saveVisibility(true);
         transition++;
         delete panel.dataset.leaving;
         panel.hidden = false;
         trigger.setAttribute('aria-expanded', 'true');
         trigger.setAttribute('aria-label', 'Close Git panel');
         layout();
-        heading.focus({ preventScroll: true });
+        if (focus) heading.focus({ preventScroll: true });
         void load();
+    }
+    trigger.addEventListener('click', () => {
+        if (!panel.hidden && !panel.hasAttribute('data-leaving')) return close();
+        open();
     });
     document.querySelector('#git-close').addEventListener('click', () => close());
     panel.addEventListener('keydown', event => {
@@ -469,6 +495,7 @@ export function installGitPanel(request) {
         if (!expanded) stackedScrollTop = scroll.scrollTop;
         expanded = !expanded;
         previewAutoExpanded = false;
+        if (!expanded && !preview.hidden) fileBrowser.closePreview();
         layout();
         if (!expanded) scroll.scrollTop = stackedScrollTop;
     });
@@ -492,7 +519,7 @@ export function installGitPanel(request) {
             }
         }
     });
-    refresh.addEventListener('click', () => { void load(); });
+    refresh.addEventListener('click', () => { shineBranch(); void load(); });
     document.querySelector('#git-stage-all').addEventListener('click', () => { void act('stage'); });
     document.querySelector('#git-unstage-all').addEventListener('click', () => { void act('unstage'); });
     message.addEventListener('input', updateActions);
@@ -502,6 +529,12 @@ export function installGitPanel(request) {
     });
     narrow.addEventListener('change', layout);
     new ResizeObserver(() => applyColumnWidths()).observe(scroll);
-    document.addEventListener('workbench:navigate', () => close({ focus: false }));
-    return { refreshBackground: () => { void load({ background: true }); } };
+    document.addEventListener('workbench:navigate', () => close({ focus: false, remember: false }));
+    return {
+        refreshBackground: () => { void load({ background: true }); },
+        restoreVisibility(opened, supported) {
+            rememberVisibility = supported;
+            if (opened === true && panel.hidden) open({ focus: false, remember: false });
+        }
+    };
 }

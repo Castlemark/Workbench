@@ -20,7 +20,7 @@ import { installGitPanel } from './git-panel.mjs';
 const $ = selector => document.querySelector(selector);
 const token = $('meta[name="workbench-token"]').content;
 const request = createRequest(token);
-const gitPanel = installGitPanel(request);
+const gitPanel = installGitPanel(request, { onError: showError });
 const loadLinkedDocument = createDocumentLoader(request);
 installDocumentPreviews(loadLinkedDocument);
 installDocumentNavigation(request, loadLinkedDocument);
@@ -1126,6 +1126,7 @@ function applySnapshot(next, { background = false } = {}) {
     if (!state) {
         remembersSelection = Object.hasOwn(next, 'lastOpenWorkflow');
         selected = next.items.find(work => work.id === next.lastOpenWorkflow && !finished(work))?.id;
+        gitPanel.restoreVisibility(next.gitPanelOpen, Object.hasOwn(next, 'gitPanelOpen'));
     }
     state = next;
     chat.updateTickets(next.items);
