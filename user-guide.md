@@ -198,7 +198,8 @@ path to the current tip and no divergent descendants reachable from other refs.
 Reset moves the current branch to the selected commit.
 **Soft** keeps the index and working files, **Mixed** resets the index but
 keeps working files, and **Hard** replaces the index and tracked working files.
-Review the repository, target and effect before confirming any history rewrite.
+Review the repository, target and selected effect in the dialog; clicking
+**Reset** confirms and starts the action without a second prompt.
 
 If Git stops with conflicts, **Changes** lists the affected files. Resolve them
 outside Workbench, stage the files, then choose **Continue**. **Abort** and,

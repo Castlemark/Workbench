@@ -199,7 +199,8 @@
     > p { margin: var(--branch-dialog-spacing) 0 0; text-align: center; }
     .git-branch-actions { margin-block-start: var(--branch-dialog-spacing); }
 }
-#git-branch-dialog:is([data-action="cherry-pick"], [data-action="revert"]) {
+#git-branch-dialog:is([data-action="cherry-pick"], [data-action="revert"], [data-action="reset-history"],
+    [data-action="rebase"]:not(:has(#git-branch-interactive:checked))) {
     inline-size: fit-content;
     max-inline-size: min(34rem, calc(100% - 2rem));
 }
@@ -209,13 +210,19 @@
 }
 #git-branch-dialog #git-branch-integration .git-action-field:not([hidden]) { margin: 0; }
 #git-branch-dialog #git-branch-integration .git-action-field:not([hidden]) ~ .git-action-field:not([hidden]) { margin-block-start: 8px; }
-#git-branch-dialog:is([data-action="cherry-pick"], [data-action="revert"]) #git-branch-integration:not([hidden]) {
+#git-branch-dialog :is(#git-branch-rewrite, [data-action="cherry-pick"] #git-branch-integration,
+    [data-action="revert"] #git-branch-integration):not([hidden]) {
     display: grid; grid-template-columns: minmax(0, max-content) minmax(0, max-content); column-gap: 12px;
     inline-size: fit-content; max-inline-size: 100%; margin-inline: auto;
 }
-#git-branch-dialog:is([data-action="cherry-pick"], [data-action="revert"]) #git-branch-integration .git-action-field:not([hidden]) {
+#git-branch-dialog :is(#git-branch-rewrite, [data-action="cherry-pick"] #git-branch-integration,
+    [data-action="revert"] #git-branch-integration) > .git-action-field:not([hidden]) {
     grid-column: 1 / -1; grid-template-columns: subgrid;
 }
+#git-branch-rewrite > :is(p, ol) { grid-column: 1 / -1; }
+#git-branch-rewrite #git-branch-reset-effect { margin: 0; color: var(--muted); font-size: 13px; text-align: center; }
+#git-branch-dialog[data-action="reset-history"] #git-branch-target { margin-block-start: 4px; color: var(--muted); font-size: 13px; }
+#git-branch-dialog[data-action="rebase"]:has(#git-branch-interactive:checked) #git-branch-rewrite { inline-size: 100%; }
 #git-branch-dialog[data-action="create-branch"] #git-branch-controls > #git-branch-name-field:not([hidden]) { margin-block-start: var(--branch-dialog-spacing); }
 #git-branch-dialog[data-action="create-branch"] #git-branch-name { inline-size: 100%; margin: 0; }
 #git-branch-dialog .git-action-field input[type="checkbox"] {

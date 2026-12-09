@@ -148,21 +148,42 @@ export async function runBranchManagement(desktopWindow) {
         const previousExecution = fixture.executedAction;
         await fixture.evaluate(`document.querySelector('#git-branch-cancel').click()`);
         assert.equal(fixture.executedAction, previousExecution, 'Cancel does not execute remote deletion');
-        await openContext(`[data-commit="${older}"] .git-history-subject`);
-        await fixture.evaluate(`document.querySelector('[data-branch-action="reset-history"]').click();
-            document.querySelector('#git-branch-reset-mode').value = 'hard';
-            document.querySelector('#git-branch-submit').click();`);
-        await fixture.until(`!document.querySelector('#git-branch-confirm').hidden`);
-        assert.equal(fixture.preparedAction.action, 'reset-history');
-        assert.equal(fixture.preparedAction.mode, 'hard');
-        assert.equal(fixture.executedAction, previousExecution, 'Reset waits for confirmation');
+        const openReset = async () => {
+            await openContext(`[data-commit="${older}"] .git-history-subject`);
+            await fixture.evaluate(`document.querySelector('[data-branch-action="reset-history"]').click()`);
+        };
+        await openReset();
+        assert.ok(await fixture.evaluate(`document.querySelector('#git-branch-dialog').offsetWidth < 480`),
+            'Reset fits its contents rather than the full action dialog width');
         await fixture.evaluate(`document.querySelector('#git-branch-cancel').click()`);
         assert.equal(fixture.executedAction, previousExecution, 'Cancel does not reset history');
+        await openReset();
+        await fixture.evaluate(`{
+            const mode = document.querySelector('#git-branch-reset-mode');
+            mode.value = 'hard';
+            mode.dispatchEvent(new Event('change'));
+        }`);
+        assert.match(await fixture.evaluate(`document.querySelector('#git-branch-reset-effect').textContent`), /discards tracked file edits/);
+        assert.equal(await fixture.evaluate(`document.querySelector('#git-branch-submit.danger').textContent`), 'Reset');
+        await fixture.evaluate(`document.querySelector('#git-branch-submit').click()`);
+        await fixture.until(`document.querySelector('#git-operation-status').textContent.includes('Running')`);
+        assert.equal(fixture.preparedAction.action, 'reset-history');
+        assert.equal(fixture.preparedAction.mode, 'hard');
+        assert.equal(fixture.executedAction.confirmation, confirmation, 'The first Reset click sends the prepared confirmation');
+        assert.equal(await fixture.evaluate(`document.querySelector('#git-branch-confirm').hidden`), true,
+            'Reset never asks for a second confirmation');
+        const resetExecution = fixture.executedAction;
+        fixture.completeAction();
+        await fixture.until(`document.querySelector('#git-operation-status').textContent.includes('Completed.')`);
         fixture.rebaseCommits = [{ oid: head, subject: 'Current' }];
         await openContext(`[data-commit="${older}"] .git-history-subject`);
-        await fixture.evaluate(`document.querySelector('[data-branch-action="rebase"]').click();
-            document.querySelector('#git-branch-interactive').click();`);
+        await fixture.evaluate(`document.querySelector('[data-branch-action="rebase"]').click()`);
+        const rebaseWidth = await fixture.evaluate(`document.querySelector('#git-branch-dialog').offsetWidth`);
+        assert.ok(rebaseWidth < 480, 'Non-interactive rebase fits its contents');
+        await fixture.evaluate(`document.querySelector('#git-branch-interactive').click()`);
         await fixture.until(`document.querySelector('#git-branch-plan li[data-oid="${head}"]')`);
+        assert.ok(await fixture.evaluate(`document.querySelector('#git-branch-dialog').offsetWidth`) > rebaseWidth,
+            'The interactive plan has room to expand');
         await fixture.evaluate(`{
             const row = document.querySelector('#git-branch-plan li');
             const action = row.querySelector('select');
@@ -174,7 +195,7 @@ export async function runBranchManagement(desktopWindow) {
         await fixture.until(`!document.querySelector('#git-branch-confirm').hidden`);
         assert.deepEqual(fixture.preparedAction.steps, [{ oid: head, operation: 'reword', message: 'Updated subject' }]);
         await fixture.evaluate(`document.querySelector('#git-branch-cancel').click()`);
-        assert.equal(fixture.executedAction, previousExecution, 'Cancel does not run a rebase plan');
+        assert.equal(fixture.executedAction, resetExecution, 'Cancel does not run a rebase plan');
         fixture.preparedResponse = undefined;
         await openContext(`[data-commit="${head}"] .git-history-subject`);
         await fixture.evaluate(`document.querySelector('[data-branch-action="revert"]').click()`);

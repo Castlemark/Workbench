@@ -154,12 +154,13 @@
                 <fieldset id="git-branch-rewrite" hidden>
                     <legend class="visually-hidden">History rewrite options</legend>
                     <label id="git-branch-reset-field" class="git-action-field"><span>Mode</span>
-                        <select id="git-branch-reset-mode">
-                            <option value="soft">Soft — keep index and working files</option>
-                            <option value="mixed" selected>Mixed — reset index, keep working files</option>
-                            <option value="hard">Hard — reset index and working files</option>
+                        <select id="git-branch-reset-mode" aria-describedby="git-branch-reset-effect">
+                            <option value="soft" data-effect="Keeps the index and working files unchanged.">Soft</option>
+                            <option value="mixed" data-effect="Resets the index; keeps working files unchanged." selected>Mixed</option>
+                            <option value="hard" data-effect="Resets the index and discards tracked file edits.">Hard</option>
                         </select>
                     </label>
+                    <p id="git-branch-reset-effect" role="status" hidden></p>
                     <label id="git-branch-interactive-field" class="git-action-field"><span>Interactive</span><input id="git-branch-interactive" type="checkbox"></label>
                     <label id="git-branch-ignore-date-field" class="git-action-field"><span>Ignore date</span><input id="git-branch-ignore-date" type="checkbox"></label>
                     <p id="git-branch-plan-status" role="status" hidden></p>

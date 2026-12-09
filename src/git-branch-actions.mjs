@@ -108,10 +108,18 @@ export function installBranchActions({ runAction, previewRebase, canAct, hasComm
             target.hidden = false;
             const source = action.ref ? action.target : action.oid?.slice(0, 8);
             const destination = snapshot.head.branch ?? 'detached HEAD';
+            if (['rebase', 'reset-history'].includes(action.action)) {
+                const hash = document.createElement('strong');
+                hash.textContent = source;
+                hash.title = action.oid;
+                const reset = action.action === 'reset-history';
+                heading.replaceChildren(`${verbs[action.action]} ${destination} ${reset ? 'to' : 'onto'} `, hash);
+                target.hidden = !reset;
+                target.textContent = reset ? snapshot.checkout : '';
+                return;
+            }
             target.textContent = action.recovery ? `${snapshot.activeOperation} in ${snapshot.checkout}`
-                : action.action === 'rebase' ? `Rebase ${destination} onto ${source}?`
-                    : action.action === 'reset-history' ? `Reset ${destination} to ${source}?`
-                        : `${verbs[action.action]} ${source} ${action.action === 'merge' ? 'into' : 'on'} ${destination}?`;
+                : `${verbs[action.action]} ${source} ${action.action === 'merge' ? 'into' : 'on'} ${destination}?`;
             return;
         }
         target.hidden = isCommit;
@@ -171,8 +179,9 @@ export function installBranchActions({ runAction, previewRebase, canAct, hasComm
         field('mainline').replaceChildren(...parents.map((oid, index) => new Option(`${index + 1}: ${oid.slice(0, 8)}`, index + 1)));
         field('message').value = '';
         field('rewrite').hidden = !['rebase', 'reset-history'].includes(action.action);
-        field('reset-field').hidden = action.action !== 'reset-history';
+        field('reset-field').hidden = field('reset-effect').hidden = action.action !== 'reset-history';
         field('reset-mode').value = 'mixed';
+        updateResetMode();
         field('interactive-field').hidden = field('ignore-date-field').hidden = action.action !== 'rebase';
         field('interactive').checked = field('ignore-date').checked = false;
         field('plan-status').hidden = field('plan').hidden = true;
@@ -181,7 +190,8 @@ export function installBranchActions({ runAction, previewRebase, canAct, hasComm
         message.hidden = confirm.hidden = true;
         submit.hidden = false;
         submit.disabled = false;
-        submit.textContent = rewriteLabels[action.action] ? `Review ${verbs[action.action].toLowerCase()}`
+        submit.textContent = action.action === 'reset-history' ? 'Reset'
+            : rewriteLabels[action.action] ? `Review ${verbs[action.action].toLowerCase()}`
             : integrating ? `Yes, ${verbs[action.action].toLowerCase()}`
             : action.action === 'checkout-commit' ? 'Yes, checkout'
             : action.action === 'delete-branch' ? 'Review deletion' : action.label.replace(/…$/, '');
@@ -189,6 +199,13 @@ export function installBranchActions({ runAction, previewRebase, canAct, hasComm
         dialog.showModal();
         (action.nameLabel ? name : field('cancel')).focus();
         if (action.action === 'delete-branch' && !action.forceLabel) execute(active);
+    }
+
+    function updateResetMode() {
+        const mode = field('reset-mode');
+        field('reset-effect').textContent = mode.selectedOptions[0].dataset.effect;
+        submit.classList.toggle('danger', active?.action === 'reset-history' && mode.value === 'hard');
+        submit.classList.toggle('primary', !submit.classList.contains('danger'));
     }
 
     function renderPlan(commits) {
@@ -295,7 +312,8 @@ export function installBranchActions({ runAction, previewRebase, canAct, hasComm
                 if (!valid(opened) || prepared.action !== action || prepared.target !== target) {
                     throw new Error('The prepared action does not match a current graph target.');
                 }
-                if (prepared.confirmation === undefined) return true;
+                // The Reset button already confirms the target and selected mode.
+                if (action === 'reset-history' || prepared.confirmation === undefined) return true;
                 message.textContent = prepared.confirmation;
                 confirm.hidden = false;
                 const accepted = await new Promise(resolve => { awaiting = resolve; });
@@ -353,6 +371,7 @@ export function installBranchActions({ runAction, previewRebase, canAct, hasComm
     });
     name.addEventListener('input', updateName);
     field('mode').addEventListener('change', updateIntegrationOptions);
+    field('reset-mode').addEventListener('change', updateResetMode);
     field('interactive').addEventListener('change', () => { if (active?.action === 'rebase') void toggleInteractive(); });
     field('no-commit').addEventListener('change', updateIntegrationOptions);
     recovery.addEventListener('click', event => {
