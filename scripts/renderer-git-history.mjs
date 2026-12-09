@@ -247,6 +247,22 @@ async function run(desktopWindow) {
         await until(`document.querySelector('#git-history [data-commit="${pendingCommit}"]')`);
         await evaluate(`document.querySelector('#git-history [data-commit="${pendingCommit}"]').click()`);
         await until(`document.querySelector('#git-revision-detail [data-revision-diff="pending.txt"]')`);
+        const stackedRevision = `(() => {
+            const [commit, files] = document.querySelectorAll('.git-revision-columns > section');
+            if (!commit || !files) return false;
+            const first = commit.getBoundingClientRect();
+            const second = files.getBoundingClientRect();
+            const style = getComputedStyle(files);
+            return Math.abs(first.left - second.left) < 1 && second.top >= first.bottom
+                && parseFloat(style.borderTopWidth) > 0 && parseFloat(style.borderLeftWidth) === 0;
+        })()`;
+        await until(stackedRevision);
+        await evaluate(`document.querySelector('#git-maximize').click()`);
+        window.setSize(1060, 900);
+        await until(`innerWidth <= 1060 && document.querySelector('#git-maximize').getAttribute('aria-pressed') === 'true'
+            && ${stackedRevision}`);
+        window.setSize(1400, 900);
+        await until(`innerWidth > 1060 && !${stackedRevision}`);
         assert.ok(await evaluate(`(() => {
             const commit = document.querySelector('#git-revision-detail [aria-label="Commit details"]');
             const files = document.querySelector('#git-revision-detail [aria-label="Changed files and comparisons"]');
@@ -254,9 +270,12 @@ async function run(desktopWindow) {
             const left = commit.getBoundingClientRect();
             const right = files.getBoundingClientRect();
             return Math.abs(left.top - right.top) < 1 && right.left >= left.right - 1
+                && parseFloat(getComputedStyle(files).borderLeftWidth) > 0
                 && commit.textContent.includes('Author:') && commit.querySelector('[data-copy="hash"]')
                 && files.querySelector('[data-revision-diff="pending.txt"]') && !files.querySelector('#git-comparison-base');
         })()`), 'Commit details and changed files occupy separate, side-by-side columns');
+        await evaluate(`document.querySelector('#git-maximize').click()`);
+        await until(stackedRevision);
         await until(`(() => {
             const graph = document.querySelector('#git-history');
             const detail = graph.querySelector('#git-revision-detail');

@@ -195,6 +195,7 @@
 #git-revision-detail {
     position: absolute; inset-inline: 0; margin: 0; padding: 8px;
     padding-inline-start: calc(var(--git-graph-width, 66px) + 8px);
+    container: git-revision / inline-size;
     font-size: 12px; overflow-wrap: anywhere; background: var(--surface);
     border-block: 1px solid var(--line);
 }
@@ -203,11 +204,18 @@
     inset-inline-start: var(--git-graph-width, 66px); border-inline-start: 1px solid var(--line);
     pointer-events: none;
 }
-.git-revision-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.git-revision-columns { display: grid; grid-template-columns: minmax(0, 1fr); }
 .git-revision-columns > section + section {
-    border-inline-start: 1px solid var(--line); padding-inline-start: 8px;
+    border-block-start: 1px solid var(--line); margin-block-start: 8px; padding-block-start: 8px;
 }
-.git-revision-columns > section:first-child { padding-inline-end: 8px; }
+@container git-revision (min-width: 600px) {
+    #dashboard[data-git-expanded] .git-revision-columns { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    #dashboard[data-git-expanded] .git-revision-columns > section:first-child { padding-inline-end: 8px; }
+    #dashboard[data-git-expanded] .git-revision-columns > section + section {
+        border-block-start: 0; margin-block-start: 0; padding-block-start: 0;
+        border-inline-start: 1px solid var(--line); padding-inline-start: 8px;
+    }
+}
 .git-revision-columns > section > :is(pre, p) { white-space: pre-wrap; }
 .git-revision-metadata { margin: 0; }
 .git-revision-metadata :is(dt, dd) { display: inline; margin: 0; }
