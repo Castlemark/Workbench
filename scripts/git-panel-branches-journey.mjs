@@ -15,17 +15,37 @@ export async function runBranchManagement(desktopWindow) {
             { name: local, oid: older, upstream: remote, upstreamRemote: 'origin' }, { name: remote, oid: older }];
         fixture.response = { ...fixture.response, head: { kind: 'branch', branch: 'main', oid: head }, refs };
         await fixture.openPanel();
+        assert.ok(await fixture.evaluate(`['#git-refresh', '#git-browse-toggle', '#git-maximize'].every(selector => {
+            const { width, height } = document.querySelector(selector).getBoundingClientRect();
+            return width > 0 && width === height;
+        })`), 'Git toolbar icon buttons are square');
         const menuOpen = `document.querySelector('#git-branch-menu')?.matches(':popover-open')`;
         const openContext = selector => fixture.evaluate(`document.querySelector(${JSON.stringify(selector)})
             .dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 240, clientY: 180 }))`);
         await fixture.until(`document.querySelector('[data-commit="${older}"]')`);
         await openContext(`[data-commit="${older}"] .git-history-subject`);
         await fixture.until(menuOpen);
-        await fixture.evaluate(`document.querySelector('[data-branch-action="create-branch"]').click();
-            const name = document.querySelector('#git-branch-name');
+        assert.equal(await fixture.evaluate(`getComputedStyle(document.querySelector('[data-branch-action="create-branch"]')).borderTopWidth`), '0px');
+        await fixture.evaluate(`document.querySelector('[data-branch-action="checkout-commit"]').click()`);
+        assert.match(await fixture.evaluate(`document.querySelector('#git-branch-heading').textContent`), /bbbbbbbb.*detached HEAD/);
+        assert.equal(await fixture.evaluate(`document.querySelector('#git-branch-submit').textContent`), 'Yes, checkout');
+        await fixture.evaluate(`document.querySelector('#git-branch-cancel').click()`);
+        assert.equal(fixture.preparedAction, undefined, 'Cancel does not prepare detached checkout');
+        await openContext(`[data-commit="${older}"] .git-history-subject`);
+        await fixture.evaluate(`document.querySelector('[data-branch-action="create-branch"]').click()`);
+        assert.match(await fixture.evaluate(`document.querySelector('#git-branch-heading').textContent`), /Create branch at commit bbbbbbbb/);
+        assert.equal(await fixture.evaluate(`document.querySelector('#git-branch-submit').disabled`), true);
+        assert.equal(await fixture.evaluate(`document.querySelector('#git-branch-force-field').checkVisibility()`), false);
+        await fixture.evaluate(`(() => { const name = document.querySelector('#git-branch-name');
+            name.value = 'topic';
+            name.dispatchEvent(new Event('input'));
+        })()`);
+        assert.equal(await fixture.evaluate(`document.querySelector('#git-branch-force-field').checkVisibility()`), true);
+        await fixture.evaluate(`(() => { const name = document.querySelector('#git-branch-name');
             name.value = 'new-topic';
+            name.dispatchEvent(new Event('input'));
             document.querySelector('#git-branch-checkout-after').click();
-            document.querySelector('#git-branch-form').requestSubmit();`);
+            document.querySelector('#git-branch-form').requestSubmit(); })()`);
         await fixture.until(`document.querySelector('#git-operation-status').textContent.includes('Running')`);
         assert.deepEqual(fixture.preparedAction, { action: 'create-branch', version: 'v1', target: older,
             name: 'new-topic', checkout: true });

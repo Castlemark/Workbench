@@ -166,7 +166,8 @@ HEAD; selecting it opens Changes. An unborn branch shows the row without a link.
 Pull and Push icons sit beside **Commit staged** in one action group. They are
 placeholders and remain disabled until those operations are implemented.
 Right-click a commit in **History** to create a branch from it or to check it out
-in detached HEAD mode. Right-click a branch label to check it out, rename it
+in detached HEAD mode. The create dialog lets you check out the new branch immediately;
+checking out a commit directly always asks for confirmation. Right-click a branch label to check it out, rename it
 (local branches only), or delete it. If a label combines local and remote
 branches, right-click its remote portion to target the remote branch. Double-click
 a branch label to check it out, or use **Shift+F10** on a focused commit to open

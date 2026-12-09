@@ -17,7 +17,7 @@
 .git-panel-toolbar { display: flex; align-items: center; gap: 4px; min-inline-size: 0; margin-inline-end: 4px; }
 .git-panel-toolbar h2 { margin: 0; font-size: 18px; }
 .git-panel-toolbar #git-status { margin-inline-end: auto; min-inline-size: 0; color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.git-panel-toolbar .quiet { padding: 6px 8px; }
+.git-panel-toolbar .quiet { display: grid; place-items: center; flex: none; inline-size: 30px; block-size: 30px; padding: 0; }
 .git-panel-toolbar .quiet svg { display: block; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.5; }
 #git-browse-toggle[aria-pressed="true"] { background: var(--surface-hover); }
 #git-maximize { display: grid; place-items: center; }
@@ -172,16 +172,25 @@
     position: fixed; inset: auto; margin: 0; padding: 4px;
     max-inline-size: calc(100vw - 8px); max-block-size: calc(100dvh - 8px); overflow: auto;
     color: var(--text); background: var(--popover-surface); border: 1px solid var(--control-border);
-    border-radius: 7px; box-shadow: 0 8px 20px #0006;
+    border-radius: 10px; box-shadow: 0 12px 28px #0009; font-size: 13px;
 }
-#git-branch-menu button { display: block; inline-size: 100%; padding: 5px 9px; background: transparent; text-align: start; overflow-wrap: anywhere; }
-#git-branch-menu button:is(:hover, :focus-visible) { background: var(--surface-hover); }
+#git-branch-menu .picker-option { overflow-wrap: anywhere; }
 #git-branch-dialog { inline-size: min(34rem, calc(100% - 2rem)); max-block-size: calc(100dvh - 2rem); overflow: auto; }
 #git-branch-dialog :is(p, label) { overflow-wrap: anywhere; }
 #git-branch-controls :is(label, input[type="text"]):not([hidden]) { display: block; margin-block: .3rem; max-inline-size: 100%; }
+#git-branch-controls [hidden] { display: none; }
+#git-branch-dialog:is([data-action="create-branch"], [data-action="checkout-commit"]) .dialog-header { justify-content: center; text-align: center; }
+#git-branch-dialog:is([data-action="create-branch"], [data-action="checkout-commit"]) h2 { font-size: 16px; line-height: 1.4; }
+#git-branch-dialog h2 strong { font-style: italic; }
+#git-branch-dialog[data-action="create-branch"] #git-branch-controls > :is(#git-branch-name-field, #git-branch-checkout-field):not([hidden]) {
+    display: grid; grid-template-columns: minmax(5em, max-content) minmax(0, 1fr); align-items: center; gap: 12px;
+    margin-block: 8px;
+}
+#git-branch-dialog[data-action="create-branch"] #git-branch-name { inline-size: 100%; margin: 0; }
+#git-branch-checkout-after { justify-self: start; margin-inline: 0; }
 #git-history [data-git-ref] { cursor: context-menu; }
 #git-branch-confirmation { white-space: pre-wrap; }
-.git-branch-actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-block-start: .75rem; }
+#git-branch-dialog .git-branch-actions { justify-content: center; margin-block-start: 16px; }
 #git-commit-form { display: grid; margin-block-start: 6px; }
 #git-message { border-end-start-radius: 0; border-end-end-radius: 0; }
 #git-commit-form .primary { margin-block-start: 0; padding-block: 6px; border-start-start-radius: 0; border-start-end-radius: 0; border-end-end-radius: 0; }

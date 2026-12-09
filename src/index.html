@@ -143,13 +143,13 @@
                 <label id="git-branch-name-field"><span id="git-branch-name-label">Branch name</span>
                     <input id="git-branch-name" type="text" spellcheck="false" autocomplete="off">
                 </label>
-                <label id="git-branch-checkout-field"><input id="git-branch-checkout-after" type="checkbox"> Check out the branch after creation</label>
+                <label id="git-branch-checkout-field"><span>Check out:</span><input id="git-branch-checkout-after" type="checkbox"></label>
                 <label id="git-branch-force-field"><input id="git-branch-force" type="checkbox"> <span id="git-branch-force-label"></span></label>
             </div>
-            <div class="git-branch-actions">
-                <button id="git-branch-cancel" class="quiet" type="button">Cancel</button>
+            <div class="dialog-actions git-branch-actions">
                 <button id="git-branch-submit" class="primary" type="submit">Continue</button>
                 <button id="git-branch-confirm" type="button" class="danger" aria-describedby="git-branch-confirmation" hidden>Confirm</button>
+                <button id="git-branch-cancel" class="quiet" type="button">Cancel</button>
             </div>
         </form>
     </dialog>

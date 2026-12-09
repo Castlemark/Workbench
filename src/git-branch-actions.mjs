@@ -35,9 +35,8 @@ export function installBranchActions({ runAction, canAct, hasCommit }) {
     function actionsFor(row, ref) {
         const oid = row.dataset.commit;
         if (!ref) return [
-            { action: 'create-branch', label: 'Create Branch…', target: oid, oid, nameLabel: 'Branch name' },
-            { action: 'checkout-commit', label: 'Checkout…', target: oid, oid,
-                warning: 'Checking out this commit will detach HEAD.' }
+            { action: 'create-branch', label: 'Create Branch…', target: oid, oid, nameLabel: 'Name:' },
+            { action: 'checkout-commit', label: 'Checkout…', target: oid, oid }
         ];
         if (!findRef(ref, oid)) return [];
         const local = ref.startsWith('refs/heads/');
@@ -55,6 +54,7 @@ export function installBranchActions({ runAction, canAct, hasCommit }) {
     function item(label, data, activate) {
         const button = document.createElement('button');
         button.type = 'button';
+        button.className = 'picker-option';
         button.textContent = label;
         Object.assign(button.dataset, data);
         button.onclick = activate;
@@ -81,6 +81,36 @@ export function installBranchActions({ runAction, canAct, hasCommit }) {
         menu.firstElementChild.focus({ preventScroll: true });
     }
 
+    function renderHeading(action) {
+        const heading = field('heading');
+        const target = field('target');
+        const isCommit = !action.ref;
+        dialog.dataset.action = action.action;
+        target.hidden = isCommit;
+        target.textContent = isCommit ? '' : action.target;
+        if (!isCommit) {
+            heading.textContent = action.label.replace(/…$/, '');
+            return;
+        }
+        const hash = document.createElement('strong');
+        hash.title = action.oid;
+        hash.textContent = action.oid.slice(0, 8);
+        if (action.action === 'create-branch') heading.replaceChildren('Create branch at commit ', hash, ':');
+        else heading.replaceChildren('Are you sure you want to check out commit ', hash,
+            '? This will result in a detached HEAD state.');
+    }
+
+    function updateName() {
+        if (!active?.nameLabel) return;
+        const value = name.value.trim();
+        submit.disabled = !value;
+        if (active.action !== 'create-branch') return;
+        const existing = snapshot.refs?.some(ref => ref.name === `refs/heads/${value}`);
+        if (force.dataset.branchName !== value) force.checked = false;
+        force.dataset.branchName = value;
+        field('force-field').hidden = !existing;
+    }
+
     function openAction(row, action) {
         if (!canAct() || !valid(action)) { hideMenu(); return; }
         hideMenu();
@@ -89,9 +119,8 @@ export function installBranchActions({ runAction, canAct, hasCommit }) {
             execute(active);
             return;
         }
-        field('heading').textContent = action.label.replace(/…$/, '');
-        field('target').textContent = `${action.target}${action.warning ? ` — ${action.warning}` : ''}`;
-        field('controls').hidden = false;
+        renderHeading(action);
+        field('controls').hidden = action.action === 'checkout-commit' || action.action === 'delete-branch' && !action.forceLabel;
         field('name-field').hidden = !action.nameLabel;
         field('name-label').textContent = action.nameLabel ?? '';
         name.disabled = !action.nameLabel;
@@ -104,7 +133,10 @@ export function installBranchActions({ runAction, canAct, hasCommit }) {
         field('force-label').textContent = forceLabel;
         message.hidden = confirm.hidden = true;
         submit.hidden = false;
-        submit.textContent = action.action === 'delete-branch' ? 'Review deletion' : field('heading').textContent;
+        submit.disabled = false;
+        submit.textContent = action.action === 'checkout-commit' ? 'Yes, checkout'
+            : action.action === 'delete-branch' ? 'Review deletion' : action.label.replace(/…$/, '');
+        updateName();
         dialog.showModal();
         (action.nameLabel ? name : field('cancel')).focus();
         if (action.action === 'delete-branch' && !action.forceLabel) execute(active);
@@ -181,8 +213,9 @@ export function installBranchActions({ runAction, canAct, hasCommit }) {
     });
     form.addEventListener('submit', event => {
         event.preventDefault();
-        if (active && !submit.hidden && canAct()) execute(active);
+        if (active && !submit.hidden && !submit.disabled && canAct()) execute(active);
     });
+    name.addEventListener('input', updateName);
     field('cancel').onclick = closeDialog;
     confirm.onclick = () => {
         awaiting?.(true);
