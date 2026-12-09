@@ -54,6 +54,7 @@ function sequence(commits, steps) {
     const pending = new Set(commits.map(commit => commit.oid));
     requireValue(Array.isArray(steps) && steps.length === pending.size, 'Include every commit exactly once in the rebase plan.');
     const lines = [];
+    const marker = '$(git rev-parse --git-path rebase-merge/workbench-pre-edit)';
     let kept = false;
     for (const step of steps) {
         requireValue(step && Object.keys(step).every(key => ['oid', 'operation', 'message'].includes(key))
@@ -65,11 +66,12 @@ function sequence(commits, steps) {
         requireValue(!fold || kept, 'Keep a commit before squashing or fixing up another.');
         requireValue(edit ? typeof message === 'string' && message.trim() && !message.includes('\0') && message.length <= 12000
             : message === undefined, 'Enter a message for each reword or squash, and only for those actions.');
+        if (edit) lines.push(`exec git rev-parse HEAD > "${marker}"`);
         lines.push(`${fold ? 'fixup' : operation === 'reword' ? 'pick' : operation} ${oid}`);
         if (edit) {
-            // Only octal digits enter the fixed command; message text is never parsed by the shell.
+            // Skip leaves HEAD at the recorded tip; never amend that commit.
             const octal = Array.from(Buffer.from(message), byte => `\\0${byte.toString(8).padStart(3, '0')}`).join('');
-            lines.push(`exec printf '%b\\n' '${octal}' | git commit --amend -F -`);
+            lines.push(`exec before=$(cat "${marker}") && after=$(git rev-parse HEAD) && { test "$before" = "$after" || printf '%b\\n' '${octal}' | git commit --amend -F -; }`);
         }
         if (operation !== 'drop') kept = true;
     }
@@ -88,10 +90,12 @@ export async function planRewrite(input, snapshot, commitId) {
     requireValue((await git(checkout, ['cat-file', '-t', oid])).trim() === 'commit', 'Select an existing commit.');
     const destination = head.branch ?? 'detached HEAD';
     const confirmation = text => `${checkout}: ${text}`;
+    requireValue(head.kind === 'branch', 'Check out a branch before rewriting history.');
     if (action === 'reset-history') {
         requireValue(typeof mode === 'string' && Object.hasOwn(modes, mode), 'Choose soft, mixed, or hard reset.');
         if (mode === 'hard') await protectLocalFiles(checkout, [oid]);
         return { args: [...safe, 'reset', `--${mode}`, oid],
+            ...(mode === 'hard' && { protectedTrees: [oid] }),
             confirmation: confirmation(`Reset ${destination} (${head.oid}) to ${target} (${oid})? ${modes[mode]}`) };
     }
     requireValue(head.kind === 'branch' && !changes.some(change => change.index !== '?'),
@@ -103,25 +107,33 @@ export async function planRewrite(input, snapshot, commitId) {
         const parents = (await git(checkout, ['show', '-s', '--format=%P', oid])).trim().split(' ').filter(Boolean);
         requireValue(parents.length === 1, 'Select a non-root, non-merge commit to drop.');
         base = parents[0];
+        requireValue((await git(checkout, ['merge-base', oid, head.oid])).trim() === oid,
+            'Select a commit on the current branch to drop.');
+        requireValue(!(await git(checkout, ['rev-list', '--merges', '-n', '1', `${oid}..${head.oid}`])).trim(),
+            'Dropping a commit with merge descendants requires Git outside Workbench.');
+        requireValue(!(await git(checkout, ['rev-list', '-n', '1', `--ancestry-path=${oid}`, '--all', `^${head.oid}`])).trim(),
+            'Drop requires a single path to the current branch tip; another ref reaches a divergent descendant.');
     }
     let todo;
-    if (action === 'rebase-preview' || action === 'drop-commit' || steps !== undefined) {
+    let protectedTrees;
+    if (action === 'rebase-preview' || steps !== undefined) {
         const commits = await linearCommits(checkout, base, head.oid);
         if (action === 'rebase-preview') return { commits };
-        if (action === 'drop-commit') requireValue(commits.some(commit => commit.oid === oid), 'Select a commit on the current branch to drop.');
-        todo = sequence(commits, steps ?? commits.map(commit => ({
-            oid: commit.oid, operation: commit.oid === oid ? 'drop' : 'pick'
-        })));
-        await protectLocalFiles(checkout, [base, ...commits.map(commit => commit.oid)]);
+        todo = sequence(commits, steps);
+        protectedTrees = [base, ...commits.map(commit => commit.oid)];
     } else {
-        const commits = (await git(checkout, ['rev-list', `${base}..${head.oid}`])).trim().split('\n').filter(Boolean);
-        await protectLocalFiles(checkout, [base, ...commits]);
+        const commits = (await git(checkout, ['rev-list', `${action === 'drop-commit' ? oid : base}..${head.oid}`]))
+            .trim().split(/\r?\n/).filter(Boolean);
+        protectedTrees = [base, ...commits];
     }
+    await protectLocalFiles(checkout, protectedTrees);
     return {
         args: [...safe, 'rebase', '--merge', '--no-autostash',
             '--no-fork-point', '--no-rebase-merges', '--no-update-refs', '--no-autosquash',
             ...(todo ? ['-i', '--reapply-cherry-picks', '--keep-empty', '--empty=keep', '--reschedule-failed-exec'] : []),
-            ...(ignoreDate ? ['--ignore-date'] : []), base],
+            ...(ignoreDate ? ['--ignore-date'] : []),
+            ...(action === 'drop-commit' ? ['--reapply-cherry-picks', '--keep-empty', '--empty=keep', '--onto', base, oid] : [base])],
+        protectedTrees,
         ...(todo && { todo }),
         confirmation: confirmation(action === 'drop-commit'
             ? `Drop ${oid} from ${destination} (${head.oid})? This removes the commit and can rewrite its descendants.`

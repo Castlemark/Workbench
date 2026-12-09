@@ -9,6 +9,7 @@ import { requireValue } from './errors.mjs';
 import { conflicted, staged, canUnstage, unstaged } from './git-status.mjs';
 import { branchActions, planBranchAction, reconcileRemoteDeletion } from './repository-branches.mjs';
 import { integrationFields, planIntegration, recoveryFor } from './repository-integration.mjs';
+import { protectLocalFiles } from './repository-rewrite.mjs';
 
 const operations = new Map();
 const commitDrafts = new Map();
@@ -442,7 +443,10 @@ export function createRepositoryControl(projectRoot, reportError) {
             }
             const plan = integrationAction ? await planIntegration(input, current, revisionId)
                 : branchAction ? await planBranchAction(input, current, revisionId) : undefined;
-            if (input.action === 'rebase-preview') return { commits: plan.commits };
+            if (input.action === 'rebase-preview') {
+                await assertUnchanged(current, 'Repository changed while reading the rebase plan. Refresh and retry.');
+                return { commits: plan.commits };
+            }
             const id = randomUUID();
             for (const [key, value] of preparations) {
                 if (Date.now() - value.created > 60000) preparations.delete(key);
@@ -473,6 +477,7 @@ export function createRepositoryControl(projectRoot, reportError) {
                     requireValue(JSON.stringify(plan) === JSON.stringify(prepared.plan),
                         'Action target changed. Refresh and retry.', 'STALE_REPOSITORY');
                     await assertUnchanged(current, 'Repository changed while validating the action. Refresh and retry.');
+                    if (plan.protectedTrees) await protectLocalFiles(current.checkout, plan.protectedTrees);
                 }
             } catch (error) {
                 lease.release();
@@ -705,7 +710,7 @@ export function createRepositoryControl(projectRoot, reportError) {
             for (const file of ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'REBASE_HEAD', 'MERGE_MSG', 'MERGE_MODE',
                 'MERGE_AUTOSTASH', 'ORIG_HEAD', 'sequencer/head', 'sequencer/todo', 'sequencer/opts', 'sequencer/abort-safety',
                 ...(activeOperation === 'rebase' ? ['rebase-merge/git-rebase-todo', 'rebase-merge/onto', 'rebase-merge/orig-head',
-                    'rebase-merge/head-name', 'rebase-apply/onto', 'rebase-apply/orig-head', 'rebase-apply/head-name',
+                    'rebase-merge/head-name', 'rebase-merge/workbench-pre-edit', 'rebase-apply/onto', 'rebase-apply/orig-head', 'rebase-apply/head-name',
                     'rebase-apply/next', 'rebase-apply/last'] : [])]) {
                 const state = await open(path.join(gitDirectory, file), 'r').catch(error => {
                     if (error.code !== 'ENOENT') throw error;

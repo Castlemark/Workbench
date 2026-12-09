@@ -45,8 +45,9 @@ export function installBranchActions({ runAction, previewRebase, canAct, hasComm
         if (!ref) return [
             { action: 'create-branch', label: 'Create Branch…', target: oid, oid, nameLabel: 'Name:' },
             { action: 'checkout-commit', label: 'Checkout…', target: oid, oid },
-            ...Object.entries(verbs).filter(([action]) => !['rebase', 'drop-commit'].includes(action)
-                || snapshot.head.kind === 'branch').map(([action, label]) => ({ action, target: oid, oid,
+            ...Object.entries(verbs).filter(([action]) => (!Object.hasOwn(rewriteLabels, action)
+                || snapshot.head.kind === 'branch') && (action !== 'drop-commit' || commitParents(oid).length === 1))
+                .map(([action, label]) => ({ action, target: oid, oid,
                 label: rewriteLabels[action] ?? (action === 'merge' ? 'Merge into Current Branch…' : `${label}…`) }))
         ];
         if (!findRef(ref, oid)) return [];
@@ -56,7 +57,7 @@ export function installBranchActions({ runAction, previewRebase, canAct, hasComm
         return [
             ...(!current ? [{ ...target, action: 'merge', label: 'Merge into Current Branch…' }] : []),
             ...(!current && snapshot.head.kind === 'branch' ? [{ ...target, action: 'rebase', label: rewriteLabels.rebase }] : []),
-            { ...target, action: 'reset-history', label: rewriteLabels['reset-history'] },
+            ...(snapshot.head.kind === 'branch' ? [{ ...target, action: 'reset-history', label: rewriteLabels['reset-history'] }] : []),
             ...(!current ? [{ ...target, action: 'checkout-branch', label: local ? 'Checkout Branch' : 'Checkout Branch…',
                 ...(local ? {} : { nameLabel: 'Local tracking branch name', initialName: ref.split('/').slice(3).join('/') }) }] : []),
             ...(local ? [{ ...target, action: 'rename-branch', label: 'Rename Branch…', nameLabel: 'New branch name' }] : []),

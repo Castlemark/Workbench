@@ -147,6 +147,12 @@ test('graph rebase exposes native conflict recovery in a fresh snapshot', async 
     const response = await fetch(new URL('api/repository', reopened.url), { headers: { 'X-Workbench-Token': token } });
     assert.equal(response.status, 200);
     assert.deepEqual((await response.json()).recovery.actions, ['abort', 'skip']);
+    const original = await git('rev-parse', 'refs/heads/topic');
+    const aborted = await run({ action: 'abort-operation' });
+    assert.equal(aborted.operation.state, 'succeeded', aborted.operation.message);
+    assert.equal(aborted.activeOperation, null);
+    assert.equal(await git('rev-parse', 'HEAD'), original);
+    await run({ action: 'rebase', target: oid, oid, ignoreDate: true });
     await writeFile(path.join(root, 'shared.txt'), 'resolved');
     await act('stage', ['shared.txt']);
     const continued = await run({ action: 'continue-operation' });
@@ -181,6 +187,67 @@ test('graph interactive rebase reorders and rewords, then drops a selected commi
     assert.equal(dropped.operation.state, 'succeeded', dropped.operation.message);
     assert.equal(await git('log', '--format=%s', `${base}..HEAD`), 'New title');
     assert.equal(await git('ls-tree', '--name-only', 'HEAD'), 'first');
+});
+
+test('graph interactive rebase refuses an incomplete plan and folds commits with squash and fixup', async t => {
+    const { root, git, request, reject } = await repositoryFixture(t);
+    await git('commit', '--allow-empty', '-qm', 'Base');
+    const base = await git('rev-parse', 'HEAD');
+    const ids = [];
+    for (const file of ['first', 'second', 'third']) {
+        await writeFile(path.join(root, file), file);
+        await git('add', file);
+        await git('commit', '-qm', file);
+        ids.push(await git('rev-parse', 'HEAD'));
+    }
+    const input = { action: 'rebase', target: base, oid: base, version: (await request()).version, steps: [
+        { oid: ids[0], operation: 'pick' }, { oid: ids[1], operation: 'squash', message: 'Combined\n\nBody' },
+        { oid: ids[2], operation: 'fixup' }
+    ] };
+    await reject('repository/prepare', { ...input, steps: input.steps.slice(1) }, /every commit exactly once/);
+    assert.equal(await git('rev-parse', 'HEAD'), ids[2]);
+    const result = await branchResult(request, await request('repository/prepare', input));
+    assert.equal(result.operation.state, 'succeeded', result.operation.message);
+    assert.equal(await git('log', '--format=%B', `${base}..HEAD`), 'Combined\n\nBody');
+    assert.equal(await git('ls-tree', '--name-only', 'HEAD'), 'first\nsecond\nthird');
+});
+
+test('skipping a conflicted reword leaves the rebase base unchanged', async t => {
+    const { root, git, request } = await repositoryFixture(t);
+    const commit = async text => {
+        await writeFile(path.join(root, 'shared.txt'), text);
+        await git('add', 'shared.txt');
+        await git('commit', '-qm', text);
+        return git('rev-parse', 'HEAD');
+    };
+    await commit('base');
+    await git('switch', '-qc', 'topic');
+    const conflict = await commit('topic');
+    await git('switch', '-q', 'main');
+    const onto = await commit('main');
+    await git('switch', '-q', 'topic');
+    const run = async input => branchResult(request, await request('repository/prepare',
+        { ...input, version: (await request()).version }));
+    const stopped = await run({ action: 'rebase', target: onto, oid: onto,
+        steps: [{ oid: conflict, operation: 'reword', message: 'Must not amend the base' }] });
+    assert.equal(stopped.activeOperation, 'rebase');
+    const skipped = await run({ action: 'skip-operation' });
+    assert.equal(skipped.operation.state, 'succeeded', skipped.operation.message);
+    assert.equal(await git('rev-parse', 'HEAD'), onto);
+});
+
+test('graph Drop refuses to rewrite a commit with a divergent descendant', async t => {
+    const { git, request, reject } = await repositoryFixture(t);
+    await git('commit', '--allow-empty', '-qm', 'Base');
+    await git('commit', '--allow-empty', '-qm', 'Candidate');
+    const oid = await git('rev-parse', 'HEAD');
+    await git('switch', '-qc', 'side');
+    await git('commit', '--allow-empty', '-qm', 'Side');
+    await git('switch', '-q', 'main');
+    await git('commit', '--allow-empty', '-qm', 'Main');
+    const { version, head } = await request();
+    await reject('repository/prepare', { action: 'drop-commit', target: oid, oid, version }, /single.*path/i);
+    assert.equal(await git('rev-parse', 'HEAD'), head.oid);
 });
 
 test('graph merge can stop before committing and continue with an explicit message', async t => {

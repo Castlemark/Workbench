@@ -192,8 +192,10 @@ non-interactive rebase. For an **Interactive** rebase, reorder the entries,
 choose Pick, Drop, Reword, Squash or Fixup, and enter any new messages before
 confirming. Workbench supports linear plans of up to 100 commits; use Git
 externally for more complex plans.
+**Drop Commit** requires a non-root, non-merge commit with one merge-free
+path to the current tip and no divergent descendants reachable from other refs.
 
-Reset moves the current branch or detached HEAD to the selected commit.
+Reset moves the current branch to the selected commit.
 **Soft** keeps the index and working files, **Mixed** resets the index but
 keeps working files, and **Hard** replaces the index and tracked working files.
 Review the repository, target and effect before confirming any history rewrite.

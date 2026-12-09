@@ -35,13 +35,14 @@ export async function planIntegration(input, snapshot, commitId) {
         requireValue(message === undefined || recovery === 'continue' && activeOperation === 'merge',
             'Only a merge can use a custom recovery message.');
         const targets = snapshot.recovery?.targets?.join(', ');
-        if (activeOperation === 'rebase' && recovery === 'abort' && snapshot.recovery.originalHead) {
-            await protectLocalFiles(checkout, [snapshot.recovery.originalHead]);
-        }
+        const protectedTrees = activeOperation === 'rebase' && recovery === 'abort' && snapshot.recovery.originalHead
+            ? [snapshot.recovery.originalHead] : undefined;
+        if (protectedTrees) await protectLocalFiles(checkout, protectedTrees);
         return {
             args: [...safeGit, ...(recovery === 'continue' && message !== undefined ? ['commit', '-m', message]
                 : [activeOperation, `--${recovery}`])],
             noEditor: true,
+            ...(protectedTrees && { protectedTrees }),
             ...(recovery !== 'continue' && { confirmation: confirm(
                 `${recovery === 'abort' ? 'Abort' : 'Skip'} the active ${activeOperation}${targets ? ` (${targets})` : ''} on ${snapshot.recovery?.branch ?? head.branch ?? 'detached HEAD'}? Conflict-resolution changes may be lost.`) })
         };
