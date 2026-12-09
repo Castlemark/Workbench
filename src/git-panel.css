@@ -192,9 +192,15 @@
 #git-history-status, #git-history-selection { font-size: 12px; overflow-wrap: anywhere; }
 #git-history-selection:empty { display: none; }
 #git-revision-detail {
-    position: absolute; inset-inline: var(--git-graph-width, 120px) 0; margin: 0; padding: 8px;
+    position: absolute; inset-inline: 0; margin: 0; padding: 8px;
+    padding-inline-start: calc(var(--git-graph-width, 120px) + 8px);
     font-size: 12px; overflow-wrap: anywhere; background: var(--surface);
     border-block: 1px solid var(--line);
+}
+#git-revision-detail::before {
+    content: ''; position: absolute; inset-block: 0;
+    inset-inline-start: var(--git-graph-width, 120px); border-inline-start: 1px solid var(--line);
+    pointer-events: none;
 }
 .git-revision-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .git-revision-columns > section + section {
@@ -205,6 +211,7 @@
 .git-revision-metadata { margin: 0; }
 .git-revision-metadata :is(dt, dd) { display: inline; margin: 0; }
 .git-revision-metadata dt { font-weight: 700; }
+.git-parent-status:not(:empty) { display: block; }
 .git-revision-message { margin-block: 1.5em 1em; white-space: pre-wrap; }
 .git-revision-columns button { max-inline-size: 100%; white-space: normal; overflow-wrap: anywhere; }
 .git-revision-preview { margin-block: 8px; border-block-start: 1px solid var(--line); }

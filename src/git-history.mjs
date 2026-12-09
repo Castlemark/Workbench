@@ -23,8 +23,10 @@ export function installGitHistory(request) {
     let snapshotVersion;
     let expandedCommit;
     let filePreview;
+    let pendingParent;
 
     function resetDetail() {
+        pendingParent = undefined;
         detailGeneration++;
         activeComparison = undefined;
         filePreview = undefined;
@@ -197,6 +199,9 @@ export function installGitHistory(request) {
             const identity = ({ name, email }) => `${name} <${email}>`;
             const { author, committer, parents } = result.commit;
             const date = new Date(author.date);
+            const parentStatus = document.createElement('span');
+            parentStatus.className = 'git-parent-status';
+            parentStatus.setAttribute('role', 'status');
             for (const [label, value] of [
                 ['Commit', result.commit.id],
                 ['Parents', parents.join(', ') || 'None (root commit)'],
@@ -209,21 +214,32 @@ export function installGitHistory(request) {
                 term.textContent = `${label}:`;
                 const definition = document.createElement('dd');
                 definition.textContent = value;
+                if (label === 'Parents' && parents.length) {
+                    definition.replaceChildren();
+                    for (const parent of parents) {
+                        if (definition.firstChild) definition.append(', ');
+                        const link = document.createElement('a');
+                        link.href = `#${parent}`;
+                        link.textContent = parent;
+                        link.addEventListener('click', event => {
+                            event.preventDefault();
+                            pendingParent = parent;
+                            followParent();
+                        });
+                        definition.append(link);
+                    }
+                    definition.append(parentStatus);
+                }
                 if (label === 'Committer') definition.title = committer.date;
                 row.append(term, ' ', definition);
                 metadata.append(row);
             }
             commitDetails.append(metadata, message, copyButton(commit.id, 'Copy hash', 'hash', feedback),
                 copyButton(result.commit.subject, 'Copy subject', 'subject', feedback));
-            const ancestry = document.createElement('p');
-            ancestry.textContent = `HEAD ancestry: ${result.headAncestry === null ? 'unknown (shallow history)' : result.headAncestry ? 'yes' : 'no'}`;
-            commitDetails.append(ancestry);
             for (const ref of result.refs) {
+                if (!ref.tag) continue;
                 const item = document.createElement('p');
-                appendMessage(item, ref.tag
-                    ? `${ref.name}\nTagger: ${ref.tag.tagger} ${ref.tag.date}\n${ref.tag.message}`
-                    : ref.name);
-                item.append(copyButton(ref.name.replace(/^refs\/(?:heads|remotes|tags)\//, ''), 'Copy ref name', 'ref', feedback));
+                appendMessage(item, `Tagger: ${ref.tag.tagger} ${ref.tag.date}\n${ref.tag.message}`);
                 commitDetails.append(item);
             }
             for (const stash of result.stashes) {
@@ -294,6 +310,7 @@ export function installGitHistory(request) {
         }
     }
     const graph = mountGraph(viewport, { detail, onSelect(commit, { activate = false } = {}) {
+        pendingParent = undefined;
         if (activate && expandedCommit === commit.id) {
             resetDetail();
             return;
@@ -306,6 +323,22 @@ export function installGitHistory(request) {
         document.querySelector('#git-changes-group').open = true;
         document.querySelector('#git-message').focus();
     } });
+    function followParent() {
+        if (!pendingParent || loading) return;
+        const parentStatus = detail.querySelector('.git-parent-status');
+        if (graph.select(pendingParent, { notify: true })) {
+            graph.focusSelection();
+        } else if (!retry.hidden) {
+            pendingParent = undefined;
+            if (parentStatus) parentStatus.textContent = 'Could not load the parent. Reload history and try again.';
+        } else if (page?.next) {
+            if (parentStatus) parentStatus.textContent = 'Loading older history...';
+            void read({ older: true });
+        } else {
+            pendingParent = undefined;
+            if (parentStatus) parentStatus.textContent = 'Parent is not available in this history.';
+        }
+    }
     function showPage() {
         status.textContent = page.complete ? graph.size ? `${graph.size} commits. All history loaded.` : 'No commits yet.'
             : `${graph.size} commits loaded. Older history available.`;
@@ -380,7 +413,7 @@ export function installGitHistory(request) {
                     const queued = refreshQueued;
                     refreshQueued = undefined;
                     void read(queued);
-                }
+                } else if (pendingParent) followParent();
             }
         }
     }

@@ -241,6 +241,8 @@ files directly below it. The left column shows commit details; the right column
 shows changed files, previews and comparisons. Graph lanes continue beside both.
 Commit details show the full hash, parents, author, committer and date above the
 commit message.
+Select a parent hash to open that commit in the same graph. Workbench loads
+older history as needed.
 Click the same commit again (or press Enter or Space on its row) to collapse it.
 Set a comparison base, then select another commit or compare with the index or
 working tree. Changed files open read-only revision content or diffs inline,

@@ -411,9 +411,10 @@ export function mountGraph(container, { detail, onSelect = () => {}, onSelectWor
             setMetadata(value);
             render();
         },
-        select(id) {
+        select(id, { notify = false } = {}) {
             if (!setSelection(id)) return false;
             render();
+            if (notify) onSelect(rows[selected]);
             return true;
         },
         workingChanges(count) {

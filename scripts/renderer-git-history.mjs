@@ -185,6 +185,14 @@ async function run(desktopWindow) {
         assert.deepEqual(commitDetails.values.slice(0, 4), [merge, `${main}, ${topic}`, 'Test <test@example.com>', 'Test <test@example.com>']);
         assert.match(commitDetails.values[4], /GMT[+-]\d{4}/);
         assert.equal(commitDetails.message, 'Merge work');
+        assert.equal(await evaluate(`document.querySelector('[aria-label="Commit details"]').textContent.includes('HEAD ancestry')
+            || Boolean(document.querySelector('[aria-label="Commit details"] [data-copy="ref"]'))
+            || document.querySelector('[aria-label="Commit details"]').textContent.includes('refs/')`), false);
+        await evaluate(`document.querySelector('#git-revision-detail a[href="#${topic}"]').click()`);
+        await until(`document.querySelector('#git-history [aria-selected="true"]')?.dataset.commit === '${topic}'
+            && document.querySelector('.git-revision-message')?.textContent.includes('Topic work')`);
+        await evaluate(`document.querySelector('#git-history [data-commit="${merge}"]').click()`);
+        await until(`document.querySelector('.git-revision-message')?.textContent.includes('Merge work')`);
         await evaluate(`document.querySelector('#git-comparison-base').click()`);
         await until(`document.querySelector('#git-files [data-git-file="pending.txt"]')`);
         await evaluate(`document.querySelector('#git-browse-toggle').click()`);
@@ -252,6 +260,7 @@ async function run(desktopWindow) {
             const lane = next && graph.querySelector('[data-vertex="' + next.dataset.commit + '"]');
             return detail && next && lane
                 && Math.abs(detail.getBoundingClientRect().top - selected.getBoundingClientRect().bottom) < 2
+                && Math.abs(detail.getBoundingClientRect().left - selected.getBoundingClientRect().left) < 2
                 && Math.abs(next.getBoundingClientRect().top - detail.getBoundingClientRect().bottom) < 2
                 && Number(lane.getAttribute('cy')) === next.offsetTop + 16;
         })()`);
@@ -509,12 +518,15 @@ async function run(desktopWindow) {
         await until(`document.querySelectorAll('#git-history [role="option"]').length >= 16`);
         await evaluate(`document.querySelector('#git-history [data-commit]').click();
             document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true, cancelable: true }))`);
-        const selected = await evaluate(`document.activeElement.dataset.commit`);
-        const position = await evaluate(`document.querySelector('#git-history').scrollTop`);
-        await evaluate(`document.querySelector('#git-history-more').click()`);
+        await until(`document.querySelector('#git-revision-detail a[href^="#"]')`);
+        const parent = await evaluate(`document.querySelector('#git-revision-detail a[href^="#"]').hash.slice(1)`);
+        assert.equal(await evaluate(`document.querySelector('#git-history [data-commit="${parent}"]')`), null);
+        await evaluate(`document.querySelector('#git-revision-detail a[href="#${parent}"]').click()`);
         await until(`document.querySelector('#git-history-status').textContent.includes('All history loaded')`);
-        assert.equal(await evaluate(`document.querySelector('#git-history [aria-selected="true"]').dataset.commit`), selected);
-        assert.equal(await evaluate(`document.querySelector('#git-history').scrollTop`), position);
+        await until(`document.activeElement.dataset.commit === '${parent}'
+            && document.querySelector('.git-revision-metadata dd')?.textContent === '${parent}'`);
+        const selected = parent;
+        const position = await evaluate(`document.querySelector('#git-history').scrollTop`);
         assert.ok(await evaluate(`document.querySelectorAll('#git-history [role="option"]').length <= 80`));
         await evaluate(`document.querySelector('#git-maximize').click(); document.querySelector('#git-maximize').click()`);
         assert.equal(await evaluate(`document.querySelector('#git-history').scrollTop`), position);
