@@ -447,7 +447,7 @@ export function installGitHistory(request) {
     more.addEventListener('click', () => { if (page?.next) void read({ older: true }); });
     retry.addEventListener('click', () => { void read({ force: true }); });
     return {
-        get selectedCommit() { return hadSelection ? graph.selectedId : undefined; },
+        get selectedCommit() { return hadSelection && !loading ? graph.selectedId : undefined; },
         setIcons(value) {
             icons = value;
             for (const button of detail?.querySelectorAll('.git-revision-files .git-change-label:not(:has(img))') ?? []) {
@@ -457,7 +457,6 @@ export function installGitHistory(request) {
         refresh(snapshot) {
             if (snapshot?.state !== 'available') {
                 resetDetail();
-                hadSelection = false;
                 snapshotVersion = undefined;
                 section.hidden = true;
                 generation++;
@@ -491,7 +490,6 @@ export function installGitHistory(request) {
         },
         close() {
             resetDetail();
-            hadSelection = false;
             snapshotVersion = undefined;
             generation++;
             loading = false;

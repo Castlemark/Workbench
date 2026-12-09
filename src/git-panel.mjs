@@ -243,6 +243,13 @@ export function installGitPanel(request, { onError }) {
             if (!view || controls.hidden || trigger.disabled) return;
             const opened = view;
             const isOpen = () => dialog.open && view === opened;
+            const usesHistory = ['create-branch', 'checkout-commit'].includes(input.action)
+                && input.target !== opened.head.oid;
+            const assertCurrentSelection = () => {
+                if (usesHistory && selectedCommit() !== input.target) {
+                    throw new Error('History changed. Reopen Manage branches and select a current commit.');
+                }
+            };
             controls.hidden = true;
             text.textContent = 'Preparing Git action…';
             text.hidden = false;
@@ -251,6 +258,7 @@ export function installGitPanel(request, { onError }) {
             void runAction(input, {
                 async authorize(prepared) {
                     if (!isOpen()) return false;
+                    assertCurrentSelection();
                     if (prepared.action !== input.action || prepared.target !== input.target) {
                         throw new Error('The prepared action does not match the selected target.');
                     }
@@ -258,6 +266,7 @@ export function installGitPanel(request, { onError }) {
                     text.textContent = prepared.confirmation;
                     confirm.hidden = false;
                     const accepted = await new Promise(resolve => { awaiting = resolve; });
+                    if (accepted && isOpen()) assertCurrentSelection();
                     return accepted && isOpen();
                 },
                 beforeExecute: close,

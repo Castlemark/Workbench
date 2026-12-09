@@ -4,6 +4,7 @@ import { runGit } from './git.mjs';
 
 const localPrefix = 'refs/heads/';
 const remotePrefix = 'refs/remotes/';
+const safeSwitch = ['switch', '--no-recurse-submodules', '--no-overwrite-ignore'];
 export const branchActions = new Set(['create-branch', 'checkout-branch', 'checkout-commit', 'rename-branch', 'delete-branch']);
 
 async function branchName(root, name) {
@@ -63,20 +64,20 @@ export async function planBranchAction(input, snapshot, commitId) {
         || action === 'checkout-branch' && remote, 'This action does not accept a local branch name.');
     let confirmation;
     const confirm = message => { confirmation = `${root}: ${message}`; };
-    let args, destination;
+    let args, remoteDeletion;
     if (needsCommit) {
         commitId(target);
         const type = await runGit(root, ['cat-file', '-t', target], undefined, undefined, {
             env: { GIT_NO_LAZY_FETCH: '1' }
         });
         requireValue(type.trim() === 'commit', 'Select an existing commit.');
-        if (action === 'checkout-commit') args = ['switch', '--no-recurse-submodules', '--detach', target];
+        if (action === 'checkout-commit') args = [...safeSwitch, '--detach', target];
         else {
             const branch = await branchName(root, name);
             const existing = snapshot.refs.find(ref => ref.name === `${localPrefix}${branch}`);
             requireValue(!existing || force && !existing.symbolicTarget, 'The local branch already exists.');
             if (existing) confirm(`Replace ${existing.name} (${existing.oid}) with ${target}${checkout ? ' and check it out' : ''}?`);
-            args = checkout ? ['switch', '--no-recurse-submodules', existing ? '-C' : '-c', branch, target]
+            args = checkout ? [...safeSwitch, existing ? '-C' : '-c', branch, target]
                 : ['branch', ...(existing ? ['--force'] : []), '--', branch, target];
         }
     } else {
@@ -84,8 +85,8 @@ export async function planBranchAction(input, snapshot, commitId) {
         requireValue(ref && (local || remote), 'Select a current branch, not a symbolic ref.');
         const branch = local ? await branchName(root, target.slice(localPrefix.length)) : undefined;
         if (action === 'checkout-branch') {
-            args = local ? ['switch', '--no-recurse-submodules', '--no-guess', '--', branch]
-                : ['switch', '--no-recurse-submodules', '--track=direct', '-c', await branchName(root, name), '--', target];
+            args = local ? [...safeSwitch, '--no-guess', '--', branch]
+                : [...safeSwitch, '--track=direct', '-c', await branchName(root, name), '--', target];
         } else if (action === 'rename-branch') {
             requireValue(local, 'Only local branches can be renamed.');
             const next = await branchName(root, name);
@@ -102,11 +103,25 @@ export async function planBranchAction(input, snapshot, commitId) {
             const mapped = await remoteBranch(root, target);
             const urls = (await runGit(root, ['remote', 'get-url', '--push', '--all', mapped.remote])).trimEnd().split(/\r?\n/);
             requireValue(urls.length === 1 && urls[0], 'Remote deletion requires one configured push destination.');
-            destination = createHash('sha256').update(urls[0]).digest('hex');
+            remoteDeletion = { ...mapped, oid: ref.oid, destination: createHash('sha256').update(urls[0]).digest('hex') };
             confirm(`Delete ${mapped.ref} from remote ${mapped.remote} at the last observed commit ${ref.oid}?`);
             args = ['-c', `remote.${mapped.remote}.mirror=false`, 'push', '--porcelain', '--no-follow-tags', '--recurse-submodules=no',
                 `--force-with-lease=${mapped.ref}:${ref.oid}`, '--', mapped.remote, `:${mapped.ref}`];
         }
     }
-    return { args, confirmation, destination };
+    return { args, confirmation, remoteDeletion };
+}
+
+export async function reconcileRemoteDeletion(root, { remote, ref, oid, destination }) {
+    const urls = (await runGit(root, ['remote', 'get-url', '--push', '--all', remote])).trimEnd().split(/\r?\n/);
+    requireValue(urls.length === 1 && createHash('sha256').update(urls[0]).digest('hex') === destination,
+        'The remote push destination changed.');
+    const fetchUrl = (await runGit(root, ['remote', 'get-url', remote])).trimEnd();
+    requireValue(fetchUrl === urls[0], 'The configured fetch and push destinations are different.');
+    const output = await runGit(root, ['ls-remote', '--refs', '--', remote, ref], undefined, 15000);
+    const observed = output.split(/\r?\n/).map(line => line.split('\t')).find(([, name]) => name === ref)?.[0];
+    if (!observed) return { state: 'succeeded', message: 'The targeted remote branch is confirmed absent.' };
+    return { state: 'failed', message: observed === oid
+        ? 'The remote branch still exists. Check your credentials, permissions, and remote branch protections before retrying.'
+        : 'The remote branch moved and was not deleted. Fetch or inspect the remote before preparing a new deletion.' };
 }

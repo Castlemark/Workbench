@@ -7,7 +7,7 @@ import { createPatch } from 'diff';
 import { acquireGitOperation, runGit } from './git.mjs';
 import { requireValue } from './errors.mjs';
 import { conflicted, staged, canUnstage, unstaged } from './git-status.mjs';
-import { branchActions, planBranchAction } from './repository-branches.mjs';
+import { branchActions, planBranchAction, reconcileRemoteDeletion } from './repository-branches.mjs';
 
 const operations = new Map();
 const commitDrafts = new Map();
@@ -466,6 +466,7 @@ export function createRepositoryControl(projectRoot, reportError) {
                     const plan = await planBranchAction(prepared.input, current, revisionId);
                     requireValue(JSON.stringify(plan) === JSON.stringify(prepared.plan),
                         'Branch destination changed. Refresh and retry.', 'STALE_REPOSITORY');
+                    await assertUnchanged(current, 'Repository changed while validating the branch action. Refresh and retry.');
                 }
             } catch (error) {
                 lease.release();
@@ -492,10 +493,13 @@ export function createRepositoryControl(projectRoot, reportError) {
             }, async error => {
                 let outcome = error.cause?.killed || error.cause?.signal || error.cause?.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER'
                     ? 'uncertain' : 'failed';
-                if (prepared.plan?.destination) {
-                    record.state = 'uncertain';
-                    record.message = 'Remote deletion was not confirmed. Check remote access and fetch or inspect the remote before retrying; the branch may have moved or already been deleted.';
-                    reportError?.(new Error(record.message));
+                if (prepared.plan?.remoteDeletion) {
+                    const result = await reconcileRemoteDeletion(current.checkout, prepared.plan.remoteDeletion).catch(() => ({
+                        state: 'uncertain',
+                        message: 'Remote deletion could not be reconciled. Check remote access and fetch or inspect the remote before retrying.'
+                    }));
+                    Object.assign(record, result);
+                    if (result.state !== 'succeeded') reportError?.(new Error(result.message));
                     return;
                 }
                 if (prepared.plan || prepared.action === 'commit') {

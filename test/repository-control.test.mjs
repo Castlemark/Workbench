@@ -87,6 +87,25 @@ test('branch actions create and check out a branch from a selected commit', asyn
     assert.equal(await git('rev-parse', 'HEAD'), target);
 });
 
+test('branch checkout refuses to overwrite an ignored local file', async t => {
+    const { root, git, request } = await repositoryFixture(t);
+    const file = path.join(root, 'ignored.txt');
+    await writeFile(path.join(root, '.gitignore'), 'ignored.txt\n');
+    await git('add', '.gitignore');
+    await git('commit', '-qm', 'Ignore local file');
+    await git('switch', '-qc', 'tracks-file');
+    await writeFile(file, 'tracked on branch\n');
+    await git('add', '-f', '--', 'ignored.txt');
+    await git('commit', '-qm', 'Track file');
+    await git('switch', '-q', 'main');
+    await writeFile(file, 'local ignored work\n');
+    const prepared = await request('repository/prepare', {
+        action: 'checkout-branch', target: 'refs/heads/tracks-file', version: (await request()).version
+    });
+    assert.equal((await branchResult(request, prepared)).operation.state, 'failed');
+    assert.equal(await readFile(file, 'utf8'), 'local ignored work\n');
+});
+
 test('branch actions preserve file changes and require fresh confirmation before replacement or deletion', async t => {
     const { root, git, request, reject } = await repositoryFixture(t);
     const file = path.join(root, 'tracked.txt');
@@ -124,6 +143,17 @@ test('branch actions preserve file changes and require fresh confirmation before
     assert.equal(await readFile(file, 'utf8'), 'uncommitted\n');
     const detached = await branchResult(request, await prepare('checkout-commit', later));
     assert.equal(detached.head.kind, 'detached');
+    const unmerged = await branchResult(request, await prepare('create-branch', later,
+        { name: 'unmerged', checkout: true }));
+    assert.equal(unmerged.head.branch, 'unmerged');
+    await git('commit', '--allow-empty', '-qm', 'Unmerged');
+    await git('switch', '-q', 'main');
+    const safeDelete = await prepare('delete-branch', 'refs/heads/unmerged');
+    assert.equal((await branchResult(request, safeDelete)).operation.state, 'failed');
+    const forceDelete = await prepare('delete-branch', 'refs/heads/unmerged', { force: true });
+    assert.match(forceDelete.confirmation, /Force-delete refs\/heads\/unmerged/);
+    assert.equal((await branchResult(request, forceDelete)).operation.state, 'succeeded');
+    assert.equal(await git('branch', '--list', 'unmerged'), '');
 });
 
 test('branch actions respect other worktrees and delete only the confirmed remote tip', async t => {
@@ -156,7 +186,8 @@ test('branch actions respect other worktrees and delete only the confirmed remot
     assert.ok(stale.confirmation.includes(first));
     assert.equal(await git('ls-remote', 'origin', 'refs/heads/topic'), `${moved}\trefs/heads/topic`);
     const refused = await branchResult(request, stale);
-    assert.equal(refused.operation.state, 'uncertain');
+    assert.equal(refused.operation.state, 'failed');
+    assert.match(refused.operation.message, /remote branch moved/i);
     assert.match(await git('ls-remote', 'origin', 'refs/heads/topic'), /refs\/heads\/topic/);
     await git('fetch', '-q', 'origin');
     assert.equal((await branchResult(request, await prepare('delete-branch', 'refs/remotes/origin/topic'))).operation.state,

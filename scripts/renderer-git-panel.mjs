@@ -15,7 +15,7 @@ app.whenReady().then(async () => {
         ['layout/motion/accessibility', runLayoutMotionAccessibility],
         ['Branches/actions', runBranchManagement]
     ];
-    const filter = process.argv[2];
+    const filter = process.argv[2] === 'git-panel' ? undefined : process.argv[2];
     for (const desktopWindow of [true, false]) {
         for (const [name, run] of journeys) {
             if (filter && !name.startsWith(filter)) continue;
