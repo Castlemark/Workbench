@@ -196,26 +196,32 @@ export function installGitHistory(request) {
             capability.textContent = 'Editor integration is unavailable. The default application may not be an editor.';
             const message = document.createElement('pre');
             appendMessage(message, result.commit.message);
-            showRevisionDetails(message, copyButton(commit.id, 'Copy hash', 'hash', feedback),
-                copyButton(result.commit.subject, 'Copy subject', 'subject', feedback), feedback, capability);
+            const columns = document.createElement('div');
+            columns.className = 'git-revision-columns';
+            const commitDetails = document.createElement('section');
+            commitDetails.setAttribute('aria-label', 'Commit details');
+            const fileDetails = document.createElement('section');
+            fileDetails.setAttribute('aria-label', 'Changed files and comparisons');
+            columns.append(commitDetails, fileDetails);
             const metadata = document.createElement('p');
             metadata.textContent = `Author: ${result.commit.author.name} <${result.commit.author.email}> ${result.commit.author.date}\n`
                 + `Committer: ${result.commit.committer.name} <${result.commit.committer.email}> ${result.commit.committer.date}\n`
                 + `HEAD ancestry: ${result.headAncestry === null ? 'unknown (shallow history)' : result.headAncestry ? 'yes' : 'no'}`;
-            detail.append(metadata);
+            commitDetails.append(metadata, message, copyButton(commit.id, 'Copy hash', 'hash', feedback),
+                copyButton(result.commit.subject, 'Copy subject', 'subject', feedback));
             for (const ref of result.refs) {
                 const item = document.createElement('p');
                 appendMessage(item, ref.tag
                     ? `${ref.name}\nTagger: ${ref.tag.tagger} ${ref.tag.date}\n${ref.tag.message}`
                     : ref.name);
                 item.append(copyButton(ref.name.replace(/^refs\/(?:heads|remotes|tags)\//, ''), 'Copy ref name', 'ref', feedback));
-                detail.append(item);
+                commitDetails.append(item);
             }
             for (const stash of result.stashes) {
                 const item = document.createElement('p');
                 item.textContent = `${stash.name}: ${stash.subject}`;
                 item.append(copyButton(stash.name, 'Copy stash name', 'stash', feedback));
-                detail.append(item);
+                commitDetails.append(item);
             }
             const files = document.createElement('ul');
             for (const file of result.files) {
@@ -235,7 +241,7 @@ export function installGitHistory(request) {
                 copyPaths(item, file, feedback);
                 files.append(item);
             }
-            detail.append(files);
+            fileDetails.append(files, capability, feedback);
             const controls = document.createElement('div');
             const base = document.createElement('button');
             base.id = 'git-comparison-base';
@@ -270,7 +276,8 @@ export function installGitHistory(request) {
                 controls.append(button);
             }
             updateBase();
-            detail.append(controls, comparison);
+            fileDetails.append(controls, comparison);
+            showRevisionDetails(columns);
             restartSurfaceReveal(detail, { fade: true });
             if (previousTo && comparisonBase) void compare(previousTo, comparison);
         } catch (error) {

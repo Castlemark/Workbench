@@ -222,6 +222,16 @@ async function run(desktopWindow) {
         await until(`document.querySelector('#git-history [data-commit="${pendingCommit}"]')`);
         await evaluate(`document.querySelector('#git-history [data-commit="${pendingCommit}"]').click()`);
         await until(`document.querySelector('#git-revision-detail [data-revision-diff="pending.txt"]')`);
+        assert.ok(await evaluate(`(() => {
+            const commit = document.querySelector('#git-revision-detail [aria-label="Commit details"]');
+            const files = document.querySelector('#git-revision-detail [aria-label="Changed files and comparisons"]');
+            if (!commit || !files) return false;
+            const left = commit.getBoundingClientRect();
+            const right = files.getBoundingClientRect();
+            return Math.abs(left.top - right.top) < 1 && right.left >= left.right - 1
+                && commit.textContent.includes('Author:') && commit.querySelector('[data-copy="hash"]')
+                && files.querySelector('[data-revision-diff="pending.txt"]') && files.querySelector('#git-compare-working');
+        })()`), 'Commit details and changed files occupy separate, side-by-side columns');
         await until(`(() => {
             const graph = document.querySelector('#git-history');
             const detail = graph.querySelector('#git-revision-detail');
@@ -246,6 +256,8 @@ async function run(desktopWindow) {
         await until(`window.gitCopied === ${JSON.stringify(path.join(root, 'pending.txt'))}`);
         await evaluate(`document.querySelector('#git-revision-detail [data-revision-diff="pending.txt"]').click()`);
         await until(`document.querySelector('#git-revision-detail #git-revision-preview-content')?.textContent.includes('+pending')`);
+        assert.ok(await evaluate(`document.querySelector('#git-revision-preview-content')
+            .closest('[aria-label="Changed files and comparisons"]')`));
         assert.ok(await evaluate(`document.querySelector('#git-file-preview').hidden`));
         await evaluate(`document.querySelector('#git-revision-preview-close').click();
             document.querySelector('#git-revision-detail [data-revision-content="pending.txt"]').click()`);

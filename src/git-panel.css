@@ -196,7 +196,14 @@
     font-size: 12px; overflow-wrap: anywhere; background: var(--surface);
     border-block: 1px solid var(--line);
 }
-#git-revision-detail > :is(pre, p) { white-space: pre-wrap; }
+#git-revision-close { display: block; margin-inline-start: auto; }
+.git-revision-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.git-revision-columns > section + section {
+    border-inline-start: 1px solid var(--line); padding-inline-start: 8px;
+}
+.git-revision-columns > section:first-child { padding-inline-end: 8px; }
+.git-revision-columns > section > :is(pre, p) { white-space: pre-wrap; }
+.git-revision-columns button { max-inline-size: 100%; white-space: normal; overflow-wrap: anywhere; }
 .git-revision-preview { margin-block: 8px; border-block-start: 1px solid var(--line); }
 .git-revision-preview h4 { margin-block: 6px; }
 #git-revision-preview-content { max-block-size: 40vh; overflow: auto; }
