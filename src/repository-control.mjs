@@ -23,14 +23,14 @@ export function createRepositoryControl(projectRoot, reportError) {
             requireValue(input && Object.keys(input).length === 1 && typeof input.oid === 'string'
                 && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(input.oid), 'Select a valid commit.');
             const current = await availableSnapshot('Repository revisions are unavailable.');
-            const [metadata, names] = await Promise.all([
-                runGit(current.checkout, ['show', '-s', '--no-show-signature', '--encoding=UTF-8',
-                    '--format=%H%x00%P%x00%s%x00%B%x00', `${input.oid}^{commit}`], 8 * 1024 * 1024),
-                runGit(current.checkout, ['diff-tree', '--root', '--first-parent', '--no-ext-diff', '--no-textconv', '--no-commit-id',
-                    '--name-status', '-r', '-M', '-z', input.oid], 16 * 1024 * 1024)
-            ]);
+            const metadata = await runGit(current.checkout, ['show', '-s', '--no-show-signature', '--encoding=UTF-8',
+                '--format=%H%x00%P%x00%s%x00%B%x00', `${input.oid}^{commit}`], 8 * 1024 * 1024);
             const [id, parents, subject, message] = metadata.split('\0');
             requireValue(id === input.oid && typeof message === 'string', 'Git returned incomplete commit metadata.');
+            const parentIds = parents.split(' ').filter(Boolean);
+            const names = await runGit(current.checkout, ['diff-tree', '--root', '--no-ext-diff', '--no-textconv', '--no-commit-id',
+                '--name-status', '-r', '-M', '-z', ...(parentIds.length ? [parentIds[0], input.oid] : [input.oid])],
+            16 * 1024 * 1024);
             const fields = names.split('\0');
             const files = [];
             for (let index = 0; index < fields.length && fields[index];) {
@@ -46,7 +46,7 @@ export function createRepositoryControl(projectRoot, reportError) {
                 }
             }
             await assertUnchanged(current, 'Repository changed while reading the revision. Refresh and retry.');
-            return { checkout: current.checkout, commit: { id, parents: parents.split(' ').filter(Boolean),
+            return { checkout: current.checkout, commit: { id, parents: parentIds,
                 subject, message }, files };
         },
         async content(input) {

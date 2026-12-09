@@ -75,6 +75,25 @@ test('commit inspection returns the message and renamed files for a selected rev
     assert.deepEqual(detail.files, [{ status: 'R', oldPath: 'before.txt', path: 'after.txt' }]);
 });
 
+test('commit inspection lists merge changes relative to the first parent', async t => {
+    const { root, git, request } = await repositoryFixture(t);
+    await writeFile(path.join(root, 'base.txt'), 'base\n');
+    await git('add', 'base.txt');
+    await git('commit', '-qm', 'Initial');
+    await git('switch', '-qc', 'feature');
+    await writeFile(path.join(root, 'feature.txt'), 'feature\n');
+    await git('add', 'feature.txt');
+    await git('commit', '-qm', 'Feature');
+    await git('switch', '-q', 'main');
+    await writeFile(path.join(root, 'main.txt'), 'main\n');
+    await git('add', 'main.txt');
+    await git('commit', '-qm', 'Main');
+    await git('merge', '--no-ff', '-qm', 'Merge feature', 'feature');
+    const oid = await git('rev-parse', 'HEAD');
+    const detail = await request(`repository/revision?${new URLSearchParams({ oid })}`);
+    assert.deepEqual(detail.files, [{ status: 'A', path: 'feature.txt' }]);
+});
+
 test('repository tree includes tracked and untracked non-ignored files with their current status', async t => {
     const { root, git, request, live } = await repositoryFixture(t);
     await mkdir(path.join(root, 'nested'));
