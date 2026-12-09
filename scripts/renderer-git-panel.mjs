@@ -25,9 +25,15 @@ async function run(desktopWindow) {
         const fileOpened = Promise.withResolvers();
         let openError;
         let repositoryReads = 0;
+        let repositoryFiles = [];
+        let diffIsBinary = false;
         const board = {
             getRepositoryHistory: async () => ({ checkout: response.checkout, version: 'fixture-history',
                 commits: [], refs: [], stashes: [], head: response.head, complete: true, next: null }),
+            getRepositoryFiles: async () => ({ checkout: response.checkout, version: response.version, files: repositoryFiles }),
+            getRepositoryContent: async input => ({ checkout: response.checkout, path: input.path, text: 'preview content\n' }),
+            getRepositoryDiff: async input => ({ checkout: response.checkout, path: input.path, side: input.side,
+                text: `diff --git a/${input.path} b/${input.path}\n+changed\n`, binary: diffIsBinary }),
             getRepositoryFileToOpen: async input => {
                 openedFiles.push(input.path);
                 return path.join(root, input.path);
@@ -97,6 +103,19 @@ async function run(desktopWindow) {
         await evaluate(`document.querySelector('#project-branch').click()`);
         await until(`document.querySelector('#git-panel')?.hidden === false`);
         await until(`document.querySelector('#git-checkout')?.textContent === ${JSON.stringify(root)}`);
+        assert.equal(await evaluate(`document.activeElement.id`), 'git-heading');
+        repositoryFiles = Array.from({ length: 205 }, (_, index) => ({ path: `file-${index}.txt`, kind: 'file' }));
+        response = { ...response, version: 'tree-pages' };
+        await evaluate(`document.querySelector('#git-refresh').click()`);
+        await until(`document.querySelector('#git-files .quiet')`);
+        assert.equal(await evaluate(`document.querySelectorAll('#git-files [data-git-file]').length`), 200);
+        assert.ok(await evaluate(`document.querySelector('#git-files .quiet').textContent.includes('200 of 205')`));
+        await evaluate(`document.querySelector('#git-files .quiet').click()`);
+        assert.equal(await evaluate(`document.querySelectorAll('#git-files [data-git-file]').length`), 205);
+        repositoryFiles = [];
+        response = { ...response, version: 'tree-empty' };
+        await evaluate(`document.querySelector('#git-refresh').click()`);
+        await until(`document.querySelector('#git-files-status').textContent === 'No repository files.'`);
         assert.ok(await evaluate(`(() => {
             const summary = document.querySelector('#git-changes-group > summary').getBoundingClientRect();
             return ['pull', 'push'].every(action => {
@@ -141,11 +160,21 @@ async function run(desktopWindow) {
         assert.ok(detailsLayout.rows.every(row => row.sameLine));
         assert.ok(detailsLayout.bottom >= -0.5);
         assert.equal(await evaluate(`document.querySelector('#project-branch').getAttribute('aria-expanded')`), 'true');
-        assert.equal(await evaluate(`document.activeElement.id`), 'git-heading');
         await evaluate(`document.querySelector('#git-message').value = 'Auto refresh draft';
             document.querySelector('#git-message').focus()`);
-        response = { ...response, changes: [{ index: ' ', worktree: 'M', path: 'external.txt' }] };
+        response = { ...response, version: 'external-change', changes: [{ index: ' ', worktree: 'M', path: 'external.txt' }] };
+        repositoryFiles = [{ path: 'external.txt', kind: 'file', index: ' ', worktree: 'M' }];
+        await evaluate(`document.querySelector('#git-refresh').click()`);
         await until(`document.querySelector('#git-unstaged').textContent.includes('external.txt')`);
+        await until(`document.querySelector('#git-files [data-git-file="external.txt"]')`);
+        await evaluate(`document.querySelector('#git-files [data-git-file="external.txt"]').click()`);
+        await until(`document.querySelector('#git-file-content').textContent.includes('preview content')`);
+        await evaluate(`document.querySelector('#git-unstaged [data-git-diff="external.txt"]').click()`);
+        await until(`document.querySelector('#git-file-content').textContent.includes('+changed')`);
+        diffIsBinary = true;
+        await evaluate(`document.querySelector('#git-unstaged [data-git-diff="external.txt"]').click()`);
+        await until(`document.querySelector('#git-file-status').textContent.includes('Binary diff')`);
+        diffIsBinary = false;
         assert.equal(await evaluate(`document.querySelector('#git-message').value`), 'Auto refresh draft');
         assert.equal(await evaluate(`document.activeElement.id`), 'git-message');
         await evaluate(`document.querySelector('#git-unstaged .git-file-open').focus()`);

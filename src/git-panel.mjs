@@ -1,5 +1,6 @@
 import { motionAllowed } from './motion.mjs';
 import { installGitHistory } from './git-history.mjs';
+import { installGitFiles } from './git-files.mjs';
 
 export function installGitPanel(request) {
     const panel = document.querySelector('#git-panel');
@@ -16,6 +17,7 @@ export function installGitPanel(request) {
     const operationStatus = document.querySelector('#git-operation-status');
     const narrow = matchMedia('(max-width: 999px)');
     const history = installGitHistory(request);
+    const fileBrowser = installGitFiles(request);
     let generation = 0;
     let transition = 0;
     let expanded = false;
@@ -103,6 +105,14 @@ export function installGitPanel(request) {
                 label.textContent = `${kind}: ${change.path}`;
                 label.addEventListener('click', () => { void openFile(change.path); });
                 row.append(label);
+                const diff = document.createElement('button');
+                diff.type = 'button';
+                diff.className = 'quiet git-file-diff';
+                diff.dataset.gitDiff = change.path;
+                diff.textContent = 'Diff';
+                diff.setAttribute('aria-label', `View ${action === 'unstage' ? 'staged' : 'unstaged'} diff for ${change.path}`);
+                diff.addEventListener('click', () => { void fileBrowser.select(change.path, action === 'unstage' ? 'staged' : 'unstaged'); });
+                row.append(diff);
                 if (action === 'unstage' && !canUnstage(change)) {
                     list.append(row);
                     continue;
@@ -225,6 +235,7 @@ export function installGitPanel(request) {
             }
             renderChanges({ rebuild, updateOperation });
             history.refresh(snapshot);
+            void fileBrowser.refresh(snapshot);
             if (snapshot.operation?.state === 'running') poll = setTimeout(() => { void load(); }, 500);
         } catch (error) {
             if (id !== generation || panel.hidden) return;
@@ -232,6 +243,7 @@ export function installGitPanel(request) {
             changes.hidden = true;
             snapshot = undefined;
             history.refresh(undefined);
+            void fileBrowser.refresh(undefined);
             status.textContent = `Could not read repository: ${error.message} Use Refresh to retry.`;
         } finally {
             if (background) backgroundPending = false;
@@ -245,6 +257,7 @@ export function installGitPanel(request) {
 
     function close({ focus = true } = {}) {
         history.close();
+        fileBrowser.close();
         clearTimeout(poll);
         generation++;
         const id = ++transition;

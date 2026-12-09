@@ -1750,5 +1750,7 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
         workflowDelivery, workflowDeliveryMode: loadDeliveryMode, setWorkflowDeliveryMode, allowRetry, closeWork, getDocument,
         updateContext, updateOutcomeNotes, getGitActivity, getRepositorySnapshot: repository.snapshot,
         prepareRepositoryAction: repository.prepare, executeRepositoryAction: repository.execute,
-        getRepositoryFileToOpen: repository.fileToOpen, getRepositoryHistory: repository.history, listProjectFiles, getProjectAttachment };
+        getRepositoryFileToOpen: repository.fileToOpen, getRepositoryHistory: repository.history,
+        getRepositoryFiles: repository.files, getRepositoryContent: repository.content,
+        getRepositoryDiff: repository.diff, listProjectFiles, getProjectAttachment };
 }

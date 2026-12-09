@@ -24,6 +24,7 @@ const assets = {
     '/vendor/markdown-it.mjs': ['vendor/markdown-it.mjs', 'text/javascript; charset=utf-8'],
     '/client.mjs': ['client.mjs', 'text/javascript; charset=utf-8'],
     '/git-panel.mjs': ['git-panel.mjs', 'text/javascript; charset=utf-8'],
+    '/git-files.mjs': ['git-files.mjs', 'text/javascript; charset=utf-8'],
     '/git-history.mjs': ['git-history.mjs', 'text/javascript; charset=utf-8'],
     '/git-history-graph.mjs': ['git-history-graph.mjs', 'text/javascript; charset=utf-8'],
     '/git-panel.css': ['git-panel.css', 'text/css; charset=utf-8'],
@@ -461,6 +462,18 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
                 } } : {})
             };
             const queryReads = board ? {
+                '/api/repository/content': () => board.getRepositoryContent({
+                    path: parameter('path', 'Provide exactly one repository file path.')
+                }),
+                '/api/repository/diff': () => {
+                    requireValue([...url.searchParams.keys()].every(key => ['path', 'side'].includes(key)
+                        && url.searchParams.getAll(key).length === 1), 'Unsupported diff parameters.');
+                    return board.getRepositoryDiff(Object.fromEntries(url.searchParams));
+                },
+                '/api/repository/files': () => {
+                    requireValue(!url.search, 'Repository file listings do not accept parameters.');
+                    return board.getRepositoryFiles();
+                },
                 '/api/repository/history': () => {
                     requireValue([...url.searchParams.keys()].every(key => ['offset', 'version'].includes(key)
                         && url.searchParams.getAll(key).length === 1), 'Unsupported history parameters.');

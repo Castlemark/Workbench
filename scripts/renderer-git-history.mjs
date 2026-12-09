@@ -79,6 +79,20 @@ async function run(desktopWindow) {
         await until(`!document.querySelector('#project-branch').hidden`);
         await evaluate(`document.querySelector('#project-branch').click()`);
         await until(`document.querySelector('#git-history-status').textContent.includes('250 commits loaded')`);
+        await until(`document.querySelector('#git-files [data-git-file="pending.txt"]')`);
+        await evaluate(`document.querySelector('#git-files [data-git-file="pending.txt"]').click()`);
+        await until(`document.querySelector('#git-file-content').textContent.includes('pending')`);
+        await evaluate(`document.querySelector('#git-unstaged [data-git-diff="pending.txt"]').click()`);
+        await until(`document.querySelector('#git-file-content').textContent.includes('+pending')`);
+        await git('add', 'pending.txt');
+        await evaluate(`document.querySelector('#git-refresh').click()`);
+        await until(`document.querySelector('#git-staged [data-git-diff="pending.txt"]')`);
+        await evaluate(`document.querySelector('#git-staged [data-git-diff="pending.txt"]').click()`);
+        await until(`document.querySelector('#git-file-title').textContent.includes('staged diff')
+            && document.querySelector('#git-file-content').textContent.includes('+pending')`);
+        await git('reset', '-q', 'HEAD', '--', 'pending.txt');
+        await evaluate(`document.querySelector('#git-refresh').click()`);
+        await until(`document.querySelector('#git-unstaged [data-git-diff="pending.txt"]')`);
         assert.ok(await evaluate(`document.querySelector('#git-history [data-working-changes]')?.textContent.includes('Uncommitted Changes (1)')`),
             'Working changes appear as a graph row');
         assert.ok(await evaluate(`document.querySelector('#git-history path[data-working-head="${merge}"]')`),

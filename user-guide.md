@@ -195,8 +195,17 @@ Actions are prepared against the displayed snapshot and revalidated before
 execution. Another Workbench Git operation in the same repository (including
 linked worktrees) blocks mutations; this does not lock out external Git tools.
 Changed-file freshness checks are limited to 64 MiB total, with an explicit error
-above that limit; use Git externally for those changes. The file browser and
-other Git actions are not available yet.
+above that limit; use Git externally for those changes. Other Git actions are not
+available yet.
+
+**Files** lists tracked and non-ignored untracked checkout files, including
+hidden files; submodules are shown without browsing their contents. Select a
+file for a read-only preview, or use **Diff** in Staged or Unstaged to inspect
+that side of a change. Clicking a changed filename still opens it in the default
+application. Dedicated Open in editor is unavailable in the current hosts.
+Previews are limited to 1 MiB and Git diffs to 2 MiB; binary, non-UTF-8,
+unavailable and oversized content reports an explicit message. File previews
+do not follow symbolic links.
 
 **History** shows commit relationships, HEAD, local and remote refs, tags and
 saved stashes. Select a row for its full commit ID, author and date; use the

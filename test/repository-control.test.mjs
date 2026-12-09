@@ -60,6 +60,148 @@ async function repositoryFixture(t, options = {}) {
     return { root, git, request, reject, act, live, board, token, errors };
 }
 
+test('repository tree includes tracked and untracked non-ignored files with their current status', async t => {
+    const { root, git, request, live } = await repositoryFixture(t);
+    await mkdir(path.join(root, 'nested'));
+    await writeFile(path.join(root, '.hidden'), 'hidden');
+    await writeFile(path.join(root, 'tracked.txt'), 'original');
+    await writeFile(path.join(root, '.gitignore'), 'ignored.txt\n');
+    await git('add', '.hidden', 'tracked.txt', '.gitignore');
+    await git('commit', '-qm', 'Initial');
+    await writeFile(path.join(root, 'tracked.txt'), 'changed');
+    await writeFile(path.join(root, 'nested', 'new.txt'), 'new');
+    await writeFile(path.join(root, 'ignored.txt'), 'ignored');
+    await rm(path.join(root, '.hidden'));
+    const tree = await request('repository/files');
+    const files = new Map(tree.files.map(file => [file.path, file]));
+    assert.ok(files.has('.hidden'));
+    assert.equal(files.get('.hidden').worktree, 'D');
+    assert.equal(files.get('tracked.txt').worktree, 'M');
+    assert.equal(files.get('nested/new.txt').worktree, '?');
+    assert.equal(files.has('ignored.txt'), false);
+    const unauthorized = await fetch(new URL('api/repository/files', live.url));
+    assert.equal(unauthorized.status, 403);
+});
+
+test('repository diffs distinguish staged and unstaged content', async t => {
+    const { root, git, request } = await repositoryFixture(t);
+    await writeFile(path.join(root, 'mixed.txt'), 'original\n');
+    await writeFile(path.join(root, 'binary.txt'), Buffer.from([0, 1, 2]));
+    await git('add', 'mixed.txt', 'binary.txt');
+    await git('commit', '-qm', 'Initial');
+    await writeFile(path.join(root, 'mixed.txt'), 'staged\n');
+    await git('add', 'mixed.txt');
+    await writeFile(path.join(root, 'mixed.txt'), 'unstaged\n');
+    await writeFile(path.join(root, 'binary.txt'), Buffer.from([0, 1, 3]));
+    const staged = await request(`repository/diff?${new URLSearchParams({ path: 'mixed.txt', side: 'staged' })}`);
+    const unstaged = await request(`repository/diff?${new URLSearchParams({ path: 'mixed.txt', side: 'unstaged' })}`);
+    assert.match(staged.text, /-original\n\+staged/);
+    assert.match(unstaged.text, /-staged\n\+unstaged/);
+    assert.doesNotMatch(staged.text, /unstaged/);
+    const binary = await request(`repository/diff?${new URLSearchParams({ path: 'binary.txt', side: 'unstaged' })}`);
+    assert.equal(binary.binary, true);
+});
+
+test('repository file listing preserves deleted paths and identifies submodules', async t => {
+    const { root, git, request } = await repositoryFixture(t);
+    await writeFile(path.join(root, 'old name.txt'), 'original\n');
+    await git('add', 'old name.txt');
+    await git('commit', '-qm', 'Initial');
+    const oid = await git('rev-parse', 'HEAD');
+    await git('rm', '-q', 'old name.txt');
+    await writeFile(path.join(root, 'new name.txt'), 'different content\n');
+    await git('add', 'new name.txt');
+    await git('update-index', '--add', '--cacheinfo', `160000,${oid},submodule`);
+    const files = new Map((await request('repository/files')).files.map(file => [file.path, file]));
+    assert.equal(files.get('old name.txt').index, 'D');
+    assert.equal(files.get('new name.txt').index, 'A');
+    assert.equal(files.get('submodule').kind, 'submodule');
+});
+
+test('repository file tree identifies staged renames by their previous path', async t => {
+    const { root, git, request } = await repositoryFixture(t);
+    await writeFile(path.join(root, 'before.txt'), 'same contents\n');
+    await git('add', 'before.txt');
+    await git('commit', '-qm', 'Initial');
+    await git('mv', 'before.txt', 'after.txt');
+    const files = new Map((await request('repository/files')).files.map(file => [file.path, file]));
+    assert.equal(files.has('before.txt'), false, JSON.stringify([...files]));
+    assert.equal(files.get('after.txt').renameFrom, 'before.txt', JSON.stringify([...files]));
+    assert.equal(files.get('after.txt').index, 'R', JSON.stringify([...files]));
+});
+
+test('repository file browsing is rooted at the enclosing checkout and treats paths literally', async t => {
+    const { root, git, live } = await repositoryFixture(t);
+    await mkdir(path.join(root, 'project'));
+    await writeFile(path.join(root, '[literal].txt'), 'before\n');
+    await git('add', '[literal].txt');
+    await git('commit', '-qm', 'Initial');
+    await writeFile(path.join(root, '[literal].txt'), 'after\n');
+    live.setProject(createWorkbench(path.join(root, '.git', 'subfolder-state.json'), assert.fail,
+        { projectRoot: path.join(root, 'project') }));
+    const token = (await (await fetch(live.url)).text()).match(/name="workbench-token" content="([^"]+)"/)[1];
+    const headers = { 'X-Workbench-Token': token };
+    const tree = await (await fetch(new URL('api/repository/files', live.url), { headers })).json();
+    assert.equal(tree.checkout, await realpath(root));
+    assert.ok(tree.files.some(file => file.path === '[literal].txt'));
+    const diff = await (await fetch(new URL(`api/repository/diff?${new URLSearchParams({
+        path: '[literal].txt', side: 'unstaged'
+    })}`, live.url), { headers })).json();
+    assert.match(diff.text, /-before\n\+after/);
+});
+
+test('repository file previews are bounded and expose untracked diffs', async t => {
+    const { root, request, live, token } = await repositoryFixture(t);
+    await writeFile(path.join(root, 'new.txt'), 'new content\n');
+    await writeFile(path.join(root, 'binary.txt'), Buffer.from([0, 1, 2]));
+    await writeFile(path.join(root, 'nonutf8.txt'), Buffer.from([0xff, 0xfe, 0x41]));
+    await writeFile(path.join(root, 'large.txt'), Buffer.alloc(1024 * 1024 + 1, 65));
+    const preview = await request(`repository/content?${new URLSearchParams({ path: 'new.txt' })}`);
+    assert.equal(preview.text, 'new content\n');
+    const untracked = await request(`repository/diff?${new URLSearchParams({ path: 'new.txt', side: 'unstaged' })}`);
+    assert.match(untracked.text, /\+new content/);
+    await assert.rejects(request(`repository/diff?${new URLSearchParams({ path: 'binary.txt', side: 'unstaged' })}`),
+        /Binary file content cannot be previewed/i);
+    for (const [file, pattern] of [['binary.txt', /binary/i], ['nonutf8.txt', /encoding|utf-8/i],
+        ['large.txt', /too large|limit/i], ['../outside', /path|file/i]]) {
+        const response = await fetch(new URL(`api/repository/content?${new URLSearchParams({ path: file })}`, live.url),
+            { headers: { 'X-Workbench-Token': token } });
+        assert.ok(!response.ok);
+        assert.match((await response.json()).error, pattern);
+    }
+});
+
+test('repository file previews do not follow symbolic links', async t => {
+    const { root, live, token } = await repositoryFixture(t);
+    await writeFile(path.join(root, 'new.txt'), 'new content\n');
+    try {
+        await symlink(path.join(root, 'new.txt'), path.join(root, 'link.txt'));
+    } catch (error) {
+        if (['EPERM', 'EACCES'].includes(error.code)) {
+            t.skip('Windows denied file symbolic link creation.');
+            return;
+        }
+        throw error;
+    }
+    const link = await fetch(new URL(`api/repository/content?${new URLSearchParams({ path: 'link.txt' })}`, live.url),
+        { headers: { 'X-Workbench-Token': token } });
+    assert.equal(link.ok, false);
+    assert.match((await link.json()).error, /symbolic links|regular files/i);
+});
+
+test('repository diffs explicitly reject output over the limit', async t => {
+    const { root, git, live, token } = await repositoryFixture(t);
+    await writeFile(path.join(root, 'large.txt'), 'original\n');
+    await git('add', 'large.txt');
+    await git('commit', '-qm', 'Initial');
+    await writeFile(path.join(root, 'large.txt'), 'changed\n'.repeat(300000));
+    const response = await fetch(new URL(`api/repository/diff?${new URLSearchParams({
+        path: 'large.txt', side: 'unstaged'
+    })}`, live.url), { headers: { 'X-Workbench-Token': token } });
+    assert.ok(!response.ok);
+    assert.match((await response.json()).error, /2 MiB limit/i);
+});
+
 test('panel opens only current regular changed files through the OS dispatcher', async t => {
     const opened = [];
     const { root, request, reject, git } = await repositoryFixture(t, {
@@ -505,14 +647,18 @@ test('repository snapshot discovers the enclosing checkout and distinguishes unb
     assert.ok(changed.refs.some(ref => ref.name === 'refs/heads/topic' && ref.oid === stdout.trim()));
 });
 
-for (const route of ['repository', 'repository/history']) test(`${route} requests reject late results when the active project changes`, async t => {
+for (const route of ['repository', 'repository/history', 'repository/files',
+    'repository/content?path=file.txt', 'repository/diff?path=file.txt&side=staged']) test(`${route} requests reject late results when the active project changes`, async t => {
     let started;
     const reading = new Promise(resolve => { started = resolve; });
     let release;
     const pending = new Promise(resolve => { release = resolve; });
     const live = await serveWorkbench({
         getRepositorySnapshot: async () => { started(); return pending; },
-        getRepositoryHistory: async () => { started(); return pending; }
+        getRepositoryHistory: async () => { started(); return pending; },
+        getRepositoryFiles: async () => { started(); return pending; },
+        getRepositoryContent: async () => { started(); return pending; },
+        getRepositoryDiff: async () => { started(); return pending; }
     }, assert.fail);
     t.after(() => live.close());
     const token = (await (await fetch(live.url)).text()).match(/name="workbench-token" content="([^"]+)"/)[1];
@@ -549,6 +695,10 @@ test('repository snapshots expose active Git recovery state', async t => {
         { headers: { 'X-Workbench-Token': token } })).json();
     assert.equal(snapshot.activeOperation, 'merge');
     assert.deepEqual(snapshot.changes, [{ index: 'U', worktree: 'U', path: 'file.txt' }]);
+    const files = await (await fetch(new URL('api/repository/files', live.url),
+        { headers: { 'X-Workbench-Token': token } })).json();
+    assert.deepEqual(files.files.find(file => file.path === 'file.txt'),
+        { path: 'file.txt', kind: 'file', index: 'U', worktree: 'U' });
     const commit = await fetch(new URL('api/repository/prepare', live.url), { method: 'POST',
         headers: { 'X-Workbench-Token': token, 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'commit', version: snapshot.version, message: 'Must not continue a merge' }) });

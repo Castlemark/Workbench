@@ -1,6 +1,8 @@
-import { lstat, readFile, readlink, realpath, stat } from 'node:fs/promises';
+import { lstat, open, readFile, readlink, realpath, stat } from 'node:fs/promises';
+import { constants } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
+import { createPatch } from 'diff';
 import { acquireGitOperation, runGit } from './git.mjs';
 import { requireValue } from './errors.mjs';
 
@@ -13,6 +15,158 @@ const canUnstage = change => ![' ', '?'].includes(change.index) && !conflicted(c
 export function createRepositoryControl(projectRoot, reportError) {
     const preparations = new Map();
     const control = {
+        async content(input) {
+            requireValue(input && Object.keys(input).length === 1 && typeof input.path === 'string'
+                && input.path.length <= 4096 && !input.path.includes('\0') && !path.isAbsolute(input.path)
+                && !input.path.split(/[\\/]/).some(part => !part || ['.', '..', '.git'].includes(part.toLowerCase())),
+            'Select a valid repository file path.');
+            const listing = await control.files();
+            const entry = listing.files.find(file => file.path === input.path);
+            requireValue(entry && entry.kind === 'file', 'Select a current repository file, not a submodule.');
+            const requested = path.resolve(listing.checkout, input.path);
+            const relative = path.relative(listing.checkout, requested);
+            requireValue(relative && relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative),
+                'Select a file inside the checkout.');
+            const info = await lstat(requested);
+            requireValue(info.isFile() && path.relative(requested, await realpath(requested)) === '',
+                'Only regular files without symbolic links can be previewed.');
+            const handle = await open(requested, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+            try {
+                const opened = await handle.stat();
+                requireValue(opened.isFile() && opened.dev === info.dev && opened.ino === info.ino,
+                    'File changed while opening. Refresh and retry.');
+                requireValue(opened.size <= 1024 * 1024, 'File exceeds the 1 MiB preview limit.');
+                const bytes = Buffer.alloc(opened.size + 1);
+                let offset = 0;
+                while (offset < bytes.length) {
+                    const { bytesRead } = await handle.read(bytes, offset, bytes.length - offset, offset);
+                    if (!bytesRead) break;
+                    offset += bytesRead;
+                }
+                requireValue(offset === opened.size, 'File changed while reading. Refresh and retry.');
+                requireValue(!bytes.subarray(0, offset).includes(0), 'Binary file content cannot be previewed.');
+                let text;
+                try {
+                    text = new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, offset));
+                } catch (error) {
+                    if (!(error instanceof TypeError)) throw error;
+                    requireValue(false, 'File uses unsupported non-UTF-8 encoding.');
+                }
+                const after = await readSnapshot();
+                requireValue(after.version === listing.version, 'Repository changed while reading the file. Refresh and retry.', 'STALE_REPOSITORY');
+                return { checkout: listing.checkout, path: input.path, text };
+            } finally {
+                await handle.close();
+            }
+        },
+        async diff(input) {
+            requireValue(input && Object.keys(input).length === 2 && typeof input.path === 'string'
+                && input.path.length <= 4096 && !input.path.includes('\0') && !path.isAbsolute(input.path)
+                && !input.path.split(/[\\/]/).some(part => !part || ['.', '..', '.git'].includes(part.toLowerCase()))
+                && ['staged', 'unstaged'].includes(input.side), 'Select a staged or unstaged file.');
+            const current = await readSnapshot();
+            requireValue(current.state === 'available', current.message ?? 'Repository diffs are unavailable.');
+            const change = current.changes.find(item => item.path === input.path);
+            requireValue(change && (input.side === 'staged' ? ![' ', '?'].includes(change.index)
+                : change.worktree !== ' '), 'Select a current change.');
+            if (change.index === '?' && input.side === 'unstaged') {
+                const file = await control.content({ path: input.path });
+                const after = await readSnapshot();
+                requireValue(after.version === current.version && file.checkout === current.checkout,
+                    'Repository changed while reading the diff. Refresh and retry.', 'STALE_REPOSITORY');
+                return { checkout: current.checkout, path: input.path, side: input.side,
+                    text: createPatch(input.path, '', file.text) };
+            }
+            if (input.side === 'unstaged') {
+                let target = current.checkout;
+                const parts = input.path.split(/[\\/]/);
+                for (let index = 0; index < parts.length; index++) {
+                    target = path.join(target, parts[index]);
+                    let info;
+                    try {
+                        info = await lstat(target);
+                    } catch (error) {
+                        if (error.code === 'ENOENT' || error.code === 'ENOTDIR') break;
+                        throw error;
+                    }
+                    requireValue(!info.isSymbolicLink(),
+                        'Diffs through symbolic links are unavailable. Inspect the link in Git externally.');
+                    requireValue(index === parts.length - 1 || info.isDirectory(),
+                        'Diff path contains a non-directory parent.');
+                }
+            }
+            let bytes;
+            try {
+                bytes = await runGit(current.checkout, ['diff', '--no-ext-diff', '--no-textconv', '--no-color',
+                    '--no-renames', ...(input.side === 'staged' ? ['--cached'] : []), '--', input.path],
+                2 * 1024 * 1024, 15000, { encoding: 'buffer' });
+            } catch (error) {
+                if (error.cause?.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') {
+                    requireValue(false, 'Diff exceeds the 2 MiB limit; no content is shown.');
+                }
+                throw error;
+            }
+            const after = await readSnapshot();
+            requireValue(after.version === current.version, 'Repository changed while reading the diff. Refresh and retry.', 'STALE_REPOSITORY');
+            let text;
+            try {
+                text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+            } catch (error) {
+                if (!(error instanceof TypeError)) throw error;
+                requireValue(false, 'Diff contains unsupported non-UTF-8 content; no content is shown.');
+            }
+            const binary = /^Binary files .* differ$/m.test(text) || text.includes('GIT binary patch');
+            return { checkout: current.checkout, path: input.path, side: input.side, text, binary };
+        },
+        async files() {
+            const current = await readSnapshot();
+            requireValue(current.state === 'available', current.message ?? 'Repository files are unavailable.');
+            let tracked, untracked, status;
+            try {
+                [tracked, untracked, status] = await Promise.all([
+                    runGit(current.checkout, ['ls-files', '--stage', '-z'], 16 * 1024 * 1024),
+                    runGit(current.checkout, ['ls-files', '--others', '--exclude-standard', '-z'], 16 * 1024 * 1024),
+                    runGit(current.checkout, ['status', '--porcelain=v1', '-z', '--untracked-files=all'], 16 * 1024 * 1024)
+                ]);
+            } catch (error) {
+                if (error.cause?.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') {
+                    requireValue(false, 'Repository file listing exceeds the 16 MiB limit; no file tree is shown.');
+                }
+                throw error;
+            }
+            const files = new Map();
+            for (const record of tracked.split('\0').filter(Boolean)) {
+                const match = /^(\d+) [a-f0-9]+ \d\t([\s\S]+)$/.exec(record);
+                requireValue(match, 'Git returned an incomplete file listing.');
+                files.set(match[2], { path: match[2], kind: match[1] === '160000' ? 'submodule' : 'file' });
+            }
+            for (const file of untracked.split('\0').filter(Boolean)) {
+                files.set(file, { path: file, kind: 'file' });
+            }
+            const statusFields = status.split('\0').filter(Boolean);
+            for (let index = 0; index < statusFields.length; index++) {
+                const record = statusFields[index];
+                const code = record.slice(0, 2);
+                const filePath = record.slice(3);
+                const renamed = code.includes('R') || code.includes('C');
+                const renameFrom = renamed ? statusFields[++index] : undefined;
+                if (renameFrom) files.delete(renameFrom);
+                const file = files.get(filePath) ?? { path: filePath, kind: 'file' };
+                Object.assign(file, { index: code[0], worktree: code[1], ...(renameFrom ? { renameFrom } : {}) });
+                files.set(filePath, file);
+            }
+            const renameSources = new Set([...files.values()].map(file => file.renameFrom).filter(Boolean));
+            for (const change of current.changes) {
+                if (files.get(change.path)?.renameFrom || renameSources.has(change.path)) continue;
+                const file = files.get(change.path) ?? { path: change.path, kind: 'file' };
+                Object.assign(file, { index: change.index, worktree: change.worktree });
+                files.set(change.path, file);
+            }
+            const after = await readSnapshot();
+            requireValue(after.version === current.version, 'Repository changed while reading files. Refresh and retry.', 'STALE_REPOSITORY');
+            return { checkout: current.checkout, version: current.version,
+                files: [...files.values()].sort((a, b) => a.path.localeCompare(b.path)) };
+        },
         async history(input = {}) {
             requireValue(Object.keys(input).every(key => ['offset', 'version'].includes(key))
                 && (input.offset === undefined || /^(0|[1-9]\d*)$/.test(input.offset)

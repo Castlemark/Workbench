@@ -7,11 +7,11 @@ import { WorkbenchError, requireValue } from './errors.mjs';
 const maxPaths = 40;
 const separator = '\x1f';
 
-function git(root, args, maxBuffer = 1024 * 1024, timeout = 5000, { input, env } = {}) {
+function git(root, args, maxBuffer = 1024 * 1024, timeout = 5000, { input, env, encoding = 'utf8' } = {}) {
     return new Promise((resolve, reject) => {
         const child = execFile('git', ['--no-pager', '--literal-pathspecs', ...args], { cwd: root, timeout, maxBuffer,
-            env: { ...process.env, GIT_TERMINAL_PROMPT: '0', ...env } },
-            (error, stdout, stderr) => error ? reject(new Error(stderr.trim() || error.message, { cause: error })) : resolve(stdout));
+            encoding, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', ...env } },
+            (error, stdout, stderr) => error ? reject(new Error(stderr.toString().trim() || error.message, { cause: error })) : resolve(stdout));
         child.stdin.on('error', error => {
             if (error.code !== 'EPIPE' && error.code !== 'ERR_STREAM_DESTROYED') reject(error);
         });
