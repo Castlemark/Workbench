@@ -268,7 +268,7 @@ async function run(desktopWindow) {
                 && Math.abs(next.getBoundingClientRect().top - detail.getBoundingClientRect().bottom) < 2
                 && Number(lane.getAttribute('cy')) === next.offsetTop + 16;
         })()`);
-        assert.ok(await evaluate(`document.querySelector('#git-revision-detail').textContent.includes('Editor integration is unavailable')`));
+        assert.equal(await evaluate(`document.querySelector('#git-revision-detail').textContent.includes('Editor integration is unavailable')`), false);
         await until(`(() => {
             const label = document.querySelector('.git-file-list [data-revision-diff="pending.txt"]');
             const row = label?.closest('li');

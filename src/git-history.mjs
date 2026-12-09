@@ -231,8 +231,6 @@ export function installGitHistory(request) {
             const feedback = document.createElement('p');
             feedback.id = 'git-revision-feedback';
             feedback.setAttribute('role', 'status');
-            const capability = document.createElement('p');
-            capability.textContent = 'Editor integration is unavailable. The default application may not be an editor.';
             const message = document.createElement('div');
             message.className = 'git-revision-message';
             appendMessage(message, result.commit.message);
@@ -302,7 +300,7 @@ export function installGitHistory(request) {
             for (const file of result.files) {
                 files.append(revisionFileRow(file, result.commit.parents[0] ?? 'root', commit.id, feedback, commit.id));
             }
-            fileDetails.append(files, capability, feedback);
+            fileDetails.append(files, feedback);
             const controls = document.createElement('div');
             const base = document.createElement('button');
             base.id = 'git-comparison-base';
