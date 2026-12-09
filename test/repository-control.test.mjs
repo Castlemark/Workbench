@@ -87,6 +87,102 @@ test('branch actions create and check out a branch from a selected commit', asyn
     assert.equal(await git('rev-parse', 'HEAD'), target);
 });
 
+test('graph reset requires exact confirmation and preserves the index in soft mode', async t => {
+    const { root, git, request, reject } = await repositoryFixture(t);
+    await git('commit', '--allow-empty', '-qm', 'Base');
+    const oid = await git('rev-parse', 'HEAD');
+    await writeFile(path.join(root, 'added.txt'), 'added\n');
+    await git('add', 'added.txt');
+    await git('commit', '-qm', 'Add file');
+    const { version } = await request();
+    const prepared = await request('repository/prepare', { action: 'reset-history', version, target: oid, oid, mode: 'soft' });
+    await reject('repository/execute', { preparation: prepared.id }, /confirm/i);
+    const after = await branchResult(request, prepared);
+    assert.equal(after.operation.state, 'succeeded', after.operation.message);
+    assert.equal(after.head.oid, oid);
+    assert.equal(await git('show', ':added.txt'), 'added');
+    const tip = await git('rev-parse', 'ORIG_HEAD');
+    const reset = async (target, mode) => request('repository/prepare', {
+        action: 'reset-history', version: (await request()).version, target, oid: target, mode
+    });
+    await branchResult(request, await reset(oid, 'mixed'));
+    assert.equal(await git('ls-files', 'added.txt'), '');
+    assert.equal(await readFile(path.join(root, 'added.txt'), 'utf8'), 'added\n');
+    await reject('repository/prepare', { action: 'reset-history', version: (await request()).version,
+        target: tip, oid: tip, mode: 'hard' }, /overwrite an untracked/);
+    await branchResult(request, await reset(tip, 'soft'));
+    await git('add', 'added.txt');
+    await writeFile(path.join(root, 'added.txt'), 'dirty');
+    const hard = await reset(oid, 'hard');
+    await writeFile(path.join(root, 'added.txt'), 'newer');
+    await reject('repository/execute', { preparation: hard.id, confirmation: hard.confirmation }, /changed/i);
+    const clean = await branchResult(request, await reset(oid, 'hard'));
+    assert.equal(clean.operation.state, 'succeeded', clean.operation.message);
+    await assert.rejects(readFile(path.join(root, 'added.txt')), { code: 'ENOENT' });
+});
+
+test('graph rebase exposes native conflict recovery in a fresh snapshot', async t => {
+    const { root, git, request, act } = await repositoryFixture(t);
+    await git('config', 'core.autocrlf', 'false');
+    const commit = async text => {
+        await writeFile(path.join(root, 'shared.txt'), text);
+        await git('add', 'shared.txt');
+        await git('commit', '--date=2001-01-01T00:00:00Z', '-qm', text);
+        return git('rev-parse', 'HEAD');
+    };
+    await commit('base');
+    await git('switch', '-qc', 'topic');
+    await commit('topic');
+    await git('switch', '-q', 'main');
+    const oid = await commit('main');
+    await git('switch', '-q', 'topic');
+    const run = async input => branchResult(request, await request('repository/prepare', { ...input, version: (await request()).version }));
+    const stopped = await run({ action: 'rebase', target: 'refs/heads/main', oid, ignoreDate: true });
+    assert.equal(stopped.activeOperation, 'rebase');
+    assert.notEqual(stopped.operation.state, 'succeeded');
+    const reopened = await serveWorkbench(createWorkbench(path.join(root, 'reopened.json'), assert.fail, { projectRoot: root }),
+        assert.fail, { busyCount: () => 0 });
+    t.after(() => reopened.close());
+    const token = (await (await fetch(reopened.url)).text()).match(/name="workbench-token" content="([^"]+)"/)[1];
+    const response = await fetch(new URL('api/repository', reopened.url), { headers: { 'X-Workbench-Token': token } });
+    assert.equal(response.status, 200);
+    assert.deepEqual((await response.json()).recovery.actions, ['abort', 'skip']);
+    await writeFile(path.join(root, 'shared.txt'), 'resolved');
+    await act('stage', ['shared.txt']);
+    const continued = await run({ action: 'continue-operation' });
+    assert.equal(continued.operation.state, 'succeeded', continued.operation.message);
+    assert.equal(continued.activeOperation, null);
+    assert.equal(await git('rev-parse', 'HEAD^'), oid);
+    assert.doesNotMatch(await git('log', '-1', '--format=%aI'), /^2001-/);
+});
+
+test('graph interactive rebase reorders and rewords, then drops a selected commit', async t => {
+    const { root, git, request } = await repositoryFixture(t);
+    await git('commit', '--allow-empty', '-qm', 'Base');
+    const base = await git('rev-parse', 'HEAD');
+    const add = async name => {
+        await writeFile(path.join(root, name), name);
+        await git('add', name);
+        await git('commit', '-qm', name);
+        return git('rev-parse', 'HEAD');
+    };
+    const first = await add('first');
+    const second = await add('second');
+    const prepare = input => request().then(({ version }) => request('repository/prepare', { ...input, version }));
+    const { commits } = await prepare({ action: 'rebase-preview', target: base, oid: base });
+    assert.deepEqual(commits.map(commit => commit.oid), [first, second]);
+    const rewritten = await branchResult(request, await prepare({ action: 'rebase', target: base, oid: base, steps: [
+        { oid: second, operation: 'pick' }, { oid: first, operation: 'reword', message: 'New title\n\nMessage body' }
+    ] }));
+    assert.equal(rewritten.operation.state, 'succeeded', rewritten.operation.message);
+    assert.equal(await git('log', '--format=%s', `${base}..HEAD`), 'New title\nsecond');
+    const oid = await git('rev-parse', 'HEAD^');
+    const dropped = await branchResult(request, await prepare({ action: 'drop-commit', target: oid, oid }));
+    assert.equal(dropped.operation.state, 'succeeded', dropped.operation.message);
+    assert.equal(await git('log', '--format=%s', `${base}..HEAD`), 'New title');
+    assert.equal(await git('ls-tree', '--name-only', 'HEAD'), 'first');
+});
+
 test('graph merge can stop before committing and continue with an explicit message', async t => {
     const { root, git, request } = await repositoryFixture(t);
     await git('commit', '--allow-empty', '-qm', 'Initial');

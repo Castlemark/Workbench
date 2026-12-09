@@ -185,6 +185,19 @@ commit. A commit's menu also offers **Cherry Pick** and **Revert**. For a merge
 commit, choose the parent to use as the baseline. These actions use the same
 dialog layout as **Create Branch**.
 
+History also offers **Rebase** and **Reset** on branch labels and commits, and
+**Drop Commit** on commits. Rebase and drop require a checked-out branch and no
+tracked edits. **Ignore date** gives replayed commits a new author date in a
+non-interactive rebase. For an **Interactive** rebase, reorder the entries,
+choose Pick, Drop, Reword, Squash or Fixup, and enter any new messages before
+confirming. Workbench supports linear plans of up to 100 commits; use Git
+externally for more complex plans.
+
+Reset moves the current branch or detached HEAD to the selected commit.
+**Soft** keeps the index and working files, **Mixed** resets the index but
+keeps working files, and **Hard** replaces the index and tracked working files.
+Review the repository, target and effect before confirming any history rewrite.
+
 If Git stops with conflicts, **Changes** lists the affected files. Resolve them
 outside Workbench, stage the files, then choose **Continue**. **Abort** and,
 when Git supports it, **Skip** require confirmation. The controls reflect the

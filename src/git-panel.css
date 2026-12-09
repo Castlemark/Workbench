@@ -179,10 +179,14 @@
 #git-branch-dialog :is(p, label) { overflow-wrap: anywhere; }
 #git-branch-controls :is(label, input[type="text"]):not([hidden]) { display: block; margin-block: .3rem; max-inline-size: 100%; }
 #git-branch-controls [hidden] { display: none; }
-#git-branch-integration {
+:is(#git-branch-integration, #git-branch-rewrite) {
     --git-action-label-width: min(9em, 40%);
     min-inline-size: 0; margin: var(--branch-dialog-spacing) 0 0; padding: 0; border: 0;
 }
+#git-branch-plan { padding-inline-start: 1.5em; }
+#git-branch-plan li + li { margin-block-start: 12px; }
+#git-branch-plan li > div { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 4px; align-items: center; }
+#git-branch-plan li > span { overflow-wrap: anywhere; }
 #git-branch-integration small { display: block; color: var(--muted); }
 #git-recovery { margin-block: 8px; }
 #git-recovery-status { margin-block: 0 8px; }

@@ -1,6 +1,6 @@
 # 10: Rebase, drop and reset history
 
-Status: ready-for-agent
+Status: claimed
 Blocked by: 09
 
 **What to build:** A user can deliberately rebase or reset a branch and drop a commit, with clear control over history rewriting.

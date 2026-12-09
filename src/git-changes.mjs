@@ -11,6 +11,9 @@ const branchActions = {
     merge: 'Merge',
     'cherry-pick': 'Cherry-pick',
     revert: 'Revert',
+    rebase: 'Rebase',
+    'drop-commit': 'Drop commit',
+    'reset-history': 'Reset history',
     'continue-operation': 'Continue Git operation',
     'abort-operation': 'Abort Git operation',
     'skip-operation': 'Skip current commit'

@@ -39,6 +39,7 @@ export function installGitPanel(request, { onError }) {
     });
     const branches = installBranchActions({
         runAction: changes.runAction,
+        previewRebase: input => request('repository/prepare', input),
         hasCommit: history.hasCommit,
         commitParents: history.commitParents,
         canAct: recovery => layout.isOpen && snapshot?.state === 'available' && !loading && !changes.submitting

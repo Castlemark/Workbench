@@ -151,6 +151,20 @@
                 </label>
                 <label id="git-branch-checkout-field" class="git-action-field"><span>Check out:</span><input id="git-branch-checkout-after" type="checkbox"></label>
                 <label id="git-branch-force-field"><input id="git-branch-force" type="checkbox"> <span id="git-branch-force-label"></span></label>
+                <fieldset id="git-branch-rewrite" hidden>
+                    <legend class="visually-hidden">History rewrite options</legend>
+                    <label id="git-branch-reset-field" class="git-action-field"><span>Mode</span>
+                        <select id="git-branch-reset-mode">
+                            <option value="soft">Soft — keep index and working files</option>
+                            <option value="mixed" selected>Mixed — reset index, keep working files</option>
+                            <option value="hard">Hard — reset index and working files</option>
+                        </select>
+                    </label>
+                    <label id="git-branch-interactive-field" class="git-action-field"><span>Interactive</span><input id="git-branch-interactive" type="checkbox"></label>
+                    <label id="git-branch-ignore-date-field" class="git-action-field"><span>Ignore date</span><input id="git-branch-ignore-date" type="checkbox"></label>
+                    <p id="git-branch-plan-status" role="status" hidden></p>
+                    <ol id="git-branch-plan" aria-label="Rebase plan" hidden></ol>
+                </fieldset>
                 <fieldset id="git-branch-integration" hidden>
                     <legend class="visually-hidden">Git action options</legend>
                     <label id="git-branch-mode-field" class="git-action-field"><span>Merge mode</span>

@@ -442,6 +442,7 @@ export function createRepositoryControl(projectRoot, reportError) {
             }
             const plan = integrationAction ? await planIntegration(input, current, revisionId)
                 : branchAction ? await planBranchAction(input, current, revisionId) : undefined;
+            if (input.action === 'rebase-preview') return { commits: plan.commits };
             const id = randomUUID();
             for (const [key, value] of preparations) {
                 if (Date.now() - value.created > 60000) preparations.delete(key);
@@ -490,7 +491,9 @@ export function createRepositoryControl(projectRoot, reportError) {
             // The lease belongs to the Git process, not the HTTP request that returns this record.
             void runGit(current.checkout, args, undefined, 120000, {
                 input: prepared.plan || prepared.action === 'commit' ? undefined : `${prepared.paths.join('\0')}\0`,
-                env: { GIT_EDITOR: prepared.plan?.noEditor ? 'true' : 'false', GIT_SEQUENCE_EDITOR: 'false',
+                env: { GIT_EDITOR: prepared.plan?.noEditor ? 'true' : 'false',
+                    GIT_SEQUENCE_EDITOR: prepared.plan?.todo ? 'sh -c \'printf "%s" "$WORKBENCH_REBASE_TODO" > "$1"\' --' : 'false',
+                    ...(prepared.plan?.todo && { WORKBENCH_REBASE_TODO: prepared.plan.todo }),
                     ...(prepared.plan && { GIT_NO_LAZY_FETCH: '1' }) }
             }).then(() => {
                 if (prepared.action === 'commit') commitDrafts.delete(current.checkout);
@@ -526,7 +529,14 @@ export function createRepositoryControl(projectRoot, reportError) {
             return { ...record };
         },
         snapshot: async () => {
-            const snapshot = await readSnapshot();
+            // A terminal result must not be paired with Git state sampled before it finished.
+            const before = new Map([...operations].map(([checkout, operation]) => [checkout, `${operation.id}:${operation.state}`]));
+            let snapshot = await readSnapshot();
+            if (snapshot.state === 'available') {
+                const operation = operations.get(snapshot.checkout);
+                if (operation && operation.state !== 'running'
+                    && before.get(snapshot.checkout) !== `${operation.id}:${operation.state}`) snapshot = await readSnapshot();
+            }
             return snapshot.state === 'available' ? { ...snapshot, operation: operations.get(snapshot.checkout) ?? null,
                 commitDraft: commitDrafts.get(snapshot.checkout) ?? '' } : snapshot;
         }
@@ -676,7 +686,7 @@ export function createRepositoryControl(projectRoot, reportError) {
             const [oid, name, symbolicTarget] = record.split(' ');
             return { oid, name, ...(symbolicTarget && { symbolicTarget }) };
         });
-        const operations = [['rebase-merge', 'rebase'], ['rebase-apply', 'rebase'],
+        const operations = [['rebase-merge', 'rebase'], ['rebase-apply/applying', 'am'], ['rebase-apply', 'rebase'],
             ['MERGE_HEAD', 'merge'], ['CHERRY_PICK_HEAD', 'cherry-pick'], ['REVERT_HEAD', 'revert']];
         let activeOperation = null;
         for (const [file, kind] of operations) {
@@ -692,8 +702,11 @@ export function createRepositoryControl(projectRoot, reportError) {
         snapshot.recovery = recoveryFor(snapshot);
         const digest = createHash('sha256').update(JSON.stringify(snapshot));
         if (snapshot.recovery) {
-            for (const file of ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'MERGE_MSG', 'MERGE_MODE',
-                'MERGE_AUTOSTASH', 'ORIG_HEAD', 'sequencer/head', 'sequencer/todo', 'sequencer/opts', 'sequencer/abort-safety']) {
+            for (const file of ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'REBASE_HEAD', 'MERGE_MSG', 'MERGE_MODE',
+                'MERGE_AUTOSTASH', 'ORIG_HEAD', 'sequencer/head', 'sequencer/todo', 'sequencer/opts', 'sequencer/abort-safety',
+                ...(activeOperation === 'rebase' ? ['rebase-merge/git-rebase-todo', 'rebase-merge/onto', 'rebase-merge/orig-head',
+                    'rebase-merge/head-name', 'rebase-apply/onto', 'rebase-apply/orig-head', 'rebase-apply/head-name',
+                    'rebase-apply/next', 'rebase-apply/last'] : [])]) {
                 const state = await open(path.join(gitDirectory, file), 'r').catch(error => {
                     if (error.code !== 'ENOENT') throw error;
                 });
@@ -707,13 +720,19 @@ export function createRepositoryControl(projectRoot, reportError) {
                     const { bytesRead } = await state.read(buffer);
                     requireValue(bytesRead === info.size, 'Git recovery metadata changed while reading. Refresh and retry.', 'STALE_REPOSITORY');
                     digest.update(file).update(buffer.subarray(0, bytesRead));
-                    if (file === 'MERGE_HEAD' || file === 'CHERRY_PICK_HEAD' || file === 'REVERT_HEAD') {
-                        const targets = buffer.toString('utf8', 0, bytesRead).trim().split(/\r?\n/);
+                    const text = buffer.toString('utf8', 0, bytesRead).trim();
+                    if (file === 'MERGE_HEAD' || file === 'CHERRY_PICK_HEAD' || file === 'REVERT_HEAD' || file === 'REBASE_HEAD') {
+                        const targets = text.split(/\r?\n/);
                         if (targets.every(id => /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(id))) snapshot.recovery.targets = targets;
+                    } else if (file.endsWith('/orig-head') && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(text)) {
+                        snapshot.recovery.originalHead = text;
+                    } else if (file.endsWith('/head-name') && text.startsWith('refs/heads/')) {
+                        snapshot.recovery.branch = text.slice('refs/heads/'.length);
                     }
                 } finally {
                     await state.close();
                 }
+                Object.assign(snapshot.recovery, recoveryFor(snapshot));
             }
         }
         digest.update(await runGit(checkout, ['ls-files', '--stage', '-z']));

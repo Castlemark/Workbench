@@ -99,6 +99,7 @@ export async function createGitPanelFixture(desktopWindow, { width = 1400, heigh
             currentBranch: 'main'
         }),
         prepareRepositoryAction: async input => {
+            if (input.action === 'rebase-preview') return { commits: fixture.rebaseCommits };
             fixture.preparedAction = input;
             if (fixture.preparationGate) {
                 fixture.preparationGate.started();

@@ -1,8 +1,10 @@
 import { requireValue } from './errors.mjs';
 import { runGit } from './git.mjs';
 import { conflicted } from './git-status.mjs';
+import { planRewrite, protectLocalFiles, rewriteFields } from './repository-rewrite.mjs';
 
 export const integrationFields = {
+    ...rewriteFields,
     merge: ['target', 'oid', 'mode', 'noCommit', 'message'],
     'cherry-pick': ['target', 'oid', 'mainline', 'noCommit', 'recordOrigin'],
     revert: ['target', 'oid', 'mainline'],
@@ -13,13 +15,15 @@ export const integrationFields = {
 
 export function recoveryFor(snapshot) {
     const kind = snapshot.activeOperation;
-    if (!['merge', 'cherry-pick', 'revert'].includes(kind)) return null;
-    return { actions: [...(snapshot.changes.some(conflicted) ? [] : ['continue']), 'abort',
-        ...(kind === 'merge' ? [] : ['skip'])] };
+    if (!['merge', 'cherry-pick', 'revert', 'rebase'].includes(kind)) return null;
+    const hasConflicts = snapshot.changes.some(conflicted);
+    return { actions: [...(hasConflicts ? [] : ['continue']), 'abort',
+        ...(kind === 'merge' || kind === 'rebase' && !hasConflicts && !snapshot.recovery?.targets?.length ? [] : ['skip'])] };
 }
 
 export async function planIntegration(input, snapshot, commitId) {
     const { action, target, oid, mode = 'normal', noCommit = false, recordOrigin = false, mainline, message } = input;
+    if (Object.hasOwn(rewriteFields, action)) return planRewrite(input, snapshot, commitId);
     const { checkout, activeOperation, changes, head, refs } = snapshot;
     const validMessage = typeof message === 'string' && message.trim() && message.length <= 12000 && !message.includes('\0');
     requireValue(message === undefined || validMessage, 'Enter a nonempty message of at most 12,000 characters.');
@@ -31,12 +35,15 @@ export async function planIntegration(input, snapshot, commitId) {
         requireValue(message === undefined || recovery === 'continue' && activeOperation === 'merge',
             'Only a merge can use a custom recovery message.');
         const targets = snapshot.recovery?.targets?.join(', ');
+        if (activeOperation === 'rebase' && recovery === 'abort' && snapshot.recovery.originalHead) {
+            await protectLocalFiles(checkout, [snapshot.recovery.originalHead]);
+        }
         return {
             args: [...safeGit, ...(recovery === 'continue' && message !== undefined ? ['commit', '-m', message]
                 : [activeOperation, `--${recovery}`])],
             noEditor: true,
             ...(recovery !== 'continue' && { confirmation: confirm(
-                `${recovery === 'abort' ? 'Abort' : 'Skip'} the active ${activeOperation}${targets ? ` (${targets})` : ''} on ${head.branch ?? 'detached HEAD'}? Conflict-resolution changes may be lost.`) })
+                `${recovery === 'abort' ? 'Abort' : 'Skip'} the active ${activeOperation}${targets ? ` (${targets})` : ''} on ${snapshot.recovery?.branch ?? head.branch ?? 'detached HEAD'}? Conflict-resolution changes may be lost.`) })
         };
     }
     requireValue(!activeOperation && head.oid && !changes.some(conflicted),

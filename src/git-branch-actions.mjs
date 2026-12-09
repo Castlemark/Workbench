@@ -1,4 +1,4 @@
-export function installBranchActions({ runAction, canAct, hasCommit, commitParents }) {
+export function installBranchActions({ runAction, previewRebase, canAct, hasCommit, commitParents }) {
     const graph = document.querySelector('#git-history');
     const menu = document.querySelector('#git-branch-menu');
     const dialog = document.querySelector('#git-branch-dialog');
@@ -11,7 +11,10 @@ export function installBranchActions({ runAction, canAct, hasCommit, commitParen
     const submit = field('submit');
     const confirm = field('confirm');
     const recovery = document.querySelector('#git-recovery');
-    const verbs = { merge: 'Merge', 'cherry-pick': 'Cherry Pick', revert: 'Revert' };
+    const verbs = { merge: 'Merge', 'cherry-pick': 'Cherry Pick', revert: 'Revert',
+        rebase: 'Rebase', 'reset-history': 'Reset', 'drop-commit': 'Drop' };
+    const rewriteLabels = { rebase: 'Rebase Current Branch onto This Target…',
+        'reset-history': 'Reset Current Branch to This Target…', 'drop-commit': 'Drop Commit…' };
     const integrationAction = action => Object.hasOwn(verbs, action);
     let snapshot, active, awaiting, menuRow;
     graph.setAttribute('data-branch-actions', '');
@@ -33,16 +36,18 @@ export function installBranchActions({ runAction, canAct, hasCommit, commitParen
     const close = () => { hideMenu(); closeDialog(); };
     const findRef = (target, oid) => snapshot?.refs?.find(ref =>
         ref.name === target && ref.oid === oid && !ref.symbolicTarget);
-    const valid = ({ target, oid, ref, recovery }) => recovery ? snapshot?.recovery?.actions.includes(recovery)
-        : hasCommit(oid) && (!ref || Boolean(findRef(target, oid)));
+    const destinationKey = () => JSON.stringify([snapshot?.checkout, snapshot?.head]);
+    const valid = ({ target, oid, ref, recovery, destination }) => recovery ? snapshot?.recovery?.actions.includes(recovery)
+        : hasCommit(oid) && (!ref || Boolean(findRef(target, oid))) && (!destination || destination === destinationKey());
 
     function actionsFor(row, ref) {
         const oid = row.dataset.commit;
         if (!ref) return [
             { action: 'create-branch', label: 'Create Branch…', target: oid, oid, nameLabel: 'Name:' },
             { action: 'checkout-commit', label: 'Checkout…', target: oid, oid },
-            ...Object.entries(verbs).map(([action, label]) => ({ action, target: oid, oid,
-                label: action === 'merge' ? 'Merge into Current Branch…' : `${label}…` }))
+            ...Object.entries(verbs).filter(([action]) => !['rebase', 'drop-commit'].includes(action)
+                || snapshot.head.kind === 'branch').map(([action, label]) => ({ action, target: oid, oid,
+                label: rewriteLabels[action] ?? (action === 'merge' ? 'Merge into Current Branch…' : `${label}…`) }))
         ];
         if (!findRef(ref, oid)) return [];
         const local = ref.startsWith('refs/heads/');
@@ -50,6 +55,8 @@ export function installBranchActions({ runAction, canAct, hasCommit, commitParen
         const target = { target: ref, oid, ref: true };
         return [
             ...(!current ? [{ ...target, action: 'merge', label: 'Merge into Current Branch…' }] : []),
+            ...(!current && snapshot.head.kind === 'branch' ? [{ ...target, action: 'rebase', label: rewriteLabels.rebase }] : []),
+            { ...target, action: 'reset-history', label: rewriteLabels['reset-history'] },
             ...(!current ? [{ ...target, action: 'checkout-branch', label: local ? 'Checkout Branch' : 'Checkout Branch…',
                 ...(local ? {} : { nameLabel: 'Local tracking branch name', initialName: ref.split('/').slice(3).join('/') }) }] : []),
             ...(local ? [{ ...target, action: 'rename-branch', label: 'Rename Branch…', nameLabel: 'New branch name' }] : []),
@@ -96,11 +103,14 @@ export function installBranchActions({ runAction, canAct, hasCommit, commitParen
             || integrationAction(action.action) || Boolean(action.recovery));
         field('name-field').classList.toggle('git-action-field', action.action === 'create-branch');
         if (integrationAction(action.action) || action.recovery) {
-            heading.textContent = action.label.replace(/…$/, '');
+            heading.textContent = rewriteLabels[action.action] ? verbs[action.action] : action.label.replace(/…$/, '');
             target.hidden = false;
             const source = action.ref ? action.target : action.oid?.slice(0, 8);
+            const destination = snapshot.head.branch ?? 'detached HEAD';
             target.textContent = action.recovery ? `${snapshot.activeOperation} in ${snapshot.checkout}`
-                : `${verbs[action.action]} ${source} ${action.action === 'merge' ? 'into' : 'on'} ${snapshot.head.branch ?? 'detached HEAD'}?`;
+                : action.action === 'rebase' ? `Rebase ${destination} onto ${source}?`
+                    : action.action === 'reset-history' ? `Reset ${destination} to ${source}?`
+                        : `${verbs[action.action]} ${source} ${action.action === 'merge' ? 'into' : 'on'} ${destination}?`;
             return;
         }
         target.hidden = isCommit;
@@ -131,7 +141,7 @@ export function installBranchActions({ runAction, canAct, hasCommit, commitParen
     function openAction(row, action) {
         if (!canAct(action.recovery) || !valid(action)) { hideMenu(); return; }
         hideMenu();
-        active = { ...action, row };
+        active = { ...action, row, ...(Object.hasOwn(rewriteLabels, action.action) && { destination: destinationKey() }) };
         if (action.action === 'checkout-branch' && !action.nameLabel) {
             execute(active);
             return;
@@ -159,17 +169,88 @@ export function installBranchActions({ runAction, canAct, hasCommit, commitParen
         field('mainline-field').hidden = parents.length < 2;
         field('mainline').replaceChildren(...parents.map((oid, index) => new Option(`${index + 1}: ${oid.slice(0, 8)}`, index + 1)));
         field('message').value = '';
+        field('rewrite').hidden = !['rebase', 'reset-history'].includes(action.action);
+        field('reset-field').hidden = action.action !== 'reset-history';
+        field('reset-mode').value = 'mixed';
+        field('interactive-field').hidden = field('ignore-date-field').hidden = action.action !== 'rebase';
+        field('interactive').checked = field('ignore-date').checked = false;
+        field('plan-status').hidden = field('plan').hidden = true;
+        field('plan').replaceChildren();
         updateIntegrationOptions();
         message.hidden = confirm.hidden = true;
         submit.hidden = false;
         submit.disabled = false;
-        submit.textContent = integrating ? `Yes, ${verbs[action.action].toLowerCase()}`
+        submit.textContent = rewriteLabels[action.action] ? `Review ${verbs[action.action].toLowerCase()}`
+            : integrating ? `Yes, ${verbs[action.action].toLowerCase()}`
             : action.action === 'checkout-commit' ? 'Yes, checkout'
             : action.action === 'delete-branch' ? 'Review deletion' : action.label.replace(/…$/, '');
         updateName();
         dialog.showModal();
         (action.nameLabel ? name : field('cancel')).focus();
         if (action.action === 'delete-branch' && !action.forceLabel) execute(active);
+    }
+
+    function renderPlan(commits) {
+        const list = field('plan');
+        for (const { oid, subject } of commits) {
+            const row = document.createElement('li');
+            row.dataset.oid = oid;
+            const label = document.createElement('span');
+            label.textContent = `${oid.slice(0, 8)} ${subject}`;
+            const controls = document.createElement('div');
+            const select = document.createElement('select');
+            select.setAttribute('aria-label', `Action for ${label.textContent}`);
+            select.replaceChildren(...['pick', 'drop', 'reword', 'squash', 'fixup'].map(value => new Option(value, value)));
+            const text = document.createElement('textarea');
+            text.hidden = true;
+            text.rows = 2;
+            text.maxLength = 12000;
+            text.setAttribute('aria-label', `New commit message for ${label.textContent}`);
+            select.onchange = () => { text.hidden = !['reword', 'squash'].includes(select.value); text.required = !text.hidden; };
+            controls.append(select);
+            for (const [direction, symbol] of [['up', '↑'], ['down', '↓']]) {
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.className = 'quiet';
+                button.textContent = symbol;
+                button.setAttribute('aria-label', `Move ${label.textContent} ${direction}`);
+                button.onclick = () => {
+                    const sibling = direction === 'up' ? row.previousElementSibling : row.nextElementSibling;
+                    if (!sibling) return;
+                    if (direction === 'up') sibling.before(row);
+                    else sibling.after(row);
+                    button.focus();
+                };
+                controls.append(button);
+            }
+            row.append(label, controls, text);
+            list.append(row);
+        }
+    }
+
+    async function toggleInteractive() {
+        const opened = active;
+        field('ignore-date-field').hidden = field('interactive').checked;
+        field('plan').hidden = field('plan-status').hidden = true;
+        field('plan').replaceChildren();
+        const token = Symbol();
+        opened.planRequest = token;
+        submit.disabled = field('interactive').checked;
+        if (!submit.disabled) return;
+        const note = field('plan-status');
+        note.hidden = false;
+        note.textContent = 'Loading rebase plan…';
+        try {
+            const { commits } = await previewRebase({ action: 'rebase-preview', target: opened.target,
+                oid: opened.oid, version: snapshot.version });
+            if (active !== opened || opened.planRequest !== token) return;
+            renderPlan(commits);
+            field('plan').hidden = false;
+            note.hidden = true;
+            submit.disabled = false;
+        } catch (error) {
+            if (active === opened && opened.planRequest === token) note.textContent = error.message;
+        }
     }
 
     function updateIntegrationOptions() {
@@ -188,6 +269,14 @@ export function installBranchActions({ runAction, canAct, hasCommit, commitParen
         const input = { action, ...(target !== undefined && { target }),
             ...(integrationAction(action) && { oid: opened.oid }),
             ...(action === 'merge' && { mode: field('mode').value }),
+            ...(action === 'reset-history' && { mode: field('reset-mode').value }),
+            ...(action === 'rebase' && (field('interactive').checked
+                ? { steps: [...field('plan').children].map(row => {
+                    const operation = row.querySelector('select').value;
+                    const text = row.querySelector('textarea');
+                    return { oid: row.dataset.oid, operation, ...(!text.hidden && { message: text.value }) };
+                }) }
+                : { ignoreDate: field('ignore-date').checked })),
             ...(!field('integration').hidden && !field('no-commit-field').hidden && field('no-commit').checked && { noCommit: true }),
             ...(action === 'cherry-pick' && field('origin').checked && { recordOrigin: true }),
             ...(!field('integration').hidden && !field('mainline-field').hidden && { mainline: Number(field('mainline').value) }),
@@ -263,6 +352,7 @@ export function installBranchActions({ runAction, canAct, hasCommit, commitParen
     });
     name.addEventListener('input', updateName);
     field('mode').addEventListener('change', updateIntegrationOptions);
+    field('interactive').addEventListener('change', () => { if (active?.action === 'rebase') void toggleInteractive(); });
     field('no-commit').addEventListener('change', updateIntegrationOptions);
     recovery.addEventListener('click', event => {
         const button = event.target.closest('[data-recovery]');
