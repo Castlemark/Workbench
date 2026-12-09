@@ -3687,6 +3687,22 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
     await until(`!document.querySelector('#subagent-preview:popover-open') && document.querySelector('#chat-dialog').open`);
     emit('user.message', { content: 'Continue again.' }, undefined, 'resumed-agent');
     await activeDelegates(1, ['Subagent']);
+    emit('tool.execution_start', { toolCallId: 'stale-read', toolName: 'read_agent',
+        title: 'Reading from subagent', targetAgentId: 'resumed-agent' });
+    emit('tool.execution_complete', { toolCallId: 'stale-read', success: true,
+        agentStatus: { agentId: 'resumed-agent', status: 'idle', requestedAt: '2020-01-01T00:00:00Z' } });
+    await until(`document.querySelector('#chat-log').textContent.includes('Reading from subagent')`);
+    await activeDelegates(1, ['Subagent']);
+    emit('tool.execution_start', { toolCallId: 'read-resumed', toolName: 'read_agent',
+        title: 'Reading from subagent', targetAgentId: 'resumed-agent' });
+    emit('tool.execution_complete', { toolCallId: 'read-resumed', success: true,
+        agentStatus: { agentId: 'resumed-agent', status: 'idle', requestedAt: new Date().toISOString() } });
+    await activeDelegates(0, []);
+    await contents.executeJavaScript(`document.querySelector('#chat-close').click()`);
+    await open();
+    await activeDelegates(0, []);
+    emit('user.message', { content: 'Continue again after idle.' }, undefined, 'resumed-agent');
+    await activeDelegates(1, ['Subagent']);
     emit('session.idle', {});
     await activeDelegates(1, ['Subagent']);
     await contents.executeJavaScript(`document.querySelector('#chat-close').click()`);

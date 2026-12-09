@@ -4608,6 +4608,26 @@ test('subagent communication summaries retain the target and distinguish reads f
     assert.equal(write.summary, 'Please continue.');
 });
 
+test('a resumed subagent read result carries its explicit idle status into live and replayed transcript events', () => {
+    for (const normalize of [eventNormalizer(), replayNormalizer()]) {
+        const read = (detailedContent, success = true) => {
+            normalize({ type: 'tool.execution_start', timestamp: '2026-12-09T11:33:40.993Z', data: {
+                toolCallId: 'read', toolName: 'read_agent', arguments: { agent_id: 'agent-a' }
+            } });
+            return normalize({ type: 'tool.execution_complete', timestamp: '2026-12-09T11:33:45.276Z', data: {
+                toolCallId: 'read', success, result: { detailedContent }
+            } }).data.agentStatus;
+        };
+        for (const status of ['idle', 'completed', 'failed']) {
+            assert.deepEqual(read(`<agent agent-a ${status}>`), { agentId: 'agent-a', status,
+                requestedAt: '2026-12-09T11:33:40.993Z' });
+        }
+        assert.equal(read('<agent agent-a running>'), undefined);
+        assert.equal(read('<agent agent-b idle>'), undefined);
+        assert.equal(read('<agent agent-a idle>', false), undefined);
+    }
+});
+
 test('subagent chat retains scoped prompts, summaries, bounded replies, and tool results', () => {
     const prompt = normalizeEvent({ type: 'user.message', agentId: 'sub', data: { content: 'Check the patch' } });
     assert.equal(prompt.agentId, 'sub');

@@ -260,6 +260,7 @@ export function replayable({ type, data }) {
 export function eventNormalizer(fusionRoutingIds, media) {
     const commands = new Map();
     const calls = new Map();
+    const agentReads = new Map();
     return event => {
         const normalized = normalizeEvent(event, fusionRoutingIds);
         const { type, data } = event;
@@ -271,11 +272,24 @@ export function eventNormalizer(fusionRoutingIds, media) {
                 if (typeof args.shellId === 'string') commands.set(args.shellId, command);
             } else if (normalized && toolName === 'read_powershell') {
                 normalized.data.summary = commands.get(args?.shellId) ?? '';
+            } else if (!event.agentId && !data.parentToolCallId && toolName === 'read_agent'
+                && typeof args?.agent_id === 'string' && Number.isFinite(Date.parse(event.timestamp))) {
+                agentReads.set(toolCallId, { agentId: args.agent_id, requestedAt: event.timestamp });
             }
-        } else if (type === 'tool.execution_complete' && calls.has(data.toolCallId)) {
-            const shellId = data.result?.structuredContent?.shellId;
-            if (typeof shellId === 'string') commands.set(shellId, calls.get(data.toolCallId));
-            calls.delete(data.toolCallId);
+        } else if (type === 'tool.execution_complete') {
+            if (calls.has(data.toolCallId)) {
+                const shellId = data.result?.structuredContent?.shellId;
+                if (typeof shellId === 'string') commands.set(shellId, calls.get(data.toolCallId));
+                calls.delete(data.toolCallId);
+            }
+            const read = !event.agentId && !data.parentToolCallId && agentReads.get(data.toolCallId);
+            if (read) {
+                agentReads.delete(data.toolCallId);
+                const status = /^<agent (\S+) (idle|completed|failed)>$/.exec(data.result?.detailedContent ?? '');
+                if (normalized && data.success && status?.[1] === read.agentId) {
+                    normalized.data.agentStatus = { ...read, status: status[2] };
+                }
+            }
         }
         if (media && type === 'session.binary_asset' && data.type === 'image' && typeof data.assetId === 'string') {
             media.attachment(data);

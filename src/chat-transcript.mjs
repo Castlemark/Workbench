@@ -716,10 +716,7 @@ export function createTranscriptRenderer({ log, summaryIcon, delegation, loadMed
                             const agent = agents.byId.get(event.data.agentId);
                             if (!['agent_idle', 'agent_completed'].includes(event.data.kind)
                                 || !agent || agent.state !== 'running' || !agent.resumed) return false;
-                            agent.state = event.data.status === 'failed' ? 'failed' : 'done';
-                            agent.durationMs = Math.max(0, (Date.parse(event.timestamp) || Date.now()) - agent.startedAt);
-                            renderSubagent(agent, target);
-                            renderSubagentLaunch(agent, target, event.timestamp);
+                            finishResumedAgent(agent, event.data.status, event.timestamp, target);
                             return true;
                         }
                     }
@@ -766,6 +763,12 @@ export function createTranscriptRenderer({ log, summaryIcon, delegation, loadMed
             const row = transcript.tools.get(data.toolCallId);
             if (!row) return true;
             finishToolRow(row, data, timestamp);
+            const observed = data.agentStatus;
+            const observedAgent = observed && agentsById?.get(observed.agentId);
+            if (observedAgent?.state === 'running' && observedAgent.resumed
+                && Date.parse(observed.requestedAt) >= observedAgent.startedAt) {
+                finishResumedAgent(observedAgent, observed.status, timestamp, target);
+            }
             const agent = dispatches?.get(data.toolCallId);
             if (agent) {
                 const childLog = agent.transcript.log;
@@ -780,6 +783,13 @@ export function createTranscriptRenderer({ log, summaryIcon, delegation, loadMed
             return renderMessageEvent(event, transcript, transcript.resumePrompt);
         }
         return true;
+    }
+
+    function finishResumedAgent(agent, status, timestamp, target) {
+        agent.state = status === 'failed' ? 'failed' : 'done';
+        agent.durationMs = Math.max(0, (Date.parse(timestamp) || Date.now()) - agent.startedAt);
+        renderSubagent(agent, target);
+        renderSubagentLaunch(agent, target, timestamp);
     }
 
     function renderSubagentEvent({ type, data, timestamp, agentId }, transcript, { byCallId, byId }) {

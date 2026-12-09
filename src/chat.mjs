@@ -1757,6 +1757,7 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
                     target.renderEvent(event);
                     if (event.type === 'user.message') syncWorkingIndicator();
                 }
+                if (mainEvent && event.type === 'tool.execution_complete' && data.agentStatus) syncWorkingIndicator();
                 if (mainEvent && event.type === 'tool.execution_complete' && data.turnDiff) renderTurnDiff(turnDiff, data.turnDiff);
                 break;
             }
