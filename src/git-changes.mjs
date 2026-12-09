@@ -12,7 +12,8 @@ const branchActions = {
     'cherry-pick': 'Cherry-pick',
     revert: 'Revert',
     rebase: 'Rebase',
-    'stash-save': 'Stash changes',
+    'stash-staged': 'Stash staged changes',
+    'stash-unstaged': 'Stash unstaged changes',
     'stash-apply': 'Apply stash',
     'stash-pop': 'Pop stash',
     'stash-drop': 'Drop stash',
@@ -60,11 +61,16 @@ export function installGitChanges(request, { onSelect, onComplete, onBusyChange,
         unstageAll.disabled = !available || busy || !files.some(canUnstage);
         commit.disabled = !available || busy || !message.value.trim() || !files.some(staged)
             || files.some(conflicted) || Boolean(snapshot?.activeOperation);
+        for (const button of section.querySelectorAll('.git-stash-scope')) {
+            const eligible = button.dataset.gitAction === 'stash-staged' ? staged : unstaged;
+            button.disabled = !available || busy || !snapshot.head?.oid || !files.some(eligible)
+                || files.some(conflicted) || Boolean(snapshot.activeOperation);
+        }
         const progress = submitting ?? (snapshot?.operation?.state === 'running' ? snapshot.operation : undefined);
         for (const button of section.querySelectorAll('button')) {
             const action = button.dataset.gitAction;
             const active = Boolean(progress && action === progress.action && (
-                action === 'commit' || action === 'push' || action === 'pull'
+                action === 'commit' || action === 'push' || action === 'pull' || button.matches('.git-stash-scope')
                 || (progress.scope === 'all' ? !button.dataset.path : progress.paths?.includes(button.dataset.path))));
             button.toggleAttribute('data-git-progress', active);
             if (active) button.setAttribute('aria-busy', 'true');

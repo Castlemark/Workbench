@@ -5,6 +5,21 @@ export async function runChangesActions(desktopWindow) {
     const fixture = await createGitPanelFixture(desktopWindow);
     try {
         await fixture.openPanel();
+        const stashSelector = scope => `.git-changes-heading:has(#git-${scope}-group) [data-git-action="stash-${scope}"]`;
+        for (const scope of ['staged', 'unstaged']) {
+            const selector = JSON.stringify(stashSelector(scope));
+            assert.ok(await fixture.evaluate(`document.querySelector(${selector})?.querySelector('svg')`));
+            fixture.response = { ...fixture.response, operation: { id: `fixture-stash-${scope}`, action: `stash-${scope}`, state: 'running' } };
+            await fixture.evaluate(`document.querySelector('#git-refresh').click()`);
+            await fixture.until(`document.querySelector(${selector}).getAttribute('aria-busy') === 'true'`);
+            assert.equal(await fixture.evaluate(`document.querySelector(${selector} + ' svg').getAnimations().length`), 0);
+            await fixture.evaluate(`document.documentElement.dataset.motionPreference = 'system'`);
+            await fixture.until(`document.querySelector(${selector} + ' svg').getAnimations().length > 0`);
+            await fixture.evaluate(`document.documentElement.dataset.motionPreference = 'reduce'`);
+            fixture.response = { ...fixture.response, operation: undefined };
+            await fixture.evaluate(`document.querySelector('#git-refresh').click()`);
+            await fixture.until(`!document.querySelector(${selector}).hasAttribute('data-git-progress')`);
+        }
         assert.ok(await fixture.evaluate(`(() => {
             let previous = document.querySelector('#git-commit').getBoundingClientRect();
             return ['pull', 'push'].every(action => {
@@ -48,6 +63,13 @@ export async function runChangesActions(desktopWindow) {
         fixture.response = { ...fixture.response, version: 'long-filename', changes: [{ index: 'M', worktree: 'M', path: longName }] };
         await fixture.evaluate(`document.querySelector('#git-refresh').click()`);
         await fixture.until(`document.querySelector('#git-unstaged .git-change-label')?.textContent.includes('long-file-name')`);
+        for (const scope of ['staged', 'unstaged']) {
+            await fixture.evaluate(`document.querySelector(${JSON.stringify(stashSelector(scope))}).click()`);
+            assert.ok(await fixture.evaluate(`document.querySelector('#git-branch-dialog').open`));
+            assert.equal(await fixture.evaluate(`document.querySelector('#git-branch-stash-untracked-field').hidden`), scope === 'staged');
+            assert.equal(await fixture.evaluate(`document.querySelector('#git-branch-stash-untracked').checked`), false);
+            await fixture.evaluate(`document.querySelector('#git-branch-cancel').click()`);
+        }
         assert.ok(await fixture.evaluate(`['#git-staged', '#git-unstaged'].every(selector => {
             const label = document.querySelector(selector + ' .git-change-label');
             const name = label.querySelector('.git-tree-name');
@@ -81,6 +103,30 @@ export async function runChangesActions(desktopWindow) {
         fixture.contents.debugger.attach('1.3');
         await fixture.contents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 0, y: 0 });
         await fixture.evaluate(`document.activeElement?.blur()`);
+        await fixture.until(`[...document.querySelectorAll('.git-stash-scope')].every(button => {
+            const style = getComputedStyle(button);
+            return style.opacity === '0' && style.pointerEvents === 'none';
+        })`);
+        for (const scope of ['staged', 'unstaged']) {
+            const selector = JSON.stringify(stashSelector(scope));
+            const point = await fixture.evaluate(`(() => {
+                const { left, top, height } = document.querySelector('#git-${scope}-group > summary').getBoundingClientRect();
+                return { x: left + 8, y: top + height / 2 };
+            })()`);
+            await fixture.contents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point });
+            await fixture.until(`getComputedStyle(document.querySelector(${selector})).opacity === '1'`);
+            assert.ok(await fixture.evaluate(`(() => {
+                const button = document.querySelector(${selector});
+                const box = button.getBoundingClientRect();
+                const icon = button.querySelector('svg').getBoundingClientRect();
+                return Math.abs(box.left + box.width / 2 - icon.left - icon.width / 2) < 1
+                    && Math.abs(box.top + box.height / 2 - icon.top - icon.height / 2) < 1;
+            })()`), 'The stash icon is centered on both axes');
+        }
+        await fixture.contents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 0, y: 0 });
+        await fixture.evaluate(`document.querySelector('#git-staged-group > summary').focus()`);
+        await fixture.until(`getComputedStyle(document.querySelector(${JSON.stringify(stashSelector('staged'))})).opacity === '1'`);
+        await fixture.evaluate(`document.activeElement.blur()`);
         assert.ok(await fixture.evaluate(`matchMedia('(hover: hover) and (pointer: fine)').matches`));
         assert.ok(await fixture.evaluate(`[...document.querySelectorAll(${JSON.stringify(rowActions)})]
             .every(actions => getComputedStyle(actions).opacity === '0' && getComputedStyle(actions).pointerEvents === 'none')`),

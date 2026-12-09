@@ -5,7 +5,6 @@ import { installGitChanges } from './git-changes.mjs';
 import { installGitPanelLayout } from './git-panel-layout.mjs';
 import { createGitPanelRefresh } from './git-panel-refresh.mjs';
 import { installBranchActions } from './git-branch-actions.mjs';
-import { conflicted } from './git-status.mjs';
 
 export function installGitPanel(request, { onError }) {
     const panel = document.querySelector('#git-panel');
@@ -14,7 +13,6 @@ export function installGitPanel(request, { onError }) {
     const browseToggle = document.querySelector('#git-browse-toggle');
     const status = document.querySelector('#git-status');
     const details = document.querySelector('#git-details');
-    const stashSave = document.querySelector('#git-stash-save');
     const branchName = document.querySelector('#project-branch-name');
     const history = installGitHistory(request);
     let snapshot;
@@ -81,9 +79,6 @@ export function installGitPanel(request, { onError }) {
     function updateActions() {
         refresh.disabled = loading || changes.submitting;
         browseToggle.disabled = snapshot?.state !== 'available';
-        stashSave.disabled = loading || changes.submitting || !snapshot?.head?.oid
-            || !snapshot.changes.length || Boolean(snapshot.activeOperation) || snapshot.operation?.state === 'running'
-            || snapshot.changes.some(conflicted);
     }
 
     function applySnapshot(next, { background }) {

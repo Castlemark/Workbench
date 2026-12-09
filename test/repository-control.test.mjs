@@ -80,7 +80,7 @@ test('stash creation saves tracked edits and optionally includes untracked files
     await writeFile(path.join(root, 'tracked'), 'edit');
     await writeFile(path.join(root, 'new'), 'untracked');
     const save = async (message, includeUntracked) => branchResult(request, await request('repository/prepare',
-        { action: 'stash-save', version: (await request()).version, message, includeUntracked }));
+        { action: 'stash-unstaged', version: (await request()).version, message, includeUntracked }));
     const first = await save('Tracked only', false);
     assert.equal(first.operation.state, 'succeeded', first.operation.message);
     assert.equal(await readFile(path.join(root, 'new'), 'utf8'), 'untracked');
@@ -93,6 +93,44 @@ test('stash creation saves tracked edits and optionally includes untracked files
     const oid = second.stashes[0].oid;
     const details = await request(`repository/revision?view=annotations&oid=${oid}`);
     assert.equal(details.stashChanges.find(group => group.files.some(file => file.path === 'new')).to, await git('rev-parse', `${oid}^3`));
+});
+
+test('stash shortcuts save only the selected side, including mixed files', async t => {
+    const { root, git, request } = await repositoryFixture(t);
+    const write = (name, value) => writeFile(path.join(root, name), `${value}\n`);
+    await write('mixed', 'base');
+    await write('other-tracked', 'original');
+    await git('add', 'mixed', 'other-tracked');
+    await git('commit', '-qm', 'Base');
+    await write('mixed', 'staged');
+    await git('add', 'mixed');
+    await write('mixed', 'unstaged');
+    await write('new', 'untracked');
+    const run = async input => branchResult(request, await request('repository/prepare',
+        { version: (await request()).version, ...input }));
+    const saved = await run({ action: 'stash-unstaged', message: 'Working edits', includeUntracked: true });
+    assert.equal(saved.operation.state, 'succeeded', saved.operation.message);
+    const { oid, name: target } = saved.stashes[0];
+    assert.equal(await git('show', `${oid}^1:mixed`), 'staged');
+    assert.equal(await git('show', `${oid}^2:mixed`), 'staged');
+    assert.equal(await git('show', `${oid}:mixed`), 'unstaged');
+    assert.equal(await git('show', `${oid}^3:new`), 'untracked');
+    assert.equal(await git('show', ':mixed'), 'staged');
+    assert.equal((await readFile(path.join(root, 'mixed'), 'utf8')).trim(), 'staged');
+    await assert.rejects(readFile(path.join(root, 'new')), { code: 'ENOENT' });
+    const applied = await run({ action: 'stash-apply', oid, target, restoreIndex: true });
+    assert.equal(applied.operation.state, 'succeeded', applied.operation.message);
+    assert.equal((await readFile(path.join(root, 'mixed'), 'utf8')).trim(), 'unstaged');
+    await git('restore', '--worktree', 'mixed');
+    await write('other-tracked', 'leave this edit');
+    await write('other', 'still untracked');
+    const staged = await run({ action: 'stash-staged', message: 'Index edits' });
+    assert.equal(staged.operation.state, 'succeeded', staged.operation.message);
+    assert.equal(await git('show', `${staged.stashes[0].oid}:mixed`), 'staged');
+    assert.equal(await git('show', `${staged.stashes[0].oid}:other-tracked`), 'original');
+    assert.equal(await git('show', ':mixed'), 'base');
+    assert.equal((await readFile(path.join(root, 'other-tracked'), 'utf8')).trim(), 'leave this edit');
+    assert.equal((await readFile(path.join(root, 'other'), 'utf8')).trim(), 'still untracked');
 });
 
 test('stash apply restores the index, conflicted pop keeps the stash, and branch from stash consumes it', async t => {

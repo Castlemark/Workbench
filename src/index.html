@@ -64,7 +64,6 @@
                                 <input id="git-message" type="text" maxlength="12000" aria-label="Commit message" placeholder="Commit message">
                                 <div class="git-commit-actions" role="group" aria-label="Commit and synchronize">
                                     <button id="git-commit" type="submit" class="primary" disabled>Commit staged</button>
-                                    <button id="git-stash-save" type="button" class="quiet" disabled>Stash…</button>
                                     <div class="git-network-actions">
                                         <button id="git-pull" class="quiet symbol-button" type="button" disabled data-not-available aria-label="Pull (not yet available)" title="Pull is not yet available">
                                             <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v9M4.5 7.5 8 11l3.5-3.5M3 14h10"/></svg>
@@ -80,6 +79,9 @@
                                     <summary>Staged <span id="git-staged-count" class="git-change-count">0</span></summary>
                                     <ul id="git-staged" class="git-file-list"></ul>
                                 </details>
+                                <button class="quiet symbol-button git-stash-scope" data-git-action="stash-staged" type="button" aria-label="Stash staged changes" title="Stash Staged Changes..." disabled>
+                                    <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v8m-3-3 3 3 3-3M2.5 8.5v5h11v-5"/></svg>
+                                </button>
                                 <button id="git-unstage-all" class="quiet symbol-button" type="button" aria-label="Unstage all" title="Unstage all"><span class="symbol-icon symbol-minus" aria-hidden="true">&minus;</span></button>
                             </div>
                             <div class="git-changes-heading">
@@ -87,6 +89,9 @@
                                     <summary>Unstaged <span id="git-unstaged-count" class="git-change-count">0</span></summary>
                                     <ul id="git-unstaged" class="git-file-list"></ul>
                                 </details>
+                                <button class="quiet symbol-button git-stash-scope" data-git-action="stash-unstaged" type="button" aria-label="Stash unstaged changes" title="Stash Unstaged Changes..." disabled>
+                                    <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v8m-3-3 3 3 3-3M2.5 8.5v5h11v-5"/></svg>
+                                </button>
                                 <button id="git-stage-all" class="quiet symbol-button" type="button" aria-label="Stage all" title="Stage all"><span class="symbol-icon" aria-hidden="true">+</span></button>
                             </div>
                         </details>

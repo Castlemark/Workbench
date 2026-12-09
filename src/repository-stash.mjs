@@ -2,9 +2,13 @@ import { requireValue } from './errors.mjs';
 import { conflicted } from './git-status.mjs';
 import { runGit } from './git.mjs';
 import { branchName } from './repository-branches.mjs';
+import { lstat, mkdtemp, rm, rmdir, unlink } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 
 export const stashFields = {
-    'stash-save': ['message', 'includeUntracked'],
+    'stash-staged': ['message'],
+    'stash-unstaged': ['message', 'includeUntracked'],
     'stash-apply': ['target', 'oid', 'restoreIndex'],
     'stash-pop': ['target', 'oid', 'restoreIndex'],
     'stash-drop': ['target', 'oid'],
@@ -31,14 +35,77 @@ export async function planStash(input, snapshot, revisionId) {
     const { checkout, head, changes, stashes } = snapshot;
     const args = ['-c', 'submodule.recurse=false', '-c', 'rerere.enabled=false', 'stash'];
     requireValue(!snapshot.activeOperation && !changes.some(conflicted), 'Resolve the current Git operation or conflicts first.');
-    if (action === 'stash-save') {
+    if (action === 'stash-staged' || action === 'stash-unstaged') {
         requireValue(typeof includeUntracked === 'boolean' && typeof message === 'string'
             && message.length <= 12000 && !message.includes('\0'), 'Enter a valid stash message and options.');
-        requireValue(head.oid && changes.some(change => includeUntracked || change.index !== '?'),
+        const staged = action === 'stash-staged';
+        const unstaged = action === 'stash-unstaged';
+        const eligible = changes.filter(({ index, worktree }) => index === '?' ? includeUntracked
+            : staged ? index !== ' ' : worktree !== ' ');
+        requireValue(head.oid && eligible.length,
             'No eligible changes to stash, or the repository has no initial commit.');
-        return { args: [...args, 'push', ...(includeUntracked ? ['--include-untracked'] : []),
-            ...(message.trim() ? ['-m', message.trim()] : [])], stashEffect: 'save' };
+        const label = message.trim();
+        if (unstaged && changes.some(({ index }) => index !== '?' && index !== ' ')) {
+            return { stashEffect: 'save', unstagedStash: { message: label || 'Unstaged Changes',
+                tracked: eligible.filter(change => change.index !== '?').map(change => change.path),
+                untracked: eligible.filter(change => change.index === '?').map(change => change.path) } };
+        }
+        return { args: [...args, 'push', ...(staged ? ['--staged'] : []), ...(includeUntracked ? ['--include-untracked'] : []),
+            ...(label ? ['-m', label] : [])], stashEffect: 'save' };
     }
+
+    return planSavedStash(snapshot, { action, target, oid, name, restoreIndex }, revisionId, args);
+}
+
+export async function saveUnstagedStash(checkout, { message, tracked, untracked }, assertFresh) {
+    const directory = await mkdtemp(path.join(os.tmpdir(), 'workbench-stash-index-'));
+    const indexFile = path.join(directory, 'index');
+    const run = (args, options) => runGit(checkout, args, undefined, 120000, options);
+    const isolated = (args, input) => run(args, { env: { GIT_INDEX_FILE: indexFile }, input });
+    const oid = async result => (await result).trim();
+    const commit = (tree, parents, subject) => oid(run(['commit-tree', tree,
+        ...parents.flatMap(parent => ['-p', parent]), '-F', '-'], { input: subject }));
+    const paths = files => `${files.join('\0')}\0`;
+    const pathspec = ['--pathspec-from-file=-', '--pathspec-file-nul'];
+    try {
+        // Use the saved index as the base so the stash diff excludes staged edits.
+        const indexTree = await oid(run(['write-tree']));
+        const head = await oid(run(['rev-parse', 'HEAD']));
+        const base = await commit(indexTree, [head], 'Workbench unstaged stash base');
+        const index = await commit(indexTree, [base], 'Workbench unstaged stash index');
+        await isolated(['read-tree', indexTree]);
+        if (tracked.length) await isolated(['add', '-u', ...pathspec], paths(tracked));
+        const tree = await oid(isolated(['write-tree']));
+        const parents = [base, index];
+        if (untracked.length) {
+            await isolated(['read-tree', '--empty']);
+            await isolated(['add', ...pathspec], paths(untracked));
+            const untrackedTree = await oid(isolated(['write-tree']));
+            const entries = (await run(['ls-tree', '-rz', untrackedTree])).split('\0').filter(Boolean);
+            requireValue(entries.length === untracked.length && entries.every(entry => /^\d+ blob /.test(entry)),
+                'Could not capture the selected untracked files. Nested repositories are not supported.');
+            parents.push(await commit(untrackedTree, [], 'Workbench stash untracked files'));
+        }
+        const entry = await commit(tree, parents, message);
+        await assertFresh();
+        await run(['stash', 'store', '-m', message, entry]);
+        if (tracked.length) await run(['restore', '--worktree', ...pathspec], { input: paths(tracked) });
+        for (const file of untracked) {
+            let parent = checkout;
+            for (const part of file.split('/').slice(0, -1)) {
+                parent = path.join(parent, part);
+                requireValue((await lstat(parent)).isDirectory(), `Stash saved, but the directory for ${file} changed.`);
+            }
+            await unlink(path.join(checkout, file));
+        }
+    } finally {
+        await rm(indexFile, { force: true });
+        await rm(`${indexFile}.lock`, { force: true });
+        await rmdir(directory);
+    }
+}
+
+async function planSavedStash({ checkout, stashes, refs }, { action, target, oid, name, restoreIndex }, revisionId, args) {
     revisionId(oid);
     const index = stashes.findIndex(stash => stash.name === target && stash.oid === oid);
     requireValue(index >= 0 && target === `stash@{${index}}`, 'The selected stash changed. Refresh and retry.', 'STALE_REPOSITORY');
@@ -50,7 +117,7 @@ export async function planStash(input, snapshot, revisionId) {
     }
     if (action === 'stash-branch') {
         await branchName(checkout, name);
-        requireValue(!snapshot.refs.some(ref => ref.name === `refs/heads/${name}`), 'That branch already exists.');
+        requireValue(!refs.some(ref => ref.name === `refs/heads/${name}`), 'That branch already exists.');
         const base = revisionId((await runGit(checkout, ['rev-parse', `${oid}^1`])).trim());
         return { args: ['switch', '--no-recurse-submodules', '--no-overwrite-ignore', '-c', name, base],
             stashRestore: [...args, 'apply', '--index', oid], stashDrop: [...args, 'drop', target], stashEffect: index,

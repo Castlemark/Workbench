@@ -11,7 +11,8 @@ export function installBranchActions({ runAction, previewRebase, canAct, hasComm
     const submit = field('submit');
     const confirm = field('confirm');
     const recovery = document.querySelector('#git-recovery');
-    const stashSave = document.querySelector('#git-stash-save');
+    const stashButtons = document.querySelectorAll('.git-stash-scope');
+    const stashSave = action => action === 'stash-staged' || action === 'stash-unstaged';
     const stashLabels = { 'stash-apply': 'Apply Stash', 'stash-pop': 'Pop Stash',
         'stash-branch': 'Create Branch from Stash', 'stash-drop': 'Drop Stash' };
     const verbs = { merge: 'Merge', 'cherry-pick': 'Cherry Pick', revert: 'Revert',
@@ -40,7 +41,7 @@ export function installBranchActions({ runAction, previewRebase, canAct, hasComm
     const findRef = (target, oid) => snapshot?.refs?.find(ref =>
         ref.name === target && ref.oid === oid && !ref.symbolicTarget);
     const destinationKey = () => JSON.stringify([snapshot?.checkout, snapshot?.head]);
-    const valid = ({ action, target, oid, ref, recovery, destination }) => action === 'stash-save'
+    const valid = ({ action, target, oid, ref, recovery, destination }) => stashSave(action)
         ? Boolean(snapshot?.head?.oid && snapshot.changes.length)
         : Object.hasOwn(stashLabels, action) ? snapshot?.stashes?.some(stash => stash.name === target && stash.oid === oid)
         : recovery ? snapshot?.recovery?.actions.includes(recovery)
@@ -118,7 +119,7 @@ export function installBranchActions({ runAction, previewRebase, canAct, hasComm
         field('name-field').classList.toggle('git-action-field', action.action === 'create-branch');
         if (action.action.startsWith('stash-')) {
             heading.textContent = action.label.replace(/…$/, '');
-            target.hidden = action.action === 'stash-save';
+            target.hidden = stashSave(action.action);
             target.textContent = target.hidden ? '' : `${action.target} (${action.oid.slice(0, 8)})`;
             return;
         }
@@ -197,13 +198,14 @@ export function installBranchActions({ runAction, previewRebase, canAct, hasComm
         field('mainline-field').hidden = parents.length < 2;
         field('mainline').replaceChildren(...parents.map((oid, index) => new Option(`${index + 1}: ${oid.slice(0, 8)}`, index + 1)));
         field('message').value = '';
-        const saveStash = action.action === 'stash-save';
+        const saveStash = stashSave(action.action);
         const restoreStash = ['stash-apply', 'stash-pop'].includes(action.action);
         field('stash').hidden = !saveStash && !restoreStash;
-        field('stash-message-field').hidden = field('stash-untracked-field').hidden = !saveStash;
+        field('stash-message-field').hidden = !saveStash;
+        field('stash-untracked-field').hidden = action.action !== 'stash-unstaged';
         field('stash-index-field').hidden = !restoreStash;
         field('stash-message').value = '';
-        field('stash-untracked').checked = !snapshot.changes.some(change => change.index !== '?');
+        field('stash-untracked').checked = false;
         field('stash-index').checked = false;
         field('rewrite').hidden = !['rebase', 'reset-history'].includes(action.action);
         field('reset-field').hidden = field('reset-effect').hidden = action.action !== 'reset-history';
@@ -224,7 +226,7 @@ export function installBranchActions({ runAction, previewRebase, canAct, hasComm
             : action.action === 'delete-branch' ? 'Review deletion' : action.label.replace(/…$/, '');
         updateName();
         dialog.showModal();
-        (action.nameLabel ? name : field('cancel')).focus();
+        (action.nameLabel ? name : saveStash ? field('stash-message') : field('cancel')).focus();
         if (action.action === 'delete-branch' && !action.forceLabel) execute(active);
     }
 
@@ -313,7 +315,8 @@ export function installBranchActions({ runAction, previewRebase, canAct, hasComm
         const text = field('message').value.trim();
         const input = { action, ...(target !== undefined && { target }),
             ...((integrationAction(action) || Object.hasOwn(stashLabels, action)) && { oid: opened.oid }),
-            ...(action === 'stash-save' && { message: field('stash-message').value, includeUntracked: field('stash-untracked').checked }),
+            ...(stashSave(action) && { message: field('stash-message').value }),
+            ...(action === 'stash-unstaged' && { includeUntracked: field('stash-untracked').checked }),
             ...(['stash-apply', 'stash-pop'].includes(action) && { restoreIndex: field('stash-index').checked }),
             ...(action === 'merge' && { mode: field('mode').value }),
             ...(action === 'reset-history' && { mode: field('reset-mode').value }),
@@ -411,7 +414,9 @@ export function installBranchActions({ runAction, previewRebase, canAct, hasComm
             label: `${button.textContent} ${snapshot.activeOperation}` });
     });
     field('cancel').onclick = closeDialog;
-    stashSave.onclick = () => openAction(stashSave, { action: 'stash-save', label: 'Stash Changes' });
+    for (const button of stashButtons) {
+        button.onclick = () => openAction(button, { action: button.dataset.gitAction, label: button.title.replace(/\.\.\.$/, '') });
+    }
     confirm.onclick = () => {
         awaiting?.(true);
         awaiting = undefined;

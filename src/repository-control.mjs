@@ -10,7 +10,7 @@ import { conflicted, staged, canUnstage, unstaged } from './git-status.mjs';
 import { branchActions, planBranchAction, reconcileRemoteDeletion } from './repository-branches.mjs';
 import { integrationFields, planIntegration, recoveryFor } from './repository-integration.mjs';
 import { protectLocalFiles } from './repository-rewrite.mjs';
-import { readStashes, verifyStash } from './repository-stash.mjs';
+import { readStashes, saveUnstagedStash, verifyStash } from './repository-stash.mjs';
 
 const operations = new Map();
 const commitDrafts = new Map();
@@ -499,14 +499,18 @@ export function createRepositoryControl(projectRoot, reportError) {
             // The lease belongs to the Git process, not the HTTP request that returns this record.
             const run = args => runGit(current.checkout, args, undefined, 120000, {
                 // Stash push generates its own wildcard pathspec for untracked cleanup.
-                literalPathspecs: prepared.action !== 'stash-save',
+                literalPathspecs: prepared.action !== 'stash-staged' && prepared.action !== 'stash-unstaged',
                 input: prepared.plan || prepared.action === 'commit' ? undefined : `${prepared.paths.join('\0')}\0`,
                 env: { GIT_EDITOR: prepared.plan?.noEditor ? 'true' : 'false',
                     GIT_SEQUENCE_EDITOR: prepared.plan?.todo ? 'sh -c \'printf "%s" "$WORKBENCH_REBASE_TODO" > "$1"\' --' : 'false',
                     ...(prepared.plan?.todo && { WORKBENCH_REBASE_TODO: prepared.plan.todo }),
                     ...(prepared.plan && { GIT_NO_LAZY_FETCH: '1' }) }
             });
-            void run(args).then(async () => {
+            const execution = prepared.plan?.unstagedStash
+                ? saveUnstagedStash(current.checkout, prepared.plan.unstagedStash,
+                    () => assertUnchanged(current, 'Repository changed before saving unstaged changes. Refresh and retry.'))
+                : run(args);
+            void execution.then(async () => {
                 if (prepared.plan?.stashRestore) await run(prepared.plan.stashRestore);
                 if (prepared.plan?.stashDrop) {
                     const observed = await readStashes(current.checkout);

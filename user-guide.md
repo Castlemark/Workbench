@@ -201,9 +201,13 @@ keeps working files, and **Hard** replaces the index and tracked working files.
 Review the repository, target and selected effect in the dialog; clicking
 **Reset** confirms and starts the action without a second prompt.
 
-Use **Stash…** in **Changes** to save uncommitted edits. Give the stash an
-optional message and choose whether to include untracked files. Select the
-stash in **History** to inspect its files; right-click it to apply, pop, drop,
+Hover over **Staged** or **Unstaged**, or focus the group with the keyboard,
+to reveal its stash icon. Use it to save only that group.
+Both accept an optional message. **Stash Unstaged Changes** also offers
+**Include untracked**, off by default. When staged edits exist, the unstaged
+stash uses the index as its baseline. Reapplying it without that baseline can
+conflict; creating a branch from it starts at the saved baseline.
+Select the stash in **History** to inspect its files; right-click it to apply, pop, drop,
 or create a branch from it. **Restore index** attempts to restore the staged
 state as well as working-file changes. Pop and branch creation remove the
 stash only on success; Drop removes it without restoring anything.
