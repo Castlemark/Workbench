@@ -195,12 +195,23 @@
     > p { margin: var(--branch-dialog-spacing) 0 0; text-align: center; }
     .git-branch-actions { margin-block-start: var(--branch-dialog-spacing); }
 }
+#git-branch-dialog:is([data-action="cherry-pick"], [data-action="revert"]) {
+    inline-size: fit-content;
+    max-inline-size: min(34rem, calc(100% - 2rem));
+}
 #git-branch-dialog #git-branch-controls .git-action-field:not([hidden]) {
     display: grid; grid-template-columns: var(--git-action-label-width, 5em) minmax(0, 1fr); align-items: center; gap: 12px;
     margin-block: 8px;
 }
 #git-branch-dialog #git-branch-integration .git-action-field:not([hidden]) { margin: 0; }
 #git-branch-dialog #git-branch-integration .git-action-field:not([hidden]) ~ .git-action-field:not([hidden]) { margin-block-start: 8px; }
+#git-branch-dialog:is([data-action="cherry-pick"], [data-action="revert"]) #git-branch-integration:not([hidden]) {
+    display: grid; grid-template-columns: minmax(0, max-content) minmax(0, max-content); column-gap: 12px;
+    inline-size: fit-content; max-inline-size: 100%; margin-inline: auto;
+}
+#git-branch-dialog:is([data-action="cherry-pick"], [data-action="revert"]) #git-branch-integration .git-action-field:not([hidden]) {
+    grid-column: 1 / -1; grid-template-columns: subgrid;
+}
 #git-branch-dialog[data-action="create-branch"] #git-branch-controls > #git-branch-name-field:not([hidden]) { margin-block-start: var(--branch-dialog-spacing); }
 #git-branch-dialog[data-action="create-branch"] #git-branch-name { inline-size: 100%; margin: 0; }
 #git-branch-dialog .git-action-field input[type="checkbox"] {

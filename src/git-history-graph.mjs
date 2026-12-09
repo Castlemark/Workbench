@@ -452,7 +452,7 @@ export function mountGraph(container, { detail, onSelect = () => {}, onSelectWor
         },
         get isWorkingSelected() { return workingSelected; },
         hasCommit(id) { return byId.has(id); },
-        commitParents(id) { return byId.get(id)?.parents ?? []; },
+        commitParents(id) { return byId.get(id)?.parents.map(parent => parent.id) ?? []; },
         get selectedId() { return workingSelected ? undefined : rows[selected]?.id; },
         get size() { return rows.length; }
     };

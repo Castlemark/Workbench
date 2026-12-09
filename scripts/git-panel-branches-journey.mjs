@@ -102,6 +102,19 @@ export async function runBranchManagement(desktopWindow) {
             await openContext(`[data-commit="${older}"] .git-history-subject`);
             await fixture.evaluate(`document.querySelector('[data-branch-action="${action}"]').click()`);
             assert.deepEqual(await fixture.evaluate(branchPopupStyle), checkoutStyle, `${action} matches Create Branch styling`);
+            assert.ok(await fixture.evaluate(`(() => {
+                const dialog = document.querySelector('#git-branch-dialog');
+                const popup = dialog.getBoundingClientRect();
+                const padding = parseFloat(getComputedStyle(dialog).paddingInlineStart);
+                const text = document.createRange();
+                text.selectNodeContents(document.querySelector('#git-branch-target'));
+                const prompt = text.getBoundingClientRect();
+                const settings = document.querySelector('#git-branch-integration');
+                const { left, right } = settings.getBoundingClientRect();
+                return Math.abs(prompt.left - popup.left - padding) < 2
+                    && Math.abs(popup.right - prompt.right - padding) < 2
+                    && (!settings.checkVisibility() || Math.abs(left + right - popup.left - popup.right) < 1);
+            })()`), `${action} fits its prompt with equal side padding and centers any settings`);
             await fixture.evaluate(`document.querySelector('#git-branch-cancel').click()`);
         }
         await openContext(`[data-git-ref="${remote}"]`);
@@ -135,6 +148,19 @@ export async function runBranchManagement(desktopWindow) {
         const previousExecution = fixture.executedAction;
         await fixture.evaluate(`document.querySelector('#git-branch-cancel').click()`);
         assert.equal(fixture.executedAction, previousExecution, 'Cancel does not execute remote deletion');
+        fixture.preparedResponse = undefined;
+        await openContext(`[data-commit="${head}"] .git-history-subject`);
+        await fixture.evaluate(`document.querySelector('[data-branch-action="revert"]').click()`);
+        assert.equal(await fixture.evaluate(`document.querySelector('#git-branch-dialog').open`), true,
+            'Reverting the latest commit opens a confirmation dialog');
+        assert.equal(await fixture.evaluate(`document.querySelector('#git-branch-mainline-field').checkVisibility()`), false,
+            'A single-parent commit does not need a mainline choice');
+        await fixture.evaluate(`document.querySelector('#git-branch-submit').click()`);
+        await fixture.until(`document.querySelector('#git-operation-status').textContent.includes('Running')`);
+        assert.deepEqual(fixture.preparedAction, { action: 'revert', target: head, oid: head, version: fixture.response.version });
+        fixture.completeAction();
+        await fixture.until(`document.querySelector('#git-operation-status').textContent.includes('Completed.')`);
+        fixture.preparedResponse = { confirmation };
         await openContext(`[data-git-ref="${remote}"]`);
         await fixture.until(menuOpen);
         await fixture.evaluate(`document.querySelector('[data-branch-action="delete-branch"]').click()`);
