@@ -1,0 +1,40 @@
+export async function loadGitFileIcons() {
+    const response = await fetch('/material-icons.json');
+    if (!response.ok) throw new Error(`Icon theme request failed (${response.status}).`);
+    const theme = await response.json();
+
+    function pathFor(id) {
+        const path = Object.hasOwn(theme.iconDefinitions, id) && theme.iconDefinitions[id].iconPath;
+        if (!path || !/^\.\/\.\.\/icons\/[a-zA-Z0-9._-]+\.svg$/.test(path)) {
+            throw new Error(`Icon theme has no valid icon for ${id}.`);
+        }
+        return `/material-icons/${path.slice(path.lastIndexOf('/') + 1)}`;
+    }
+
+    function lookup(map, path) {
+        const parts = path.toLowerCase().split('/');
+        const name = parts.at(-1);
+        const parent = parts.at(-2);
+        const key = `${parent}/${name}`;
+        return (parent && Object.hasOwn(map, key) && map[key]) || (Object.hasOwn(map, name) && map[name]);
+    }
+
+    return {
+        folder(path, open) {
+            const map = open ? theme.folderNamesExpanded : theme.folderNames;
+            return pathFor(lookup(map, path) || (open ? theme.folderExpanded : theme.folder));
+        },
+        file(path) {
+            const parts = path.toLowerCase().split('/');
+            const name = parts.at(-1);
+            let id = lookup(theme.fileNames, path);
+            for (let dot = name.indexOf('.'); !id && dot >= 0; dot = name.indexOf('.', dot + 1)) {
+                const extension = name.slice(dot + 1);
+                const key = `${parts.at(-2)}/${extension}`;
+                id = (parts.length > 1 && Object.hasOwn(theme.fileExtensions, key) && theme.fileExtensions[key])
+                    || (Object.hasOwn(theme.fileExtensions, extension) && theme.fileExtensions[extension]);
+            }
+            return pathFor(id || theme.file);
+        }
+    };
+}

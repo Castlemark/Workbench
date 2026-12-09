@@ -16,6 +16,7 @@
     "@github/copilot-sdk": "^1.0.34",
     "conventional-commits-parser": "^7.1.4",
     "diff": "9.0.0",
+    "material-icon-theme": "5.41.0",
     "sax": "1.6.1",
     "typescript": "5.9.3",
     "yauzl": "3.4.0"

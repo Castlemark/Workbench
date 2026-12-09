@@ -8,6 +8,9 @@ export function installGitPanel(request) {
     const trigger = document.querySelector('#project-branch');
     const heading = document.querySelector('#git-heading');
     const refresh = document.querySelector('#git-refresh');
+    const browseToggle = document.querySelector('#git-browse-toggle');
+    const browseView = document.querySelector('#git-browse-view');
+    const preview = document.querySelector('#git-file-preview');
     const maximize = document.querySelector('#git-maximize');
     const status = document.querySelector('#git-status');
     const details = document.querySelector('#git-details');
@@ -17,10 +20,28 @@ export function installGitPanel(request) {
     const operationStatus = document.querySelector('#git-operation-status');
     const narrow = matchMedia('(max-width: 999px)');
     const history = installGitHistory(request);
-    const fileBrowser = installGitFiles(request);
+    const fileBrowser = installGitFiles(request, { onSelect: showPreview, onClose: hidePreview });
+    const scroll = document.querySelector('#git-scroll');
+    const columnGroups = ['git-changes-group', 'git-files-group', 'git-history-group']
+        .map(id => document.getElementById(id));
+    const columns = {
+        changes: changes,
+        browse: browseView,
+        preview,
+        history: document.querySelector('#git-history-group')
+    };
+    const separators = ['changes', 'browse', 'preview']
+        .map(name => ({ name, element: document.querySelector(`#git-resize-${name}`) }));
+    const columnWidths = new Map();
     let generation = 0;
     let transition = 0;
     let expanded = false;
+    let browsing = false;
+    let previewAutoExpanded = false;
+    let previewReturnFocus;
+    let narrowPreviewScrollTop;
+    let columnsExpanded = false;
+    let savedDisclosures;
     let stackedScrollTop = 0;
     let snapshot;
     let submitting = false;
@@ -36,10 +57,81 @@ export function installGitPanel(request) {
     const canUnstage = change => staged(change) && !conflicted(change);
     const unstaged = change => change.worktree !== ' ';
 
+    function visibleColumns() {
+        return ['changes', ...(browsing ? ['browse'] : []), ...(!preview.hidden ? ['preview'] : []), 'history'];
+    }
+
+    function resizeColumns(name, delta) {
+        const names = visibleColumns();
+        const index = names.indexOf(name);
+        if (!columnsExpanded || index < 0 || index === names.length - 1) return;
+        const widths = names.map(key => columns[key].getBoundingClientRect().width);
+        const pair = widths[index] + widths[index + 1];
+        const minimum = Math.min(120, pair / 2);
+        const next = Math.max(minimum, Math.min(pair - minimum, widths[index] + delta));
+        widths[index + 1] = pair - next;
+        widths[index] = next;
+        columnWidths.set(names.join(':'), widths);
+        applyColumnWidths();
+    }
+
+    function applyColumnWidths() {
+        if (!columnsExpanded) {
+            scroll.style.removeProperty('grid-template-columns');
+            return;
+        }
+        const names = visibleColumns();
+        const widths = columnWidths.get(names.join(':'));
+        if (widths) {
+            scroll.style.gridTemplateColumns = names.map((name, index) =>
+                `[${name}] minmax(120px, ${Math.max(1, widths[index])}fr)`).join(' ');
+        } else scroll.style.removeProperty('grid-template-columns');
+        for (const { name, element } of separators) {
+            const index = names.indexOf(name);
+            if (index < 0 || index === names.length - 1) continue;
+            const left = columns[name].getBoundingClientRect().width;
+            const right = columns[names[index + 1]].getBoundingClientRect().width;
+            const minimum = Math.min(120, (left + right) / 2);
+            element.setAttribute('aria-valuemin', String(Math.round(minimum)));
+            element.setAttribute('aria-valuemax', String(Math.round(left + right - minimum)));
+            element.setAttribute('aria-valuenow', String(Math.round(left)));
+            element.setAttribute('aria-valuetext', `${Math.round(left)} pixels`);
+        }
+    }
+
+    for (const { name, element } of separators) {
+        let lastX;
+        element.addEventListener('pointerdown', event => {
+            if (!columnsExpanded || event.button !== 0) return;
+            event.preventDefault();
+            element.focus({ preventScroll: true });
+            lastX = event.clientX;
+            element.setPointerCapture(event.pointerId);
+        });
+        element.addEventListener('pointermove', event => {
+            if (lastX === undefined || !element.hasPointerCapture(event.pointerId)) return;
+            resizeColumns(name, event.clientX - lastX);
+            lastX = event.clientX;
+        });
+        element.addEventListener('lostpointercapture', () => { lastX = undefined; });
+        element.addEventListener('keydown', event => {
+            if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+            event.preventDefault();
+            const amount = event.key === 'Home' ? -100000 : event.key === 'End' ? 100000
+                : (event.key === 'ArrowLeft' ? -1 : 1) * (event.shiftKey ? 50 : 10);
+            resizeColumns(name, amount);
+        });
+    }
+    for (const group of columnGroups) {
+        const summary = group.querySelector(':scope > summary');
+        summary.addEventListener('click', event => { if (columnsExpanded) event.preventDefault(); });
+    }
+
     function updateActions() {
         const available = snapshot?.state === 'available';
         const busy = submitting || snapshot?.operation?.state === 'running' || panel.hasAttribute('aria-busy');
         refresh.disabled = submitting || panel.hasAttribute('aria-busy');
+        browseToggle.disabled = !available;
         changes.querySelectorAll('button').forEach(button => { button.disabled = button.hasAttribute('data-not-available') || !available || busy; });
         message.disabled = !available || busy;
         const files = snapshot?.changes ?? [];
@@ -190,10 +282,66 @@ export function installGitPanel(request) {
         const full = !panel.hidden && (expanded || narrow.matches);
         dashboard.toggleAttribute('data-git-expanded', full);
         dashboard.querySelector('.workspace').inert = full;
+        panel.toggleAttribute('data-git-browse', browsing);
+        panel.toggleAttribute('data-git-preview', !preview.hidden);
+        browseView.hidden = !browsing || snapshot?.state !== 'available';
+        browseToggle.setAttribute('aria-pressed', String(browsing));
+        const nextColumnsExpanded = full && !narrow.matches;
+        if (nextColumnsExpanded !== columnsExpanded) {
+            columnsExpanded = nextColumnsExpanded;
+            if (columnsExpanded) savedDisclosures = columnGroups.map(group => group.open);
+            columnGroups.forEach((group, index) => {
+                const summary = group.querySelector(':scope > summary');
+                group.open = columnsExpanded ? true : savedDisclosures[index];
+                if (columnsExpanded) {
+                    summary.setAttribute('tabindex', '-1');
+                    summary.setAttribute('role', 'heading');
+                    summary.setAttribute('aria-level', '3');
+                } else {
+                    summary.removeAttribute('tabindex');
+                    summary.removeAttribute('role');
+                    summary.removeAttribute('aria-level');
+                }
+            });
+        }
+        applyColumnWidths();
         maximize.hidden = narrow.matches;
         maximize.setAttribute('aria-label', expanded ? 'Restore' : 'Maximize');
         maximize.title = expanded ? 'Restore' : 'Maximize';
         maximize.setAttribute('aria-pressed', String(expanded));
+    }
+
+    function showPreview(opening) {
+        if (preview.hidden) return;
+        if (!preview.contains(document.activeElement)) previewReturnFocus = document.activeElement;
+        if (opening && narrow.matches) narrowPreviewScrollTop = document.querySelector('#git-scroll').scrollTop;
+        if (!expanded) {
+            stackedScrollTop = document.querySelector('#git-scroll').scrollTop;
+            expanded = true;
+            previewAutoExpanded = true;
+        }
+        layout();
+        if (narrow.matches) {
+            document.querySelector('#git-scroll').scrollTop = 0;
+            document.querySelector('#git-file-close').focus({ preventScroll: true });
+        }
+    }
+
+    function hidePreview(returnFocus) {
+        if (previewAutoExpanded) {
+            expanded = false;
+            previewAutoExpanded = false;
+        }
+        layout();
+        if (narrow.matches && narrowPreviewScrollTop !== undefined) document.querySelector('#git-scroll').scrollTop = narrowPreviewScrollTop;
+        else if (!expanded && !narrow.matches) document.querySelector('#git-scroll').scrollTop = stackedScrollTop;
+        narrowPreviewScrollTop = undefined;
+        if (returnFocus && !panel.hidden) {
+            const target = previewReturnFocus?.isConnected && previewReturnFocus.checkVisibility()
+                ? previewReturnFocus : browseToggle;
+            target.focus({ preventScroll: true });
+        }
+        previewReturnFocus = undefined;
     }
 
     async function load({ background = false } = {}) {
@@ -236,6 +384,7 @@ export function installGitPanel(request) {
             renderChanges({ rebuild, updateOperation });
             history.refresh(snapshot);
             void fileBrowser.refresh(snapshot);
+            layout();
             if (snapshot.operation?.state === 'running') poll = setTimeout(() => { void load(); }, 500);
         } catch (error) {
             if (id !== generation || panel.hidden) return;
@@ -244,6 +393,7 @@ export function installGitPanel(request) {
             snapshot = undefined;
             history.refresh(undefined);
             void fileBrowser.refresh(undefined);
+            layout();
             status.textContent = `Could not read repository: ${error.message} Use Refresh to retry.`;
         } finally {
             if (background) backgroundPending = false;
@@ -295,14 +445,36 @@ export function installGitPanel(request) {
     panel.addEventListener('keydown', event => {
         if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return;
         event.preventDefault();
-        close();
+        if (!preview.hidden) fileBrowser.closePreview();
+        else close();
     });
     maximize.addEventListener('click', () => {
         const scroll = document.querySelector('#git-scroll');
         if (!expanded) stackedScrollTop = scroll.scrollTop;
         expanded = !expanded;
+        previewAutoExpanded = false;
         layout();
         if (!expanded) scroll.scrollTop = stackedScrollTop;
+    });
+    for (const target of [browseView, changes, document.querySelector('#git-history-group')]) {
+        const clearReveal = event => {
+            if (event.target === target && event.animationName === 'surface-reveal') {
+                target.classList.remove('surface-reveal', 'surface-fade');
+            }
+        };
+        target.addEventListener('animationend', clearReveal);
+        target.addEventListener('animationcancel', clearReveal);
+    }
+    browseToggle.addEventListener('click', () => {
+        browsing = !browsing;
+        layout();
+        if (motionAllowed()) {
+            for (const target of browsing ? [browseView] : [changes, document.querySelector('#git-history-group')]) {
+                target.classList.remove('surface-reveal');
+                void target.offsetWidth;
+                target.classList.add('surface-reveal', 'surface-fade');
+            }
+        }
     });
     refresh.addEventListener('click', () => { void load(); });
     document.querySelector('#git-stage-all').addEventListener('click', () => { void act('stage'); });
@@ -313,6 +485,7 @@ export function installGitPanel(request) {
         if (!commit.disabled) void act('commit');
     });
     narrow.addEventListener('change', layout);
+    new ResizeObserver(() => applyColumnWidths()).observe(scroll);
     document.addEventListener('workbench:navigate', () => close({ focus: false }));
     return { refreshBackground: () => { void load({ background: true }); } };
 }

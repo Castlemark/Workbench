@@ -198,10 +198,21 @@ Changed-file freshness checks are limited to 64 MiB total, with an explicit erro
 above that limit; use Git externally for those changes. Other Git actions are not
 available yet.
 
-**Files** lists tracked and non-ignored untracked checkout files, including
-hidden files; submodules are shown without browsing their contents. Select a
-file for a read-only preview, or use **Diff** in Staged or Unstaged to inspect
-that side of a change. **Open in editor** launches the selected file through the
+The file-tree button beside **Refresh** toggles **Files**. In maximized wide
+layouts, columns appear in this order: Changes, Files (when enabled),
+Content/Diff (when open), History. Changes and History remain visible.
+Drag the dividers or focus one and use the arrow keys to resize adjacent columns.
+Column headings stay open in maximized wide layouts; Staged, Unstaged and
+individual folders can still be folded. The preview header stays visible while
+its content scrolls.
+In side mode, Files replaces Changes/History. **Files** lists tracked and non-ignored untracked checkout
+files, including hidden files; submodules are shown without browsing their contents.
+The tree uses Material Icon Theme icons and marks changed files and folders.
+Select a file for a read-only preview, or use **Diff** in Staged or Unstaged to
+inspect that side of a change. A preview maximizes the panel and appears beside
+the current view; close it to restore the previous side-panel size. On narrow
+windows the preview replaces the current view until closed. **Open in editor**
+launches the selected file through the
 desktop host's default application; the side tab reports when that host action
 is unavailable. Clicking a changed filename still opens it in the default
 application.

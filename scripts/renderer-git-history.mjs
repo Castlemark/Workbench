@@ -80,9 +80,12 @@ async function run(desktopWindow) {
         await evaluate(`document.querySelector('#project-branch').click()`);
         await until(`document.querySelector('#git-history-status').textContent.includes('250 commits loaded')`);
         await until(`document.querySelector('#git-files [data-git-file="pending.txt"]')`);
+        await evaluate(`document.querySelector('#git-browse-toggle').click()`);
         await evaluate(`document.querySelector('#git-files [data-git-file="pending.txt"]').click()`);
         await until(`document.querySelector('#git-file-content').textContent.includes('pending')`);
-        await evaluate(`document.querySelector('#git-unstaged [data-git-diff="pending.txt"]').click()`);
+        await evaluate(`document.querySelector('#git-browse-toggle').click()`);
+        await evaluate(`document.querySelector('#git-unstaged [data-git-diff="pending.txt"]').focus();
+            document.querySelector('#git-unstaged [data-git-diff="pending.txt"]').click()`);
         await until(`document.querySelector('#git-file-content').textContent.includes('+pending')`);
         await git('add', 'pending.txt');
         await evaluate(`document.querySelector('#git-refresh').click()`);
@@ -93,6 +96,7 @@ async function run(desktopWindow) {
         await git('reset', '-q', 'HEAD', '--', 'pending.txt');
         await evaluate(`document.querySelector('#git-refresh').click()`);
         await until(`document.querySelector('#git-unstaged [data-git-diff="pending.txt"]')`);
+        await evaluate(`document.querySelector('#git-file-close').click()`);
         assert.ok(await evaluate(`document.querySelector('#git-history [data-working-changes]')?.textContent.includes('Uncommitted Changes (1)')`),
             'Working changes appear as a graph row');
         assert.ok(await evaluate(`document.querySelector('#git-history path[data-working-head="${merge}"]')`),
@@ -133,6 +137,8 @@ async function run(desktopWindow) {
             return Math.abs(box.left - canvas.left) < 1 && Math.abs(box.width - canvas.width) < 1
                 && Number(getComputedStyle(graph).zIndex) > 0;
         })()`), 'Commit selection spans the graph lanes and full canvas width');
+        await evaluate(`document.querySelector('#git-changes-group > summary').click()`);
+        assert.ok(await evaluate(`!document.querySelector('#git-changes-group').open`), 'Changes is folded before maximization');
         await evaluate(`document.querySelector('#git-maximize').click()`);
         const expandedLayout = await evaluate(`(() => {
             const changes = document.querySelector('#git-changes').getBoundingClientRect();
@@ -147,6 +153,18 @@ async function run(desktopWindow) {
             JSON.stringify(expandedLayout));
         assert.ok(expandedLayout.changesHeight > expandedLayout.availableHeight * 0.8
             && expandedLayout.graphHeight > expandedLayout.availableHeight * 0.65, JSON.stringify(expandedLayout));
+        await evaluate(`document.querySelector('#git-history-group > summary').click();
+            document.querySelector('#git-changes-group > summary').click()`);
+        assert.ok(await evaluate(`document.querySelector('#git-history-group').open
+            && document.querySelector('#git-changes-group').open
+            && document.querySelector('#git-history-group > summary').getAttribute('role') === 'heading'`),
+        'Maximized column headings do not collapse');
+        const beforeResize = await evaluate(`document.querySelector('#git-changes').getBoundingClientRect().width`);
+        await evaluate(`document.querySelector('#git-resize-changes').focus();
+            document.querySelector('#git-resize-changes').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))`);
+        assert.ok(await evaluate(`document.querySelector('#git-changes').getBoundingClientRect().width`) > beforeResize + 8,
+            'Keyboard resizing adjusts the adjacent columns');
+        assert.ok(await evaluate(`Number(document.querySelector('#git-resize-changes').getAttribute('aria-valuenow')) > 0`));
         await until(`document.querySelectorAll('#git-history [role="option"]').length
             >= Math.ceil(document.querySelector('#git-history').clientHeight / 32)`);
         assert.ok(await evaluate(`(() => {
@@ -163,19 +181,41 @@ async function run(desktopWindow) {
             graph.scrollTop = 0;
             return independent;
         })()`), 'Changes and history scroll independently when maximized');
-        await evaluate(`document.querySelector('#git-history-group').open = false`);
-        assert.ok(await evaluate(`!document.querySelector('#git-history').checkVisibility()`),
-            'History can still be collapsed');
-        await evaluate(`document.querySelector('#git-history-group').open = true`);
         window.setSize(800, 900);
-        await until(`innerWidth <= 999`);
+        await until(`innerWidth <= 999 && !document.querySelector('#git-changes-group').open`);
+        await evaluate(`document.querySelector('#git-changes-group > summary').click()`);
         assert.ok(await evaluate(`(() => {
             const changes = document.querySelector('#git-changes').getBoundingClientRect();
             const history = document.querySelector('#git-history-group').getBoundingClientRect();
             return history.top >= changes.bottom && Math.abs(history.left - changes.left) < 1;
         })()`), 'Narrow layouts retain stacked Changes and History');
+        await evaluate(`document.querySelector('#git-unstaged [data-git-diff="pending.txt"]').focus();
+            document.querySelector('#git-unstaged [data-git-diff="pending.txt"]').click()`);
+        await until(`document.querySelector('#git-file-content').textContent.includes('+pending')`);
+        assert.ok(await evaluate(`document.querySelector('#git-file-preview').checkVisibility()
+            && !document.querySelector('#git-changes').checkVisibility()
+            && !document.querySelector('#git-history-group').checkVisibility()
+            && document.activeElement.id === 'git-file-close'`), 'Narrow preview replaces the active view and receives focus');
+        assert.ok(await evaluate(`(() => {
+            const content = document.querySelector('#git-file-content');
+            const header = document.querySelector('#git-file-title');
+            const extra = document.createElement('div');
+            extra.style.height = '2000px';
+            content.append(extra);
+            const top = header.getBoundingClientRect().top;
+            content.scrollTop = 500;
+            const fixed = content.scrollTop > 0 && header.getBoundingClientRect().top === top;
+            extra.remove();
+            return fixed;
+        })()`), 'Narrow preview keeps its header fixed while contents scroll');
+        await evaluate(`document.querySelector('#git-file-close').click()`);
+        assert.ok(await evaluate(`document.querySelector('#git-changes').checkVisibility()
+            && document.querySelector('#git-history-group').checkVisibility()`));
+        assert.equal(await evaluate(`document.activeElement.dataset.gitDiff`), 'pending.txt');
         window.setSize(1400, 900);
         await until(`innerWidth > 999`);
+        assert.equal(await evaluate(`document.querySelector('#git-maximize').getAttribute('aria-pressed')`), 'true',
+            'Closing a preview preserves an independently maximized panel');
         await evaluate(`document.querySelector('#git-maximize').click()`);
         const top = await evaluate(`document.querySelector('#git-history [data-commit="${merge}"]').getAttribute('aria-label')`);
         assert.ok(top.includes('Merge work') && top.includes('HEAD: main') && top.includes('tags/v1') && top.includes('remotes/origin/main'), top);
@@ -344,7 +384,7 @@ async function run(desktopWindow) {
     } finally {
         window?.destroy();
         await server?.close();
-        await rm(root, { recursive: true, force: true });
+        await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     }
 }
 

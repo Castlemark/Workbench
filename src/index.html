@@ -39,6 +39,9 @@
                 <button id="git-refresh" type="button" class="quiet" aria-label="Refresh repository" title="Refresh repository">
                     <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M13.5 6a5.8 5.8 0 1 0 .1 4M13.5 2.5V6H10"/></svg>
                 </button>
+                <button id="git-browse-toggle" type="button" class="quiet" aria-label="Browse files" title="Browse files" aria-pressed="false" aria-controls="git-browse-view">
+                    <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M3 2.5v10M3 5h4M3 11h4M7 3.5h6v3H7zM7 9.5h6v3H7z"/></svg>
+                </button>
                 <button id="git-maximize" type="button" class="quiet" aria-label="Maximize" title="Maximize" aria-pressed="false">
                     <svg class="git-maximize-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10"/></svg>
                     <svg class="git-restore-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M6 2.5v3.5H2.5M10 2.5v3.5h3.5M13.5 10H10v3.5M6 13.5V10H2.5"/></svg>
@@ -79,17 +82,25 @@
                             </button>
                         </div>
                     </div>
+                </section>
+                <section id="git-browse-view" aria-label="Browse files" hidden>
                     <details id="git-files-group" open>
                         <summary>Files</summary>
                         <p id="git-files-status" role="status"></p>
                         <ul id="git-files" class="git-tree"></ul>
                     </details>
-                    <section id="git-file-preview" class="surface-fade" aria-label="File preview" hidden>
+                </section>
+                <div id="git-resize-changes" class="git-column-resize" role="separator" aria-label="Resize Changes column" aria-orientation="vertical" aria-controls="git-changes" tabindex="0"></div>
+                <div id="git-resize-browse" class="git-column-resize" role="separator" aria-label="Resize Files column" aria-orientation="vertical" aria-controls="git-browse-view" tabindex="0"></div>
+                <div id="git-resize-preview" class="git-column-resize" role="separator" aria-label="Resize preview column" aria-orientation="vertical" aria-controls="git-file-preview" tabindex="0"></div>
+                <section id="git-file-preview" class="surface-fade" aria-label="File preview" hidden>
+                    <div class="git-file-preview-heading">
                         <h3 id="git-file-title"></h3>
-                        <button id="git-file-open" class="quiet" type="button" hidden>Open in editor</button>
-                        <p id="git-file-status" role="status"></p>
-                        <div id="git-file-content"></div>
-                    </section>
+                        <button id="git-file-close" class="dialog-close" type="button" aria-label="Close file preview"><span class="icon-plus icon-close" aria-hidden="true"></span></button>
+                    </div>
+                    <button id="git-file-open" class="quiet" type="button" hidden>Open in editor</button>
+                    <p id="git-file-status" role="status"></p>
+                    <div id="git-file-content"></div>
                 </section>
                 <details id="git-history-group" hidden open>
                     <summary>History</summary>

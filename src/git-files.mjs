@@ -1,7 +1,8 @@
 import { renderFileChanges } from './preview.mjs';
 import { motionAllowed } from './motion.mjs';
+import { loadGitFileIcons } from './git-file-icons.mjs';
 
-export function installGitFiles(request) {
+export function installGitFiles(request, { onSelect, onClose } = {}) {
     const tree = document.querySelector('#git-files');
     const treeStatus = document.querySelector('#git-files-status');
     const preview = document.querySelector('#git-file-preview');
@@ -15,6 +16,7 @@ export function installGitFiles(request) {
     let loadingVersion;
     let contentGeneration = 0;
     let selected;
+    let icons;
     const openDirectories = new Set();
     const visibleCounts = new Map();
     const pageSize = 200;
@@ -30,6 +32,7 @@ export function installGitFiles(request) {
                 if (!directory.directories.has(part)) directory.directories.set(part,
                     { path: directoryPath, directories: new Map(), files: [] });
                 directory = directory.directories.get(part);
+                if (file.index?.trim() || file.worktree?.trim()) directory.changed = true;
             }
             directory.files.push({ ...file, name: parts.at(-1) });
         }
@@ -47,11 +50,26 @@ export function installGitFiles(request) {
                     const disclosure = document.createElement('details');
                     disclosure.open = openDirectories.has(child.path);
                     const summary = document.createElement('summary');
-                    summary.textContent = name;
+                    const icon = document.createElement('img');
+                    icon.className = 'git-tree-icon';
+                    icon.alt = '';
+                    icon.src = icons.folder(child.path, disclosure.open);
+                    const label = document.createElement('span');
+                    label.className = 'git-tree-name';
+                    label.textContent = name;
+                    summary.title = child.path;
+                    summary.append(icon, label);
+                    if (child.changed) {
+                        const badge = document.createElement('span');
+                        badge.className = 'git-tree-directory-status';
+                        badge.setAttribute('aria-label', 'Contains changes');
+                        summary.append(badge);
+                    }
                     const nested = document.createElement('ul');
                     if (disclosure.open) append(nested, child);
                     disclosure.addEventListener('toggle', () => {
                         if (!disclosure.isConnected) return;
+                        icon.src = icons.folder(child.path, disclosure.open);
                         if (disclosure.open) {
                             openDirectories.add(child.path);
                             nested.replaceChildren();
@@ -71,9 +89,23 @@ export function installGitFiles(request) {
                 button.type = 'button';
                 button.dataset.gitFile = file.path;
                 if (selected?.path === file.path) button.setAttribute('aria-current', 'true');
-                button.textContent = `${file.name}${file.renameFrom ? ` (renamed from ${file.renameFrom})` : ''}`
-                    + `${file.kind === 'submodule' ? ' (submodule)' : ''}`
-                    + (file.index || file.worktree ? ` [${file.index ?? ' '}${file.worktree ?? ' '}]` : '');
+                button.title = file.path;
+                const icon = document.createElement('img');
+                icon.className = 'git-tree-icon';
+                icon.alt = '';
+                icon.src = icons.file(file.path);
+                const label = document.createElement('span');
+                label.className = 'git-tree-name';
+                label.textContent = file.name;
+                button.append(icon, label);
+                const statuses = `${file.index ?? ''}${file.worktree ?? ''}`.trim();
+                if (statuses) {
+                    const badge = document.createElement('span');
+                    badge.className = 'git-tree-file-status';
+                    badge.textContent = statuses.includes('?') ? 'U' : [...new Set(statuses)].join('');
+                    button.dataset.gitChanged = '';
+                    button.append(badge);
+                }
                 button.setAttribute('aria-label', `${file.path}${file.kind === 'submodule' ? ', submodule' : ''}`
                     + (file.renameFrom ? `, renamed from ${file.renameFrom}` : '')
                     + (file.index || file.worktree ? `, index ${file.index ?? ' '}, working tree ${file.worktree ?? ' '}` : ''));
@@ -104,13 +136,16 @@ export function installGitFiles(request) {
             .find(button => button.dataset.gitFile === focusedPath)?.focus({ preventScroll: true });
     }
 
-    async function select(path, side) {
+    async function select(path, side, { reveal = true } = {}) {
         selected = { path, side };
         tree.querySelectorAll('[data-git-file][aria-current]').forEach(button => button.removeAttribute('aria-current'));
         tree.querySelector(`[data-git-file="${CSS.escape(path)}"]`)?.setAttribute('aria-current', 'true');
         const id = ++contentGeneration;
         const expectedCheckout = checkout;
+        const opening = preview.hidden;
         preview.hidden = false;
+        preview.toggleAttribute('data-git-diff', side !== 'content');
+        if (reveal) onSelect?.(opening);
         preview.classList.remove('surface-reveal');
         if (motionAllowed()) {
             void preview.offsetWidth;
@@ -184,10 +219,13 @@ export function installGitFiles(request) {
         loadingVersion = snapshot.version;
         const expectedCheckout = checkout;
         treeStatus.textContent = 'Reading files...';
-        if (selected) void select(selected.path, selected.side);
+        if (selected) void select(selected.path, selected.side, { reveal: false });
         try {
-            const result = await request('repository/files');
+            const [result, loadedIcons] = await Promise.all([
+                request('repository/files'), icons ? Promise.resolve(icons) : loadGitFileIcons()
+            ]);
             if (id !== treeGeneration || checkout !== expectedCheckout) return;
+            icons = loadedIcons;
             if (result.checkout !== expectedCheckout) {
                 tree.replaceChildren();
                 treeStatus.textContent = 'Checkout changed. Refresh the repository before browsing files.';
@@ -209,24 +247,33 @@ export function installGitFiles(request) {
         }
     }
 
-    function close() {
-        treeGeneration++;
+    function closePreview() {
         contentGeneration++;
-        checkout = undefined;
-        version = undefined;
-        loadingVersion = undefined;
         selected = undefined;
-        openDirectories.clear();
-        visibleCounts.clear();
-        tree.replaceChildren();
+        tree.querySelectorAll('[data-git-file][aria-current]').forEach(button => button.removeAttribute('aria-current'));
+        const wasOpen = !preview.hidden;
+        const returnFocus = preview.contains(document.activeElement);
         preview.hidden = true;
         preview.classList.remove('surface-reveal');
         openButton.hidden = true;
         openButton.disabled = false;
         content.replaceChildren();
         status.textContent = '';
+        if (wasOpen) onClose?.(returnFocus);
+    }
+
+    function close() {
+        treeGeneration++;
+        checkout = undefined;
+        version = undefined;
+        loadingVersion = undefined;
+        openDirectories.clear();
+        visibleCounts.clear();
+        tree.replaceChildren();
+        closePreview();
         treeStatus.textContent = '';
     }
 
-    return { refresh, select, close };
+    document.querySelector('#git-file-close').addEventListener('click', closePreview);
+    return { refresh, select, close, closePreview };
 }

@@ -4,8 +4,6 @@ updates:
     directory: /
     schedule:
       interval: weekly
-    allow:
-      - dependency-name: electron
     commit-message:
       prefix: "chore"
       include: "scope"

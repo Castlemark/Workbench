@@ -8,8 +8,10 @@ import { createComputerUseRelease } from './computer-use-release.mjs';
 import { createComputerUseProfile } from './computer-use-profile.mjs';
 import { createPrerequisiteDownload } from './prerequisite-download.mjs';
 import { appearances, contrasts, resolveAppearance } from './appearance.mjs';
+import { generateManifest } from 'material-icon-theme';
 import manifest from '../package.json' with { type: 'json' };
 
+const iconTheme = generateManifest();
 const assets = {
     '/': ['index.html', 'text/html; charset=utf-8'],
     '/ticket.html': ['index.html', 'text/html; charset=utf-8'],
@@ -25,6 +27,7 @@ const assets = {
     '/client.mjs': ['client.mjs', 'text/javascript; charset=utf-8'],
     '/git-panel.mjs': ['git-panel.mjs', 'text/javascript; charset=utf-8'],
     '/git-files.mjs': ['git-files.mjs', 'text/javascript; charset=utf-8'],
+    '/git-file-icons.mjs': ['git-file-icons.mjs', 'text/javascript; charset=utf-8'],
     '/git-history.mjs': ['git-history.mjs', 'text/javascript; charset=utf-8'],
     '/git-history-graph.mjs': ['git-history-graph.mjs', 'text/javascript; charset=utf-8'],
     '/git-panel.css': ['git-panel.css', 'text/css; charset=utf-8'],
@@ -63,6 +66,11 @@ const assets = {
     '/chat.css': ['chat.css', 'text/css; charset=utf-8'],
     '/favicon.png': ['../assets/workbench-icon.png', 'image/png']
 };
+for (const { iconPath } of Object.values(iconTheme.iconDefinitions)) {
+    const match = /^\.\.\/icons\/([a-zA-Z0-9._-]+\.svg)$/.exec(iconPath.replace(/^\.\//, ''));
+    if (!match) throw new Error(`Unsupported Material Icon Theme asset path: ${iconPath}`);
+    assets[`/material-icons/${match[1]}`] = [`../node_modules/material-icon-theme/icons/${match[1]}`, 'image/svg+xml'];
+}
 
 const jsonRoute = (handle, limit = 65536) => ({ handle, limit });
 const attachmentRoute = handle => jsonRoute(handle, 25 * 1024 * 1024);
@@ -315,6 +323,10 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
         try {
             if (request.headers.host !== new URL(origin).host) {
                 throw new WorkbenchError('FORBIDDEN', 'Invalid request host.');
+            }
+            if (board && request.method === 'GET' && request.url === '/material-icons.json') {
+                json(200, iconTheme);
+                return;
             }
             if (request.method === 'GET' && Object.hasOwn(pageAssets, request.url)) {
                 const [file, type] = pageAssets[request.url];
