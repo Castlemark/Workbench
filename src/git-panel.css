@@ -168,6 +168,13 @@
 .git-changes-heading .symbol-icon::before, .git-changes-heading .symbol-icon:not(.symbol-minus)::after { width: 8px; }
 #git-operation-status { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; margin-block: .5em; }
 #git-operation-status:empty { display: none; }
+#git-branch-dialog { inline-size: min(34rem, calc(100% - 2rem)); max-block-size: calc(100dvh - 2rem); overflow: auto; }
+#git-branch-dialog :is(p, label) { overflow-wrap: anywhere; }
+#git-branch-controls fieldset { min-inline-size: 0; margin-block-start: .75rem; }
+#git-branch-controls :is(label, select, input[type="text"]) { display: block; margin-block: .3rem; max-inline-size: 100%; }
+#git-branch-controls [hidden] { display: none; }
+#git-branch-confirmation { white-space: pre-wrap; }
+.git-branch-actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-block-start: .75rem; }
 #git-commit-form { display: grid; margin-block-start: 6px; }
 #git-message { border-end-start-radius: 0; border-end-end-radius: 0; }
 #git-commit-form .primary { margin-block-start: 0; padding-block: 6px; border-start-start-radius: 0; border-start-end-radius: 0; border-end-end-radius: 0; }

@@ -1,6 +1,6 @@
 # 08: Manage local and remote branches
 
-Status: ready-for-agent
+Status: claimed
 Blocked by: 03, 04
 
 **What to build:** A user creates, checks out, renames and deletes branches or checks out a commit from the Git panel.

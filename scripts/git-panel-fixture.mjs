@@ -59,12 +59,19 @@ export async function createGitPanelFixture(desktopWindow, { width = 1400, heigh
         getRepositoryHistory: async () => ({
             checkout: fixture.response.checkout,
             version: 'fixture-history',
-            commits: [],
+            commits: fixture.historyCommits ?? [],
             refs: [],
             stashes: [],
             head: fixture.response.head,
             complete: true,
             next: null
+        }),
+        getRepositoryRevision: async ({ oid }) => ({
+            checkout: fixture.response.checkout,
+            commit: { id: oid, subject: 'Older commit', message: 'Older commit', parents: [],
+                author: { name: 'Fixture', email: 'fixture@example.test', date: '2026-01-01T00:00:00Z' },
+                committer: { name: 'Fixture', email: 'fixture@example.test', date: '2026-01-01T00:00:00Z' } },
+            files: []
         }),
         getRepositoryFiles: async () => ({
             checkout: fixture.response.checkout,
@@ -98,18 +105,20 @@ export async function createGitPanelFixture(desktopWindow, { width = 1400, heigh
                 await fixture.preparationGate.result;
                 fixture.preparationGate = undefined;
             }
-            return { id: 'fixture-preparation' };
+            return { id: 'fixture-preparation', action: input.action, target: input.target,
+                ...fixture.preparedResponse };
         },
-        executeRepositoryAction: async () => {
-            const action = fixture.preparedAction.action;
+        executeRepositoryAction: async input => {
+            fixture.executedAction = input;
+            if (fixture.executeError) throw fixture.executeError;
+            const { action, target, paths } = fixture.preparedAction;
+            const indexAction = action === 'stage' || action === 'unstage';
             const operation = {
                 id: `operation-${fixture.response.version}`,
                 action,
                 state: 'running',
-                ...(action !== 'commit' && {
-                    scope: fixture.preparedAction.paths ? 'files' : 'all',
-                    paths: fixture.preparedAction.paths ?? []
-                })
+                ...(target && { target }),
+                ...(indexAction && { scope: paths ? 'files' : 'all', paths: paths ?? [] })
             };
             fixture.response = {
                 ...fixture.response,
@@ -122,7 +131,10 @@ export async function createGitPanelFixture(desktopWindow, { width = 1400, heigh
                     version: `${fixture.response.version}-next`,
                     commitDraft: action === 'commit' && !error ? '' : fixture.response.commitDraft,
                     operation: { ...operation, state: error ? 'failed' : 'succeeded', message: error ?? 'Completed.' },
-                    changes: error ? fixture.response.changes : action === 'commit' ? [] : fixture.response.changes.map(change =>
+                    refs: action === 'delete-branch' && !error
+                        ? fixture.response.refs.filter(ref => ref.name !== target) : fixture.response.refs,
+                    changes: error || !indexAction && action !== 'commit'
+                        ? fixture.response.changes : action === 'commit' ? [] : fixture.response.changes.map(change =>
                         !fixture.preparedAction.paths || fixture.preparedAction.paths.includes(change.path)
                             ? action === 'stage' ? { ...change, index: 'M', worktree: ' ' }
                                 : { ...change, index: ' ', worktree: 'M' } : change)

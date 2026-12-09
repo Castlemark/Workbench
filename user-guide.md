@@ -165,6 +165,13 @@ When files have uncommitted changes, History shows a working-tree row linked to
 HEAD; selecting it opens Changes. An unborn branch shows the row without a link.
 Pull and Push icons sit beside **Commit staged** in one action group. They are
 placeholders and remain disabled until those operations are implemented.
+Use **Branches** in the Git panel to check out a branch, rename a local branch,
+or delete a local or remote branch. Select a commit in History to create a
+branch from that commit or check it out in detached HEAD mode. Checking out a
+remote-tracking branch creates a local tracking branch without fetching.
+Replacing or deleting a branch requires confirmation. Remote deletion contacts
+the selected remote and refuses to remove a branch that has moved since the
+last locally observed tip.
 The label retains **Detached HEAD or Git unavailable** when the dashboard cannot
 read a branch name, or **Repository** when it has no branch information yet.
 Opening the panel distinguishes those states.

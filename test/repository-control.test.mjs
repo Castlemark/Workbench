@@ -60,6 +60,111 @@ async function repositoryFixture(t, options = {}) {
     return { root, git, request, reject, act, live, board, token, errors };
 }
 
+async function branchResult(request, { id, confirmation }) {
+    const running = await request('repository/execute', { preparation: id, confirmation });
+    const deadline = Date.now() + 10000;
+    let current;
+    do {
+        current = await request();
+        if (current.operation?.id === running.id && current.operation.state !== 'running') return current;
+        await new Promise(resolve => setTimeout(resolve, 30));
+    } while (Date.now() < deadline);
+    assert.fail('Branch operation did not finish');
+}
+
+test('branch actions create and check out a branch from a selected commit', async t => {
+    const { git, request } = await repositoryFixture(t);
+    await git('commit', '--allow-empty', '-qm', 'Initial');
+    const target = await git('rev-parse', 'HEAD');
+    await git('commit', '--allow-empty', '-qm', 'Later');
+    const { version } = await request();
+    const prepared = await request('repository/prepare', {
+        action: 'create-branch', version, target, name: 'feature/older', checkout: true
+    });
+    const current = await branchResult(request, prepared);
+    assert.equal(current.operation.state, 'succeeded', current.operation.message);
+    assert.equal(await git('symbolic-ref', '--short', 'HEAD'), 'feature/older');
+    assert.equal(await git('rev-parse', 'HEAD'), target);
+});
+
+test('branch actions preserve file changes and require fresh confirmation before replacement or deletion', async t => {
+    const { root, git, request, reject } = await repositoryFixture(t);
+    const file = path.join(root, 'tracked.txt');
+    await writeFile(file, 'original\n');
+    await git('add', 'tracked.txt');
+    await git('commit', '-qm', 'Initial');
+    const first = await git('rev-parse', 'HEAD');
+    await git('branch', 'topic');
+    await writeFile(file, 'later\n');
+    await git('commit', '-qam', 'Later');
+    const later = await git('rev-parse', 'HEAD');
+    const prepare = async (action, target, options) => request('repository/prepare', {
+        action, target, version: (await request()).version, ...options
+    });
+    await writeFile(file, 'uncommitted\n');
+    const blocked = await branchResult(request, await prepare('checkout-branch', 'refs/heads/topic'));
+    assert.equal(blocked.operation.state, 'failed');
+    assert.equal(await readFile(file, 'utf8'), 'uncommitted\n');
+    assert.equal(await git('rev-parse', 'HEAD'), later);
+    const replace = await prepare('create-branch', later, { name: 'topic', force: true });
+    assert.match(replace.confirmation, /Replace refs\/heads\/topic/);
+    await reject('repository/execute', { preparation: replace.id }, /confirm/i);
+    await git('branch', '-f', 'topic', later);
+    await reject('repository/execute', { preparation: replace.id, confirmation: replace.confirmation }, /changed/i);
+    const fresh = await prepare('create-branch', first, { name: 'topic', force: true });
+    assert.equal((await branchResult(request, fresh)).operation.state, 'succeeded');
+    assert.equal(await git('rev-parse', 'refs/heads/topic'), first);
+    assert.equal((await branchResult(request, await prepare('rename-branch', 'refs/heads/topic',
+        { name: 'renamed' }))).operation.state, 'succeeded');
+    assert.equal(await git('rev-parse', 'refs/heads/renamed'), first);
+    const deletion = await prepare('delete-branch', 'refs/heads/renamed');
+    assert.match(deletion.confirmation, /Delete refs\/heads\/renamed/);
+    assert.equal((await branchResult(request, deletion)).operation.state, 'succeeded');
+    assert.equal(await git('branch', '--list', 'renamed'), '');
+    assert.equal(await readFile(file, 'utf8'), 'uncommitted\n');
+    const detached = await branchResult(request, await prepare('checkout-commit', later));
+    assert.equal(detached.head.kind, 'detached');
+});
+
+test('branch actions respect other worktrees and delete only the confirmed remote tip', async t => {
+    const { root, git, request, reject } = await repositoryFixture(t);
+    await git('commit', '--allow-empty', '-qm', 'Initial');
+    const first = await git('rev-parse', 'HEAD');
+    await git('branch', 'linked');
+    await git('worktree', 'add', '-q', 'linked-worktree', 'linked');
+    const prepare = async (action, target, options) => request('repository/prepare', {
+        action, target, version: (await request()).version, ...options
+    });
+    assert.equal((await branchResult(request, await prepare('checkout-branch', 'refs/heads/linked'))).operation.state, 'failed');
+    await reject('repository/prepare', { action: 'rename-branch', target: 'refs/heads/linked', name: 'other',
+        version: (await request()).version }, /another worktree/i);
+    const bare = path.join(root, 'remote.git');
+    await git('init', '--bare', '-q', bare);
+    await git('remote', 'add', 'origin', bare);
+    await git('push', '-q', 'origin', 'HEAD:refs/heads/topic', 'HEAD:refs/heads/keep');
+    const tracked = await branchResult(request, await prepare('checkout-branch', 'refs/remotes/origin/topic', { name: 'tracking' }));
+    assert.equal(tracked.head.branch, 'tracking');
+    assert.equal(await git('rev-parse', '--symbolic-full-name', '@{upstream}'), 'refs/remotes/origin/topic');
+    const removal = await prepare('delete-branch', 'refs/remotes/origin/topic');
+    assert.match(removal.confirmation, /refs\/heads\/topic from remote origin/);
+    assert.ok(removal.confirmation.includes(first));
+    await git('commit', '--allow-empty', '-qm', 'Moved upstream');
+    const moved = await git('rev-parse', 'HEAD');
+    await git('--git-dir', bare, 'fetch', '-q', root, 'HEAD:refs/heads/topic');
+    // Prepare again against the still-stale tracking ref, now that local HEAD has moved.
+    const stale = await prepare('delete-branch', 'refs/remotes/origin/topic');
+    assert.ok(stale.confirmation.includes(first));
+    assert.equal(await git('ls-remote', 'origin', 'refs/heads/topic'), `${moved}\trefs/heads/topic`);
+    const refused = await branchResult(request, stale);
+    assert.equal(refused.operation.state, 'uncertain');
+    assert.match(await git('ls-remote', 'origin', 'refs/heads/topic'), /refs\/heads\/topic/);
+    await git('fetch', '-q', 'origin');
+    assert.equal((await branchResult(request, await prepare('delete-branch', 'refs/remotes/origin/topic'))).operation.state,
+        'succeeded');
+    assert.equal(await git('ls-remote', 'origin', 'refs/heads/topic'), '');
+    assert.equal(await git('ls-remote', 'origin', 'refs/heads/keep'), `${first}\trefs/heads/keep`);
+});
+
 test('commit inspection returns the message and renamed files for a selected revision', async t => {
     const { root, git, request } = await repositoryFixture(t);
     await writeFile(path.join(root, 'before.txt'), 'original\n');

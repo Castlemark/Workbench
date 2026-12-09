@@ -2,6 +2,14 @@ import { appendGitFileLabel, appendGitFileRow, styleGitFileAction } from './git-
 import { gitFileStatus, conflicted, staged, canUnstage, unstaged } from './git-status.mjs';
 import { openGitFile } from './git-open-file.mjs';
 
+const branchActions = {
+    'create-branch': 'Create branch',
+    'checkout-branch': 'Checkout branch',
+    'checkout-commit': 'Checkout commit',
+    'rename-branch': 'Rename branch',
+    'delete-branch': 'Delete branch'
+};
+
 export function installGitChanges(request, { onSelect, onComplete, onBusyChange, captureView }) {
     const section = document.querySelector('#git-changes');
     const heading = document.querySelector('#git-heading');
@@ -113,25 +121,47 @@ export function installGitChanges(request, { onSelect, onComplete, onBusyChange,
     }
 
     async function act(action, paths) {
-        if (submitting || snapshot?.state !== 'available') return;
-        const isCurrent = captureView();
-        const checkout = snapshot.checkout;
         const submittedMessage = message.value;
-        const version = snapshot.version;
+        return runAction({ action, ...(paths ? { paths } : {}), ...(action === 'commit' ? { message: submittedMessage } : {}) },
+            { accepted(operation) { if (action === 'commit') submittedCommit = { id: operation.id, message: submittedMessage }; } });
+    }
+
+    async function runAction(input, { authorize, beforeExecute, accepted, onError } = {}) {
+        if (submitting || reading || snapshot?.state !== 'available' || snapshot.operation?.state === 'running') return;
+        const isCurrent = captureView();
+        const { checkout, version } = snapshot;
+        const previousOperationId = snapshot.operation?.id;
+        const { action, paths } = input;
+        const label = branchActions[action] ?? action;
         submitting = { action, scope: paths ? 'files' : 'all', paths };
         if (section.contains(document.activeElement)) heading.focus({ preventScroll: true });
         updateActions();
         onBusyChange();
+        let executing = false;
         try {
-            const prepared = await request('repository/prepare', { action, version,
-                ...(paths ? { paths } : {}), ...(action === 'commit' ? { message: submittedMessage } : {}) });
-            const operation = await request('repository/execute', { preparation: prepared.id });
-            if (action === 'commit' && checkout === snapshot?.checkout) {
-                submittedCommit = { id: operation.id, message: submittedMessage };
+            const prepared = await request('repository/prepare', { ...input, version });
+            if (authorize) {
+                if (!isCurrent() || snapshot?.checkout !== checkout || snapshot.version !== version
+                    || !await authorize(prepared)) return;
+                if (!isCurrent() || snapshot?.checkout !== checkout || snapshot.version !== version) return;
             }
+            beforeExecute?.();
+            if (authorize) status.textContent = `${label} (${input.target}): Starting…`;
+            executing = true;
+            const operation = await request('repository/execute', {
+                preparation: prepared.id,
+                ...(prepared.confirmation === undefined ? {} : { confirmation: prepared.confirmation })
+            });
+            if (checkout === snapshot?.checkout) accepted?.(operation);
             await onComplete(checkout);
         } catch (error) {
-            if (isCurrent()) status.textContent = `${action} could not be confirmed: ${error.message} Refresh before retrying.`;
+            if (authorize && executing) await onComplete(checkout);
+            if (isCurrent() && (executing || !onError || onError())) {
+                const result = snapshot?.operation;
+                if (!authorize || !executing || result?.action !== action || result.id === previousOperationId) {
+                    status.textContent = `${label} could not be confirmed: ${error.message} Refresh before retrying.`;
+                }
+            }
         } finally {
             submitting = undefined;
             updateActions();
@@ -153,6 +183,7 @@ export function installGitChanges(request, { onSelect, onComplete, onBusyChange,
 
     return {
         get submitting() { return Boolean(submitting); },
+        runAction,
         update(next, { loading = false, resetStatus = false } = {}) {
             const previous = snapshot;
             snapshot = next;
@@ -174,7 +205,11 @@ export function installGitChanges(request, { onSelect, onComplete, onBusyChange,
                 const operation = snapshot.operation;
                 if (resetStatus || previous?.checkout !== snapshot.checkout
                     || ['id', 'action', 'state', 'message'].some(key => previous?.operation?.[key] !== operation?.[key])) {
-                    status.textContent = operation && ['failed', 'uncertain'].includes(operation.state)
+                    const branch = branchActions[operation?.action];
+                    status.textContent = branch
+                        ? `${branch}${operation.target ? ` (${operation.target})` : ''}: ${operation.state === 'running' ? 'Running…'
+                            : `${operation.state}. ${operation.message ?? (operation.state === 'succeeded' ? 'Completed.' : 'Check Git status before retrying.')}`}`
+                        : operation && ['failed', 'uncertain'].includes(operation.state)
                         ? `${operation.action}: ${operation.state}. ${operation.message ?? 'Check Git status before retrying.'}` : '';
                 }
                 if (operation?.id === submittedCommit?.id && operation?.state === 'succeeded') {

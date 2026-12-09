@@ -39,6 +39,9 @@
                 <button id="git-refresh" type="button" class="quiet" aria-label="Refresh repository" title="Refresh repository">
                     <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M13.5 6a5.8 5.8 0 1 0 .1 4M13.5 2.5V6H10"/></svg>
                 </button>
+                <button id="git-branches" type="button" class="quiet" aria-label="Manage branches" title="Manage branches" aria-haspopup="dialog" disabled>
+                    <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M4.5 5.5v5m0 0c0-4 7-1 7-5"/><circle cx="4.5" cy="3.5" r="2"/><circle cx="4.5" cy="12.5" r="2"/><circle cx="11.5" cy="3.5" r="2"/></svg>
+                </button>
                 <button id="git-browse-toggle" type="button" class="quiet" aria-label="Browse files" title="Browse files" aria-pressed="false" aria-controls="git-browse-view">
                     <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M3 2.5v10M3 5h4M3 11h4M7 3.5h6v3H7zM7 9.5h6v3H7z"/></svg>
                 </button>
@@ -133,6 +136,43 @@
             </div>
         </section>
     </main>
+    <dialog id="git-branch-dialog" class="neutral-dialog surface-reveal" aria-labelledby="git-branch-heading">
+        <div class="dialog-header"><h2 id="git-branch-heading">Manage branches</h2></div>
+        <div id="git-branch-controls">
+            <p id="git-branch-head"></p>
+            <fieldset>
+                <legend>Existing branch</legend>
+                <label for="git-branch-ref">Branch</label>
+                <select id="git-branch-ref" autofocus></select>
+                <label id="git-branch-name-label" for="git-branch-name">New branch name</label>
+                <input id="git-branch-name" type="text" spellcheck="false" autocomplete="off">
+                <label id="git-branch-delete-force-label"><input id="git-branch-delete-force" type="checkbox"> Force delete an unmerged local branch</label>
+                <div class="git-branch-actions">
+                    <button id="git-branch-checkout" class="quiet" type="button">Check out branch</button>
+                    <button id="git-branch-rename" class="quiet" type="button">Rename local branch</button>
+                    <button id="git-branch-delete" class="quiet" type="button">Delete branch</button>
+                </div>
+            </fieldset>
+            <fieldset>
+                <legend>Commit</legend>
+                <label for="git-branch-start">Commit target</label>
+                <select id="git-branch-start"></select>
+                <button id="git-branch-detach" class="quiet" type="button">Check out commit (detach HEAD)</button>
+                <label for="git-branch-create-name">Branch to create</label>
+                <input id="git-branch-create-name" type="text" spellcheck="false" autocomplete="off">
+                <label><input id="git-branch-create-checkout" type="checkbox"> Check out the branch after creation</label>
+                <label><input id="git-branch-create-force" type="checkbox"> Replace an existing branch with this name</label>
+                <div class="git-branch-actions">
+                    <button id="git-branch-create" class="quiet" type="button">Create branch</button>
+                </div>
+            </fieldset>
+        </div>
+        <p id="git-branch-confirmation" role="status" hidden></p>
+        <div class="git-branch-actions">
+            <button id="git-branch-cancel" class="quiet" type="button">Close</button>
+            <button id="git-branch-confirm" type="button" class="danger" aria-describedby="git-branch-confirmation" hidden>Confirm</button>
+        </div>
+    </dialog>
     <dialog id="document-overlay" aria-labelledby="ticket-title"></dialog>
     <dialog id="link-error-dialog" class="neutral-dialog surface-reveal" aria-labelledby="link-error-title" aria-describedby="link-error-message">
         <div class="dialog-header">

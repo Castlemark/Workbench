@@ -7,6 +7,7 @@ import { createPatch } from 'diff';
 import { acquireGitOperation, runGit } from './git.mjs';
 import { requireValue } from './errors.mjs';
 import { conflicted, staged, canUnstage, unstaged } from './git-status.mjs';
+import { branchActions, planBranchAction } from './repository-branches.mjs';
 
 const operations = new Map();
 const commitDrafts = new Map();
@@ -407,10 +408,12 @@ export function createRepositoryControl(projectRoot, reportError) {
             return requested;
         },
         async prepare(input) {
+            const branchAction = branchActions.has(input?.action);
             requireValue(input && typeof input === 'object' && !Array.isArray(input)
-                && Object.keys(input).every(key => ['action', 'version', 'paths', 'message'].includes(key)),
+                && Object.keys(input).every(key => (branchAction ? ['action', 'version', 'target', 'name', 'checkout', 'force']
+                    : ['action', 'version', 'paths', 'message']).includes(key)),
             'Unsupported repository action fields.');
-            requireValue(input && ['stage', 'unstage', 'commit'].includes(input.action), 'Choose a supported repository action.');
+            requireValue(branchAction || ['stage', 'unstage', 'commit'].includes(input.action), 'Choose a supported repository action.');
             requireValue(input.action === 'commit' ? input.paths === undefined : input.message === undefined,
                 'Unsupported fields for this repository action.');
             requireValue(input.paths === undefined || Array.isArray(input.paths) && input.paths.length,
@@ -421,7 +424,7 @@ export function createRepositoryControl(projectRoot, reportError) {
             requireValue(current.operation?.state !== 'running', 'A repository operation is already running.', 'REPOSITORY_BUSY');
             const eligible = input.action === 'stage' ? unstaged : canUnstage;
             const paths = input.paths ?? current.changes.filter(eligible).map(change => change.path);
-            requireValue(input.action === 'commit' || Array.isArray(paths) && paths.length
+            requireValue(branchAction || input.action === 'commit' || Array.isArray(paths) && paths.length
                 && paths.every(file => typeof file === 'string' && !file.includes('\0')
                     && !file.split(/[\\/]/).some(part => part === '..' || part === '.')
                     && !path.isAbsolute(file) && current.changes.some(change => change.path === file
@@ -434,20 +437,24 @@ export function createRepositoryControl(projectRoot, reportError) {
                     'Finish the active Git operation and resolve conflicts before committing.');
                 requireValue(current.changes.some(staged), 'Stage changes before committing.');
             }
+            const plan = branchAction ? await planBranchAction(input, current, revisionId) : undefined;
             const id = randomUUID();
             for (const [key, value] of preparations) {
                 if (Date.now() - value.created > 60000) preparations.delete(key);
             }
             requireValue(preparations.size < 32, 'Too many prepared actions. Wait a minute, refresh and retry.');
-            preparations.set(id, { action: input.action, message: input.message, paths,
+            preparations.set(id, { action: input.action, message: input.message, paths, plan,
+                ...(plan && { input }),
                 scope: input.paths === undefined ? 'all' : 'files', version: current.version, created: Date.now() });
-            return { id, action: input.action, paths };
+            return plan ? { id, action: input.action, target: input.target, confirmation: plan.confirmation }
+                : { id, action: input.action, paths };
         },
         async execute(input) {
-            requireValue(input && Object.keys(input).length === 1 && typeof input.preparation === 'string',
-                'Provide only the prepared action identifier.');
+            requireValue(input && Object.keys(input).every(key => ['preparation', 'confirmation'].includes(key))
+                && typeof input.preparation === 'string', 'Provide the prepared action identifier and any required confirmation.');
             const prepared = preparations.get(input?.preparation);
             requireValue(prepared && Date.now() - prepared.created <= 60000, 'Prepare the repository action again.');
+            requireValue(input.confirmation === prepared.plan?.confirmation, 'Confirm the exact repository action first.');
             preparations.delete(input.preparation);
             const lease = await acquireGitOperation(projectRoot);
             let current;
@@ -455,23 +462,29 @@ export function createRepositoryControl(projectRoot, reportError) {
                 current = await control.snapshot();
                 requireValue(current.version === prepared.version && current.commonDirectory === lease.identity,
                     'Repository changed. Refresh and retry.', 'STALE_REPOSITORY');
+                if (prepared.plan) {
+                    const plan = await planBranchAction(prepared.input, current, revisionId);
+                    requireValue(JSON.stringify(plan) === JSON.stringify(prepared.plan),
+                        'Branch destination changed. Refresh and retry.', 'STALE_REPOSITORY');
+                }
             } catch (error) {
                 lease.release();
                 throw error;
             }
             const record = { id: randomUUID(), action: prepared.action, state: 'running',
-                ...(prepared.action !== 'commit' && { scope: prepared.scope, paths: prepared.scope === 'files' ? prepared.paths : [] }) };
+                ...(prepared.plan ? { target: prepared.input.target } : prepared.action !== 'commit'
+                    && { scope: prepared.scope, paths: prepared.scope === 'files' ? prepared.paths : [] }) };
             operations.set(current.checkout, record);
             if (prepared.action === 'commit') commitDrafts.set(current.checkout, prepared.message);
-            const args = prepared.action === 'commit' ? ['commit', '-m', prepared.message]
+            const args = prepared.plan?.args ?? (prepared.action === 'commit' ? ['commit', '-m', prepared.message]
                 : prepared.action === 'stage' ? ['add', '--all', '--pathspec-from-file=-', '--pathspec-file-nul']
                     : current.head.kind === 'unborn'
                         ? ['rm', '--cached', '-f', '--ignore-unmatch', '--pathspec-from-file=-', '--pathspec-file-nul']
-                        : ['reset', '--quiet', 'HEAD', '--pathspec-from-file=-', '--pathspec-file-nul'];
+                        : ['reset', '--quiet', 'HEAD', '--pathspec-from-file=-', '--pathspec-file-nul']);
             // The lease belongs to the Git process, not the HTTP request that returns this record.
             void runGit(current.checkout, args, undefined, 120000, {
-                input: prepared.action === 'commit' ? undefined : `${prepared.paths.join('\0')}\0`,
-                env: { GIT_EDITOR: 'false', GIT_SEQUENCE_EDITOR: 'false' }
+                input: prepared.plan || prepared.action === 'commit' ? undefined : `${prepared.paths.join('\0')}\0`,
+                env: { GIT_EDITOR: 'false', GIT_SEQUENCE_EDITOR: 'false', ...(prepared.plan && { GIT_NO_LAZY_FETCH: '1' }) }
             }).then(() => {
                 if (prepared.action === 'commit') commitDrafts.delete(current.checkout);
                 record.state = 'succeeded';
@@ -479,11 +492,18 @@ export function createRepositoryControl(projectRoot, reportError) {
             }, async error => {
                 let outcome = error.cause?.killed || error.cause?.signal || error.cause?.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER'
                     ? 'uncertain' : 'failed';
-                if (prepared.action === 'commit') {
+                if (prepared.plan?.destination) {
+                    record.state = 'uncertain';
+                    record.message = 'Remote deletion was not confirmed. Check remote access and fetch or inspect the remote before retrying; the branch may have moved or already been deleted.';
+                    reportError?.(new Error(record.message));
+                    return;
+                }
+                if (prepared.plan || prepared.action === 'commit') {
                     try {
                         const after = await readSnapshot();
                         if (after.state !== 'available' || after.head.oid !== current.head.oid
-                            || after.head.branch !== current.head.branch) outcome = 'uncertain';
+                            || after.head.branch !== current.head.branch
+                            || prepared.plan && JSON.stringify(after.refs) !== JSON.stringify(current.refs)) outcome = 'uncertain';
                     } catch (reconcileError) {
                         outcome = 'uncertain';
                         reportError?.(reconcileError);
@@ -637,14 +657,15 @@ export function createRepositoryControl(projectRoot, reportError) {
             branch: branchName === '(detached)' ? null : branchName, oid: oid === '(initial)' ? null : oid };
         const [fileStatus, refStatus] = await Promise.all([
             runGit(checkout, ['status', '--porcelain=v1', '-z', '--no-renames', '--untracked-files=all']),
-            runGit(checkout, ['for-each-ref', '--format=%(objectname) %(refname)'])
+            runGit(checkout, ['for-each-ref', '--format=%(objectname) %(refname) %(symref)'])
         ]);
         const changes = fileStatus.split('\0').filter(record => record && !(record.startsWith('?? ') && record.endsWith('/'))).map(record => ({
             index: record[0], worktree: record[1], path: record.slice(3)
         }));
-        const refs = refStatus.trimEnd().split(/\r?\n/).filter(Boolean).map(record => ({
-            oid: record.slice(0, record.indexOf(' ')), name: record.slice(record.indexOf(' ') + 1)
-        }));
+        const refs = refStatus.trimEnd().split(/\r?\n/).filter(Boolean).map(record => {
+            const [oid, name, symbolicTarget] = record.split(' ');
+            return { oid, name, ...(symbolicTarget && { symbolicTarget }) };
+        });
         const operations = [['rebase-merge', 'rebase'], ['rebase-apply', 'rebase'],
             ['MERGE_HEAD', 'merge'], ['CHERRY_PICK_HEAD', 'cherry-pick'], ['REVERT_HEAD', 'revert']];
         let activeOperation = null;
