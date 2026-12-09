@@ -111,6 +111,19 @@ test('graph merge can stop before committing and continue with an explicit messa
     assert.equal(continued.operation.state, 'succeeded', continued.operation.message);
     assert.equal(continued.activeOperation, null);
     assert.equal(await git('show', '-s', '--format=%s%n%P', 'HEAD'), `Join topic\n${base} ${topic}`);
+    await git('switch', '-qc', 'review', base);
+    const paused = await run({ action: 'merge', target: topic, oid: topic, mode: 'no-fast-forward', noCommit: true });
+    const prepared = await request('repository/prepare', { action: 'abort-operation', version: paused.version });
+    assert.match(prepared.confirmation, new RegExp(topic));
+    const aborted = await branchResult(request, prepared);
+    assert.equal(aborted.activeOperation, null);
+    assert.equal(aborted.head.oid, base);
+    assert.equal(await git('status', '--porcelain'), '');
+    const squash = await run({ action: 'merge', target: topic, oid: topic, mode: 'squash' });
+    assert.equal(squash.operation.state, 'succeeded', squash.operation.message);
+    assert.equal(squash.activeOperation, null);
+    assert.equal(squash.head.oid, base);
+    assert.equal(await git('show', ':topic.txt'), 'topic');
 });
 
 test('graph cherry-pick exposes staged conflict recovery and supports revert and skip', async t => {

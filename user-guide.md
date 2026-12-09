@@ -176,6 +176,21 @@ remote-tracking branch creates a local tracking branch without fetching.
 Replacing or deleting a branch requires confirmation. Remote deletion contacts
 the selected remote and refuses to remove a branch that has moved since the
 last locally observed tip.
+
+Right-click a commit or branch label in **History** and choose **Merge into
+Current Branch** to merge its selected tip. Choose **no fast-forward** with
+**No commit** to review the merge before recording it; a fast-forward does
+not stop for **No commit**. **Squash** leaves the result staged for a separate
+commit. A commit's menu also offers **Cherry Pick** and **Revert**. For a merge
+commit, choose the parent to use as the baseline.
+
+If Git stops with conflicts, **Changes** lists the affected files. Resolve them
+outside Workbench, stage the files, then choose **Continue**. **Abort** and,
+when Git supports it, **Skip** require confirmation. The controls reflect the
+checkout's Git state when you reopen the panel. If Git leaves conflicts without
+a resumable operation (as can happen with squash or a no-commit cherry-pick),
+Workbench shows the files but does not offer unsupported recovery commands.
+
 The label retains **Detached HEAD or Git unavailable** when the dashboard cannot
 read a branch name, or **Repository** when it has no branch information yet.
 Opening the panel distinguishes those states.

@@ -692,16 +692,25 @@ export function createRepositoryControl(projectRoot, reportError) {
         snapshot.recovery = recoveryFor(snapshot);
         const digest = createHash('sha256').update(JSON.stringify(snapshot));
         if (snapshot.recovery) {
-            for (const file of ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'MERGE_MSG', 'MERGE_AUTOSTASH',
-                'sequencer/head', 'sequencer/todo', 'sequencer/opts']) {
+            for (const file of ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'MERGE_MSG', 'MERGE_MODE',
+                'MERGE_AUTOSTASH', 'ORIG_HEAD', 'sequencer/head', 'sequencer/todo', 'sequencer/opts', 'sequencer/abort-safety']) {
                 const state = await open(path.join(gitDirectory, file), 'r').catch(error => {
                     if (error.code !== 'ENOENT') throw error;
                 });
                 if (!state) continue;
                 try {
-                    const { size } = await state.stat();
-                    requireValue(size <= 1024 * 1024, 'Git recovery metadata exceeds the freshness-check limit. Use Git externally.');
-                    digest.update(file).update(await state.readFile());
+                    const info = await state.stat();
+                    requireValue(info.isFile(), 'Git recovery metadata is not a regular file. Use Git externally.');
+                    const limit = 1024 * 1024;
+                    requireValue(info.size <= limit, 'Git recovery metadata exceeds the freshness-check limit. Use Git externally.');
+                    const buffer = Buffer.alloc(info.size + 1);
+                    const { bytesRead } = await state.read(buffer);
+                    requireValue(bytesRead === info.size, 'Git recovery metadata changed while reading. Refresh and retry.', 'STALE_REPOSITORY');
+                    digest.update(file).update(buffer.subarray(0, bytesRead));
+                    if (file === 'MERGE_HEAD' || file === 'CHERRY_PICK_HEAD' || file === 'REVERT_HEAD') {
+                        const targets = buffer.toString('utf8', 0, bytesRead).trim().split(/\r?\n/);
+                        if (targets.every(id => /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(id))) snapshot.recovery.targets = targets;
+                    }
                 } finally {
                     await state.close();
                 }

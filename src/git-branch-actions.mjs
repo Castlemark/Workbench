@@ -147,7 +147,8 @@ export function installBranchActions({ runAction, canAct, hasCommit, commitParen
         field('force-label').textContent = forceLabel;
         const integrating = integrationAction(action.action);
         const parents = ['cherry-pick', 'revert'].includes(action.action) ? commitParents(action.oid) : [];
-        field('integration').hidden = !integrating && !(action.recovery === 'continue' && snapshot.activeOperation === 'merge');
+        field('integration').hidden = !['merge', 'cherry-pick'].includes(action.action) && parents.length < 2
+            && !(action.recovery === 'continue' && snapshot.activeOperation === 'merge');
         field('mode-field').hidden = action.action !== 'merge';
         field('mode').value = 'normal';
         field('origin-field').hidden = action.action !== 'cherry-pick';

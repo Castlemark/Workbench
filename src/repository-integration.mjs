@@ -30,11 +30,13 @@ export async function planIntegration(input, snapshot, commitId) {
         requireValue(recoveryFor(snapshot)?.actions.includes(recovery), 'This recovery action is not available. Resolve and stage conflicting files before continuing.');
         requireValue(message === undefined || recovery === 'continue' && activeOperation === 'merge',
             'Only a merge can use a custom recovery message.');
+        const targets = snapshot.recovery?.targets?.join(', ');
         return {
             args: [...safeGit, ...(recovery === 'continue' && message !== undefined ? ['commit', '-m', message]
                 : [activeOperation, `--${recovery}`])],
             noEditor: true,
-            ...(recovery !== 'continue' && { confirmation: confirm(`${recovery === 'abort' ? 'Abort' : 'Skip'} the active ${activeOperation}? Conflict-resolution changes may be lost.`) })
+            ...(recovery !== 'continue' && { confirmation: confirm(
+                `${recovery === 'abort' ? 'Abort' : 'Skip'} the active ${activeOperation}${targets ? ` (${targets})` : ''} on ${head.branch ?? 'detached HEAD'}? Conflict-resolution changes may be lost.`) })
         };
     }
     requireValue(!activeOperation && head.oid && !changes.some(conflicted),
