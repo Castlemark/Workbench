@@ -130,16 +130,22 @@ export function installGitChanges(request, { onSelect, onComplete, onBusyChange,
                     });
                 });
                 actions.append(external);
-                if (side === 'unstaged' && !conflicted(change)) {
+                const pending = side === 'staged' && canUnstage(change)
+                    ? [['reset-index', 'Reset staged changes in', '\u21b6'], ['reset-pending', 'Reset all tracked changes in', '\u21ba']]
+                    : side === 'unstaged' && !conflicted(change)
+                        ? [[change.index === '?' ? 'clean-untracked' : 'discard-worktree',
+                            change.index === '?' ? 'Clean' : 'Discard changes in', '\u21b6']]
+                        : [];
+                for (const [pendingAction, title, icon] of pending) {
                     const discard = document.createElement('button');
                     discard.type = 'button';
                     discard.className = 'quiet symbol-button';
-                    discard.dataset.gitPending = change.index === '?' ? 'clean-untracked' : 'discard-worktree';
+                    discard.dataset.gitPending = pendingAction;
                     discard.dataset.gitAction = discard.dataset.gitPending;
                     discard.dataset.path = change.path;
-                    discard.title = `${change.index === '?' ? 'Clean' : 'Discard changes in'} ${change.path}`;
+                    discard.title = `${title} ${change.path}`;
                     discard.setAttribute('aria-label', discard.title);
-                    discard.textContent = '\u21b6';
+                    discard.textContent = icon;
                     actions.append(discard);
                 }
                 if (action !== 'unstage' || canUnstage(change)) {
@@ -178,7 +184,7 @@ export function installGitChanges(request, { onSelect, onComplete, onBusyChange,
             { accepted(operation) { if (action === 'commit') submittedCommit = { id: operation.id, message: submittedMessage }; } });
     }
 
-    async function runAction(input, { authorize, beforeExecute, accepted, onError } = {}) {
+    async function runAction(input, { authorize, beforeExecute, accepted, onError, onSettled } = {}) {
         if (submitting || reading || snapshot?.state !== 'available' || snapshot.operation?.state === 'running') return;
         const isCurrent = captureView();
         const { checkout, version } = snapshot;
@@ -218,6 +224,7 @@ export function installGitChanges(request, { onSelect, onComplete, onBusyChange,
             submitting = undefined;
             updateActions();
             onBusyChange();
+            if (isCurrent()) onSettled?.();
         }
     }
 

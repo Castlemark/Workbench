@@ -125,11 +125,14 @@ test('pending reset and clean preserve unrelated, ignored and unselected changes
     assert.equal(await read('tracked.txt'), 'original');
     await assert.rejects(read('new-staged.txt'), { code: 'ENOENT' });
     await mkdir(path.join(root, 'untracked'));
+    await mkdir(path.join(root, 'can-remove'));
+    await write('can-remove/leaf.txt', 'untracked');
     await write('untracked/[literal].txt', 'untracked');
     await write('untracked/stay.ignore', 'ignored');
     assert.deepEqual(await run('clean-untracked'), ['keep.txt']);
     assert.equal(await read('untracked/[literal].txt'), 'untracked');
-    assert.deepEqual(await run('clean-untracked', { includeDirectories: true }), ['untracked/[literal].txt']);
+    assert.deepEqual(await run('clean-untracked', { includeDirectories: true }), ['can-remove/leaf.txt', 'untracked/[literal].txt']);
+    await assert.rejects(readFile(path.join(root, 'can-remove')), { code: 'ENOENT' });
     await assert.rejects(read('untracked/[literal].txt'), { code: 'ENOENT' });
     assert.equal(await read('untracked/stay.ignore'), 'ignored');
 });

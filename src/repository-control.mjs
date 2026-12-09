@@ -53,6 +53,9 @@ async function planPending(input, current, paths) {
     requireValue(!clean || paths.reduce((size, file) => size + file.length * 2 + 3, 0) <= 24000,
         'Too many paths for one clean. Select fewer files or use Git externally.');
     const stagedDeletions = new Set(hard ? current.changes.filter(change => change.index === 'D').map(change => change.path) : []);
+    const selected = new Set(paths);
+    const directories = new Set();
+    const statusNames = { A: 'added', M: 'modified', D: 'deleted', T: 'type changed' };
     for (const file of paths) {
         repositoryFilePath(file, 'Select a safe repository file.');
         requireValue(!trackedDirectories.has(file), 'The selected path contains tracked files. Use Git externally.');
@@ -70,14 +73,27 @@ async function planPending(input, current, paths) {
                 : !info || info.isDirectory(), 'A directory or linked parent obstructs a selected file. Use Git externally.');
             requireValue(i !== parts.length || !info || !stagedDeletions.has(file),
                 'An untracked or ignored file occupies a staged deletion. Move it before resetting.');
+            if (clean && input.includeDirectories && !input.paths && i < parts.length && !trackedDirectories.has(prefix)) {
+                directories.add(prefix);
+            }
         }
     }
+    const emptyDirectories = [...directories].sort((a, b) => b.length - a.length);
     return {
         paths,
+        emptyDirectories,
         args: clean ? ['clean', '-f', '--', ...paths]
             : ['restore', ...(mixed || hard ? ['--source=HEAD', '--staged'] : []),
                 ...(!mixed ? ['--worktree'] : []), '--pathspec-from-file=-', '--pathspec-file-nul'],
-        confirmation: `${current.checkout}\n${pendingEffects[input.action]}\n${paths.map(file => JSON.stringify(file)).join('\n')}`
+        confirmation: `${current.checkout}\n${pendingEffects[input.action]}\n${current.changes.flatMap(change => {
+            if (!selected.has(change.path)) return [];
+            const file = JSON.stringify(change.path);
+            if (clean) return [`${file}: delete untracked file`];
+            const index = change.index === ' ' ? '' : `index ${statusNames[change.index] ?? change.index}`;
+            const worktree = change.worktree === ' ' ? '' : `working tree ${statusNames[change.worktree] ?? change.worktree}`;
+            const effect = hard && change.index === 'A' ? '; remove staged addition from the working tree' : '';
+            return [`${file}: ${[index, worktree].filter(Boolean).join(', ')}${effect}`];
+        }).concat(emptyDirectories.map(directory => `${JSON.stringify(directory)}: remove only if empty`)).join('\n')}`
     };
 }
 
@@ -537,6 +553,7 @@ export function createRepositoryControl(projectRoot, reportError) {
             const plan = integrationAction ? await planIntegration(input, current, revisionId)
                 : branchAction ? await planBranchAction(input, current, revisionId)
                 : pendingAction ? await planPending(input, current, paths) : undefined;
+            if (pendingAction) await assertUnchanged(current, 'Repository changed while preparing the action. Refresh and retry.');
             if (input.action === 'rebase-preview') {
                 await assertUnchanged(current, 'Repository changed while reading the rebase plan. Refresh and retry.');
                 return { commits: plan.commits };
@@ -625,6 +642,11 @@ export function createRepositoryControl(projectRoot, reportError) {
                                 if (error.code !== 'ENOENT') throw error;
                             });
                             requireValue(!remaining, 'Git did not remove all selected files. Refresh and inspect them.');
+                        }
+                        for (const directory of prepared.plan.emptyDirectories) {
+                            await rmdir(path.join(current.checkout, directory)).catch(error => {
+                                if (!['ENOENT', 'ENOTEMPTY', 'EEXIST'].includes(error.code)) throw error;
+                            });
                         }
                     }
                     requireValue(after.state === 'available' && after.head.oid === current.head.oid

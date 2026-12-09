@@ -17,6 +17,17 @@ export async function runChangesActions(desktopWindow) {
         assert.match(await fixture.evaluate(`document.querySelector('#git-branch-confirmation').textContent`), /"new.txt"/);
         await fixture.evaluate(`document.querySelector('#git-branch-cancel').click()`);
         assert.equal(fixture.executedAction, undefined);
+        await fixture.until(`document.activeElement.matches('[data-git-pending="clean-untracked"]:not([data-path])')`);
+        fixture.executeError = new Error('Repository changed. Refresh and retry.');
+        await fixture.evaluate(`document.querySelector('[data-git-pending="clean-untracked"][data-path="new.txt"]').click();
+            document.querySelector('#git-branch-submit').click();`);
+        await fixture.until(`!document.querySelector('#git-branch-confirm').hidden`);
+        assert.deepEqual(fixture.preparedAction.paths, ['new.txt']);
+        await fixture.evaluate(`document.querySelector('#git-branch-confirm').click()`);
+        await fixture.until(`document.querySelector('#git-operation-status').textContent.includes('Repository changed')`);
+        assert.equal(fixture.executedAction.confirmation, fixture.preparedResponse.confirmation);
+        fixture.executedAction = undefined;
+        fixture.executeError = undefined;
         fixture.preparedResponse = undefined;
         fixture.preparedAction = undefined;
         fixture.response = initialResponse;
@@ -397,7 +408,7 @@ export async function runChangesActions(desktopWindow) {
             }
         };
         fixture.operationStarted = Promise.withResolvers();
-        await fixture.evaluate(`document.querySelector('#git-unstaged .symbol-button').click()`);
+        await fixture.evaluate(`document.querySelector('#git-unstaged button[aria-label="Stage mixed.txt"]').click()`);
         await fixture.operationStarted.promise;
         await fixture.until(`!document.querySelector('#git-panel').hasAttribute('aria-busy') && document.querySelector('#git-stage-all').disabled`);
         await fixture.until(`document.querySelector('#git-unstaged button[aria-label="Stage mixed.txt"]').getAttribute('aria-busy') === 'true'`);

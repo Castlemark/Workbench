@@ -333,6 +333,7 @@ export function installBranchActions({ runAction, previewRebase, canAct, hasComm
     function execute(opened) {
         if (!valid(opened)) { closeDialog(); return; }
         const { action, target, nameLabel } = opened;
+        let cancelled = false;
         const text = field('message').value.trim();
         const input = { action, ...(target !== undefined && { target }),
             ...(opened.paths && { paths: opened.paths }),
@@ -372,10 +373,16 @@ export function installBranchActions({ runAction, previewRebase, canAct, hasComm
                 message.textContent = prepared.confirmation;
                 confirm.hidden = false;
                 const accepted = await new Promise(resolve => { awaiting = resolve; });
+                cancelled = !accepted;
                 if (accepted && active === opened && !valid(opened)) throw new Error('The graph target changed.');
                 return accepted && active === opened;
             },
             beforeExecute: closeDialog,
+            onSettled() {
+                if (pendingAction(action) && cancelled && !dialog.open && opened.row.isConnected && !opened.row.disabled) {
+                    opened.row.focus({ preventScroll: true });
+                }
+            },
             onError() {
                 if (active !== opened) return false;
                 closeDialog();

@@ -219,7 +219,9 @@ working copy from the index without changing its staged content. **Reset
 staged** resets the index to HEAD (mixed); **Reset tracked** resets both the
 index and working copies to HEAD (hard). **Clean untracked** permanently
 deletes untracked files without touching ignored files. Enable **Include
-untracked directories** to review files inside wholly untracked directories.
+untracked directories** to review files inside wholly untracked directories and
+remove those directories if they become empty. Already-empty directories are
+left alone because Git doesn't list them as pending changes.
 Workbench lists the affected paths and asks for confirmation before applying
 any of these actions.
 
