@@ -34,6 +34,11 @@ export async function runBranchManagement(desktopWindow) {
         await openContext(`[data-commit="${older}"] .git-history-subject`);
         await fixture.evaluate(`document.querySelector('[data-branch-action="create-branch"]').click()`);
         assert.match(await fixture.evaluate(`document.querySelector('#git-branch-heading').textContent`), /Create branch at commit bbbbbbbb/);
+        assert.ok(await fixture.evaluate(`(() => {
+            const checkbox = document.querySelector('#git-branch-checkout-after').getBoundingClientRect();
+            const name = document.querySelector('#git-branch-name').getBoundingClientRect();
+            return Math.abs(checkbox.left - name.left) < 1 && checkbox.width < name.width / 2;
+        })()`), 'The checkout checkbox aligns with the name field without stretching');
         assert.equal(await fixture.evaluate(`document.querySelector('#git-branch-submit').disabled`), true);
         assert.equal(await fixture.evaluate(`document.querySelector('#git-branch-force-field').checkVisibility()`), false);
         await fixture.evaluate(`(() => { const name = document.querySelector('#git-branch-name');

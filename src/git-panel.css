@@ -182,12 +182,14 @@
 #git-branch-dialog:is([data-action="create-branch"], [data-action="checkout-commit"]) .dialog-header { justify-content: center; text-align: center; }
 #git-branch-dialog:is([data-action="create-branch"], [data-action="checkout-commit"]) h2 { font-size: 16px; line-height: 1.4; }
 #git-branch-dialog h2 strong { font-style: italic; }
+#git-branch-dialog[data-action="create-branch"] h2 { font-weight: 400; }
+#git-branch-dialog[data-action="create-branch"] h2 strong { font-weight: 600; }
 #git-branch-dialog[data-action="create-branch"] #git-branch-controls > :is(#git-branch-name-field, #git-branch-checkout-field):not([hidden]) {
-    display: grid; grid-template-columns: minmax(5em, max-content) minmax(0, 1fr); align-items: center; gap: 12px;
+    display: grid; grid-template-columns: 5em minmax(0, 1fr); align-items: center; gap: 12px;
     margin-block: 8px;
 }
 #git-branch-dialog[data-action="create-branch"] #git-branch-name { inline-size: 100%; margin: 0; }
-#git-branch-checkout-after { justify-self: start; margin-inline: 0; }
+#git-branch-checkout-after { justify-self: start; inline-size: auto; margin: 0; padding: 0; }
 #git-history [data-git-ref] { cursor: context-menu; }
 #git-branch-confirmation { white-space: pre-wrap; }
 #git-branch-dialog .git-branch-actions { justify-content: center; margin-block-start: 16px; }
