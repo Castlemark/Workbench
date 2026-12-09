@@ -196,7 +196,6 @@
     font-size: 12px; overflow-wrap: anywhere; background: var(--surface);
     border-block: 1px solid var(--line);
 }
-#git-revision-close { display: block; margin-inline-start: auto; }
 .git-revision-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .git-revision-columns > section + section {
     border-inline-start: 1px solid var(--line); padding-inline-start: 8px;

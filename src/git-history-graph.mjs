@@ -232,6 +232,10 @@ export function mountGraph(container, { detail, onSelect = () => {}, onSelectWor
             row.setAttribute('aria-label', `${commit.subject || '(no subject)'} (${commit.id})${labels ? `; ${labels}` : ''}`);
             row.title = `${commit.subject}\n${commit.id}\n${commit.author ?? ''} ${commit.date ?? ''}\n${labels}`;
             row.setAttribute('aria-selected', String(!workingSelected && index === selected));
+            if (detail) {
+                row.setAttribute('aria-expanded', String(commit.id === detailId));
+                row.setAttribute('aria-controls', detail.id);
+            }
             row.setAttribute('aria-posinset', String(index + offset + 1));
             row.setAttribute('aria-setsize', complete ? String(rows.length + offset) : '-1');
             row.tabIndex = !workingSelected && index === selected ? 0 : -1;
@@ -240,7 +244,7 @@ export function mountGraph(container, { detail, onSelect = () => {}, onSelectWor
                 selected = index;
                 render();
                 container.querySelector('[aria-selected="true"]')?.focus({ preventScroll: true });
-                onSelect(commit);
+                onSelect(commit, { activate: true });
             });
             row.style.top = `${y((index + offset) * ROW_HEIGHT)}px`;
             row.style.left = '0';

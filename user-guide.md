@@ -239,6 +239,7 @@ do not follow symbolic links.
 saved stashes. Select a row to expand its metadata, message, refs and changed
 files directly below it. The left column shows commit details; the right column
 shows changed files, previews and comparisons. Graph lanes continue beside both.
+Click the same commit again (or press Enter or Space on its row) to collapse it.
 Set a comparison base, then select another commit or compare with the index or
 working tree. Changed files open read-only revision content or diffs inline,
 without opening a separate preview column.

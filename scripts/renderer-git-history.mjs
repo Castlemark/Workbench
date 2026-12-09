@@ -184,7 +184,6 @@ async function run(desktopWindow) {
         await git('add', 'pending.txt');
         await evaluate(`document.querySelector('#git-refresh').click()`);
         await until(`document.querySelector('#git-staged [data-git-diff="pending.txt"]')`);
-        await evaluate(`document.querySelector('#git-history [data-commit="${merge}"]').click()`);
         await until(`document.querySelector('#git-compare-index')`);
         await evaluate(`document.querySelector('#git-compare-index').click()`);
         await until(`document.querySelector('#git-revision-detail [data-comparison-diff="pending.txt"]')`);
@@ -301,9 +300,16 @@ async function run(desktopWindow) {
             return Math.abs(box.left - canvas.left) < 1 && Math.abs(box.width - canvas.width) < 1
                 && Number(getComputedStyle(graph).zIndex) > 0;
         })()`), 'Commit selection spans the graph lanes and full canvas width');
-        await evaluate(`document.querySelector('#git-revision-close').click()`);
+        await evaluate(`document.querySelector('#git-history').scrollTop = 0`);
+        await until(`document.querySelector('#git-history [data-commit="${merge}"]')`);
+        await evaluate(`document.querySelector('#git-history [data-commit="${merge}"]').click()`);
         await until(`document.querySelector('#git-revision-detail').hidden
             && document.activeElement.dataset.commit === '${merge}'`);
+        await evaluate(`document.activeElement.click()`);
+        await until(`!document.querySelector('#git-revision-detail').hidden
+            && document.querySelector('#git-revision-detail').textContent.includes('Merge work')`);
+        await evaluate(`document.activeElement.click()`);
+        await until(`document.querySelector('#git-revision-detail').hidden`);
         await evaluate(`document.querySelector('#git-history').scrollTop = 0`);
         await evaluate(`document.querySelector('#git-changes-group > summary').click()`);
         assert.ok(await evaluate(`!document.querySelector('#git-changes-group').open`), 'Changes is folded before maximization');

@@ -33,18 +33,6 @@ export function installGitHistory(request) {
         graph.showDetail();
     }
 
-    function showRevisionDetails(...nodes) {
-        const close = document.createElement('button');
-        close.type = 'button';
-        close.id = 'git-revision-close';
-        close.textContent = 'Close revision details';
-        close.addEventListener('click', () => {
-            resetDetail();
-            graph.focusSelection();
-        });
-        detail.replaceChildren(close, ...nodes);
-    }
-
     async function previewFile(trigger, path, side, revision) {
         filePreview?.remove();
         const expectedCheckout = checkout;
@@ -182,7 +170,7 @@ export function installGitHistory(request) {
         activeComparison = undefined;
         const id = ++detailGeneration;
         const expectedCheckout = checkout;
-        if (!preserve) showRevisionDetails('Loading revision...');
+        if (!preserve) detail.textContent = 'Loading revision...';
         expandedCommit = commit.id;
         graph.showDetail(commit.id);
         try {
@@ -277,14 +265,18 @@ export function installGitHistory(request) {
             }
             updateBase();
             fileDetails.append(controls, comparison);
-            showRevisionDetails(columns);
+            detail.replaceChildren(columns);
             restartSurfaceReveal(detail, { fade: true });
             if (previousTo && comparisonBase) void compare(previousTo, comparison);
         } catch (error) {
-            if (id === detailGeneration && checkout === expectedCheckout) showRevisionDetails(`Cannot inspect revision: ${error.message}`);
+            if (id === detailGeneration && checkout === expectedCheckout) detail.textContent = `Cannot inspect revision: ${error.message}`;
         }
     }
-    const graph = mountGraph(viewport, { detail, onSelect(commit) {
+    const graph = mountGraph(viewport, { detail, onSelect(commit, { activate = false } = {}) {
+        if (activate && expandedCommit === commit.id) {
+            resetDetail();
+            return;
+        }
         selection.textContent = `${commit.subject || '(no subject)'} — ${commit.id} · ${commit.author ?? ''} ${commit.date ?? ''}`;
         void inspect(commit);
     }, onSelectWorking() {
