@@ -1,6 +1,6 @@
 # 07: Track code reviews
 
-Status: ready-for-agent
+Status: wontfix
 Blocked by: 06
 
 **What to build:** A user tracks which files in a commit or comparison they have reviewed and returns to that review later.
