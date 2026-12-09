@@ -348,13 +348,14 @@
 }
 .git-history-canvas > svg path { stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; }
 .git-history-canvas > svg circle { fill: currentColor; stroke: var(--canvas); }
-.git-history-canvas > svg circle.git-history-head { fill: var(--canvas); stroke: currentColor; stroke-width: 2; }
+.git-history-canvas > svg circle:is(.git-history-head, .git-history-stash-marker) { fill: var(--canvas); stroke: currentColor; stroke-width: 2; }
+.git-history-canvas > svg circle.git-history-stash-dot { stroke: none; }
 .git-history-canvas > svg .git-history-working-edge { stroke: var(--muted); }
 .git-history-canvas > svg circle.git-history-working-marker { fill: var(--canvas); stroke: var(--muted); stroke-width: 2; }
 @media (forced-colors: active) {
     .git-history-canvas > svg :is(path, circle) { color: CanvasText; }
     .git-history-canvas > svg circle { stroke: Canvas; }
-    .git-history-canvas > svg circle.git-history-head { fill: Canvas; stroke: CanvasText; }
+    .git-history-canvas > svg circle:is(.git-history-head, .git-history-stash-marker) { fill: Canvas; stroke: CanvasText; }
     .git-history-canvas > svg .git-history-working-edge { stroke: CanvasText; }
     .git-history-canvas > svg circle.git-history-working-marker { fill: Canvas; stroke: CanvasText; }
 }
@@ -381,6 +382,7 @@
     color: var(--canvas);
 }
 .git-history-ref-icon svg { width: 14px; height: 14px; }
+.git-history-ref[data-git-stash] svg { fill: none; stroke: currentColor; stroke-width: 1.5; }
 @media (forced-colors: active) {
     .git-history-ref-icon { background: CanvasText; color: Canvas; }
     .git-history-head-marker { color: CanvasText; }

@@ -1110,7 +1110,10 @@ test('history pages preserve real merge parents and include refs, stashes and ch
     assert.ok(history.refs.some(ref => ref.name === 'refs/tags/nested' && ref.oid === merge));
     assert.ok(history.refs.some(ref => ref.name === 'refs/remotes/origin/main' && ref.oid === merge));
     assert.equal(history.stashes.length, 2);
-    assert.ok(history.stashes.every(stash => history.commits.some(commit => commit.id === stash.oid)));
+    assert.equal(history.commits.length, 6, 'Only the four history commits and the two stashes are shown');
+    for (const stash of history.stashes) {
+        assert.deepEqual(history.commits.find(commit => commit.id === stash.oid)?.parents, [merge]);
+    }
     const changed = await fetch(new URL(`api/repository/history?offset=250&version=${history.version}`, live.url),
         { headers: { 'X-Workbench-Token': token } });
     assert.equal(changed.status, 200);

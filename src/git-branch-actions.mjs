@@ -15,6 +15,12 @@ export function installBranchActions({ runAction, previewRebase, canAct, hasComm
     const stashSave = action => action === 'stash-staged' || action === 'stash-unstaged';
     const stashLabels = { 'stash-apply': 'Apply Stash', 'stash-pop': 'Pop Stash',
         'stash-branch': 'Create Branch from Stash', 'stash-drop': 'Drop Stash' };
+    const stashEffects = {
+        'stash-apply': 'Restore the changes and keep the saved stash.',
+        'stash-pop': 'Restore the changes and remove the saved stash only on success.',
+        'stash-branch': 'Create and check out a branch at the stash base, restore the index and files, and remove the stash only on success.',
+        'stash-drop': 'Permanently remove the saved stash without restoring its changes.'
+    };
     const verbs = { merge: 'Merge', 'cherry-pick': 'Cherry Pick', revert: 'Revert',
         rebase: 'Rebase', 'reset-history': 'Reset', 'drop-commit': 'Drop' };
     const rewriteLabels = { rebase: 'Rebase Current Branch onto This Target…',
@@ -120,7 +126,8 @@ export function installBranchActions({ runAction, previewRebase, canAct, hasComm
         if (action.action.startsWith('stash-')) {
             heading.textContent = action.label.replace(/…$/, '');
             target.hidden = stashSave(action.action);
-            target.textContent = target.hidden ? '' : `${action.target} (${action.oid.slice(0, 8)})`;
+            target.textContent = target.hidden ? '' :
+                `${action.target} (${action.oid.slice(0, 8)}) in ${snapshot.checkout}. ${stashEffects[action.action]}`;
             return;
         }
         if (integrationAction(action.action) || action.recovery) {
@@ -344,8 +351,8 @@ export function installBranchActions({ runAction, previewRebase, canAct, hasComm
                 if (!valid(opened) || prepared.action !== action || prepared.target !== target) {
                     throw new Error('The prepared action does not match a current graph target.');
                 }
-                // The Reset button already confirms the target and selected mode.
-                if (action === 'reset-history' || prepared.confirmation === undefined) return true;
+                // Reset and stash dialogs show the consequences before the user submits.
+                if (action === 'reset-history' || action.startsWith('stash-') || prepared.confirmation === undefined) return true;
                 message.textContent = prepared.confirmation;
                 confirm.hidden = false;
                 const accepted = await new Promise(resolve => { awaiting = resolve; });

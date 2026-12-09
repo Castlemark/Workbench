@@ -16,7 +16,7 @@ export const stashFields = {
 };
 
 export async function readStashes(checkout) {
-    const list = () => runGit(checkout, ['stash', 'list', '--format=%H%x00%gd%x00%gs%x00'], 4 * 1024 * 1024);
+    const list = () => runGit(checkout, ['stash', 'list', '--format=%H%x00%gd%x00%gs%x00%P%x00%an%x00%aI%x00'], 4 * 1024 * 1024);
     const output = await list().catch(error => {
         // Removing the last entry can delete the ref while Git is reading it.
         if (!error.message.includes("bad revision 'refs/stash'")) throw error;
@@ -24,8 +24,9 @@ export async function readStashes(checkout) {
     });
     const fields = output.split('\0');
     const stashes = [];
-    for (let index = 0; index + 3 < fields.length; index += 3) {
-        stashes.push({ oid: fields[index].trimStart(), name: fields[index + 1], subject: fields[index + 2] });
+    for (let index = 0; index + 6 < fields.length; index += 6) {
+        const [oid, name, subject, parents, author, date] = fields.slice(index, index + 6);
+        stashes.push({ oid: oid.trimStart(), name, subject, base: parents.split(' ')[0], author, date });
     }
     return stashes;
 }

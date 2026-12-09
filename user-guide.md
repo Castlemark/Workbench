@@ -207,10 +207,12 @@ Both accept an optional message. **Stash Unstaged Changes** also offers
 **Include untracked**, off by default. When staged edits exist, the unstaged
 stash uses the index as its baseline. Reapplying it without that baseline can
 conflict; creating a branch from it starts at the saved baseline.
-Select the stash in **History** to inspect its files; right-click it to apply, pop, drop,
+In **History**, a stash appears as one row on a side lane connected to its
+base. Select it to inspect its files; right-click it to apply, pop, drop,
 or create a branch from it. **Restore index** attempts to restore the staged
 state as well as working-file changes. Pop and branch creation remove the
-stash only on success; Drop removes it without restoring anything.
+stash only on success. Drop warns that it removes the stash without restoring
+anything. After you submit the action dialog, there is no second confirmation.
 
 If Git stops with conflicts, **Changes** lists the affected files. Resolve them
 outside Workbench, stage the files, then choose **Continue**. **Abort** and,

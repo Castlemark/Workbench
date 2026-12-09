@@ -135,6 +135,7 @@ async function run(desktopWindow) {
         await git('update-ref', 'refs/agents/test-session/checkpoints/turn/0', agentCommit);
         await writeFile(path.join(root, 'pending.txt'), 'pending');
         await git('stash', 'push', '-uqm', 'History stash');
+        const stash = await git('rev-parse', 'stash@{0}');
         await writeFile(path.join(root, 'pending.txt'), 'pending');
         const errors = [];
         const board = createWorkbench(path.join(root, '.git', 'workbench-state.json'), assert.fail, { projectRoot: root });
@@ -167,7 +168,7 @@ async function run(desktopWindow) {
         await evaluate(`void Object.defineProperty(document, 'hidden', { configurable: true, value: false })`);
         await until(`!document.querySelector('#project-branch').hidden`);
         await evaluate(`document.querySelector('#project-branch').click()`);
-        await until(`document.querySelector('#git-history-status').textContent.includes('250 commits loaded')`);
+        await until(`document.querySelector('#git-history-status').textContent.includes('251 commits loaded')`);
         await evaluate(`(() => {
             const fetchOriginal = window.fetch;
             window.fetch = async (url, ...args) => {
@@ -245,7 +246,7 @@ async function run(desktopWindow) {
             const graph = document.querySelector('#git-history');
             return graph.querySelector('.git-history-working-marker[r="4"]')
                 && !graph.querySelector('circle.git-history-head')
-                && Array.from(graph.querySelectorAll('svg > circle')).every(circle => circle.getAttribute('r') === '4');
+                && Array.from(graph.querySelectorAll('circle[data-vertex]')).every(circle => circle.getAttribute('r') === '4');
         })()`), 'Dirty history marks only the working tree as the latest local state');
         await evaluate(`document.querySelector('#git-history [data-working-changes]').click()`);
         assert.equal(await evaluate(`document.activeElement.id`), 'git-message');
@@ -502,7 +503,24 @@ async function run(desktopWindow) {
         assert.equal(await evaluate(`document.querySelectorAll('#git-history .git-history-head-marker').length`), 1);
         assert.ok(await evaluate(`document.querySelector('#git-history [data-commit="${merge}"]').textContent.includes('tags/v1')`));
         assert.ok(!(await evaluate(`document.querySelector('#git-history').textContent.includes('refs/agents/')`)));
-        assert.ok(await evaluate(`document.querySelector('#git-history').textContent.includes('stash@{0}:')`));
+        assert.ok(await evaluate(`(() => {
+            const graph = document.querySelector('#git-history');
+            const row = graph.querySelector('[data-commit="${stash}"]');
+            const badge = row?.querySelector('[data-git-stash="stash@{0}"]');
+            const stashNode = graph.querySelector('circle[data-vertex="${stash}"]');
+            const stashDot = stashNode?.nextElementSibling;
+            const baseNode = graph.querySelector('circle[data-vertex="${merge}"]');
+            const edges = [...graph.querySelectorAll('path[data-from="${stash}"]')];
+            return badge?.textContent === 'stash@{0}' && Boolean(badge.querySelector('svg'))
+                && row.querySelector('.git-history-subject').textContent.endsWith('History stash')
+                && row.nextElementSibling?.dataset.commit === '${merge}'
+                && Number(stashNode.getAttribute('cx')) > Number(baseNode.getAttribute('cx'))
+                && stashDot?.matches('circle.git-history-stash-dot')
+                && ['cx', 'cy'].every(axis => stashNode.getAttribute(axis) === stashDot.getAttribute(axis))
+                && Number(stashDot.getAttribute('r')) < Number(stashNode.getAttribute('r'))
+                && getComputedStyle(stashDot).fill === getComputedStyle(stashNode).stroke
+                && edges.length === 1 && edges[0].dataset.to === '${merge}';
+        })()`), 'A stash has its own side lane, one base edge, and a selector-only badge');
         assert.ok(await evaluate(`document.querySelector('#git-history').scrollWidth > document.querySelector('#git-history').clientWidth`));
         assert.equal(await evaluate(`document.querySelector('#git-history [role="option"]').getAttribute('aria-setsize')`), '-1');
         assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('#git-history path[data-from="${merge}"]'), edge => edge.dataset.to)`), [main, topic]);
@@ -525,7 +543,7 @@ async function run(desktopWindow) {
                     const background = luminance(getComputedStyle(document.querySelector('#git-history')).backgroundColor);
                     return Array.from(document.querySelectorAll('#git-history circle[data-vertex]'), circle => {
                         const style = getComputedStyle(circle);
-                        const foreground = luminance(circle.classList.contains('git-history-head') ? style.stroke : style.fill);
+                        const foreground = luminance(circle.matches('.git-history-head, .git-history-stash-marker') ? style.stroke : style.fill);
                         return (Math.max(foreground, background) + .05) / (Math.min(foreground, background) + .05);
                     });
                 })()`);

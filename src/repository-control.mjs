@@ -379,8 +379,8 @@ export function createRepositoryControl(projectRoot, reportError) {
             requireValue(!input.version || input.version === before.version,
                 'History changed. Reload history before loading older commits.', 'STALE_REPOSITORY');
             const offset = Number(input.offset ?? 0);
-            const roots = [...new Set([current.head.oid, ...before.refs.map(ref => ref.oid),
-                ...before.stashes.map(stash => stash.oid)].filter(Boolean))];
+            const roots = [...new Set([current.head.oid, ...before.refs.filter(ref => ref.name !== 'refs/stash').map(ref => ref.oid),
+                ...before.stashes.map(stash => stash.base)].filter(Boolean))];
             const output = roots.length ? await runGit(current.checkout, ['log', '--topo-order', '--no-decorate',
                 '--no-show-signature', '--encoding=UTF-8', '-z', '--format=%H%x00%P%x00%s%x00%an%x00%aI',
                 '--max-count=251', `--skip=${offset}`, '--stdin'], 8 * 1024 * 1024, 15000,
@@ -397,7 +397,22 @@ export function createRepositoryControl(projectRoot, reportError) {
             requireValue(after.version === before.version,
                 'History changed while reading. Reload history.', 'STALE_REPOSITORY');
             const complete = commits.length <= 250;
-            return { ...before, checkout: current.checkout, head: current.head, commits: commits.slice(0, 250),
+            const stashesByBase = new Map();
+            const stashRows = new Map();
+            for (const { oid, base, subject, author, date } of before.stashes) {
+                if (stashRows.has(oid)) continue;
+                const row = { id: oid, parents: base ? [base] : [], subject, author, date, stash: true };
+                stashRows.set(oid, row);
+                if (!stashesByBase.has(base)) stashesByBase.set(base, []);
+                stashesByBase.get(base).push(row);
+            }
+            // Paginate the Git walk, then add stash rows without walking their hidden parents.
+            const rows = commits.slice(0, 250).flatMap(commit => [
+                ...(stashesByBase.get(commit.id) ?? []),
+                ...(!stashRows.has(commit.id) ? [commit] : [])
+            ]);
+            if (!offset) rows.unshift(...(stashesByBase.get('') ?? []));
+            return { ...before, checkout: current.checkout, head: current.head, commits: rows,
                 complete, next: complete ? null : { offset: offset + 250, version: before.version } };
         },
         async fileToOpen(input) {

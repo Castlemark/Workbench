@@ -1,12 +1,13 @@
 const ROW_HEIGHT = 24;
 const ROW_CENTER = ROW_HEIGHT / 2;
-const LANE_WIDTH = 24;
+const LANE_WIDTH = 16;
 const LANE_CENTER = LANE_WIDTH / 2;
 const ROW_LABEL_WIDTH = 340;
 const OVERSCAN_ROWS = 4;
 const MAX_RENDERED_ROWS = 80;
 const LANE_HUE_STEP = 137.50776405003785;
 const laneHue = lane => `${(250 + lane * LANE_HUE_STEP) % 360}deg`;
+const stashHue = '345deg';
 
 export function mountGraph(container, { detail, onSelect = () => {}, onSelectWorking = () => {}, onCompare } = {}) {
     const rows = [];
@@ -168,7 +169,7 @@ export function mountGraph(container, { detail, onSelect = () => {}, onSelectWor
                 const edge = document.createElementNS(namespace, 'path');
                 edge.dataset.from = commit.id;
                 edge.dataset.to = parent.id;
-                edge.style.setProperty('--git-lane-hue', laneHue(parent.colorLane));
+                edge.style.setProperty('--git-lane-hue', commit.stash ? stashHue : laneHue(parent.colorLane));
                 if (x === parentX) {
                     edge.setAttribute('d', `M${x},${center} L${parentX},${endY}`);
                 } else {
@@ -176,8 +177,8 @@ export function mountGraph(container, { detail, onSelect = () => {}, onSelectWor
                     const finish = Math.min(baseEnd, start + ROW_HEIGHT);
                     const startY = y(start) + (start < boundary && finish >= boundary ? gap : 0);
                     const finishY = y(finish);
-                    const middleY = (startY + finishY) / 2;
-                    edge.setAttribute('d', `M${x},${center} L${x},${startY} C${x},${middleY} ${parentX},${middleY} ${parentX},${finishY} L${parentX},${endY}`);
+                    const bend = (finishY - startY) * 0.75;
+                    edge.setAttribute('d', `M${x},${center} L${x},${startY} C${x},${startY + bend} ${parentX},${finishY - bend} ${parentX},${finishY} L${parentX},${endY}`);
                 }
                 if (!target) edge.classList.add('git-history-continuation');
                 svg.append(edge);
@@ -189,13 +190,23 @@ export function mountGraph(container, { detail, onSelect = () => {}, onSelectWor
             circle.setAttribute('cy', String(center));
             circle.setAttribute('r', '4');
             if (commit.id === headOid && !workingCount) circle.classList.add('git-history-head');
-            circle.style.setProperty('--git-lane-hue', laneHue(commit.lane));
+            if (commit.stash) circle.classList.add('git-history-stash-marker');
+            circle.style.setProperty('--git-lane-hue', commit.stash ? stashHue : laneHue(commit.lane));
             svg.append(circle);
+            if (commit.stash) {
+                const dot = document.createElementNS(namespace, 'circle');
+                dot.classList.add('git-history-stash-dot');
+                dot.setAttribute('cx', String(x));
+                dot.setAttribute('cy', String(center));
+                dot.setAttribute('r', '1.5');
+                dot.style.setProperty('--git-lane-hue', stashHue);
+                svg.append(dot);
+            }
             const row = document.createElement('button');
             row.className = 'git-history-row';
             row.type = 'button';
             row.dataset.commit = commit.id;
-            row.style.setProperty('--git-lane-hue', laneHue(commit.lane));
+            row.style.setProperty('--git-lane-hue', commit.stash ? stashHue : laneHue(commit.lane));
             const names = badges.get(commit.id) ?? [];
             const subject = document.createElement('span');
             subject.className = 'git-history-subject';
@@ -212,7 +223,18 @@ export function mountGraph(container, { detail, onSelect = () => {}, onSelectWor
                 const badge = document.createElement('span');
                 badge.className = 'git-history-ref';
                 if (ref.stash) badge.dataset.gitStash = ref.stash;
-                if (ref.branch) {
+                if (ref.stash) {
+                    const icon = document.createElement('span');
+                    icon.className = 'git-history-ref-icon';
+                    icon.setAttribute('aria-hidden', 'true');
+                    const tray = document.createElementNS(namespace, 'svg');
+                    tray.setAttribute('viewBox', '0 0 16 16');
+                    const path = document.createElementNS(namespace, 'path');
+                    path.setAttribute('d', 'M2 5h12v7H2z M2 8h4l1 2h2l1-2h4');
+                    tray.append(path);
+                    icon.append(tray);
+                    badge.append(icon);
+                } else if (ref.branch) {
                     badge.classList.add('git-history-ref-branch');
                     if (ref.actionRef) badge.dataset.gitRef = ref.actionRef;
                     if (ref.current) badge.classList.add('git-history-ref-current');
@@ -291,6 +313,23 @@ export function mountGraph(container, { detail, onSelect = () => {}, onSelectWor
     function appendCommits(commits) {
         for (const commit of commits) {
             let lane = frontier.indexOf(commit.id);
+            if (commit.stash && lane === -1) {
+                const id = commit.parents[0];
+                let baseLane = id ? frontier.indexOf(id) : -1;
+                if (id && baseLane === -1) {
+                    baseLane = frontier.indexOf(null);
+                    if (baseLane === -1) baseLane = frontier.length;
+                    frontier[baseLane] = id;
+                }
+                lane = Math.max(1, baseLane + 1);
+                while (frontier[lane]) lane++;
+                const parents = id ? [{ id, lane: baseLane, joins: true, colorLane: lane }] : [];
+                const row = { ...commit, parents, lane, index: rows.length };
+                rows.push(row);
+                byId.set(row.id, row);
+                lanes = Math.max(lanes, lane + 1);
+                continue;
+            }
             if (lane === -1) {
                 lane = frontier.indexOf(null);
                 if (lane === -1) lane = frontier.length;
@@ -357,8 +396,7 @@ export function mountGraph(container, { detail, onSelect = () => {}, onSelectWor
                 actionRef: branch && !ref.symbolicTarget ? ref.name : undefined, remoteRef: combined ? ref.upstream : undefined });
         }
         for (const stash of stashes) {
-            const label = `${stash.name}: ${stash.subject}`;
-            add(stash.oid, { label, display: label, stash: stash.name });
+            add(stash.oid, { label: stash.name, display: stash.name, stash: stash.name });
         }
         if (head?.oid && (!head.branch || !(badges.get(head.oid) ?? []).some(ref => ref.current))) {
             const label = head.branch ? `HEAD: ${head.branch}` : 'HEAD (detached)';

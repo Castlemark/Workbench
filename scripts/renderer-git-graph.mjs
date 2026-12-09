@@ -51,14 +51,14 @@ try {
     const positions = () => evaluate(`Array.from(document.querySelectorAll('circle'),
         node => [node.dataset.vertex, node.getAttribute('cx'), node.getAttribute('cy')])`);
     const before = await positions();
-    assert.deepEqual(before, [['merge', '12', '12'], ['main', '12', '36']]);
+    assert.deepEqual(before, [['merge', '8', '12'], ['main', '8', '36']]);
     await evaluate(`graph.append([
         { id: 'topic', parents: ['base'], subject: 'Topic change' },
         { id: 'base', parents: [], subject: 'Root' }
     ])`);
     assert.deepEqual((await positions()).slice(0, 2), before, 'Appending parents must not move existing vertices');
     assert.deepEqual(await positions(), [
-        ['merge', '12', '12'], ['main', '12', '36'], ['topic', '36', '60'], ['base', '12', '84']
+        ['merge', '8', '12'], ['main', '8', '36'], ['topic', '24', '60'], ['base', '8', '84']
     ]);
     assert.equal(await evaluate(`(() => {
         const lane = document.querySelector('circle[data-vertex="topic"]');
@@ -71,17 +71,29 @@ try {
     const appearance = await evaluate(`(() => {
         const edge = (from, to) => document.querySelector(\`path[data-from="\${from}"][data-to="\${to}"]\`);
         const vertex = id => document.querySelector(\`circle[data-vertex="\${id}"]\`);
+        const bendAtQuarterRow = (from, to) => {
+            const path = edge(from, to);
+            const start = path.getPointAtLength(0);
+            let low = 0, high = path.getTotalLength();
+            const end = path.getPointAtLength(high);
+            while (high - low > 0.01) {
+                const mid = (low + high) / 2;
+                if (path.getPointAtLength(mid).y < start.y + 6) low = mid;
+                else high = mid;
+            }
+            return Math.abs(path.getPointAtLength(high).x - start.x) / Math.abs(end.x - start.x);
+        };
         return {
-            split: edge('merge', 'topic').getAttribute('d'),
-            join: edge('topic', 'base').getAttribute('d'),
+            splitBend: bendAtQuarterRow('merge', 'topic'),
+            joinBend: bendAtQuarterRow('topic', 'base'),
             main: getComputedStyle(vertex('main')).fill,
             topic: getComputedStyle(vertex('topic')).fill,
             splitColor: getComputedStyle(edge('merge', 'topic')).stroke,
             joinColor: getComputedStyle(edge('topic', 'base')).stroke
         };
     })()`);
-    assert.match(appearance.split, /C/, 'A branch split is curved');
-    assert.match(appearance.join, /C/, 'A branch join is curved');
+    assert.ok(appearance.splitBend < 0.09, 'A branch split bends gradually away from its lane');
+    assert.ok(appearance.joinBend < 0.09, 'A branch join bends gradually away from its lane');
     assert.notEqual(appearance.main, appearance.topic, 'Parallel lanes have distinct colors');
     assert.equal(appearance.splitColor, appearance.topic, 'Split carries the new lane color');
     assert.equal(appearance.joinColor, appearance.topic, 'Join carries the merging lane color');
@@ -156,8 +168,8 @@ try {
     assert.deepEqual((await positions()).slice(0, 6), octopusBefore);
     assert.equal(await evaluate(`document.activeElement.dataset.commit`), 'topic', 'Append preserves selection and focus');
     assert.deepEqual((await positions()).slice(4), [
-        ['octopus', '12', '108'], ['p', '12', '132'],
-        ['q', '36', '156'], ['s', '60', '180'], ['ancestor', '12', '204']
+        ['octopus', '8', '108'], ['p', '8', '132'],
+        ['q', '24', '156'], ['s', '40', '180'], ['ancestor', '8', '204']
     ]);
     assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('path[data-from="octopus"]'),
         edge => edge.dataset.to)`), ['p', 'q', 's']);
