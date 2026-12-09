@@ -81,7 +81,7 @@
 }
 .git-file-actions button:not(:last-child) { border-start-end-radius: 0; border-end-end-radius: 0; border-inline-end: 0; }
 .git-file-actions button:not(:first-child) { border-start-start-radius: 0; border-end-start-radius: 0; }
-:is(.git-file-external, #git-file-open) svg {
+:is(.git-file-icon-action, #git-file-open) svg {
     inline-size: 16px; block-size: 16px; fill: none; stroke: currentColor;
     stroke-width: 1.2; stroke-linecap: round; stroke-linejoin: round;
 }
@@ -193,13 +193,13 @@
 #git-history-selection:empty { display: none; }
 #git-revision-detail {
     position: absolute; inset-inline: 0; margin: 0; padding: 8px;
-    padding-inline-start: calc(var(--git-graph-width, 120px) + 8px);
+    padding-inline-start: calc(var(--git-graph-width, 66px) + 8px);
     font-size: 12px; overflow-wrap: anywhere; background: var(--surface);
     border-block: 1px solid var(--line);
 }
 #git-revision-detail::before {
     content: ''; position: absolute; inset-block: 0;
-    inset-inline-start: var(--git-graph-width, 120px); border-inline-start: 1px solid var(--line);
+    inset-inline-start: var(--git-graph-width, 66px); border-inline-start: 1px solid var(--line);
     pointer-events: none;
 }
 .git-revision-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -215,6 +215,9 @@
 .git-revision-message { margin-block: 1.5em 1em; white-space: pre-wrap; }
 .git-revision-columns button { max-inline-size: 100%; white-space: normal; overflow-wrap: anywhere; }
 .git-revision-preview { margin-block: 8px; border-block-start: 1px solid var(--line); }
+.git-revision-files .git-file-actions { inset-block-start: 2px; }
+.git-revision-files .git-revision-preview { grid-column: 1 / -1; min-inline-size: 0; }
+.git-revision-preview > .git-file-icon-action { float: inline-end; padding: 3px; }
 .git-revision-preview h4 { margin-block: 6px; }
 #git-revision-preview-content { max-block-size: 40vh; overflow: auto; }
 .git-history-viewport {
@@ -273,8 +276,8 @@
 .git-history-continuation { stroke-dasharray: 3 3; }
 .git-history-row {
     position: absolute; display: flex; align-items: center; gap: 6px; block-size: 32px;
-    min-inline-size: calc(var(--git-graph-width, 120px) + 340px); inline-size: 100%; padding: 2px 6px;
-    padding-inline-start: calc(var(--git-graph-width, 120px) + 6px);
+    min-inline-size: calc(var(--git-graph-width, 66px) + 340px); inline-size: 100%; padding: 2px 6px;
+    padding-inline-start: calc(var(--git-graph-width, 66px) + 6px);
     border: 0; border-radius: 3px; background: transparent; text-align: start; white-space: nowrap; font-size: 12px;
 }
 .git-history-row:is(:hover, [aria-selected="true"]) { background: var(--surface-hover); }

@@ -239,6 +239,8 @@ do not follow symbolic links.
 saved stashes. Select a row to expand its metadata, message, refs and changed
 files directly below it. The left column shows commit details; the right column
 shows changed files, previews and comparisons. Graph lanes continue beside both.
+Changed files use the same flat rows, file icons, status badges, and compact
+hover or keyboard-focus actions as Changes, without staging controls or line counts.
 Commit details show the full hash, parents, author, committer and date above the
 commit message.
 Select a parent hash to open that commit in the same graph. Workbench loads

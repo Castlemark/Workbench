@@ -39,7 +39,10 @@ export function installGitPanel(request, { onError }) {
     const fileBrowser = installGitFiles(request, {
         onSelect: () => layout.showPreview(),
         onClose: returnFocus => layout.hidePreview(returnFocus),
-        onIcons: icons => changes.setIcons(icons)
+        onIcons(icons) {
+            changes.setIcons(icons);
+            history.setIcons(icons);
+        }
     });
     const reads = createGitPanelRefresh({
         read: () => request('repository'),

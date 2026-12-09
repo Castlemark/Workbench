@@ -1,4 +1,4 @@
-import { appendGitFileLabel } from './git-file-icons.mjs';
+import { appendGitFileLabel, appendGitFileRow, styleGitFileAction } from './git-file-icons.mjs';
 import { gitFileStatus, conflicted, staged, canUnstage, unstaged } from './git-status.mjs';
 import { openGitFile } from './git-open-file.mjs';
 
@@ -68,26 +68,13 @@ export function installGitChanges(request, { onSelect, onComplete, onBusyChange,
                 label.title = `${description} (${kind})`;
                 appendGitFileLabel(label, change, icons, side);
                 label.addEventListener('click', () => onSelect(change.path, side));
-                const badge = label.querySelector('.git-tree-file-status');
-                if (badge) {
-                    row.dataset.gitStatus = label.dataset.gitStatus;
-                    badge.remove();
-                }
                 const actions = document.createElement('div');
                 actions.className = 'git-file-actions';
                 const external = document.createElement('button');
                 external.type = 'button';
-                external.className = 'quiet git-file-external';
+                external.className = 'git-file-external';
                 external.dataset.path = change.path;
-                external.setAttribute('aria-label', `Open ${change.path} with the default application`);
-                external.title = external.getAttribute('aria-label');
-                const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-                svg.setAttribute('viewBox', '0 0 16 16');
-                svg.setAttribute('aria-hidden', 'true');
-                const use = document.createElementNS(svg.namespaceURI, 'use');
-                use.setAttribute('href', '#git-external-open-icon');
-                svg.append(use);
-                external.append(svg);
+                styleGitFileAction(external, `Open ${change.path} with the default application`, 'git-external-open-icon');
                 external.addEventListener('click', () => {
                     void openGitFile(request, change.path, {
                         isCurrent: captureView(),
@@ -111,9 +98,7 @@ export function installGitChanges(request, { onSelect, onComplete, onBusyChange,
                     button.addEventListener('click', () => { void act(action, [change.path]); });
                     actions.append(button);
                 }
-                row.style.setProperty('--git-action-count', String(actions.childElementCount));
-                row.append(label, actions);
-                if (badge) row.append(badge);
+                appendGitFileRow(row, label, actions);
                 list.append(row);
             }
         }

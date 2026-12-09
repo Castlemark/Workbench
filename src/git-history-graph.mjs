@@ -90,7 +90,8 @@ export function mountGraph(container, { detail, onSelect = () => {}, onSelectWor
         lastRenderedRange = range;
         canvas.querySelectorAll('.git-history-row').forEach(row => row.remove());
         svg.replaceChildren();
-        const graphWidth = Math.max(MIN_GRAPH_WIDTH, lanes * LANE_WIDTH);
+        const rightmostLane = lanes * LANE_WIDTH - LANE_CENTER;
+        const graphWidth = Math.max(lanes * LANE_WIDTH, (MIN_GRAPH_WIDTH + rightmostLane) / 2);
         if (detail && Number.isFinite(boundary)) detail.style.top = `${boundary}px`;
         canvas.style.setProperty('--git-graph-width', `${graphWidth}px`);
         canvas.style.height = `${(rows.length + offset) * ROW_HEIGHT + gap}px`;

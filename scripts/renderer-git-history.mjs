@@ -21,7 +21,7 @@ async function queuedRetryProof() {
     };
     const server = createServer(async (request, response) => {
         if (['/git-history.mjs', '/git-history-graph.mjs', '/link-target.mjs', '/git-open-file.mjs',
-            '/motion.mjs'].includes(request.url)) {
+            '/motion.mjs', '/git-file-icons.mjs', '/git-status.mjs'].includes(request.url)) {
             response.setHeader('Content-Type', 'text/javascript');
             response.end(await readFile(new URL(`../src${request.url}`, import.meta.url)));
         } else if (request.url === '/') {
@@ -265,8 +265,16 @@ async function run(desktopWindow) {
                 && Number(lane.getAttribute('cy')) === next.offsetTop + 16;
         })()`);
         assert.ok(await evaluate(`document.querySelector('#git-revision-detail').textContent.includes('Editor integration is unavailable')`));
-        assert.ok(await evaluate(`Array.from(document.querySelectorAll('#git-revision-detail button'))
-            .some(button => button.textContent === 'Open in default application')`));
+        await until(`(() => {
+            const label = document.querySelector('.git-file-list [data-revision-diff="pending.txt"]');
+            const row = label?.closest('li');
+            if (!row || !label.querySelector('.git-tree-icon')) return false;
+            const actions = Array.from(row.querySelectorAll('.git-file-actions button'));
+            return row.querySelector('.git-tree-file-status')?.textContent === 'A'
+                && actions.length === 4 && actions.every(button => button.getAttribute('aria-label')
+                    && button.title && !button.textContent && button.querySelector('svg use'))
+                && actions.some(button => button.getAttribute('aria-label') === 'Open in default application');
+        })()`);
         assert.ok(await evaluate(`document.querySelector('#git-revision-detail a[href="https://example.com/details"]')`));
         assert.equal(await evaluate(`document.querySelectorAll('#git-revision-detail script, #git-revision-detail a[href*="user:pass"]').length`), 0);
         await evaluate(`Object.defineProperty(navigator, 'clipboard', { configurable: true,

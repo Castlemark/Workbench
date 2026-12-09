@@ -60,6 +60,11 @@ try {
     assert.deepEqual(await positions(), [
         ['merge', '12', '16'], ['main', '12', '48'], ['topic', '36', '80'], ['base', '12', '112']
     ]);
+    assert.equal(await evaluate(`(() => {
+        const lane = document.querySelector('circle[data-vertex="topic"]');
+        const edge = Number(lane.ownerSVGElement.getAttribute('width'));
+        return edge - Number(lane.getAttribute('cx'));
+    })()`), (120 - 36) / 2, 'Halves the empty gutter after the last lane');
     const appearance = await evaluate(`(() => {
         const edge = (from, to) => document.querySelector(\`path[data-from="\${from}"][data-to="\${to}"]\`);
         const vertex = id => document.querySelector(\`circle[data-vertex="\${id}"]\`);

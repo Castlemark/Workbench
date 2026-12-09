@@ -2,6 +2,8 @@ import { mountGraph } from './git-history-graph.mjs';
 import { webUrl } from './link-target.mjs';
 import { openGitFile } from './git-open-file.mjs';
 import { restartSurfaceReveal } from './motion.mjs';
+import { addGitFileIcon, appendGitFileLabel, appendGitFileRow, styleGitFileAction } from './git-file-icons.mjs';
+import { gitFileStatus } from './git-status.mjs';
 
 export function installGitHistory(request) {
     const section = document.querySelector('#git-history-group');
@@ -24,6 +26,7 @@ export function installGitHistory(request) {
     let expandedCommit;
     let filePreview;
     let pendingParent;
+    let icons;
 
     function resetDetail() {
         pendingParent = undefined;
@@ -46,7 +49,7 @@ export function installGitHistory(request) {
         const close = document.createElement('button');
         close.type = 'button';
         close.id = 'git-revision-preview-close';
-        close.textContent = 'Close file preview';
+        styleGitFileAction(close, 'Close file preview', 'git-close-preview-icon');
         close.addEventListener('click', () => {
             filePreview = undefined;
             block.remove();
@@ -59,7 +62,7 @@ export function installGitHistory(request) {
         status.textContent = 'Loading...';
         const content = document.createElement('div');
         content.id = 'git-revision-preview-content';
-        block.append(heading, close, status, content);
+        block.append(close, heading, status, content);
         trigger.closest('li').append(block);
         close.focus({ preventScroll: true });
         block.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -107,16 +110,19 @@ export function installGitHistory(request) {
         }
         node.append(document.createTextNode(text.slice(last)));
     }
-    function copyPaths(item, file, feedback) {
+    function appendPathActions(actions, file, feedback) {
         const slash = checkout.includes('\\') ? '\\' : '/';
         for (const [filePath, prefix] of [[file.path, ''], ...(file.oldPath ? [[file.oldPath, 'old ']] : [])]) {
             const absolute = `${checkout.replace(/[\\/]$/, '')}${slash}${filePath.replace(/\//g, slash)}`;
-            item.append(copyButton(filePath, `Copy ${prefix}relative path`, `${prefix}relative-path`, feedback),
-                copyButton(absolute, `Copy ${prefix}absolute path`, `${prefix}absolute-path`, feedback));
+            const relativeLabel = `Copy ${prefix}relative path`;
+            const absoluteLabel = `Copy ${prefix}absolute path`;
+            actions.append(
+                styleGitFileAction(copyButton(filePath, relativeLabel, `${prefix}relative-path`, feedback), relativeLabel, 'git-copy-path-icon'),
+                styleGitFileAction(copyButton(absolute, absoluteLabel, `${prefix}absolute-path`, feedback), absoluteLabel, 'git-copy-absolute-icon'));
         }
         const open = document.createElement('button');
         open.type = 'button';
-        open.textContent = 'Open in default application';
+        styleGitFileAction(open, 'Open in default application', 'git-external-open-icon');
         open.addEventListener('click', () => {
             const id = detailGeneration;
             const expectedCheckout = checkout;
@@ -126,7 +132,38 @@ export function installGitHistory(request) {
                 onError: message => { feedback.textContent = message; }
             });
         });
-        item.append(open);
+        actions.append(open);
+    }
+    function revisionFileRow(file, from, to, feedback, oid) {
+        const row = document.createElement('li');
+        const diff = document.createElement('button');
+        diff.type = 'button';
+        diff.className = 'git-change-label';
+        const key = oid ? 'revisionDiff' : 'comparisonDiff';
+        diff.dataset[key] = file.path;
+        const name = `${file.oldPath ? `${file.oldPath} → ` : ''}${file.path}`
+            + (file.source === 'sparse-index' ? ' (sparse index)' : '');
+        const label = { path: file.path, name, index: file.status };
+        const description = `View diff for ${name}`;
+        diff.setAttribute('aria-label', description);
+        const kind = gitFileStatus(label, 'staged')?.text ?? file.status;
+        diff.setAttribute('aria-description', `Status: ${kind}`);
+        diff.title = `${description} (${kind})`;
+        appendGitFileLabel(diff, label, icons, 'staged');
+        diff.addEventListener('click', () => { void previewFile(diff, file.path, 'comparison', { from, to }); });
+        const actions = document.createElement('div');
+        actions.className = 'git-file-actions';
+        if (oid) {
+            const content = document.createElement('button');
+            content.type = 'button';
+            content.dataset.revisionContent = file.path;
+            styleGitFileAction(content, 'View at revision', 'git-view-revision-icon');
+            content.addEventListener('click', () => { void previewFile(content, file.path, 'revision', { oid }); });
+            actions.append(content);
+        }
+        appendPathActions(actions, file, feedback);
+        appendGitFileRow(row, diff, actions);
+        return row;
     }
     async function compare(to, container) {
         const from = comparisonBase;
@@ -145,17 +182,9 @@ export function installGitHistory(request) {
             description.textContent = `Comparing ${from} → ${to}: ${result.files.length} changed files`;
             container.append(description);
             const list = document.createElement('ul');
+            list.className = 'git-file-list git-revision-files';
             for (const file of result.files) {
-                const item = document.createElement('li');
-                const button = document.createElement('button');
-                button.type = 'button';
-                button.dataset.comparisonDiff = file.path;
-                button.textContent = `${file.status}: ${file.oldPath ? `${file.oldPath} → ` : ''}${file.path}`
-                    + (file.source === 'sparse-index' ? ' (sparse index)' : '');
-                button.addEventListener('click', () => { void previewFile(button, file.path, 'comparison', { from, to }); });
-                item.append(button);
-                copyPaths(item, file, detail.querySelector('#git-revision-feedback'));
-                list.append(item);
+                list.append(revisionFileRow(file, from, to, detail.querySelector('#git-revision-feedback')));
             }
             container.append(list);
             restartSurfaceReveal(container, { fade: true });
@@ -249,22 +278,9 @@ export function installGitHistory(request) {
                 commitDetails.append(item);
             }
             const files = document.createElement('ul');
+            files.className = 'git-file-list git-revision-files';
             for (const file of result.files) {
-                const item = document.createElement('li');
-                const diff = document.createElement('button');
-                diff.type = 'button';
-                diff.dataset.revisionDiff = file.path;
-                diff.textContent = `${file.status}: ${file.oldPath ? `${file.oldPath} → ` : ''}${file.path}`;
-                diff.addEventListener('click', () => { void previewFile(diff, file.path, 'comparison',
-                    { from: result.commit.parents[0] ?? 'root', to: commit.id }); });
-                const content = document.createElement('button');
-                content.type = 'button';
-                content.dataset.revisionContent = file.path;
-                content.textContent = 'View at revision';
-                content.addEventListener('click', () => { void previewFile(content, file.path, 'revision', { oid: commit.id }); });
-                item.append(diff, content);
-                copyPaths(item, file, feedback);
-                files.append(item);
+                files.append(revisionFileRow(file, result.commit.parents[0] ?? 'root', commit.id, feedback, commit.id));
             }
             fileDetails.append(files, capability, feedback);
             const controls = document.createElement('div');
@@ -420,6 +436,12 @@ export function installGitHistory(request) {
     more.addEventListener('click', () => { if (page?.next) void read({ older: true }); });
     retry.addEventListener('click', () => { void read({ force: true }); });
     return {
+        setIcons(value) {
+            icons = value;
+            for (const button of detail?.querySelectorAll('.git-revision-files .git-change-label:not(:has(img))') ?? []) {
+                addGitFileIcon(button, button.dataset.revisionDiff ?? button.dataset.comparisonDiff, icons);
+            }
+        },
         refresh(snapshot) {
             if (snapshot?.state !== 'available') {
                 resetDetail();
