@@ -65,12 +65,12 @@
 .git-changes-heading > .symbol-button {
     position: absolute; inset-block-start: 6px; inset-inline-end: 4px; inline-size: var(--git-action-size); block-size: var(--git-action-size); padding: 0;
 }
-.git-file-list { list-style: none; padding: 0; margin: 4px 0; }
+.git-file-list { --git-action-size: 22px; list-style: none; padding: 0; margin: 4px 0; }
 .git-file-list:empty { margin: 0; }
 .git-file-list li {
     --git-actions-space: calc(var(--git-action-size) * var(--git-action-count) + var(--git-action-gap));
     position: relative; display: grid; grid-template-columns: minmax(0, 1fr) var(--git-status-slot);
-    align-items: center; padding-block: 1px; font-size: 13px; border-radius: 4px;
+    align-items: center; font-size: 13px; border-radius: 4px;
 }
 .git-file-list li:is(:hover, :focus-within) { background: var(--surface-hover); }
 .git-file-actions {
@@ -87,7 +87,7 @@
 }
 .git-file-list .git-change-label {
     display: flex; align-items: center; gap: 5px; min-inline-size: 0; align-self: stretch;
-    min-block-size: 26px; padding: 0; padding-inline-end: var(--git-actions-space); border: 0; background: transparent;
+    min-block-size: 22px; padding: 0; padding-inline-end: var(--git-actions-space); border: 0; background: transparent;
     color: inherit; text-align: start; font: inherit;
 }
 @media (hover: hover) and (pointer: fine) {
@@ -121,13 +121,13 @@
 }
 .git-tree summary, .git-tree button { font-size: 13px; }
 .git-tree summary, .git-tree button:not(.quiet) {
-    display: flex; align-items: center; gap: 5px; min-inline-size: 0; width: 100%; min-block-size: 26px;
-    padding-block: 2px; border-radius: 4px; font-weight: 400;
+    display: flex; align-items: center; gap: 5px; min-inline-size: 0; width: 100%; min-block-size: 22px;
+    padding-block: 1px; border-radius: 4px; font-weight: 400;
 }
 .git-tree summary { cursor: pointer; }
 .git-tree summary::before { margin-inline: 3px 4px; }
 .git-tree button {
-    max-inline-size: 100%; padding: 2px 4px 2px 19px; border: 0; background: transparent;
+    max-inline-size: 100%; padding: 1px 4px 1px 19px; border: 0; background: transparent;
     color: inherit; text-align: start;
 }
 .git-tree :is(summary, button):hover { background: var(--surface-hover); }
@@ -215,7 +215,7 @@
 .git-revision-message { margin-block: 1.5em 1em; white-space: pre-wrap; }
 .git-revision-columns button { max-inline-size: 100%; white-space: normal; overflow-wrap: anywhere; }
 .git-revision-preview { margin-block: 8px; border-block-start: 1px solid var(--line); }
-.git-revision-files .git-file-actions { inset-block-start: 2px; }
+.git-revision-files .git-file-actions { inset-block-start: 0; }
 .git-revision-files .git-revision-preview { grid-column: 1 / -1; min-inline-size: 0; }
 .git-revision-preview > .git-file-icon-action { float: inline-end; padding: 3px; }
 .git-revision-preview h4 { margin-block: 6px; }

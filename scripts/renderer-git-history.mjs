@@ -196,6 +196,10 @@ async function run(desktopWindow) {
         await evaluate(`document.querySelector('#git-comparison-base').click()`);
         await until(`document.querySelector('#git-files [data-git-file="pending.txt"]')`);
         await evaluate(`document.querySelector('#git-browse-toggle').click()`);
+        assert.ok(await evaluate(`(() => {
+            const file = document.querySelector('#git-files [data-git-file="pending.txt"]');
+            return file.offsetHeight > 0 && file.offsetHeight <= 22;
+        })()`), 'The Files tree uses compact rows');
         await evaluate(`document.querySelector('#git-files [data-git-file="pending.txt"]').click()`);
         await until(`document.querySelector('#git-file-content').textContent.includes('pending')`);
         await evaluate(`document.querySelector('#git-browse-toggle').click()`);
@@ -288,15 +292,22 @@ async function run(desktopWindow) {
         assert.ok(await evaluate(`document.querySelector('#git-revision-preview-content')
             .closest('[aria-label="Changed files and comparisons"]')`));
         assert.ok(await evaluate(`document.querySelector('#git-file-preview').hidden`));
-        await evaluate(`document.querySelector('#git-revision-preview-close').click();
-            document.querySelector('#git-revision-detail [data-revision-content="pending.txt"]').click()`);
+        assert.equal(await evaluate(`document.querySelector('#git-revision-preview-close')`), null);
+        await evaluate(`document.querySelector('#git-revision-detail [data-revision-diff="pending.txt"]').click()`);
+        await until(`!document.querySelector('#git-revision-preview-content')
+            && document.querySelector('[data-revision-diff="pending.txt"]').getAttribute('aria-expanded') === 'false'`);
+        assert.ok(await evaluate(`document.querySelector('[data-revision-diff="pending.txt"]').closest('li').offsetHeight <= 24`));
+        await evaluate(`document.querySelector('#git-revision-detail [data-revision-diff="pending.txt"]').click()`);
+        await until(`document.querySelector('#git-revision-preview-content')?.textContent.includes('+pending')`);
+        await evaluate(`document.querySelector('#git-revision-detail [data-revision-content="pending.txt"]').click()`);
         await until(`document.querySelector('#git-revision-preview-content')?.textContent.includes('pending')`);
         await evaluate(`document.querySelector('#git-revision-preview-close').click()`);
         await evaluate(`document.querySelector('#git-compare-selected').click()`);
         await until(`document.querySelector('#git-revision-detail [data-comparison-diff="pending.txt"]')`);
         await evaluate(`document.querySelector('#git-revision-detail [data-comparison-diff="pending.txt"]').click()`);
         await until(`document.querySelector('#git-revision-preview-content')?.textContent.includes('+pending')`);
-        await evaluate(`document.querySelector('#git-revision-preview-close').click()`);
+        await evaluate(`document.querySelector('#git-revision-detail [data-comparison-diff="pending.txt"]').click()`);
+        await until(`!document.querySelector('#git-revision-preview-content')`);
         await until(`document.querySelector('#git-history circle.git-history-head')?.getAttribute('r') === '4'`);
         assert.equal(await evaluate(`document.querySelectorAll('#git-history circle.git-history-head').length`), 1);
         await git('reset', '--soft', merge);
@@ -310,7 +321,7 @@ async function run(desktopWindow) {
         await until(`document.querySelector('#git-revision-detail [data-comparison-diff="pending.txt"]')`);
         await evaluate(`document.querySelector('#git-revision-detail [data-comparison-diff="pending.txt"]').click()`);
         await until(`document.querySelector('#git-revision-preview-content')?.textContent.includes('+pending')`);
-        await evaluate(`document.querySelector('#git-revision-preview-close').click()`);
+        await evaluate(`document.querySelector('#git-revision-detail [data-comparison-diff="pending.txt"]').click()`);
         await writeFile(path.join(root, 'external-comparison.txt'), 'external\n');
         await evaluate(`document.querySelector('#git-refresh').click()`);
         await until(`document.querySelector('#git-revision-detail [data-comparison-diff="external-comparison.txt"]')`);

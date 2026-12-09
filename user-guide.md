@@ -249,6 +249,7 @@ Click the same commit again (or press Enter or Space on its row) to collapse it.
 Set a comparison base, then select another commit or compare with the index or
 working tree. Changed files open read-only revision content or diffs inline,
 without opening a separate preview column.
+Select the same file row again to collapse its diff.
 Sparse-checkout files absent from the working tree are labeled when their
 comparison uses index content instead. Use the arrow keys, Home and End to
 navigate loaded commits. **Load older commits**

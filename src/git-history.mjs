@@ -32,49 +32,67 @@ export function installGitHistory(request) {
         pendingParent = undefined;
         detailGeneration++;
         activeComparison = undefined;
-        filePreview = undefined;
+        closeFilePreview();
         expandedCommit = undefined;
         detail?.replaceChildren();
         graph.showDetail();
     }
 
+    function closeFilePreview() {
+        if (!filePreview) return;
+        const { block, trigger } = filePreview;
+        filePreview = undefined;
+        if (trigger.hasAttribute('aria-expanded')) trigger.setAttribute('aria-expanded', 'false');
+        block.remove();
+    }
+
     async function previewFile(trigger, path, side, revision) {
-        filePreview?.remove();
+        const isDiff = side === 'comparison';
+        const collapse = isDiff && filePreview?.trigger === trigger;
+        closeFilePreview();
+        if (collapse) {
+            trigger.focus({ preventScroll: true });
+            return;
+        }
         const expectedCheckout = checkout;
         const block = document.createElement('section');
-        filePreview = block;
+        filePreview = { block, trigger };
         block.className = 'git-revision-preview surface-fade';
         const heading = document.createElement('h4');
         heading.textContent = `${path} — ${side === 'revision' ? 'file at revision' : 'diff'}`;
-        const close = document.createElement('button');
-        close.type = 'button';
-        close.id = 'git-revision-preview-close';
-        styleGitFileAction(close, 'Close file preview', 'git-close-preview-icon');
-        close.addEventListener('click', () => {
-            filePreview = undefined;
-            block.remove();
-            if (trigger.isConnected) trigger.focus();
-            else graph.focusSelection();
-        });
+        let close;
+        if (isDiff) {
+            trigger.setAttribute('aria-expanded', 'true');
+        } else {
+            close = document.createElement('button');
+            close.type = 'button';
+            close.id = 'git-revision-preview-close';
+            styleGitFileAction(close, 'Close file preview', 'git-close-preview-icon');
+            close.addEventListener('click', () => {
+                closeFilePreview();
+                trigger.focus();
+            });
+            block.append(close);
+        }
         const status = document.createElement('p');
         status.id = 'git-revision-preview-status';
         status.setAttribute('role', 'status');
         status.textContent = 'Loading...';
         const content = document.createElement('div');
         content.id = 'git-revision-preview-content';
-        block.append(close, heading, status, content);
+        block.append(heading, status, content);
         trigger.closest('li').append(block);
-        close.focus({ preventScroll: true });
-        block.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        (close ?? trigger).focus({ preventScroll: true });
+        (isDiff ? trigger : block).scrollIntoView({ block: 'nearest', inline: 'nearest' });
         restartSurfaceReveal(block, { fade: true });
         try {
             const { readGitFilePreview, renderGitFilePreview } = await import('./git-file-preview.mjs');
             const result = await readGitFilePreview(request, path, side, revision);
-            if (filePreview !== block || checkout !== expectedCheckout) return;
+            if (filePreview?.block !== block || checkout !== expectedCheckout) return;
             if (result.checkout !== expectedCheckout) throw new Error('Checkout changed. Refresh and retry.');
             renderGitFilePreview(result, path, side, status, content);
         } catch (error) {
-            if (filePreview === block && checkout === expectedCheckout) status.textContent = `Cannot inspect ${path}: ${error.message}`;
+            if (filePreview?.block === block && checkout === expectedCheckout) status.textContent = `Cannot inspect ${path}: ${error.message}`;
         }
     }
     function copyButton(value, label, key, feedback) {
@@ -146,6 +164,7 @@ export function installGitHistory(request) {
         const label = { path: file.path, name, index: file.status };
         const description = `View diff for ${name}`;
         diff.setAttribute('aria-label', description);
+        diff.setAttribute('aria-expanded', 'false');
         const kind = gitFileStatus(label, 'staged')?.text ?? file.status;
         diff.setAttribute('aria-description', `Status: ${kind}`);
         diff.title = `${description} (${kind})`;
@@ -172,6 +191,7 @@ export function installGitHistory(request) {
         const id = detailGeneration;
         const comparisonId = ++comparisonGeneration;
         const expectedCheckout = checkout;
+        if (filePreview && container.contains(filePreview.block)) closeFilePreview();
         container.textContent = 'Comparing revisions...';
         try {
             const result = await request(`repository/comparison?${new URLSearchParams({ from, to })}`);
@@ -197,7 +217,7 @@ export function installGitHistory(request) {
     async function inspect(commit, { preserve = false } = {}) {
         if (!detail) return;
         const previousTo = preserve ? activeComparison?.to : undefined;
-        filePreview = undefined;
+        closeFilePreview();
         activeComparison = undefined;
         const id = ++detailGeneration;
         const expectedCheckout = checkout;
@@ -298,6 +318,7 @@ export function installGitHistory(request) {
                 comparisonBase = commit.id;
                 comparisonGeneration++;
                 activeComparison = undefined;
+                if (filePreview && comparison.contains(filePreview.block)) closeFilePreview();
                 comparison.replaceChildren();
                 updateBase();
             });
