@@ -175,7 +175,7 @@ export async function runChangesActions(desktopWindow) {
         assert.ok(await fixture.evaluate(`(() => {
             const row = document.querySelector('#git-unstaged li');
             const external = document.querySelector('#git-unstaged li .git-file-external');
-            const stage = document.querySelector('#git-unstaged li .symbol-button');
+            const stage = document.querySelector('#git-unstaged li [data-git-action="stage"]');
             const a = external.getBoundingClientRect(), b = stage.getBoundingClientRect();
             return row.querySelector('.git-file-actions')?.contains(external)
                 && row.querySelector('.git-file-actions')?.contains(stage)
@@ -191,7 +191,7 @@ export async function runChangesActions(desktopWindow) {
         assert.ok(await fixture.evaluate(`[document.querySelector('#git-unstaged li')].every(row => {
                 const badge = row.querySelector('.git-tree-file-status').getBoundingClientRect();
                 const diff = row.querySelector('.git-file-external').getBoundingClientRect();
-                const stage = row.querySelector('.symbol-button')?.getBoundingClientRect();
+                const stage = row.querySelector('[data-git-action="stage"]')?.getBoundingClientRect();
                 const actions = row.querySelector('.git-file-actions')?.getBoundingClientRect();
                 const box = row.getBoundingClientRect();
                 return actions && actions.right <= box.right && badge.right <= box.right

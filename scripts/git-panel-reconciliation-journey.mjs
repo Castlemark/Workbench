@@ -55,7 +55,7 @@ export async function runChangesReconciliation(desktopWindow) {
         const preparing = Promise.withResolvers();
         preparation = Promise.withResolvers();
         fixture.preparationGate = { started: preparing.resolve, result: preparation.promise };
-        await fixture.evaluate(`document.querySelector('#git-unstaged .symbol-button').click()`);
+        await fixture.evaluate(`document.querySelector('#git-unstaged [data-git-action="stage"]').click()`);
         await preparing.promise;
 
         const reopened = Promise.withResolvers();

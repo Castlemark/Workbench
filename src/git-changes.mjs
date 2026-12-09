@@ -129,7 +129,6 @@ export function installGitChanges(request, { onSelect, onComplete, onBusyChange,
                         onError: text => { status.textContent = text; }
                     });
                 });
-                actions.append(external);
                 const pending = side === 'staged' && canUnstage(change)
                     ? [['reset-index', 'Reset staged changes in', '\u21b6'], ['reset-pending', 'Reset all tracked changes in', '\u21ba']]
                     : side === 'unstaged' && !conflicted(change)
@@ -148,6 +147,7 @@ export function installGitChanges(request, { onSelect, onComplete, onBusyChange,
                     discard.textContent = icon;
                     actions.append(discard);
                 }
+                actions.append(external);
                 if (action !== 'unstage' || canUnstage(change)) {
                     const button = document.createElement('button');
                     button.type = 'button';
