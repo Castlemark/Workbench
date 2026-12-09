@@ -8,7 +8,7 @@ const MAX_RENDERED_ROWS = 80;
 const LANE_HUE_STEP = 137.50776405003785;
 const laneHue = lane => `${(250 + lane * LANE_HUE_STEP) % 360}deg`;
 
-export function mountGraph(container, { onSelect = () => {}, onSelectWorking = () => {} } = {}) {
+export function mountGraph(container, { detail, onSelect = () => {}, onSelectWorking = () => {} } = {}) {
     const rows = [];
     const byId = new Map();
     const frontier = [];
@@ -21,17 +21,20 @@ export function mountGraph(container, { onSelect = () => {}, onSelectWorking = (
     let badgeLabels = new Map();
     let headOid;
     let headBranch;
+    let detailId;
     const namespace = 'http://www.w3.org/2000/svg';
     const svg = document.createElementNS(namespace, 'svg');
     const canvas = document.createElement('div');
     canvas.className = 'git-history-canvas';
     svg.setAttribute('aria-hidden', 'true');
     container.classList.add('git-history-viewport');
-    container.setAttribute('role', 'listbox');
-    container.setAttribute('aria-label', 'Commit history');
-    container.tabIndex = 0;
+    const options = detail ? document.createElement('div') : container;
+    options.setAttribute('role', 'listbox');
+    options.setAttribute('aria-label', 'Commit history');
+    options.tabIndex = 0;
     container.append(canvas);
     canvas.append(svg);
+    if (detail) canvas.append(options, detail);
     let renderFrame;
     let lastRenderedRange;
     const scheduleRender = () => {
@@ -43,7 +46,20 @@ export function mountGraph(container, { onSelect = () => {}, onSelectWorking = (
     };
     container.addEventListener('scroll', scheduleRender);
     new ResizeObserver(scheduleRender).observe(container);
+    if (detail) new ResizeObserver(scheduleRender).observe(detail);
+    function geometry() {
+        const offset = workingCount ? 1 : 0;
+        const owner = byId.get(detailId);
+        const boundary = owner ? (owner.index + offset + 1) * ROW_HEIGHT : Infinity;
+        const gap = owner ? detail.offsetHeight : 0;
+        return {
+            offset, boundary, gap,
+            y: value => value < boundary ? value : value + gap,
+            logical: value => value < boundary ? value : Math.max(boundary, value - gap)
+        };
+    }
     container.addEventListener('keydown', event => {
+        if (detail?.contains(event.target)) return;
         if ((!rows.length && !workingCount) || !['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
         event.preventDefault();
         const offset = workingCount ? 1 : 0;
@@ -52,39 +68,43 @@ export function mountGraph(container, { onSelect = () => {}, onSelectWorking = (
             : Math.max(0, Math.min(rows.length + offset - 1, position + (event.key === 'ArrowDown' ? 1 : -1)));
         workingSelected = Boolean(offset && next === 0);
         if (!workingSelected) selected = next - offset;
-        if (next * ROW_HEIGHT < container.scrollTop) container.scrollTop = next * ROW_HEIGHT;
-        if ((next + 1) * ROW_HEIGHT > container.scrollTop + container.clientHeight) {
-            container.scrollTop = (next + 1) * ROW_HEIGHT - container.clientHeight;
-        }
         render();
-        container.querySelector('[aria-selected="true"]')?.focus({ preventScroll: true });
         if (workingSelected) onSelectWorking();
         else onSelect(rows[selected]);
+        const top = geometry().y(next * ROW_HEIGHT);
+        if (top < container.scrollTop) container.scrollTop = top;
+        if (top + ROW_HEIGHT > container.scrollTop + container.clientHeight) {
+            container.scrollTop = top + ROW_HEIGHT - container.clientHeight;
+        }
+        render(true);
+        options.querySelector('[aria-selected="true"]')?.focus({ preventScroll: true });
     });
     function render(skipUnchangedRange = false) {
-        const hadFocus = container.contains(document.activeElement);
-        const offset = workingCount ? 1 : 0;
-        const first = Math.max(0, Math.floor(container.scrollTop / ROW_HEIGHT) - OVERSCAN_ROWS);
-        const end = Math.min(rows.length + offset, first + Math.min(MAX_RENDERED_ROWS,
-            Math.ceil(container.clientHeight / ROW_HEIGHT) + OVERSCAN_ROWS * 2));
-        const range = `${offset}:${first}:${end}`;
+        const hadFocus = options.contains(document.activeElement);
+        const { offset, boundary, gap, y, logical } = geometry();
+        const first = Math.max(0, Math.floor(logical(container.scrollTop) / ROW_HEIGHT) - OVERSCAN_ROWS);
+        const end = Math.min(rows.length + offset, first + MAX_RENDERED_ROWS,
+            Math.ceil(logical(container.scrollTop + container.clientHeight) / ROW_HEIGHT) + OVERSCAN_ROWS);
+        const range = `${offset}:${first}:${end}:${boundary}:${gap}`;
         if (skipUnchangedRange && range === lastRenderedRange) return;
         lastRenderedRange = range;
-        canvas.querySelectorAll('button').forEach(row => row.remove());
+        canvas.querySelectorAll('.git-history-row').forEach(row => row.remove());
         svg.replaceChildren();
         const graphWidth = Math.max(MIN_GRAPH_WIDTH, lanes * LANE_WIDTH);
+        if (detail && Number.isFinite(boundary)) detail.style.top = `${boundary}px`;
         canvas.style.setProperty('--git-graph-width', `${graphWidth}px`);
-        canvas.style.height = `${(rows.length + offset) * ROW_HEIGHT}px`;
+        canvas.style.height = `${(rows.length + offset) * ROW_HEIGHT + gap}px`;
         canvas.style.minWidth = `${graphWidth + ROW_LABEL_WIDTH}px`;
         svg.setAttribute('width', String(graphWidth));
-        svg.setAttribute('height', String((rows.length + offset) * ROW_HEIGHT));
+        svg.setAttribute('height', String((rows.length + offset) * ROW_HEIGHT + gap));
+        const rowHost = detail ? options : canvas;
         if (workingCount) {
             const head = byId.get(headOid);
             const x = (head?.lane ?? 0) * LANE_WIDTH + LANE_CENTER;
             if (head) {
                 const edge = document.createElementNS(namespace, 'path');
                 edge.dataset.workingHead = head.id;
-                edge.setAttribute('d', `M${x},16 L${x},${(head.index + 1) * ROW_HEIGHT + 16}`);
+                edge.setAttribute('d', `M${x},16 L${x},${y((head.index + 1) * ROW_HEIGHT + 16)}`);
                 edge.classList.add('git-history-working-edge');
                 svg.append(edge);
             }
@@ -96,6 +116,7 @@ export function mountGraph(container, { onSelect = () => {}, onSelectWorking = (
                 circle.classList.add('git-history-working-marker');
                 svg.append(circle);
                 const row = document.createElement('button');
+                row.className = 'git-history-row';
                 row.type = 'button';
                 row.dataset.workingChanges = '';
                 row.textContent = `Uncommitted Changes (${workingCount})`;
@@ -112,30 +133,34 @@ export function mountGraph(container, { onSelect = () => {}, onSelectWorking = (
                 });
                 row.style.top = '0';
                 row.style.left = '0';
-                canvas.append(row);
+                rowHost.append(row);
             }
         }
         for (let index = 0; index < rows.length; index++) {
             const commit = rows[index];
             const x = commit.lane * LANE_WIDTH + LANE_CENTER;
-            const y = (index + offset) * ROW_HEIGHT + 16;
+            const baseY = (index + offset) * ROW_HEIGHT + 16;
+            const center = y(baseY);
             for (const parent of commit.parents) {
                 const target = byId.get(parent.id);
-                const endY = target ? (target.index + offset) * ROW_HEIGHT + 16
+                const baseEnd = target ? (target.index + offset) * ROW_HEIGHT + 16
                     : (rows.length + offset) * ROW_HEIGHT + 16;
-                if (y > end * ROW_HEIGHT || endY < first * ROW_HEIGHT) continue;
+                if (baseY > end * ROW_HEIGHT || baseEnd < first * ROW_HEIGHT) continue;
+                const endY = y(baseEnd);
                 const parentX = (target?.lane ?? parent.lane) * LANE_WIDTH + LANE_CENTER;
                 const edge = document.createElementNS(namespace, 'path');
                 edge.dataset.from = commit.id;
                 edge.dataset.to = parent.id;
                 edge.style.setProperty('--git-lane-hue', laneHue(parent.colorLane));
                 if (x === parentX) {
-                    edge.setAttribute('d', `M${x},${y} L${parentX},${endY}`);
+                    edge.setAttribute('d', `M${x},${center} L${parentX},${endY}`);
                 } else {
-                    const startY = parent.joins ? Math.max(y, endY - ROW_HEIGHT) : y;
-                    const finishY = Math.min(endY, startY + ROW_HEIGHT);
+                    const start = parent.joins ? Math.max(baseY, baseEnd - ROW_HEIGHT) : baseY;
+                    const finish = Math.min(baseEnd, start + ROW_HEIGHT);
+                    const startY = y(start) + (start < boundary && finish >= boundary ? gap : 0);
+                    const finishY = y(finish);
                     const middleY = (startY + finishY) / 2;
-                    edge.setAttribute('d', `M${x},${y} L${x},${startY} C${x},${middleY} ${parentX},${middleY} ${parentX},${finishY} L${parentX},${endY}`);
+                    edge.setAttribute('d', `M${x},${center} L${x},${startY} C${x},${middleY} ${parentX},${middleY} ${parentX},${finishY} L${parentX},${endY}`);
                 }
                 if (!target) edge.classList.add('git-history-continuation');
                 svg.append(edge);
@@ -144,12 +169,13 @@ export function mountGraph(container, { onSelect = () => {}, onSelectWorking = (
             const circle = document.createElementNS(namespace, 'circle');
             circle.dataset.vertex = commit.id;
             circle.setAttribute('cx', String(x));
-            circle.setAttribute('cy', String(y));
+            circle.setAttribute('cy', String(center));
             circle.setAttribute('r', '4');
             if (commit.id === headOid && !workingCount) circle.classList.add('git-history-head');
             circle.style.setProperty('--git-lane-hue', laneHue(commit.lane));
             svg.append(circle);
             const row = document.createElement('button');
+            row.className = 'git-history-row';
             row.type = 'button';
             row.dataset.commit = commit.id;
             row.style.setProperty('--git-lane-hue', laneHue(commit.lane));
@@ -216,13 +242,13 @@ export function mountGraph(container, { onSelect = () => {}, onSelectWorking = (
                 container.querySelector('[aria-selected="true"]')?.focus({ preventScroll: true });
                 onSelect(commit);
             });
-            row.style.top = `${(index + offset) * ROW_HEIGHT}px`;
+            row.style.top = `${y((index + offset) * ROW_HEIGHT)}px`;
             row.style.left = '0';
-            canvas.append(row);
+            rowHost.append(row);
         }
         if (hadFocus) {
             const active = container.querySelector('[aria-selected="true"]');
-            (active ?? container).focus({ preventScroll: true });
+            (active ?? options).focus({ preventScroll: true });
         }
     }
     function preflightCommits(commits, replacing = false) {
@@ -350,6 +376,24 @@ export function mountGraph(container, { onSelect = () => {}, onSelectWorking = (
 
     const graph = {
         update: applyUpdate,
+        showDetail(id) {
+            if (!detail || id === detailId) return;
+            detailId = id;
+            detail.hidden = !id;
+            render();
+        },
+        focusSelection() {
+            if (!workingSelected && rows[selected]) {
+                const { offset, y } = geometry();
+                const top = y((selected + offset) * ROW_HEIGHT);
+                if (top < container.scrollTop) container.scrollTop = top;
+                else if (top + ROW_HEIGHT > container.scrollTop + container.clientHeight) {
+                    container.scrollTop = top + ROW_HEIGHT - container.clientHeight;
+                }
+                render(true);
+            }
+            (options.querySelector('[aria-selected="true"]') ?? options).focus();
+        },
         append(commits) {
             preflightCommits(commits);
             appendCommits(commits);

@@ -20,21 +20,10 @@ async function queuedRetryProof() {
         commits: [{ id: 'one', parents: [], subject: 'Initial commit' }]
     };
     const server = createServer(async (request, response) => {
-        if (request.url === '/git-history.mjs') {
+        if (['/git-history.mjs', '/git-history-graph.mjs', '/link-target.mjs', '/git-open-file.mjs',
+            '/motion.mjs'].includes(request.url)) {
             response.setHeader('Content-Type', 'text/javascript');
-            response.end(await readFile(new URL('../src/git-history.mjs', import.meta.url)));
-        } else if (request.url === '/git-history-graph.mjs') {
-            response.setHeader('Content-Type', 'text/javascript');
-            response.end(await readFile(new URL('../src/git-history-graph.mjs', import.meta.url)));
-        } else if (request.url === '/link-target.mjs') {
-            response.setHeader('Content-Type', 'text/javascript');
-            response.end(await readFile(new URL('../src/link-target.mjs', import.meta.url)));
-        } else if (request.url === '/git-open-file.mjs') {
-            response.setHeader('Content-Type', 'text/javascript');
-            response.end(await readFile(new URL('../src/git-open-file.mjs', import.meta.url)));
-        } else if (request.url === '/motion.mjs') {
-            response.setHeader('Content-Type', 'text/javascript');
-            response.end(await readFile(new URL('../src/motion.mjs', import.meta.url)));
+            response.end(await readFile(new URL(`../src${request.url}`, import.meta.url)));
         } else if (request.url === '/') {
             response.setHeader('Content-Type', 'text/html');
             response.end(`<!doctype html><meta charset="utf-8">
@@ -233,6 +222,17 @@ async function run(desktopWindow) {
         await until(`document.querySelector('#git-history [data-commit="${pendingCommit}"]')`);
         await evaluate(`document.querySelector('#git-history [data-commit="${pendingCommit}"]').click()`);
         await until(`document.querySelector('#git-revision-detail [data-revision-diff="pending.txt"]')`);
+        await until(`(() => {
+            const graph = document.querySelector('#git-history');
+            const detail = graph.querySelector('#git-revision-detail');
+            const selected = graph.querySelector('[data-commit="${pendingCommit}"]');
+            const next = selected?.nextElementSibling;
+            const lane = next && graph.querySelector('[data-vertex="' + next.dataset.commit + '"]');
+            return detail && next && lane
+                && Math.abs(detail.getBoundingClientRect().top - selected.getBoundingClientRect().bottom) < 2
+                && Math.abs(next.getBoundingClientRect().top - detail.getBoundingClientRect().bottom) < 2
+                && Number(lane.getAttribute('cy')) === next.offsetTop + 16;
+        })()`);
         assert.ok(await evaluate(`document.querySelector('#git-revision-detail').textContent.includes('Editor integration is unavailable')`));
         assert.ok(await evaluate(`Array.from(document.querySelectorAll('#git-revision-detail button'))
             .some(button => button.textContent === 'Open in default application')`));
@@ -245,16 +245,17 @@ async function run(desktopWindow) {
         await evaluate(`document.querySelector('#git-revision-detail [data-copy="absolute-path"]').click()`);
         await until(`window.gitCopied === ${JSON.stringify(path.join(root, 'pending.txt'))}`);
         await evaluate(`document.querySelector('#git-revision-detail [data-revision-diff="pending.txt"]').click()`);
-        await until(`document.querySelector('#git-file-content').textContent.includes('+pending')`);
-        await evaluate(`document.querySelector('#git-file-close').click();
+        await until(`document.querySelector('#git-revision-detail #git-revision-preview-content')?.textContent.includes('+pending')`);
+        assert.ok(await evaluate(`document.querySelector('#git-file-preview').hidden`));
+        await evaluate(`document.querySelector('#git-revision-preview-close').click();
             document.querySelector('#git-revision-detail [data-revision-content="pending.txt"]').click()`);
-        await until(`document.querySelector('#git-file-content').textContent.includes('pending')`);
-        await evaluate(`document.querySelector('#git-file-close').click()`);
+        await until(`document.querySelector('#git-revision-preview-content')?.textContent.includes('pending')`);
+        await evaluate(`document.querySelector('#git-revision-preview-close').click()`);
         await evaluate(`document.querySelector('#git-compare-selected').click()`);
         await until(`document.querySelector('#git-revision-detail [data-comparison-diff="pending.txt"]')`);
         await evaluate(`document.querySelector('#git-revision-detail [data-comparison-diff="pending.txt"]').click()`);
-        await until(`document.querySelector('#git-file-content').textContent.includes('+pending')`);
-        await evaluate(`document.querySelector('#git-file-close').click()`);
+        await until(`document.querySelector('#git-revision-preview-content')?.textContent.includes('+pending')`);
+        await evaluate(`document.querySelector('#git-revision-preview-close').click()`);
         await until(`document.querySelector('#git-history circle.git-history-head')?.getAttribute('r') === '4'`);
         assert.equal(await evaluate(`document.querySelectorAll('#git-history circle.git-history-head').length`), 1);
         await git('reset', '--soft', merge);
@@ -267,25 +268,31 @@ async function run(desktopWindow) {
         await evaluate(`document.querySelector('#git-compare-working').click()`);
         await until(`document.querySelector('#git-revision-detail [data-comparison-diff="pending.txt"]')`);
         await evaluate(`document.querySelector('#git-revision-detail [data-comparison-diff="pending.txt"]').click()`);
-        await until(`document.querySelector('#git-file-content').textContent.includes('+pending')`);
-        await evaluate(`document.querySelector('#git-file-close').click()`);
+        await until(`document.querySelector('#git-revision-preview-content')?.textContent.includes('+pending')`);
+        await evaluate(`document.querySelector('#git-revision-preview-close').click()`);
         await writeFile(path.join(root, 'external-comparison.txt'), 'external\n');
         await evaluate(`document.querySelector('#git-refresh').click()`);
         await until(`document.querySelector('#git-revision-detail [data-comparison-diff="external-comparison.txt"]')`);
         await rm(path.join(root, 'external-comparison.txt'));
         await evaluate(`document.querySelector('#git-refresh').click()`);
         await until(`!document.querySelector('#git-revision-detail [data-comparison-diff="external-comparison.txt"]')`);
-        assert.ok(await evaluate(`document.querySelector('#git-history').getAttribute('aria-label') === 'Commit history'`));
+        assert.ok(await evaluate(`document.querySelector('#git-history [role="listbox"][aria-label="Commit history"]')`));
+        assert.ok(await evaluate(`!document.querySelector('#git-revision-detail').closest('[role="listbox"]')`));
         assert.equal(await evaluate(`getComputedStyle(document.querySelector('#git-history')).maskImage`), 'none',
             'Commit history remains unmasked while scrolling');
         assert.ok(await evaluate(`(() => {
             const row = document.querySelector('#git-history [aria-selected="true"]');
-            const canvas = row.parentElement.getBoundingClientRect();
+            const surface = row.closest('.git-history-canvas');
+            const canvas = surface.getBoundingClientRect();
             const box = row.getBoundingClientRect();
-            const graph = row.parentElement.querySelector(':scope > svg');
+            const graph = surface.querySelector(':scope > svg');
             return Math.abs(box.left - canvas.left) < 1 && Math.abs(box.width - canvas.width) < 1
                 && Number(getComputedStyle(graph).zIndex) > 0;
         })()`), 'Commit selection spans the graph lanes and full canvas width');
+        await evaluate(`document.querySelector('#git-revision-close').click()`);
+        await until(`document.querySelector('#git-revision-detail').hidden
+            && document.activeElement.dataset.commit === '${merge}'`);
+        await evaluate(`document.querySelector('#git-history').scrollTop = 0`);
         await evaluate(`document.querySelector('#git-changes-group > summary').click()`);
         assert.ok(await evaluate(`!document.querySelector('#git-changes-group').open`), 'Changes is folded before maximization');
         await evaluate(`document.querySelector('#git-maximize').click()`);
@@ -365,7 +372,9 @@ async function run(desktopWindow) {
         await until(`innerWidth > 999`);
         assert.equal(await evaluate(`document.querySelector('#git-maximize').getAttribute('aria-pressed')`), 'true',
             'Closing a preview preserves an independently maximized panel');
-        await evaluate(`document.querySelector('#git-maximize').click()`);
+        await evaluate(`document.querySelector('#git-maximize').click();
+            document.querySelector('#git-history').scrollTop = 0`);
+        await until(`document.querySelector('#git-history [data-commit="${merge}"]')`);
         const top = await evaluate(`document.querySelector('#git-history [data-commit="${merge}"]').getAttribute('aria-label')`);
         assert.ok(top.includes('Merge work') && top.includes('HEAD: main') && top.includes('tags/v1') && top.includes('remotes/origin/main'), top);
         const branches = await evaluate(`Array.from(document.querySelectorAll('#git-history [data-commit="${merge}"] .git-history-ref-branch'),
@@ -543,8 +552,8 @@ async function run(desktopWindow) {
         await evaluate(`document.querySelector('#git-comparison-base').click(); document.querySelector('#git-compare-working').click()`);
         await until(`document.querySelector('#git-revision-detail [data-comparison-diff="omitted/b.txt"]')?.textContent.includes('sparse index')`);
         await evaluate(`document.querySelector('#git-revision-detail [data-comparison-diff="omitted/b.txt"]').click()`);
-        await until(`document.querySelector('#git-file-status').textContent.includes('showing index content')`);
-        assert.ok(await evaluate(`document.querySelector('#git-file-content').textContent.includes('+new')`));
+        await until(`document.querySelector('#git-revision-preview-status')?.textContent.includes('showing index content')`);
+        assert.ok(await evaluate(`document.querySelector('#git-revision-preview-content').textContent.includes('+new')`));
         const unborn = path.join(root, '.git', 'unborn-history');
         await git('init', '-q', '-b', 'unborn', unborn);
         await writeFile(path.join(unborn, 'new.txt'), 'uncommitted');

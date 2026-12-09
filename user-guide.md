@@ -236,9 +236,11 @@ unavailable and oversized content reports an explicit message. File previews
 do not follow symbolic links.
 
 **History** shows commit relationships, HEAD, local and remote refs, tags and
-saved stashes. Select a row for its metadata, message, refs and changed files.
+saved stashes. Select a row to expand its metadata, message, refs and changed
+files directly below it. Graph lanes continue beside the expanded details.
 Set a comparison base, then select another commit or compare with the index or
-working tree. Changed files open read-only revision content or diffs.
+working tree. Changed files open read-only revision content or diffs inline,
+without opening a separate preview column.
 Sparse-checkout files absent from the working tree are labeled when their
 comparison uses index content instead. Use the arrow keys, Home and End to
 navigate loaded commits. **Load older commits**

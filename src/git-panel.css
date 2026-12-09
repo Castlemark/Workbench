@@ -191,12 +191,15 @@
 .git-history-pagination button { flex: none; padding: 4px; }
 #git-history-status, #git-history-selection { font-size: 12px; overflow-wrap: anywhere; }
 #git-history-selection:empty { display: none; }
-#git-revision-detail:not(:empty) {
-    flex: none; max-block-size: min(16vh, 120px); overflow: auto; font-size: 12px;
-    overflow-wrap: anywhere; border: 1px solid var(--line); border-radius: 6px; padding: 6px;
+#git-revision-detail {
+    position: absolute; inset-inline: var(--git-graph-width, 120px) 0; margin: 0; padding: 8px;
+    font-size: 12px; overflow-wrap: anywhere; background: var(--surface);
+    border-block: 1px solid var(--line);
 }
-#git-revision-detail pre { white-space: pre-wrap; overflow-wrap: anywhere; }
-#git-revision-detail p { white-space: pre-wrap; }
+#git-revision-detail > :is(pre, p) { white-space: pre-wrap; }
+.git-revision-preview { margin-block: 8px; border-block-start: 1px solid var(--line); }
+.git-revision-preview h4 { margin-block: 6px; }
+#git-revision-preview-content { max-block-size: 40vh; overflow: auto; }
 .git-history-viewport {
     position: relative; block-size: 384px; overflow: auto; margin-block-start: 6px;
 }
@@ -251,14 +254,14 @@
     .git-history-canvas > svg circle.git-history-working-marker { fill: Canvas; stroke: CanvasText; }
 }
 .git-history-continuation { stroke-dasharray: 3 3; }
-.git-history-canvas button {
+.git-history-row {
     position: absolute; display: flex; align-items: center; gap: 6px; block-size: 32px;
     min-inline-size: calc(var(--git-graph-width, 120px) + 340px); inline-size: 100%; padding: 2px 6px;
     padding-inline-start: calc(var(--git-graph-width, 120px) + 6px);
     border: 0; border-radius: 3px; background: transparent; text-align: start; white-space: nowrap; font-size: 12px;
 }
-.git-history-canvas button:is(:hover, [aria-selected="true"]) { background: var(--surface-hover); }
-.git-history-canvas button[aria-selected="true"] { box-shadow: inset 3px 0 var(--pink); }
+.git-history-row:is(:hover, [aria-selected="true"]) { background: var(--surface-hover); }
+.git-history-row[aria-selected="true"] { box-shadow: inset 3px 0 var(--pink); }
 .git-history-ref { display: inline-flex; align-items: center; flex: none; overflow: hidden; border: 1px solid var(--control-border); border-radius: 4px; background: var(--surface); }
 .git-history-ref-name { padding-inline: 4px; }
 .git-history-ref-remote { padding-inline: 4px; border-inline-start: 1px solid var(--control-border); font-style: italic; }

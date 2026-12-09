@@ -2,6 +2,30 @@ import { renderFileChanges } from './preview.mjs';
 import { restartSurfaceReveal } from './motion.mjs';
 import { openGitFile } from './git-open-file.mjs';
 
+export async function readGitFilePreview(request, path, side, revision) {
+    const route = side === 'revision' ? 'revision-content' : side === 'comparison' ? 'comparison'
+        : side === 'content' ? 'content' : 'diff';
+    const params = new URLSearchParams({ path, ...(revision ?? {}),
+        ...(['staged', 'unstaged'].includes(side) ? { side } : {}) });
+    return request(`repository/${route}?${params}`);
+}
+
+export function renderGitFilePreview(result, path, side, status, content) {
+    const sparse = result.source === 'sparse-index';
+    status.textContent = sparse
+        ? 'Sparse-checkout file: showing index content because the working file is not materialized.' : '';
+    content.replaceChildren();
+    if (result.binary) {
+        status.textContent = `${sparse ? 'Sparse index content. ' : ''}Binary diff; text content is not available.`;
+    } else if (side === 'content' || side === 'revision') {
+        const pre = document.createElement('pre');
+        pre.textContent = result.text;
+        content.append(pre);
+    } else {
+        content.append(renderFileChanges({ patches: [{ name: path, text: result.text }] }));
+    }
+}
+
 export function installGitFilePreview(request, { onSelect, onClose } = {}) {
     const tree = document.querySelector('#git-files');
     const preview = document.querySelector('#git-file-preview');
@@ -30,31 +54,14 @@ export function installGitFilePreview(request, { onSelect, onClose } = {}) {
         content.replaceChildren();
         status.textContent = 'Loading...';
         try {
-            const route = side === 'revision' ? 'revision-content' : side === 'comparison' ? 'comparison'
-                : side === 'content' ? 'content' : 'diff';
-            const params = new URLSearchParams({ path, ...(revision ?? {}),
-                ...(['staged', 'unstaged'].includes(side) ? { side } : {}) });
-            const result = await request(`repository/${route}?${params}`);
+            const result = await readGitFilePreview(request, path, side, revision);
             if (id !== contentGeneration || !checkout || checkout !== expectedCheckout) return;
             if (result.checkout !== expectedCheckout) {
                 status.textContent = 'Checkout changed. Refresh the repository before inspecting files.';
                 return;
             }
-            status.textContent = result.source === 'sparse-index'
-                ? 'Sparse-checkout file: showing index content because the working file is not materialized.' : '';
-            if (result.binary) {
-                status.textContent = `${result.source === 'sparse-index' ? 'Sparse index content. ' : ''}Binary diff; text content is not available.`;
-                openButton.hidden = side !== 'comparison';
-                return;
-            }
-            if (side === 'content' || side === 'revision') {
-                const pre = document.createElement('pre');
-                pre.textContent = result.text;
-                content.append(pre);
-            } else {
-                content.append(renderFileChanges({ patches: [{ name: path, text: result.text }] }));
-            }
-            openButton.hidden = !['content', 'revision', 'comparison'].includes(side);
+            renderGitFilePreview(result, path, side, status, content);
+            openButton.hidden = result.binary ? side !== 'comparison' : !['content', 'revision', 'comparison'].includes(side);
         } catch (error) {
             if (id !== contentGeneration || checkout !== expectedCheckout) return;
             status.textContent = `Cannot inspect ${path}: ${error.message}`;

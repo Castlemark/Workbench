@@ -3,7 +3,7 @@ import { webUrl } from './link-target.mjs';
 import { openGitFile } from './git-open-file.mjs';
 import { restartSurfaceReveal } from './motion.mjs';
 
-export function installGitHistory(request, { onPreview } = {}) {
+export function installGitHistory(request) {
     const section = document.querySelector('#git-history-group');
     const viewport = document.querySelector('#git-history');
     const status = document.querySelector('#git-history-status');
@@ -21,6 +21,69 @@ export function installGitHistory(request, { onPreview } = {}) {
     let comparisonBase;
     let activeComparison;
     let snapshotVersion;
+    let expandedCommit;
+    let filePreview;
+
+    function resetDetail() {
+        detailGeneration++;
+        activeComparison = undefined;
+        filePreview = undefined;
+        expandedCommit = undefined;
+        detail?.replaceChildren();
+        graph.showDetail();
+    }
+
+    function showRevisionDetails(...nodes) {
+        const close = document.createElement('button');
+        close.type = 'button';
+        close.id = 'git-revision-close';
+        close.textContent = 'Close revision details';
+        close.addEventListener('click', () => {
+            resetDetail();
+            graph.focusSelection();
+        });
+        detail.replaceChildren(close, ...nodes);
+    }
+
+    async function previewFile(trigger, path, side, revision) {
+        filePreview?.remove();
+        const expectedCheckout = checkout;
+        const block = document.createElement('section');
+        filePreview = block;
+        block.className = 'git-revision-preview surface-fade';
+        const heading = document.createElement('h4');
+        heading.textContent = `${path} — ${side === 'revision' ? 'file at revision' : 'diff'}`;
+        const close = document.createElement('button');
+        close.type = 'button';
+        close.id = 'git-revision-preview-close';
+        close.textContent = 'Close file preview';
+        close.addEventListener('click', () => {
+            filePreview = undefined;
+            block.remove();
+            if (trigger.isConnected) trigger.focus();
+            else graph.focusSelection();
+        });
+        const status = document.createElement('p');
+        status.id = 'git-revision-preview-status';
+        status.setAttribute('role', 'status');
+        status.textContent = 'Loading...';
+        const content = document.createElement('div');
+        content.id = 'git-revision-preview-content';
+        block.append(heading, close, status, content);
+        trigger.closest('li').append(block);
+        close.focus({ preventScroll: true });
+        block.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        restartSurfaceReveal(block, { fade: true });
+        try {
+            const { readGitFilePreview, renderGitFilePreview } = await import('./git-file-preview.mjs');
+            const result = await readGitFilePreview(request, path, side, revision);
+            if (filePreview !== block || checkout !== expectedCheckout) return;
+            if (result.checkout !== expectedCheckout) throw new Error('Checkout changed. Refresh and retry.');
+            renderGitFilePreview(result, path, side, status, content);
+        } catch (error) {
+            if (filePreview === block && checkout === expectedCheckout) status.textContent = `Cannot inspect ${path}: ${error.message}`;
+        }
+    }
     function copyButton(value, label, key, feedback) {
         const button = document.createElement('button');
         button.type = 'button';
@@ -99,7 +162,7 @@ export function installGitHistory(request, { onPreview } = {}) {
                 button.dataset.comparisonDiff = file.path;
                 button.textContent = `${file.status}: ${file.oldPath ? `${file.oldPath} → ` : ''}${file.path}`
                     + (file.source === 'sparse-index' ? ' (sparse index)' : '');
-                button.addEventListener('click', () => onPreview?.(file.path, 'comparison', { from, to }));
+                button.addEventListener('click', () => { void previewFile(button, file.path, 'comparison', { from, to }); });
                 item.append(button);
                 copyPaths(item, file, detail.querySelector('#git-revision-feedback'));
                 list.append(item);
@@ -115,16 +178,17 @@ export function installGitHistory(request, { onPreview } = {}) {
     async function inspect(commit, { preserve = false } = {}) {
         if (!detail) return;
         const previousTo = preserve ? activeComparison?.to : undefined;
-        const previousScroll = preserve ? detail.scrollTop : 0;
+        filePreview = undefined;
         activeComparison = undefined;
         const id = ++detailGeneration;
         const expectedCheckout = checkout;
-        detail.textContent = 'Loading revision...';
+        if (!preserve) showRevisionDetails('Loading revision...');
+        expandedCommit = commit.id;
+        graph.showDetail(commit.id);
         try {
             const result = await request(`repository/revision?${new URLSearchParams({ oid: commit.id })}`);
             if (id !== detailGeneration || checkout !== expectedCheckout) return;
             if (result.checkout !== expectedCheckout) throw new Error('Checkout changed. Refresh and retry.');
-            detail.replaceChildren();
             const feedback = document.createElement('p');
             feedback.id = 'git-revision-feedback';
             feedback.setAttribute('role', 'status');
@@ -132,7 +196,7 @@ export function installGitHistory(request, { onPreview } = {}) {
             capability.textContent = 'Editor integration is unavailable. The default application may not be an editor.';
             const message = document.createElement('pre');
             appendMessage(message, result.commit.message);
-            detail.append(message, copyButton(commit.id, 'Copy hash', 'hash', feedback),
+            showRevisionDetails(message, copyButton(commit.id, 'Copy hash', 'hash', feedback),
                 copyButton(result.commit.subject, 'Copy subject', 'subject', feedback), feedback, capability);
             const metadata = document.createElement('p');
             metadata.textContent = `Author: ${result.commit.author.name} <${result.commit.author.email}> ${result.commit.author.date}\n`
@@ -160,13 +224,13 @@ export function installGitHistory(request, { onPreview } = {}) {
                 diff.type = 'button';
                 diff.dataset.revisionDiff = file.path;
                 diff.textContent = `${file.status}: ${file.oldPath ? `${file.oldPath} → ` : ''}${file.path}`;
-                diff.addEventListener('click', () => onPreview?.(file.path, 'comparison',
-                    { from: result.commit.parents[0] ?? 'root', to: commit.id }));
+                diff.addEventListener('click', () => { void previewFile(diff, file.path, 'comparison',
+                    { from: result.commit.parents[0] ?? 'root', to: commit.id }); });
                 const content = document.createElement('button');
                 content.type = 'button';
                 content.dataset.revisionContent = file.path;
                 content.textContent = 'View at revision';
-                content.addEventListener('click', () => onPreview?.(file.path, 'revision', { oid: commit.id }));
+                content.addEventListener('click', () => { void previewFile(content, file.path, 'revision', { oid: commit.id }); });
                 item.append(diff, content);
                 copyPaths(item, file, feedback);
                 files.append(item);
@@ -209,19 +273,16 @@ export function installGitHistory(request, { onPreview } = {}) {
             detail.append(controls, comparison);
             restartSurfaceReveal(detail, { fade: true });
             if (previousTo && comparisonBase) void compare(previousTo, comparison);
-            if (preserve) detail.scrollTop = previousScroll;
         } catch (error) {
-            if (id === detailGeneration && checkout === expectedCheckout) detail.textContent = `Cannot inspect revision: ${error.message}`;
+            if (id === detailGeneration && checkout === expectedCheckout) showRevisionDetails(`Cannot inspect revision: ${error.message}`);
         }
     }
-    const graph = mountGraph(viewport, { onSelect(commit) {
+    const graph = mountGraph(viewport, { detail, onSelect(commit) {
         selection.textContent = `${commit.subject || '(no subject)'} — ${commit.id} · ${commit.author ?? ''} ${commit.date ?? ''}`;
         void inspect(commit);
     }, onSelectWorking() {
         selection.textContent = '';
-        detailGeneration++;
-        activeComparison = undefined;
-        if (detail) detail.replaceChildren();
+        resetDetail();
         document.querySelector('#git-changes-group').open = true;
         document.querySelector('#git-message').focus();
     } });
@@ -264,16 +325,14 @@ export function installGitHistory(request, { onPreview } = {}) {
                     commits.push(...next.commits);
                 }
                 const retained = previousSelection && commits.some(commit => commit.id === previousSelection);
-                if (hadSelection && !retained) {
-                    detailGeneration++;
-                    activeComparison = undefined;
-                    if (detail) detail.replaceChildren();
-                }
+                if (hadSelection && !retained) resetDetail();
                 viewport.scrollTop = retained ? previousScroll : 0;
                 viewport.scrollLeft = previousLeft;
                 graph.update({ reset: true, metadata: next, append: commits,
                     ...(retained ? { select: previousSelection } : workingSelected ? { selectWorking: true } : {}) });
-                if (retained && page && next.version !== page.version) void inspect({ id: previousSelection }, { preserve: true });
+                if (retained && expandedCommit && page && next.version !== page.version) {
+                    void inspect({ id: previousSelection }, { preserve: true });
+                }
                 if (page) {
                     selection.textContent = hadSelection && !retained
                         ? 'Selected commit is no longer in the reloaded page. Load older history to find it, or select another commit.'
@@ -310,10 +369,8 @@ export function installGitHistory(request, { onPreview } = {}) {
     return {
         refresh(snapshot) {
             if (snapshot?.state !== 'available') {
-                detailGeneration++;
-                activeComparison = undefined;
+                resetDetail();
                 snapshotVersion = undefined;
-                if (detail) detail.replaceChildren();
                 section.hidden = true;
                 generation++;
                 loading = false;
@@ -324,10 +381,8 @@ export function installGitHistory(request, { onPreview } = {}) {
             section.hidden = false;
             const workingChanges = snapshot.changes?.length ?? 0;
             if (checkout !== snapshot.checkout) {
-                detailGeneration++;
-                if (detail) detail.replaceChildren();
+                resetDetail();
                 comparisonBase = undefined;
-                activeComparison = undefined;
                 snapshotVersion = undefined;
                 generation++;
                 loading = false;
@@ -348,10 +403,8 @@ export function installGitHistory(request, { onPreview } = {}) {
             void read();
         },
         close() {
-            detailGeneration++;
-            if (detail) detail.replaceChildren();
+            resetDetail();
             comparisonBase = undefined;
-            activeComparison = undefined;
             snapshotVersion = undefined;
             generation++;
             loading = false;
