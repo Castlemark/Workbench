@@ -14,6 +14,73 @@ import { readStashes, saveUnstagedStash, verifyStash } from './repository-stash.
 
 const operations = new Map();
 const commitDrafts = new Map();
+const pendingEffects = {
+    'discard-worktree': 'Restore working files from the index; keep staged changes.',
+    'reset-index': 'Reset the selected index entries to HEAD; keep working files.',
+    'reset-pending': 'Reset the selected index entries and working files to HEAD; lose staged and unstaged changes.',
+    'clean-untracked': 'Permanently remove the listed untracked files; keep ignored files.'
+};
+
+async function planPending(input, current, paths) {
+    requireValue(!current.activeOperation && !current.changes.some(conflicted),
+        'Finish the active Git operation and resolve conflicts before discarding or cleaning.');
+    const clean = input.action === 'clean-untracked';
+    const mixed = input.action === 'reset-index';
+    const hard = input.action === 'reset-pending';
+    requireValue(!(mixed || hard) || current.head.oid, 'Resetting pending changes requires a commit.');
+    const index = await runGit(current.checkout, ['ls-files', '--stage', '-z']);
+    const gitlinks = new Set();
+    const trackedFiles = new Set();
+    const trackedDirectories = new Set();
+    function recordEntries(entries) {
+        for (const entry of entries.split('\0').filter(Boolean)) {
+            const file = entry.slice(entry.indexOf('\t') + 1);
+            trackedFiles.add(file);
+            if (entry.startsWith('160000 ')) gitlinks.add(file);
+            for (let i = file.indexOf('/'); i !== -1; i = file.indexOf('/', i + 1)) {
+                trackedDirectories.add(file.slice(0, i));
+            }
+        }
+    }
+    recordEntries(index);
+    if (hard || mixed) {
+        recordEntries(await runGit(current.checkout, ['ls-tree', '-r', '-z', current.head.oid]));
+    }
+    paths = clean && !input.paths && !input.includeDirectories
+        ? paths.filter(file => !file.includes('/') || trackedDirectories.has(file.slice(0, file.lastIndexOf('/'))))
+        : paths;
+    requireValue(paths.length, 'No untracked files match. Enable Include untracked directories to include them.');
+    requireValue(!clean || paths.reduce((size, file) => size + file.length * 2 + 3, 0) <= 24000,
+        'Too many paths for one clean. Select fewer files or use Git externally.');
+    const stagedDeletions = new Set(hard ? current.changes.filter(change => change.index === 'D').map(change => change.path) : []);
+    for (const file of paths) {
+        repositoryFilePath(file, 'Select a safe repository file.');
+        requireValue(!trackedDirectories.has(file), 'The selected path contains tracked files. Use Git externally.');
+        const parts = file.split('/');
+        for (let i = 1; i <= parts.length; i++) {
+            const prefix = parts.slice(0, i).join('/');
+            requireValue(!gitlinks.has(prefix), 'Submodule changes must be managed externally.');
+            requireValue(i === parts.length || !trackedFiles.has(prefix),
+                'A tracked file obstructs a selected path. Use Git externally.');
+            if (mixed) continue;
+            const info = await lstat(path.join(current.checkout, prefix)).catch(error => {
+                if (error.code !== 'ENOENT') throw error;
+            });
+            requireValue(i === parts.length ? !info || info.isFile() || info.isSymbolicLink()
+                : !info || info.isDirectory(), 'A directory or linked parent obstructs a selected file. Use Git externally.');
+            requireValue(i !== parts.length || !info || !stagedDeletions.has(file),
+                'An untracked or ignored file occupies a staged deletion. Move it before resetting.');
+        }
+    }
+    return {
+        paths,
+        args: clean ? ['clean', '-f', '--', ...paths]
+            : ['restore', ...(mixed || hard ? ['--source=HEAD', '--staged'] : []),
+                ...(!mixed ? ['--worktree'] : []), '--pathspec-from-file=-', '--pathspec-file-nul'],
+        confirmation: `${current.checkout}\n${pendingEffects[input.action]}\n${paths.map(file => JSON.stringify(file)).join('\n')}`
+    };
+}
+
 function repositoryFilePath(file, message) {
     requireValue(typeof file === 'string' && file.length <= 4096 && !file.includes('\0')
         && !path.isAbsolute(file) && !file.split(/[\\/]/).some(part => !part
@@ -430,12 +497,14 @@ export function createRepositoryControl(projectRoot, reportError) {
         async prepare(input) {
             const branchAction = branchActions.has(input?.action);
             const integrationAction = typeof input?.action === 'string' && Object.hasOwn(integrationFields, input.action);
+            const pendingAction = typeof input?.action === 'string' && Object.hasOwn(pendingEffects, input.action);
             requireValue(input && typeof input === 'object' && !Array.isArray(input)
                 && Object.keys(input).every(key => (integrationAction ? ['action', 'version', ...integrationFields[input.action]]
                     : branchAction ? ['action', 'version', 'target', 'name', 'checkout', 'force']
+                    : pendingAction ? ['action', 'version', 'paths', ...(input.action === 'clean-untracked' ? ['includeDirectories'] : [])]
                     : ['action', 'version', 'paths', 'message']).includes(key)),
             'Unsupported repository action fields.');
-            requireValue(branchAction || integrationAction || ['stage', 'unstage', 'commit'].includes(input.action), 'Choose a supported repository action.');
+            requireValue(branchAction || integrationAction || pendingAction || ['stage', 'unstage', 'commit'].includes(input.action), 'Choose a supported repository action.');
             requireValue(integrationAction || (input.action === 'commit' ? input.paths === undefined : input.message === undefined),
                 'Unsupported fields for this repository action.');
             requireValue(input.paths === undefined || Array.isArray(input.paths) && input.paths.length,
@@ -444,7 +513,13 @@ export function createRepositoryControl(projectRoot, reportError) {
             requireValue(current.state === 'available' && current.version === input.version,
                 'Repository changed. Refresh and retry.', 'STALE_REPOSITORY');
             requireValue(current.operation?.state !== 'running', 'A repository operation is already running.', 'REPOSITORY_BUSY');
-            const eligible = input.action === 'stage' ? unstaged : canUnstage;
+            requireValue(input.includeDirectories === undefined || typeof input.includeDirectories === 'boolean',
+                'Choose whether to include untracked directories.');
+            const eligible = input.action === 'clean-untracked'
+                ? change => change.index === '?'
+                : input.action === 'discard-worktree' ? change => change.index !== '?' && unstaged(change)
+                : input.action === 'reset-pending' ? change => change.index !== '?'
+                : input.action === 'stage' ? unstaged : canUnstage;
             const paths = input.paths ?? current.changes.filter(eligible).map(change => change.path);
             requireValue(branchAction || integrationAction || input.action === 'commit' || Array.isArray(paths) && paths.length
                 && paths.every(file => typeof file === 'string' && !file.includes('\0')
@@ -460,7 +535,8 @@ export function createRepositoryControl(projectRoot, reportError) {
                 requireValue(current.changes.some(staged), 'Stage changes before committing.');
             }
             const plan = integrationAction ? await planIntegration(input, current, revisionId)
-                : branchAction ? await planBranchAction(input, current, revisionId) : undefined;
+                : branchAction ? await planBranchAction(input, current, revisionId)
+                : pendingAction ? await planPending(input, current, paths) : undefined;
             if (input.action === 'rebase-preview') {
                 await assertUnchanged(current, 'Repository changed while reading the rebase plan. Refresh and retry.');
                 return { commits: plan.commits };
@@ -473,7 +549,8 @@ export function createRepositoryControl(projectRoot, reportError) {
             preparations.set(id, { action: input.action, message: input.message, paths, plan,
                 ...(plan && { input }),
                 scope: input.paths === undefined ? 'all' : 'files', version: current.version, created: Date.now() });
-            return plan ? { id, action: input.action, target: input.target, confirmation: plan.confirmation }
+            return plan ? { id, action: input.action, target: input.target, confirmation: plan.confirmation,
+                ...(pendingAction && { paths: plan.paths }) }
                 : { id, action: input.action, paths };
         },
         async execute(input) {
@@ -490,7 +567,8 @@ export function createRepositoryControl(projectRoot, reportError) {
                 requireValue(current.version === prepared.version && current.commonDirectory === lease.identity,
                     'Repository changed. Refresh and retry.', 'STALE_REPOSITORY');
                 if (prepared.plan) {
-                    const plan = branchActions.has(prepared.action) ? await planBranchAction(prepared.input, current, revisionId)
+                    const plan = Object.hasOwn(pendingEffects, prepared.action) ? await planPending(prepared.input, current, prepared.paths)
+                        : branchActions.has(prepared.action) ? await planBranchAction(prepared.input, current, revisionId)
                         : await planIntegration(prepared.input, current, revisionId);
                     requireValue(JSON.stringify(plan) === JSON.stringify(prepared.plan),
                         'Action target changed. Refresh and retry.', 'STALE_REPOSITORY');
@@ -501,8 +579,9 @@ export function createRepositoryControl(projectRoot, reportError) {
                 lease.release();
                 throw error;
             }
+            const pendingAction = Object.hasOwn(pendingEffects, prepared.action);
             const record = { id: randomUUID(), action: prepared.action, state: 'running',
-                ...(prepared.plan ? { target: prepared.input.target } : prepared.action !== 'commit'
+                ...(prepared.plan && !pendingAction ? { target: prepared.input.target } : prepared.action !== 'commit'
                     && { scope: prepared.scope, paths: prepared.scope === 'files' ? prepared.paths : [] }) };
             operations.set(current.checkout, record);
             if (prepared.action === 'commit') commitDrafts.set(current.checkout, prepared.message);
@@ -515,7 +594,8 @@ export function createRepositoryControl(projectRoot, reportError) {
             const run = args => runGit(current.checkout, args, undefined, 120000, {
                 // Stash push generates its own wildcard pathspec for untracked cleanup.
                 literalPathspecs: prepared.action !== 'stash-staged' && prepared.action !== 'stash-unstaged',
-                input: prepared.plan || prepared.action === 'commit' ? undefined : `${prepared.paths.join('\0')}\0`,
+                input: (prepared.plan && (!pendingAction || prepared.action === 'clean-untracked')) || prepared.action === 'commit'
+                    ? undefined : `${(pendingAction ? prepared.plan.paths : prepared.paths).join('\0')}\0`,
                 env: { GIT_EDITOR: prepared.plan?.noEditor ? 'true' : 'false',
                     GIT_SEQUENCE_EDITOR: prepared.plan?.todo ? 'sh -c \'printf "%s" "$WORKBENCH_REBASE_TODO" > "$1"\' --' : 'false',
                     ...(prepared.plan?.todo && { WORKBENCH_REBASE_TODO: prepared.plan.todo }),
@@ -535,6 +615,24 @@ export function createRepositoryControl(projectRoot, reportError) {
                 }
                 if (prepared.plan?.stashEffect !== undefined) {
                     await verifyStash(current.checkout, current.stashes, prepared.plan.stashEffect);
+                }
+                if (pendingAction) {
+                    const after = await readSnapshot();
+                    const selected = new Set(prepared.plan.paths);
+                    if (prepared.action === 'clean-untracked') {
+                        for (const file of selected) {
+                            const remaining = await lstat(path.join(current.checkout, file)).catch(error => {
+                                if (error.code !== 'ENOENT') throw error;
+                            });
+                            requireValue(!remaining, 'Git did not remove all selected files. Refresh and inspect them.');
+                        }
+                    }
+                    requireValue(after.state === 'available' && after.head.oid === current.head.oid
+                        && !after.changes.some(change => selected.has(change.path)
+                            && (prepared.action === 'clean-untracked'
+                                || (prepared.action === 'discard-worktree' ? unstaged(change)
+                                    : prepared.action === 'reset-index' ? staged(change) : change.index !== '?'))),
+                    'Git did not clear all selected changes. Refresh and inspect the remaining files.');
                 }
                 if (prepared.action === 'commit') commitDrafts.delete(current.checkout);
                 record.state = 'succeeded';
@@ -556,7 +654,8 @@ export function createRepositoryControl(projectRoot, reportError) {
                         const after = await readSnapshot();
                         if (after.state !== 'available' || after.head.oid !== current.head.oid
                             || after.head.branch !== current.head.branch
-                            || prepared.plan && JSON.stringify(after.refs) !== JSON.stringify(current.refs)) outcome = 'uncertain';
+                            || prepared.plan && JSON.stringify(after.refs) !== JSON.stringify(current.refs)
+                            || pendingAction && after.version !== current.version) outcome = 'uncertain';
                         if (prepared.plan?.stashEffect !== undefined && after.state === 'available') {
                             const retained = JSON.stringify(after.stashes) === JSON.stringify(current.stashes);
                             const conflicts = after.changes.some(conflicted);

@@ -4,7 +4,24 @@ import { createGitPanelFixture } from './git-panel-fixture.mjs';
 export async function runChangesActions(desktopWindow) {
     const fixture = await createGitPanelFixture(desktopWindow);
     try {
+        const initialResponse = fixture.response;
+        fixture.response = { ...initialResponse, changes: [{ index: '?', worktree: '?', path: 'new.txt' }] };
         await fixture.openPanel();
+        fixture.preparedResponse = { confirmation: 'fixture repository\nPermanently remove untracked files.\n"new.txt"' };
+        await fixture.evaluate(`document.querySelector('[data-git-pending="clean-untracked"]:not([data-path])').click();
+            document.querySelector('#git-branch-clean-directories').click();
+            document.querySelector('#git-branch-submit').click();`);
+        await fixture.until(`!document.querySelector('#git-branch-confirm').hidden`);
+        assert.equal(fixture.preparedAction.action, 'clean-untracked');
+        assert.equal(fixture.preparedAction.includeDirectories, true);
+        assert.match(await fixture.evaluate(`document.querySelector('#git-branch-confirmation').textContent`), /"new.txt"/);
+        await fixture.evaluate(`document.querySelector('#git-branch-cancel').click()`);
+        assert.equal(fixture.executedAction, undefined);
+        fixture.preparedResponse = undefined;
+        fixture.preparedAction = undefined;
+        fixture.response = initialResponse;
+        await fixture.evaluate(`document.querySelector('#git-refresh').click()`);
+        await fixture.until(`document.querySelector('#git-unstaged-count').textContent === '0'`);
         const stashSelector = scope => `.git-changes-heading:has(#git-${scope}-group) [data-git-action="stash-${scope}"]`;
         for (const scope of ['staged', 'unstaged']) {
             const selector = JSON.stringify(stashSelector(scope));

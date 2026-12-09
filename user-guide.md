@@ -214,6 +214,15 @@ state as well as working-file changes. Pop and branch creation remove the
 stash only on success. Drop warns that it removes the stash without restoring
 anything. After you submit the action dialog, there is no second confirmation.
 
+In **Changes**, the discard button on an unstaged tracked file restores its
+working copy from the index without changing its staged content. **Reset
+staged** resets the index to HEAD (mixed); **Reset tracked** resets both the
+index and working copies to HEAD (hard). **Clean untracked** permanently
+deletes untracked files without touching ignored files. Enable **Include
+untracked directories** to review files inside wholly untracked directories.
+Workbench lists the affected paths and asks for confirmation before applying
+any of these actions.
+
 If Git stops with conflicts, **Changes** lists the affected files. Resolve them
 outside Workbench, stage the files, then choose **Continue**. **Abort** and,
 when Git supports it, **Skip** require confirmation. The controls reflect the

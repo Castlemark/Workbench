@@ -72,6 +72,68 @@ async function branchResult(request, { id, confirmation }) {
     assert.fail('Branch operation did not finish');
 }
 
+test('discard restores only selected working changes from the index and rejects stale approval', async t => {
+    const { root, git, request, reject } = await repositoryFixture(t);
+    const file = path.join(root, '[file].txt');
+    await writeFile(file, 'original');
+    await git('add', '--all');
+    await git('commit', '-qm', 'initial');
+    await writeFile(file, 'staged');
+    await git('add', '--all');
+    await writeFile(file, 'unstaged');
+    await writeFile(path.join(root, 'untracked.txt'), 'keep');
+    const prepare = async () => request('repository/prepare', {
+        action: 'discard-worktree', version: (await request()).version, paths: ['[file].txt']
+    });
+    const stale = await prepare();
+    assert.match(stale.confirmation, /\[file\]\.txt/);
+    await reject('repository/execute', { preparation: stale.id }, /confirm/i);
+    await writeFile(file, 'new edit');
+    await reject('repository/execute', { preparation: stale.id, confirmation: stale.confirmation }, /changed/i);
+    assert.equal(await readFile(file, 'utf8'), 'new edit');
+    const result = await branchResult(request, await prepare());
+    assert.equal(result.operation.state, 'succeeded', result.operation.message);
+    assert.equal(await readFile(file, 'utf8'), 'staged');
+    assert.equal(await git('show', ':[file].txt'), 'staged');
+    assert.equal(await readFile(path.join(root, 'untracked.txt'), 'utf8'), 'keep');
+});
+
+test('pending reset and clean preserve unrelated, ignored and unselected changes', async t => {
+    const { root, git, request } = await repositoryFixture(t);
+    const write = (name, text) => writeFile(path.join(root, name), text);
+    const read = name => readFile(path.join(root, name), 'utf8');
+    await write('.gitignore', '*.ignore\n');
+    await write('tracked.txt', 'original');
+    await git('add', '--all');
+    await git('commit', '-qm', 'initial');
+    const run = async (action, options = {}) => {
+        const prepared = await request('repository/prepare', { action, version: (await request()).version, ...options });
+        const result = await branchResult(request, prepared);
+        assert.equal(result.operation.state, 'succeeded', result.operation.message);
+        return prepared.paths;
+    };
+    await write('tracked.txt', 'staged');
+    await git('add', '--', 'tracked.txt');
+    await write('tracked.txt', 'working');
+    await run('reset-index');
+    assert.equal(await git('show', ':tracked.txt'), 'original');
+    assert.equal(await read('tracked.txt'), 'working');
+    await write('new-staged.txt', 'added');
+    await git('add', '--all');
+    await write('keep.txt', 'untracked');
+    await run('reset-pending');
+    assert.equal(await read('tracked.txt'), 'original');
+    await assert.rejects(read('new-staged.txt'), { code: 'ENOENT' });
+    await mkdir(path.join(root, 'untracked'));
+    await write('untracked/[literal].txt', 'untracked');
+    await write('untracked/stay.ignore', 'ignored');
+    assert.deepEqual(await run('clean-untracked'), ['keep.txt']);
+    assert.equal(await read('untracked/[literal].txt'), 'untracked');
+    assert.deepEqual(await run('clean-untracked', { includeDirectories: true }), ['untracked/[literal].txt']);
+    await assert.rejects(read('untracked/[literal].txt'), { code: 'ENOENT' });
+    assert.equal(await read('untracked/stay.ignore'), 'ignored');
+});
+
 test('stash creation saves tracked edits and optionally includes untracked files', async t => {
     const { root, git, request } = await repositoryFixture(t);
     await writeFile(path.join(root, 'tracked'), 'base');

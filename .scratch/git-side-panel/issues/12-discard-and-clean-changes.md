@@ -1,6 +1,6 @@
 # 12: Discard or clean pending changes
 
-Status: ready-for-agent
+Status: claimed
 Blocked by: 03
 
 **What to build:** A user can explicitly discard tracked changes or clean untracked files with a clear, revalidated understanding of what will be lost.

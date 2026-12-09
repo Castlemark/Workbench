@@ -18,6 +18,10 @@ const branchActions = {
     'stash-pop': 'Pop stash',
     'stash-drop': 'Drop stash',
     'stash-branch': 'Create branch from stash',
+    'discard-worktree': 'Discard working changes',
+    'reset-index': 'Reset staged changes',
+    'reset-pending': 'Reset tracked changes',
+    'clean-untracked': 'Clean untracked files',
     'drop-commit': 'Drop commit',
     'reset-history': 'Reset history',
     'continue-operation': 'Continue Git operation',
@@ -49,6 +53,13 @@ export function installGitChanges(request, { onSelect, onComplete, onBusyChange,
         });
         message.disabled = !available || busy;
         const files = snapshot?.changes ?? [];
+        const pendingBlocked = !available || busy || Boolean(snapshot?.activeOperation) || files.some(conflicted);
+        for (const button of section.querySelectorAll('[data-git-pending]')) {
+            const action = button.dataset.gitPending;
+            button.disabled = pendingBlocked || (action === 'clean-untracked' ? !files.some(file => file.index === '?')
+                : action === 'discard-worktree' ? false
+                : !snapshot.head?.oid || !files.some(action === 'reset-index' ? staged : file => file.index !== '?'));
+        }
         const actions = snapshot?.recovery?.actions ?? [];
         recovery.hidden = !snapshot?.activeOperation && !files.some(conflicted);
         recovery.querySelector('p').textContent = snapshot?.activeOperation
@@ -119,6 +130,18 @@ export function installGitChanges(request, { onSelect, onComplete, onBusyChange,
                     });
                 });
                 actions.append(external);
+                if (side === 'unstaged' && !conflicted(change)) {
+                    const discard = document.createElement('button');
+                    discard.type = 'button';
+                    discard.className = 'quiet symbol-button';
+                    discard.dataset.gitPending = change.index === '?' ? 'clean-untracked' : 'discard-worktree';
+                    discard.dataset.gitAction = discard.dataset.gitPending;
+                    discard.dataset.path = change.path;
+                    discard.title = `${change.index === '?' ? 'Clean' : 'Discard changes in'} ${change.path}`;
+                    discard.setAttribute('aria-label', discard.title);
+                    discard.textContent = '\u21b6';
+                    actions.append(discard);
+                }
                 if (action !== 'unstage' || canUnstage(change)) {
                     const button = document.createElement('button');
                     button.type = 'button';

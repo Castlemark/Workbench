@@ -94,6 +94,11 @@
                                 </button>
                                 <button id="git-stage-all" class="quiet symbol-button" type="button" aria-label="Stage all" title="Stage all"><span class="symbol-icon" aria-hidden="true">+</span></button>
                             </div>
+                            <div class="git-pending-actions" role="group" aria-label="Manage pending changes">
+                                <button type="button" class="quiet" data-git-pending="reset-index">Reset staged...</button>
+                                <button type="button" class="quiet" data-git-pending="reset-pending">Reset tracked...</button>
+                                <button type="button" class="quiet" data-git-pending="clean-untracked">Clean untracked...</button>
+                            </div>
                         </details>
                     </div>
                 </section>
@@ -152,6 +157,9 @@
         <p id="git-branch-confirmation" role="status" hidden></p>
         <form id="git-branch-form">
             <div id="git-branch-controls">
+                <label id="git-branch-clean-field" class="git-action-field" hidden><span>Include untracked directories</span>
+                    <input id="git-branch-clean-directories" type="checkbox">
+                </label>
                 <fieldset id="git-branch-stash" hidden>
                     <legend class="visually-hidden">Stash options</legend>
                     <label id="git-branch-stash-message-field" class="git-action-field"><span>Message</span>

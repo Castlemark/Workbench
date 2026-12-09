@@ -243,6 +243,11 @@
 }
 #git-history :is([data-git-ref], [data-git-stash]) { cursor: context-menu; }
 #git-branch-confirmation { white-space: pre-wrap; }
+#git-branch-dialog:is([data-action="discard-worktree"], [data-action="reset-index"],
+    [data-action="reset-pending"], [data-action="clean-untracked"]) #git-branch-confirmation {
+    max-block-size: 45vh; overflow: auto; overflow-wrap: anywhere;
+}
+.git-pending-actions { display: flex; flex-wrap: wrap; gap: 4px; }
 #git-branch-dialog :where(.git-branch-actions) { justify-content: center; margin-block-start: 16px; }
 #git-commit-form { display: grid; margin-block-start: 6px; }
 #git-message { border-end-start-radius: 0; border-end-end-radius: 0; }
