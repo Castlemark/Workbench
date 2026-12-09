@@ -157,8 +157,8 @@ When maximized on a wide window, Changes occupies a left column and History
 fills the remaining space. Narrow windows keep the stacked layout.
 When files have uncommitted changes, History shows a working-tree row linked to
 HEAD; selecting it opens Changes. An unborn branch shows the row without a link.
-Push and Pull icons are placeholders and remain disabled until those operations
-are implemented.
+Pull and Push icons sit beside **Commit staged** in one action group. They are
+placeholders and remain disabled until those operations are implemented.
 The label retains **Detached HEAD or Git unavailable** when the dashboard cannot
 read a branch name, or **Repository** when it has no branch information yet.
 Opening the panel distinguishes those states.
@@ -176,7 +176,8 @@ changing the active workflow.
 **Staged** and **Unstaged** list pending whole-file changes. A file with newer
 unstaged edits appears in both lists; **Commit staged** records only the index,
 not those newer edits. Use **Stage**/**Unstage** on a file, or **Stage all** and
-**Unstage all**. Renames appear as their deleted and added paths. Untracked and
+**Unstage all**. Per-file external-open and Stage/Unstage actions appear on hover or
+keyboard focus; touch devices keep them visible. Renames appear as their deleted and added paths. Untracked and
 conflicted files have explicit labels. Resolving a conflict still requires an
 external editor; unresolved conflicts cannot be unstaged, and ordinary commits
 are blocked during a Git recovery operation.
@@ -207,15 +208,18 @@ individual folders can still be folded. The preview header stays visible while
 its content scrolls.
 In side mode, Files replaces Changes/History. **Files** lists tracked and non-ignored untracked checkout
 files, including hidden files; submodules are shown without browsing their contents.
-The tree uses Material Icon Theme icons and marks changed files and folders.
+Untracked nested Git repositories are excluded, matching VS Code's Source Control view.
+The tree uses Material Icon Theme icons and Git status letters and colors.
+Changes shows each staged or unstaged status separately; Files favors the
+working-tree status when a file has both, and marks conflicts with `!`.
 Select a file for a read-only preview, or use **Diff** in Staged or Unstaged to
 inspect that side of a change. A preview maximizes the panel and appears beside
 the current view; close it to restore the previous side-panel size. On narrow
 windows the preview replaces the current view until closed. **Open in editor**
 launches the selected file through the
 desktop host's default application; the side tab reports when that host action
-is unavailable. Clicking a changed filename still opens it in the default
-application.
+is unavailable. Clicking a changed filename opens its staged or unstaged diff;
+the external-open icon opens the file in the default application.
 Previews are limited to 1 MiB and Git diffs to 2 MiB; binary, non-UTF-8,
 unavailable and oversized content reports an explicit message. File previews
 do not follow symbolic links.

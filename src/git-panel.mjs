@@ -1,6 +1,7 @@
 import { motionAllowed } from './motion.mjs';
 import { installGitHistory } from './git-history.mjs';
 import { installGitFiles } from './git-files.mjs';
+import { appendGitFileLabel, gitFileStatus } from './git-file-icons.mjs';
 
 export function installGitPanel(request) {
     const panel = document.querySelector('#git-panel');
@@ -20,7 +21,11 @@ export function installGitPanel(request) {
     const operationStatus = document.querySelector('#git-operation-status');
     const narrow = matchMedia('(max-width: 999px)');
     const history = installGitHistory(request);
-    const fileBrowser = installGitFiles(request, { onSelect: showPreview, onClose: hidePreview });
+    const fileBrowser = installGitFiles(request, { onSelect: showPreview, onClose: hidePreview,
+        onIcons: loaded => {
+            icons = loaded;
+            if (snapshot?.state === 'available' && !panel.hidden) renderChanges();
+        } });
     const scroll = document.querySelector('#git-scroll');
     const columnGroups = ['git-changes-group', 'git-files-group', 'git-history-group']
         .map(id => document.getElementById(id));
@@ -44,6 +49,7 @@ export function installGitPanel(request) {
     let savedDisclosures;
     let stackedScrollTop = 0;
     let snapshot;
+    let icons;
     let submitting = false;
     let submittingAction;
     let poll;
@@ -189,22 +195,32 @@ export function installGitPanel(request) {
                 const row = document.createElement('li');
                 const label = document.createElement('button');
                 label.type = 'button';
-                label.className = 'git-file-open';
-                label.title = `Open ${change.path} with the default application`;
-                label.setAttribute('aria-label', `Open ${change.path} with the default application`);
-                const kind = conflicted(change) ? 'Conflicted' : change.index === '?' ? 'Untracked'
-                    : `${change.index}${change.worktree}`;
-                label.textContent = `${kind}: ${change.path}`;
-                label.addEventListener('click', () => { void openFile(change.path); });
+                label.className = 'git-change-label';
+                const side = action === 'unstage' ? 'staged' : 'unstaged';
+                const kind = gitFileStatus(change, side)?.text;
+                const diffLabel = `View ${side} diff for ${change.path}`;
+                label.dataset.gitDiff = change.path;
+                label.setAttribute('aria-label', diffLabel);
+                label.setAttribute('aria-description', `Status: ${kind}`);
+                label.title = `${diffLabel} (${kind})`;
+                appendGitFileLabel(label, change, icons, side);
+                label.addEventListener('click', () => { void fileBrowser.select(change.path, side); });
                 row.append(label);
-                const diff = document.createElement('button');
-                diff.type = 'button';
-                diff.className = 'quiet git-file-diff';
-                diff.dataset.gitDiff = change.path;
-                diff.textContent = 'Diff';
-                diff.setAttribute('aria-label', `View ${action === 'unstage' ? 'staged' : 'unstaged'} diff for ${change.path}`);
-                diff.addEventListener('click', () => { void fileBrowser.select(change.path, action === 'unstage' ? 'staged' : 'unstaged'); });
-                row.append(diff);
+                const external = document.createElement('button');
+                external.type = 'button';
+                external.className = 'quiet git-file-external';
+                const externalLabel = `Open ${change.path} with the default application`;
+                external.setAttribute('aria-label', externalLabel);
+                external.title = externalLabel;
+                const externalIcon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+                externalIcon.setAttribute('viewBox', '0 0 16 16');
+                externalIcon.setAttribute('aria-hidden', 'true');
+                const externalSymbol = document.createElementNS(externalIcon.namespaceURI, 'use');
+                externalSymbol.setAttribute('href', '#git-external-open-icon');
+                externalIcon.append(externalSymbol);
+                external.append(externalIcon);
+                external.addEventListener('click', () => { void openFile(change.path); });
+                row.append(external);
                 if (action === 'unstage' && !canUnstage(change)) {
                     list.append(row);
                     continue;

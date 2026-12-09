@@ -144,6 +144,7 @@ export function createRepositoryControl(projectRoot, reportError) {
                 files.set(match[2], { path: match[2], kind: match[1] === '160000' ? 'submodule' : 'file' });
             }
             for (const file of untracked.split('\0').filter(Boolean)) {
+                if (file.endsWith('/')) continue;
                 files.set(file, { path: file, kind: 'file' });
             }
             const statusFields = status.split('\0').filter(Boolean);
@@ -153,6 +154,7 @@ export function createRepositoryControl(projectRoot, reportError) {
                 const filePath = record.slice(3);
                 const renamed = code.includes('R') || code.includes('C');
                 const renameFrom = renamed ? statusFields[++index] : undefined;
+                if (code === '??' && filePath.endsWith('/')) continue;
                 if (renameFrom) files.delete(renameFrom);
                 const file = files.get(filePath) ?? { path: filePath, kind: 'file' };
                 Object.assign(file, { index: code[0], worktree: code[1], ...(renameFrom ? { renameFrom } : {}) });
@@ -372,7 +374,7 @@ export function createRepositoryControl(projectRoot, reportError) {
             runGit(checkout, ['status', '--porcelain=v1', '-z', '--no-renames', '--untracked-files=all']),
             runGit(checkout, ['for-each-ref', '--format=%(objectname) %(refname)'])
         ]);
-        const changes = fileStatus.split('\0').filter(Boolean).map(record => ({
+        const changes = fileStatus.split('\0').filter(record => record && !(record.startsWith('?? ') && record.endsWith('/'))).map(record => ({
             index: record[0], worktree: record[1], path: record.slice(3)
         }));
         const refs = refStatus.trimEnd().split(/\r?\n/).filter(Boolean).map(record => ({

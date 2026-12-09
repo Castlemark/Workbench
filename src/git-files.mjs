@@ -1,8 +1,8 @@
 import { renderFileChanges } from './preview.mjs';
 import { motionAllowed } from './motion.mjs';
-import { loadGitFileIcons } from './git-file-icons.mjs';
+import { appendGitFileLabel, gitFileStatus, loadGitFileIcons } from './git-file-icons.mjs';
 
-export function installGitFiles(request, { onSelect, onClose } = {}) {
+export function installGitFiles(request, { onSelect, onClose, onIcons } = {}) {
     const tree = document.querySelector('#git-files');
     const treeStatus = document.querySelector('#git-files-status');
     const preview = document.querySelector('#git-file-preview');
@@ -27,12 +27,16 @@ export function installGitFiles(request, { onSelect, onClose } = {}) {
             const parts = file.path.split('/');
             let directory = root;
             let directoryPath = '';
+            const status = gitFileStatus(file);
             for (const part of parts.slice(0, -1)) {
                 directoryPath = directoryPath ? `${directoryPath}/${part}` : part;
                 if (!directory.directories.has(part)) directory.directories.set(part,
                     { path: directoryPath, directories: new Map(), files: [] });
                 directory = directory.directories.get(part);
-                if (file.index?.trim() || file.worktree?.trim()) directory.changed = true;
+                if (status && !['deleted', 'submodule'].includes(status.color)) {
+                    const priority = status.color === 'conflicting' ? 4 : status.color === 'modified' ? 2 : 1;
+                    if (!directory.status || directory.status.priority < priority) directory.status = { ...status, priority };
+                }
             }
             directory.files.push({ ...file, name: parts.at(-1) });
         }
@@ -59,7 +63,8 @@ export function installGitFiles(request, { onSelect, onClose } = {}) {
                     label.textContent = name;
                     summary.title = child.path;
                     summary.append(icon, label);
-                    if (child.changed) {
+                    if (child.status) {
+                        summary.dataset.gitStatus = child.status.color;
                         const badge = document.createElement('span');
                         badge.className = 'git-tree-directory-status';
                         badge.setAttribute('aria-label', 'Contains changes');
@@ -90,22 +95,7 @@ export function installGitFiles(request, { onSelect, onClose } = {}) {
                 button.dataset.gitFile = file.path;
                 if (selected?.path === file.path) button.setAttribute('aria-current', 'true');
                 button.title = file.path;
-                const icon = document.createElement('img');
-                icon.className = 'git-tree-icon';
-                icon.alt = '';
-                icon.src = icons.file(file.path);
-                const label = document.createElement('span');
-                label.className = 'git-tree-name';
-                label.textContent = file.name;
-                button.append(icon, label);
-                const statuses = `${file.index ?? ''}${file.worktree ?? ''}`.trim();
-                if (statuses) {
-                    const badge = document.createElement('span');
-                    badge.className = 'git-tree-file-status';
-                    badge.textContent = statuses.includes('?') ? 'U' : [...new Set(statuses)].join('');
-                    button.dataset.gitChanged = '';
-                    button.append(badge);
-                }
+                appendGitFileLabel(button, file, icons);
                 button.setAttribute('aria-label', `${file.path}${file.kind === 'submodule' ? ', submodule' : ''}`
                     + (file.renameFrom ? `, renamed from ${file.renameFrom}` : '')
                     + (file.index || file.worktree ? `, index ${file.index ?? ' '}, working tree ${file.worktree ?? ' '}` : ''));
@@ -225,7 +215,10 @@ export function installGitFiles(request, { onSelect, onClose } = {}) {
                 request('repository/files'), icons ? Promise.resolve(icons) : loadGitFileIcons()
             ]);
             if (id !== treeGeneration || checkout !== expectedCheckout) return;
-            icons = loadedIcons;
+            if (!icons) {
+                icons = loadedIcons;
+                onIcons?.(icons);
+            }
             if (result.checkout !== expectedCheckout) {
                 tree.replaceChildren();
                 treeStatus.textContent = 'Checkout changed. Refresh the repository before browsing files.';

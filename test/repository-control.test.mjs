@@ -83,6 +83,39 @@ test('repository tree includes tracked and untracked non-ignored files with thei
     assert.equal(unauthorized.status, 403);
 });
 
+test('repository hides untracked nested repositories but keeps untracked files and tracked submodules', async t => {
+    const { root, git, request, act } = await repositoryFixture(t);
+    await writeFile(path.join(root, 'tracked.txt'), 'tracked');
+    await git('add', 'tracked.txt');
+    await git('commit', '-qm', 'Initial');
+    const oid = await git('rev-parse', 'HEAD');
+    await git('update-index', '--add', '--cacheinfo', `160000,${oid},submodule`);
+    await mkdir(path.join(root, 'nested-repo'));
+    await git('init', '-q', path.join(root, 'nested-repo'));
+    await writeFile(path.join(root, 'nested-repo', 'private.txt'), 'nested');
+    await mkdir(path.join(root, 'committed-repo'));
+    await git('init', '-q', path.join(root, 'committed-repo'));
+    await git('-C', 'committed-repo', 'config', 'user.name', 'Test');
+    await git('-C', 'committed-repo', 'config', 'user.email', 'test@example.com');
+    await writeFile(path.join(root, 'committed-repo', 'file.txt'), 'nested');
+    await git('-C', 'committed-repo', 'add', 'file.txt');
+    await git('-C', 'committed-repo', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'Nested');
+    await mkdir(path.join(root, 'ordinary'));
+    await writeFile(path.join(root, 'ordinary', 'new.txt'), 'new');
+    const snapshot = await request();
+    assert.ok(snapshot.changes.some(change => change.path === 'ordinary/new.txt' && change.index === '?'));
+    assert.ok(!snapshot.changes.some(change => change.path.startsWith('nested-repo/')));
+    assert.ok(!snapshot.changes.some(change => change.path.startsWith('committed-repo/')));
+    assert.ok(snapshot.changes.some(change => change.path === 'submodule'));
+    const files = new Map((await request('repository/files')).files.map(file => [file.path, file]));
+    assert.ok(files.has('ordinary/new.txt'));
+    assert.ok(![...files.keys()].some(file => file.startsWith('nested-repo/')));
+    assert.ok(![...files.keys()].some(file => file.startsWith('committed-repo/')));
+    assert.equal(files.get('submodule').kind, 'submodule');
+    await act('stage');
+    assert.equal(await git('ls-files', '--', 'nested-repo', 'committed-repo'), '');
+});
+
 test('repository diffs distinguish staged and unstaged content', async t => {
     const { root, git, request } = await repositoryFixture(t);
     await writeFile(path.join(root, 'mixed.txt'), 'original\n');
