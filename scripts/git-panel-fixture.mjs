@@ -60,7 +60,7 @@ export async function createGitPanelFixture(desktopWindow, { width = 1400, heigh
             checkout: fixture.response.checkout,
             version: 'fixture-history',
             commits: fixture.historyCommits ?? [],
-            refs: [],
+            refs: fixture.response.refs,
             stashes: [],
             head: fixture.response.head,
             complete: true,

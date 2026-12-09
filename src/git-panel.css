@@ -168,11 +168,18 @@
 .git-changes-heading .symbol-icon::before, .git-changes-heading .symbol-icon:not(.symbol-minus)::after { width: 8px; }
 #git-operation-status { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; margin-block: .5em; }
 #git-operation-status:empty { display: none; }
+#git-branch-menu {
+    position: fixed; inset: auto; margin: 0; padding: 4px;
+    max-inline-size: calc(100vw - 8px); max-block-size: calc(100dvh - 8px); overflow: auto;
+    color: var(--text); background: var(--popover-surface); border: 1px solid var(--control-border);
+    border-radius: 7px; box-shadow: 0 8px 20px #0006;
+}
+#git-branch-menu button { display: block; inline-size: 100%; padding: 5px 9px; background: transparent; text-align: start; overflow-wrap: anywhere; }
+#git-branch-menu button:is(:hover, :focus-visible) { background: var(--surface-hover); }
 #git-branch-dialog { inline-size: min(34rem, calc(100% - 2rem)); max-block-size: calc(100dvh - 2rem); overflow: auto; }
 #git-branch-dialog :is(p, label) { overflow-wrap: anywhere; }
-#git-branch-controls fieldset { min-inline-size: 0; margin-block-start: .75rem; }
-#git-branch-controls :is(label, select, input[type="text"]) { display: block; margin-block: .3rem; max-inline-size: 100%; }
-#git-branch-controls [hidden] { display: none; }
+#git-branch-controls :is(label, input[type="text"]):not([hidden]) { display: block; margin-block: .3rem; max-inline-size: 100%; }
+#git-history [data-git-ref] { cursor: context-menu; }
 #git-branch-confirmation { white-space: pre-wrap; }
 .git-branch-actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-block-start: .75rem; }
 #git-commit-form { display: grid; margin-block-start: 6px; }

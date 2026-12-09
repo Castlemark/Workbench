@@ -447,7 +447,7 @@ export function installGitHistory(request) {
     more.addEventListener('click', () => { if (page?.next) void read({ older: true }); });
     retry.addEventListener('click', () => { void read({ force: true }); });
     return {
-        get selectedCommit() { return hadSelection && !loading ? graph.selectedId : undefined; },
+        hasCommit(id) { return graph.hasCommit(id); },
         setIcons(value) {
             icons = value;
             for (const button of detail?.querySelectorAll('.git-revision-files .git-change-label:not(:has(img))') ?? []) {

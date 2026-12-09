@@ -213,6 +213,7 @@ export function mountGraph(container, { detail, onSelect = () => {}, onSelectWor
                 badge.className = 'git-history-ref';
                 if (ref.branch) {
                     badge.classList.add('git-history-ref-branch');
+                    if (ref.actionRef) badge.dataset.gitRef = ref.actionRef;
                     if (ref.current) badge.classList.add('git-history-ref-current');
                     const icon = document.createElement('span');
                     icon.className = 'git-history-ref-icon';
@@ -234,6 +235,7 @@ export function mountGraph(container, { detail, onSelect = () => {}, onSelectWor
                 if (ref.remote) {
                     const remote = document.createElement('span');
                     remote.className = 'git-history-ref-remote';
+                    remote.dataset.gitRef = ref.remoteRef;
                     remote.textContent = ref.remote;
                     badge.append(remote);
                 }
@@ -257,7 +259,9 @@ export function mountGraph(container, { detail, onSelect = () => {}, onSelectWor
             row.setAttribute('aria-setsize', complete ? String(rows.length + offset) : '-1');
             row.tabIndex = !workingSelected && index === selected ? 0 : -1;
             compareOnActivate(row, commit.id);
-            row.addEventListener('click', () => {
+            row.addEventListener('click', event => {
+                if (container.hasAttribute('data-branch-actions') && event.target.closest('[data-git-ref]')
+                    && !event.ctrlKey && !event.metaKey) return;
                 workingSelected = false;
                 selected = index;
                 render();
@@ -348,7 +352,8 @@ export function mountGraph(container, { detail, onSelect = () => {}, onSelectWor
             const remoteName = combined ? ref.upstream.slice('refs/remotes/'.length) : '';
             const remote = combined ? remoteName === `${ref.upstreamRemote}/${display}` ? ref.upstreamRemote : remoteName : undefined;
             const accessible = `${label}${combined ? `, remotes/${remoteName}` : ''}${current ? `, HEAD: ${head.branch}` : ''}`;
-            add(ref.oid, { label: accessible, display, branch, current, remote });
+            add(ref.oid, { label: accessible, display, branch, current, remote,
+                actionRef: branch && !ref.symbolicTarget ? ref.name : undefined, remoteRef: combined ? ref.upstream : undefined });
         }
         for (const stash of stashes) {
             const label = `${stash.name}: ${stash.subject}`;
@@ -446,6 +451,7 @@ export function mountGraph(container, { detail, onSelect = () => {}, onSelectWor
             return true;
         },
         get isWorkingSelected() { return workingSelected; },
+        hasCommit(id) { return byId.has(id); },
         get selectedId() { return workingSelected ? undefined : rows[selected]?.id; },
         get size() { return rows.length; }
     };

@@ -165,9 +165,12 @@ When files have uncommitted changes, History shows a working-tree row linked to
 HEAD; selecting it opens Changes. An unborn branch shows the row without a link.
 Pull and Push icons sit beside **Commit staged** in one action group. They are
 placeholders and remain disabled until those operations are implemented.
-Use **Branches** in the Git panel to check out a branch, rename a local branch,
-or delete a local or remote branch. Select a commit in History to create a
-branch from that commit or check it out in detached HEAD mode. Checking out a
+Right-click a commit in **History** to create a branch from it or to check it out
+in detached HEAD mode. Right-click a branch label to check it out, rename it
+(local branches only), or delete it. If a label combines local and remote
+branches, right-click its remote portion to target the remote branch. Double-click
+a branch label to check it out, or use **Shift+F10** on a focused commit to open
+its actions and choose one of its branches. Checking out a
 remote-tracking branch creates a local tracking branch without fetching.
 Replacing or deleting a branch requires confirmation. Remote deletion contacts
 the selected remote and refuses to remove a branch that has moved since the
