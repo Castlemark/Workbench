@@ -120,6 +120,9 @@ tree, including non-ignored untracked files. Historical content and diffs
 reuse the file preview and its 1 MiB and 2 MiB limits; changed-file listings
 are bounded at 16 MiB. Repository text remains untrusted, and revision reads
 are invalidated when the checkout or observed repository state changes.
+Working-tree comparisons build an isolated temporary Git index and object
+directory, so staged deletions, additions and renames do not distort the
+working-tree result or modify the checkout's actual index and object store.
 
 ## UI colors
 

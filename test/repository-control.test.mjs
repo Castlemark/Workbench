@@ -157,6 +157,7 @@ test('comparisons distinguish committed, index and working content including unt
     await git('add', 'file.txt');
     await writeFile(path.join(root, 'file.txt'), 'working\n');
     await writeFile(path.join(root, 'new.txt'), 'untracked\n');
+    await writeFile(path.join(root, 'new-binary.dat'), Buffer.from([0, 1, 2]));
     const query = (end, path) => new URLSearchParams({ from, to: end, ...(path ? { path } : {}) });
     const committed = await request(`repository/comparison?${query(to, 'file.txt')}`);
     const index = await request(`repository/comparison?${query('index', 'file.txt')}`);
@@ -168,6 +169,16 @@ test('comparisons distinguish committed, index and working content including unt
     assert.ok(listing.files.some(file => file.path === 'new.txt' && file.status === 'A'));
     const untracked = await request(`repository/comparison?${query('working', 'new.txt')}`);
     assert.match(untracked.text, /\+untracked/);
+    assert.equal((await request(`repository/comparison?${query('working', 'new-binary.dat')}`)).binary, true);
+    await git('add', 'new.txt');
+    const indexBefore = await git('ls-files', '--stage');
+    const statusBefore = await git('status', '--porcelain=v1');
+    const objectsBefore = await git('count-objects', '-v');
+    const stagedAddition = await request(`repository/comparison?${query('working', 'new.txt')}`);
+    assert.match(stagedAddition.text, /\+untracked/);
+    assert.equal(await git('ls-files', '--stage'), indexBefore);
+    assert.equal(await git('status', '--porcelain=v1'), statusBefore);
+    assert.equal(await git('count-objects', '-v'), objectsBefore);
 });
 
 test('revision comparisons preserve rename paths and expose binary and root-commit diffs', async t => {
@@ -191,6 +202,50 @@ test('revision comparisons preserve rename paths and expose binary and root-comm
     assert.match(renamed.text, /rename from old.txt/);
     const binary = await request(`repository/comparison?${new URLSearchParams({ ...query, path: 'binary.txt' })}`);
     assert.equal(binary.binary, true);
+});
+
+test('working comparison reports a staged deletion followed by an untracked replacement without duplicating paths', async t => {
+    const { root, git, request } = await repositoryFixture(t);
+    await writeFile(path.join(root, 'file.txt'), 'original\n');
+    await git('add', 'file.txt');
+    await git('commit', '-qm', 'Initial');
+    const from = await git('rev-parse', 'HEAD');
+    await git('rm', '--cached', '-q', 'file.txt');
+    await writeFile(path.join(root, 'file.txt'), 'replacement\n');
+    const query = { from, to: 'working' };
+    const listing = await request(`repository/comparison?${new URLSearchParams(query)}`);
+    assert.deepEqual(listing.files, [{ status: 'M', path: 'file.txt' }]);
+    const diff = await request(`repository/comparison?${new URLSearchParams({ ...query, path: 'file.txt' })}`);
+    assert.match(diff.text, /-original\n\+replacement/);
+});
+
+test('working comparison includes newly tracked files even when ignore rules match them', async t => {
+    const { root, git, request } = await repositoryFixture(t);
+    await writeFile(path.join(root, '.gitignore'), 'ignored.txt\n');
+    await git('add', '.gitignore');
+    await git('commit', '-qm', 'Initial');
+    const from = await git('rev-parse', 'HEAD');
+    await writeFile(path.join(root, 'ignored.txt'), 'tracked content\n');
+    await git('add', '-f', 'ignored.txt');
+    const query = { from, to: 'working' };
+    const listing = await request(`repository/comparison?${new URLSearchParams(query)}`);
+    assert.ok(listing.files.some(file => file.path === 'ignored.txt' && file.status === 'A'));
+    const diff = await request(`repository/comparison?${new URLSearchParams({ ...query, path: 'ignored.txt' })}`);
+    assert.match(diff.text, /\+tracked content/);
+});
+
+test('working comparison preserves staged rename paths', async t => {
+    const { root, git, request } = await repositoryFixture(t);
+    await writeFile(path.join(root, 'before.txt'), 'same contents\n');
+    await git('add', 'before.txt');
+    await git('commit', '-qm', 'Initial');
+    const from = await git('rev-parse', 'HEAD');
+    await git('mv', 'before.txt', 'after.txt');
+    const query = { from, to: 'working' };
+    const listing = await request(`repository/comparison?${new URLSearchParams(query)}`);
+    assert.deepEqual(listing.files, [{ status: 'R', oldPath: 'before.txt', path: 'after.txt' }]);
+    const diff = await request(`repository/comparison?${new URLSearchParams({ ...query, path: 'after.txt' })}`);
+    assert.match(diff.text, /rename from before.txt/);
 });
 
 test('revision endpoints reject unauthenticated, malformed and escaping requests', async t => {

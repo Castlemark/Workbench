@@ -1,6 +1,7 @@
-import { lstat, open, readFile, readlink, realpath, stat } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, open, readFile, readlink, realpath, rm, rmdir, stat } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
+import os from 'node:os';
 import path from 'node:path';
 import { createPatch } from 'diff';
 import { acquireGitOperation, runGit } from './git.mjs';
@@ -39,10 +40,10 @@ function changedFiles(output) {
     return files;
 }
 
-async function boundedGitText(root, args, limit, label) {
+async function boundedGitText(root, args, limit, label, env) {
     let bytes;
     try {
-        bytes = await runGit(root, args, limit, 15000, { encoding: 'buffer' });
+        bytes = await runGit(root, args, limit, 15000, { encoding: 'buffer', env });
     } catch (error) {
         if (error.cause?.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') {
             requireValue(false, `${label} exceeds the ${limit / (1024 * 1024)} MiB limit; no content is shown.`);
@@ -153,32 +154,73 @@ export function createRepositoryControl(projectRoot, reportError) {
                 ? ['diff-tree', '--root', '--no-commit-id', '-r', '--no-ext-diff', '--no-textconv', '--no-color', '-M', to]
                 : ['diff', '--no-ext-diff', '--no-textconv', '--no-color', '-M',
                     ...(to === 'index' ? ['--cached', from] : to === 'working' ? [from] : [from, to])];
-            const names = await boundedGitText(current.checkout, [...args, '--name-status', '-z', '--'],
-                16 * 1024 * 1024, 'Comparison file listing');
-            const files = changedFiles(names);
-            const untracked = to === 'working' ? current.changes.filter(change => change.index === '?') : [];
-            files.push(...untracked.map(change => ({ status: 'A', path: change.path })));
-            if (!filePath) {
-                await assertUnchanged(current, 'Repository changed while comparing revisions. Refresh and retry.');
-                return { checkout: current.checkout, from, to, files };
-            }
-            const file = files.find(item => item.path === filePath);
-            requireValue(file, 'Select a changed file in this comparison.');
-            if (untracked.some(change => change.path === filePath)) {
-                const content = await control.content({ path: filePath });
+            async function readComparison(env) {
+                const additions = new Set();
+                if (to === 'working') {
+                    const [others, baseline, tracked] = await Promise.all([
+                        boundedGitText(current.checkout, ['ls-files', '--others', '--exclude-standard', '-z'],
+                            16 * 1024 * 1024, 'Comparison file listing', env),
+                        boundedGitText(current.checkout, ['ls-files', '-z'], 16 * 1024 * 1024, 'Comparison file listing', env),
+                        boundedGitText(current.checkout, ['ls-files', '-z'], 16 * 1024 * 1024, 'Comparison file listing')
+                    ]);
+                    for (const file of others.split('\0')) if (file && !file.endsWith('/')) additions.add(file);
+                    const baselinePaths = new Set(baseline.split('\0'));
+                    for (const file of new Set(tracked.split('\0').filter(Boolean))) {
+                        if (baselinePaths.has(file) || additions.has(file)) continue;
+                        repositoryFilePath(file, 'Select a valid comparison file.');
+                        const parent = file.split('/').slice(0, -1).join('/');
+                        if (parent) await safeWorkingPath(current.checkout, parent);
+                        try {
+                            await lstat(path.join(current.checkout, file));
+                            additions.add(file);
+                        } catch (error) {
+                            if (error.code !== 'ENOENT' && error.code !== 'ENOTDIR') throw error;
+                        }
+                    }
+                    if (additions.size) {
+                        await runGit(current.checkout, ['add', '--intent-to-add', '--force',
+                            '--pathspec-from-file=-', '--pathspec-file-nul'], 1024 * 1024, 15000,
+                        { env, input: `${[...additions].join('\0')}\0` });
+                    }
+                }
+                const names = await boundedGitText(current.checkout, [...args, '--name-status', '-z', '--'],
+                    16 * 1024 * 1024, 'Comparison file listing', env);
+                const files = changedFiles(names);
+                if (!filePath) {
+                    await assertUnchanged(current, 'Repository changed while comparing revisions. Refresh and retry.');
+                    return { checkout: current.checkout, from, to, files };
+                }
+                const file = files.find(item => item.path === filePath);
+                requireValue(file, 'Select a changed file in this comparison.');
+                if (to === 'working') {
+                    await safeWorkingPath(current.checkout, filePath);
+                    if (file.oldPath) await safeWorkingPath(current.checkout, file.oldPath);
+                }
+                const text = await boundedGitText(current.checkout, [...args, ...(from === 'root' ? ['-p'] : []),
+                    '--', ...(file.oldPath ? [file.oldPath] : []), filePath], 2 * 1024 * 1024, 'Diff', env);
                 await assertUnchanged(current, 'Repository changed while comparing revisions. Refresh and retry.');
                 return { checkout: current.checkout, from, to, path: filePath,
-                    text: createPatch(filePath, '', content.text), binary: false };
+                    text, binary: /^Binary files .* differ$/m.test(text) || text.includes('GIT binary patch') };
             }
-            if (to === 'working') {
-                await safeWorkingPath(current.checkout, filePath);
-                if (file.oldPath) await safeWorkingPath(current.checkout, file.oldPath);
+            if (to !== 'working') return readComparison();
+            const directory = await mkdtemp(path.join(os.tmpdir(), 'workbench-git-comparison-'));
+            const index = path.join(directory, 'index');
+            const objects = path.join(directory, 'objects');
+            try {
+                await mkdir(objects);
+                const repositoryObjects = (await runGit(current.checkout,
+                    ['rev-parse', '--path-format=absolute', '--git-path', 'objects'])).replace(/\r?\n$/, '');
+                const env = { GIT_INDEX_FILE: index, GIT_OBJECT_DIRECTORY: objects,
+                    GIT_ALTERNATE_OBJECT_DIRECTORIES: [JSON.stringify(repositoryObjects),
+                        process.env.GIT_ALTERNATE_OBJECT_DIRECTORIES].filter(Boolean).join(path.delimiter) };
+                await runGit(current.checkout, ['read-tree', from], 1024 * 1024, 15000, { env });
+                return await readComparison(env);
+            } finally {
+                await rm(index, { force: true });
+                await rm(`${index}.lock`, { force: true });
+                await rm(objects, { recursive: true, force: true });
+                await rmdir(directory);
             }
-            const text = await boundedGitText(current.checkout, [...args, ...(from === 'root' ? ['-p'] : []),
-                '--', ...(file.oldPath ? [file.oldPath] : []), filePath], 2 * 1024 * 1024, 'Diff');
-            await assertUnchanged(current, 'Repository changed while comparing revisions. Refresh and retry.');
-            return { checkout: current.checkout, from, to, path: filePath, text,
-                binary: /^Binary files .* differ$/m.test(text) || text.includes('GIT binary patch') };
         },
         async content(input) {
             requireValue(input && Object.keys(input).length === 1, 'Select a valid repository file path.');
