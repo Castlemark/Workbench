@@ -1,6 +1,6 @@
 # 06: Inspect and compare revisions
 
-Status: ready-for-agent
+Status: claimed
 Blocked by: 04, 05
 
 **What to build:** A user selects graph entries to inspect commit or stash details and compare repository revisions or working changes.
@@ -10,3 +10,7 @@ Blocked by: 04, 05
 - [ ] Provide copy actions for hashes, commit subject, branch/tag/stash names and absolute or relative file paths; explicitly open the current version in an available editor and safe HTTP/HTTPS links externally.
 - [ ] Reuse the shared diff and explicit incomplete/binary/size/unavailable feedback from current-file browsing. Treat commit metadata, paths and links as untrusted; do not render executable content or leak credentials.
 - [ ] Verify observable results and rendering with merge commits, renames, deletions, binary files, tags, stashes, detached HEAD and comparisons across pagination, using the seams in the [approved spec](../spec.md).
+
+## Comments
+
+Implementation started but remains incomplete. The authenticated revision endpoint returns a commit's subject, message, parents, and first-parent changed-file listing, including rename paths. No panel UI uses it yet. Remaining acceptance criteria, including comparisons, tag/stash details and renderer verification, still need implementation. The user approved extending the existing repository control and file preview paths.

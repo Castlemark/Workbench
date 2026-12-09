@@ -481,6 +481,9 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
                 } } : {})
             };
             const queryReads = board ? {
+                '/api/repository/revision': () => board.getRepositoryRevision({
+                    oid: parameter('oid', 'Provide exactly one commit identifier.')
+                }),
                 '/api/repository/content': () => board.getRepositoryContent({
                     path: parameter('path', 'Provide exactly one repository file path.')
                 }),

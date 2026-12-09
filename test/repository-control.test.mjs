@@ -60,6 +60,21 @@ async function repositoryFixture(t, options = {}) {
     return { root, git, request, reject, act, live, board, token, errors };
 }
 
+test('commit inspection returns the message and renamed files for a selected revision', async t => {
+    const { root, git, request } = await repositoryFixture(t);
+    await writeFile(path.join(root, 'before.txt'), 'original\n');
+    await git('add', 'before.txt');
+    await git('commit', '-qm', 'Initial');
+    await git('mv', 'before.txt', 'after.txt');
+    await git('commit', '-qm', 'Rename file', '-m', 'Detailed message');
+    const oid = await git('rev-parse', 'HEAD');
+    const detail = await request(`repository/revision?${new URLSearchParams({ oid })}`);
+    assert.equal(detail.commit.id, oid);
+    assert.equal(detail.commit.subject, 'Rename file');
+    assert.match(detail.commit.message, /Detailed message/);
+    assert.deepEqual(detail.files, [{ status: 'R', oldPath: 'before.txt', path: 'after.txt' }]);
+});
+
 test('repository tree includes tracked and untracked non-ignored files with their current status', async t => {
     const { root, git, request, live } = await repositoryFixture(t);
     await mkdir(path.join(root, 'nested'));

@@ -19,6 +19,36 @@ function repositoryFilePath(file, message) {
 export function createRepositoryControl(projectRoot, reportError) {
     const preparations = new Map();
     const control = {
+        async revision(input) {
+            requireValue(input && Object.keys(input).length === 1 && typeof input.oid === 'string'
+                && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(input.oid), 'Select a valid commit.');
+            const current = await availableSnapshot('Repository revisions are unavailable.');
+            const [metadata, names] = await Promise.all([
+                runGit(current.checkout, ['show', '-s', '--no-show-signature', '--encoding=UTF-8',
+                    '--format=%H%x00%P%x00%s%x00%B%x00', `${input.oid}^{commit}`], 8 * 1024 * 1024),
+                runGit(current.checkout, ['diff-tree', '--root', '--first-parent', '--no-ext-diff', '--no-textconv', '--no-commit-id',
+                    '--name-status', '-r', '-M', '-z', input.oid], 16 * 1024 * 1024)
+            ]);
+            const [id, parents, subject, message] = metadata.split('\0');
+            requireValue(id === input.oid && typeof message === 'string', 'Git returned incomplete commit metadata.');
+            const fields = names.split('\0');
+            const files = [];
+            for (let index = 0; index < fields.length && fields[index];) {
+                const status = fields[index++][0];
+                const first = fields[index++];
+                requireValue(first, 'Git returned an incomplete changed-file listing.');
+                if (status === 'R' || status === 'C') {
+                    const target = fields[index++];
+                    requireValue(target, 'Git returned an incomplete changed-file listing.');
+                    files.push({ status, oldPath: first, path: target });
+                } else {
+                    files.push({ status, path: first });
+                }
+            }
+            await assertUnchanged(current, 'Repository changed while reading the revision. Refresh and retry.');
+            return { checkout: current.checkout, commit: { id, parents: parents.split(' ').filter(Boolean),
+                subject, message }, files };
+        },
         async content(input) {
             requireValue(input && Object.keys(input).length === 1, 'Select a valid repository file path.');
             const filePath = repositoryFilePath(input.path, 'Select a valid repository file path.');
