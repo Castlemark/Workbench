@@ -4,6 +4,26 @@ export function motionAllowed() {
     return !systemMotion?.matches && document.documentElement.dataset.motionPreference !== 'reduce';
 }
 
+const surfaceReveals = new WeakMap();
+
+export function restartSurfaceReveal(node, { fade = false } = {}) {
+    surfaceReveals.get(node)?.();
+    node.classList.remove('surface-reveal', 'surface-fade');
+    if (!motionAllowed()) return;
+    const cleanup = () => {
+        if (surfaceReveals.get(node) !== cleanup) return;
+        node.classList.remove('surface-reveal', 'surface-fade');
+        surfaceReveals.delete(node);
+    };
+    void node.offsetWidth;
+    node.classList.add('surface-reveal');
+    node.classList.toggle('surface-fade', fade);
+    surfaceReveals.set(node, cleanup);
+    const animation = node.getAnimations().find(animation => animation.animationName === 'surface-reveal');
+    if (animation) void animation.finished.then(cleanup, cleanup);
+    else cleanup();
+}
+
 export function setMotionPreference(mode) {
     document.documentElement.dataset.motionPreference = mode;
     document.dispatchEvent(new Event('workbench-motion-change'));

@@ -11,6 +11,7 @@ export function installGitHistory(request) {
     let checkout;
     let generation = 0;
     let loading = false;
+    let refreshQueued;
     const graph = mountGraph(viewport, { onSelect(commit) {
         selection.textContent = `${commit.subject || '(no subject)'} — ${commit.id} · ${commit.author ?? ''} ${commit.date ?? ''}`;
     }, onSelectWorking() {
@@ -26,7 +27,11 @@ export function installGitHistory(request) {
         retry.hidden = true;
     }
     async function read({ older = false, force = false } = {}) {
-        if (loading || !checkout) return;
+        if (!checkout) return;
+        if (loading) {
+            if (!older) refreshQueued = { force: force || refreshQueued?.force === true };
+            return;
+        }
         const id = generation;
         loading = true;
         more.disabled = true;
@@ -37,8 +42,7 @@ export function installGitHistory(request) {
             if (id !== generation) return;
             if (next.checkout !== checkout) throw new Error('Repository changed. Reopen the panel.');
             if (older) {
-                graph.metadata(next);
-                graph.append(next.commits);
+                graph.update({ metadata: next, append: next.commits });
             } else if (force || next.version !== page?.version) {
                 const previousSelection = graph.selectedId;
                 const workingSelected = graph.isWorkingSelected;
@@ -53,14 +57,11 @@ export function installGitHistory(request) {
                     if (next.checkout !== checkout) throw new Error('Repository changed. Reopen the panel.');
                     commits.push(...next.commits);
                 }
-                graph.reset();
-                graph.metadata(next);
-                graph.append(commits);
                 const retained = previousSelection && commits.some(commit => commit.id === previousSelection);
                 viewport.scrollTop = retained ? previousScroll : 0;
                 viewport.scrollLeft = previousLeft;
-                if (retained) graph.select(previousSelection);
-                else if (workingSelected) graph.selectWorking();
+                graph.update({ reset: true, metadata: next, append: commits,
+                    ...(retained ? { select: previousSelection } : workingSelected ? { selectWorking: true } : {}) });
                 if (page) {
                     selection.textContent = hadSelection && !retained
                         ? 'Selected commit is no longer in the reloaded page. Load older history to find it, or select another commit.'
@@ -84,6 +85,11 @@ export function installGitHistory(request) {
                 loading = false;
                 section.removeAttribute('aria-busy');
                 if (page && retry.hidden) more.disabled = false;
+                if (refreshQueued) {
+                    const queued = refreshQueued;
+                    refreshQueued = undefined;
+                    void read(queued);
+                }
             }
         }
     }
@@ -95,25 +101,30 @@ export function installGitHistory(request) {
                 section.hidden = true;
                 generation++;
                 loading = false;
+                refreshQueued = undefined;
                 section.removeAttribute('aria-busy');
                 return;
             }
             section.hidden = false;
-            graph.workingChanges(snapshot.changes?.length ?? 0);
+            const workingChanges = snapshot.changes?.length ?? 0;
             if (checkout !== snapshot.checkout) {
                 generation++;
                 loading = false;
+                refreshQueued = undefined;
                 checkout = snapshot.checkout;
                 page = undefined;
-                graph.reset();
+                graph.update({ reset: true, workingChanges });
                 selection.textContent = '';
                 status.textContent = 'Loading history...';
+            } else {
+                graph.workingChanges(workingChanges);
             }
             void read();
         },
         close() {
             generation++;
             loading = false;
+            refreshQueued = undefined;
             section.removeAttribute('aria-busy');
         }
     };

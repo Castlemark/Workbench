@@ -100,6 +100,41 @@ try {
         { key: 'ArrowDown', bubbles: true, cancelable: true }))`);
     assert.equal(await evaluate(`document.activeElement.dataset.commit`), 'topic');
     assert.equal(await evaluate(`document.activeElement.getAttribute('aria-selected')`), 'true');
+    const batchedUpdate = await evaluate(`new Promise(resolve => {
+        const element = document.createElement('div');
+        document.body.append(element);
+        const graph = mountGraph(element);
+        graph.append([{ id: 'old', parents: [], subject: 'Old history' }]);
+        const records = [];
+        const observer = new MutationObserver(changes => records.push(...changes));
+        observer.observe(element, { childList: true, subtree: true });
+        graph.update({
+            reset: true,
+            metadata: { refs: [{ name: 'refs/heads/main', oid: 'selected' }],
+                head: { oid: 'selected', branch: 'main' }, complete: false },
+            append: [{ id: 'selected', parents: [], subject: 'Selected commit' },
+                { id: 'older', parents: [], subject: 'Older commit' }],
+            workingChanges: 1,
+            select: 'older'
+        });
+        setTimeout(() => {
+            const addedRows = records.flatMap(record => Array.from(record.addedNodes))
+                .filter(node => node.matches?.('button[data-commit]')).length;
+            const result = {
+                addedRows,
+                selected: element.querySelector('[aria-selected="true"]')?.dataset.commit,
+                selectedLabel: element.querySelector('[data-commit="selected"]')?.getAttribute('aria-label'),
+                working: element.querySelector('[data-working-changes]')?.getAttribute('aria-setsize')
+            };
+            observer.disconnect();
+            element.remove();
+            resolve(result);
+        }, 0);
+    })`);
+    assert.equal(batchedUpdate.addedRows, 2, 'A combined reset/metadata/append/select update renders commit rows once');
+    assert.equal(batchedUpdate.selected, 'older');
+    assert.equal(batchedUpdate.selectedLabel, 'Selected commit (selected); heads/main, HEAD: main');
+    assert.equal(batchedUpdate.working, '-1');
     await evaluate(`graph.append([
         { id: 'octopus', parents: ['p', 'q', 's'], subject: 'Independent octopus' },
         { id: 'p', parents: ['ancestor'], subject: 'First side' }
@@ -170,7 +205,11 @@ try {
     assert.equal(navigation.selectedState, 'true');
     assert.equal(navigation.label, 'Merge 5 (m5)');
     assert.ok(navigation.ms < 200, JSON.stringify(navigation));
-    await evaluate(`largeElement.scrollTop = 320000; largeElement.dispatchEvent(new Event('scroll'))`);
+    await evaluate(`new Promise(resolve => {
+        largeElement.scrollTop = 320000;
+        largeElement.dispatchEvent(new Event('scroll'));
+        requestAnimationFrame(resolve);
+    })`);
     assert.equal(await evaluate(`largeElement.querySelector('[data-commit="r2499"]')?.getAttribute('aria-posinset')`), '10000');
     assert.ok(await evaluate(`largeElement.querySelectorAll('[data-commit]').length <= 80`));
     console.log(JSON.stringify({ environment: { electron: process.versions.electron, chromium: process.versions.chrome,

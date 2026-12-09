@@ -46,6 +46,14 @@ uses a [512 × 512 PNG](assets/workbench-icon-mac.png) to meet Electron Builder'
 ICNS size requirement. Update both PNGs from the
 [editable SVG](assets/workbench-icon.svg) with a transparent background.
 
+`npm run test:renderer -- git-panel git-history git-graph` covers repository
+control. The panel journey uses independently initialized persistence, Files,
+Changes, and layout scenarios with one shared fixture. Keep new scenarios
+independent of mutations performed by earlier scenarios; use observable focus,
+visibility, scrolling, and non-overlap checks rather than incidental CSS values.
+History retains its real-Git integration journey and the graph has a bounded
+10,000-commit rendering/performance check.
+
 ## Release the desktop app
 
 In GitHub, go to **Actions > Release Workbench Desktop > Run workflow**.

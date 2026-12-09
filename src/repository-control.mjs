@@ -5,12 +5,10 @@ import path from 'node:path';
 import { createPatch } from 'diff';
 import { acquireGitOperation, runGit } from './git.mjs';
 import { requireValue } from './errors.mjs';
+import { conflicted, staged, canUnstage, unstaged } from './git-status.mjs';
 
 const operations = new Map();
 const commitDrafts = new Map();
-const conflicted = change => change.index === 'U' || change.worktree === 'U'
-    || ['AA', 'DD'].includes(change.index + change.worktree);
-const canUnstage = change => ![' ', '?'].includes(change.index) && !conflicted(change);
 function repositoryFilePath(file, message) {
     requireValue(typeof file === 'string' && file.length <= 4096 && !file.includes('\0')
         && !path.isAbsolute(file) && !file.split(/[\\/]/).some(part => !part
@@ -24,13 +22,7 @@ export function createRepositoryControl(projectRoot, reportError) {
         async content(input) {
             requireValue(input && Object.keys(input).length === 1, 'Select a valid repository file path.');
             const filePath = repositoryFilePath(input.path, 'Select a valid repository file path.');
-            const listing = await control.files();
-            const entry = listing.files.find(file => file.path === filePath);
-            requireValue(entry && entry.kind === 'file', 'Select a current repository file, not a submodule.');
-            const requested = path.resolve(listing.checkout, filePath);
-            const relative = path.relative(listing.checkout, requested);
-            requireValue(relative && relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative),
-                'Select a file inside the checkout.');
+            const { listing, requested } = await currentFile(filePath);
             const info = await lstat(requested);
             requireValue(info.isFile() && path.relative(requested, await realpath(requested)) === '',
                 'Only regular files without symbolic links can be previewed.');
@@ -56,8 +48,7 @@ export function createRepositoryControl(projectRoot, reportError) {
                     if (!(error instanceof TypeError)) throw error;
                     requireValue(false, 'File uses unsupported non-UTF-8 encoding.');
                 }
-                const after = await readSnapshot();
-                requireValue(after.version === listing.version, 'Repository changed while reading the file. Refresh and retry.', 'STALE_REPOSITORY');
+                await assertUnchanged(listing, 'Repository changed while reading the file. Refresh and retry.');
                 return { checkout: listing.checkout, path: filePath, text };
             } finally {
                 await handle.close();
@@ -67,11 +58,9 @@ export function createRepositoryControl(projectRoot, reportError) {
             requireValue(input && Object.keys(input).length === 2
                 && ['staged', 'unstaged'].includes(input.side), 'Select a staged or unstaged file.');
             const filePath = repositoryFilePath(input.path, 'Select a staged or unstaged file.');
-            const current = await readSnapshot();
-            requireValue(current.state === 'available', current.message ?? 'Repository diffs are unavailable.');
+            const current = await availableSnapshot('Repository diffs are unavailable.');
             const change = current.changes.find(item => item.path === filePath);
-            requireValue(change && (input.side === 'staged' ? ![' ', '?'].includes(change.index)
-                : change.worktree !== ' '), 'Select a current change.');
+            requireValue(change && (input.side === 'staged' ? staged(change) : unstaged(change)), 'Select a current change.');
             if (change.index === '?' && input.side === 'unstaged') {
                 const file = await control.content({ path: filePath });
                 const after = await readSnapshot();
@@ -109,8 +98,7 @@ export function createRepositoryControl(projectRoot, reportError) {
                 }
                 throw error;
             }
-            const after = await readSnapshot();
-            requireValue(after.version === current.version, 'Repository changed while reading the diff. Refresh and retry.', 'STALE_REPOSITORY');
+            await assertUnchanged(current, 'Repository changed while reading the diff. Refresh and retry.');
             let text;
             try {
                 text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
@@ -122,8 +110,7 @@ export function createRepositoryControl(projectRoot, reportError) {
             return { checkout: current.checkout, path: filePath, side: input.side, text, binary };
         },
         async files() {
-            const current = await readSnapshot();
-            requireValue(current.state === 'available', current.message ?? 'Repository files are unavailable.');
+            const current = await availableSnapshot('Repository files are unavailable.');
             let tracked, untracked, status;
             try {
                 [tracked, untracked, status] = await Promise.all([
@@ -167,8 +154,7 @@ export function createRepositoryControl(projectRoot, reportError) {
                 Object.assign(file, { index: change.index, worktree: change.worktree });
                 files.set(change.path, file);
             }
-            const after = await readSnapshot();
-            requireValue(after.version === current.version, 'Repository changed while reading files. Refresh and retry.', 'STALE_REPOSITORY');
+            await assertUnchanged(current, 'Repository changed while reading files. Refresh and retry.');
             return { checkout: current.checkout, version: current.version,
                 files: [...files.values()].sort((a, b) => a.path.localeCompare(b.path)) };
         },
@@ -178,8 +164,7 @@ export function createRepositoryControl(projectRoot, reportError) {
                     && Number.isSafeInteger(Number(input.offset)))
                 && (input.version === undefined || /^[a-f0-9]{64}$/.test(input.version))
                 && (!Number(input.offset) || input.version), 'Provide a valid history continuation.');
-            const current = await readSnapshot();
-            requireValue(current.state === 'available', current.message ?? 'Repository history is unavailable.');
+            const current = await availableSnapshot('Repository history is unavailable.');
             const before = await historyIdentity(current);
             requireValue(!input.version || input.version === before.version,
                 'History changed. Reload history before loading older commits.', 'STALE_REPOSITORY');
@@ -208,20 +193,13 @@ export function createRepositoryControl(projectRoot, reportError) {
         async fileToOpen(input) {
             requireValue(input && Object.keys(input).length === 1, 'Select a repository file path.');
             const filePath = repositoryFilePath(input.path, 'Select a repository file path.');
-            const listing = await control.files();
-            const entry = listing.files.find(file => file.path === filePath);
-            requireValue(entry && entry.kind === 'file', 'Select a current repository file, not a submodule.');
-            const requested = path.resolve(listing.checkout, filePath);
-            const relative = path.relative(listing.checkout, requested);
-            requireValue(relative && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative),
-                'Select a file inside the checkout.');
+            const { listing, requested } = await currentFile(filePath);
             requireValue(path.relative(requested, await realpath(requested)) === '',
                 'Workbench does not follow symbolic links when opening changed files.');
             requireValue((await lstat(requested)).isFile(), 'Only existing regular files can be opened.');
             requireValue(!/\.(?:exe|com|bat|cmd|ps1|vbs|vbe|js|jse|wsf|wsh|msi|msp|scr|cpl|lnk|url|desktop|app|application|command|sh)$/i.test(requested),
                 'Executable files and launchers cannot be opened from the Git panel. Open them in an editor instead.');
-            const after = await readSnapshot();
-            requireValue(after.version === listing.version, 'Repository changed while preparing to open the file. Refresh and retry.', 'STALE_REPOSITORY');
+            await assertUnchanged(listing, 'Repository changed while preparing to open the file. Refresh and retry.');
             return requested;
         },
         async prepare(input) {
@@ -237,20 +215,20 @@ export function createRepositoryControl(projectRoot, reportError) {
             requireValue(current.state === 'available' && current.version === input.version,
                 'Repository changed. Refresh and retry.', 'STALE_REPOSITORY');
             requireValue(current.operation?.state !== 'running', 'A repository operation is already running.', 'REPOSITORY_BUSY');
-            const paths = input.paths ?? current.changes.filter(change => input.action === 'stage'
-                ? change.worktree !== ' ' : canUnstage(change)).map(change => change.path);
+            const eligible = input.action === 'stage' ? unstaged : canUnstage;
+            const paths = input.paths ?? current.changes.filter(eligible).map(change => change.path);
             requireValue(input.action === 'commit' || Array.isArray(paths) && paths.length
                 && paths.every(file => typeof file === 'string' && !file.includes('\0')
                     && !file.split(/[\\/]/).some(part => part === '..' || part === '.')
                     && !path.isAbsolute(file) && current.changes.some(change => change.path === file
-                        && (input.action === 'stage' ? change.worktree !== ' ' : canUnstage(change)))),
+                        && eligible(change))),
             'Select changed files from the current snapshot.');
             if (input.action === 'commit') {
                 requireValue(typeof input.message === 'string' && input.message.trim() && input.message.length <= 12000
                     && !input.message.includes('\0'), 'Enter a nonempty commit message of at most 12,000 characters.');
                 requireValue(!current.activeOperation && !current.changes.some(conflicted),
                     'Finish the active Git operation and resolve conflicts before committing.');
-                requireValue(current.changes.some(change => ![' ', '?'].includes(change.index)), 'Stage changes before committing.');
+                requireValue(current.changes.some(staged), 'Stage changes before committing.');
             }
             const id = randomUUID();
             for (const [key, value] of preparations) {
@@ -286,6 +264,7 @@ export function createRepositoryControl(projectRoot, reportError) {
                     : current.head.kind === 'unborn'
                         ? ['rm', '--cached', '-f', '--ignore-unmatch', '--pathspec-from-file=-', '--pathspec-file-nul']
                         : ['reset', '--quiet', 'HEAD', '--pathspec-from-file=-', '--pathspec-file-nul'];
+            // The lease belongs to the Git process, not the HTTP request that returns this record.
             void runGit(current.checkout, args, undefined, 120000, {
                 input: prepared.action === 'commit' ? undefined : `${prepared.paths.join('\0')}\0`,
                 env: { GIT_EDITOR: 'false', GIT_SEQUENCE_EDITOR: 'false' }
@@ -318,6 +297,29 @@ export function createRepositoryControl(projectRoot, reportError) {
                 commitDraft: commitDrafts.get(snapshot.checkout) ?? '' } : snapshot;
         }
     };
+    async function availableSnapshot(message) {
+        const current = await readSnapshot();
+        requireValue(current.state === 'available', current.message ?? message);
+        return current;
+    }
+
+    async function assertUnchanged(before, message) {
+        const after = await readSnapshot();
+        requireValue(after.state === 'available' && after.checkout === before.checkout && after.version === before.version,
+            message, 'STALE_REPOSITORY');
+    }
+
+    async function currentFile(filePath) {
+        const listing = await control.files();
+        const entry = listing.files.find(file => file.path === filePath);
+        requireValue(entry && entry.kind === 'file', 'Select a current repository file, not a submodule.');
+        const requested = path.resolve(listing.checkout, filePath);
+        const relative = path.relative(listing.checkout, requested);
+        requireValue(relative && relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative),
+            'Select a file inside the checkout.');
+        return { listing, requested };
+    }
+
     async function historyIdentity(current) {
         requireValue(current.state === 'available', 'Repository history is unavailable.');
         const [refOutput, stashOutput] = await Promise.all([

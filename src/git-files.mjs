@@ -1,25 +1,19 @@
-import { renderFileChanges } from './preview.mjs';
-import { motionAllowed } from './motion.mjs';
-import { appendGitFileLabel, gitFileStatus, loadGitFileIcons } from './git-file-icons.mjs';
+import { loadGitFileIcons, appendGitFileLabel } from './git-file-icons.mjs';
+import { gitFileStatus } from './git-status.mjs';
+import { installGitFilePreview } from './git-file-preview.mjs';
 
 export function installGitFiles(request, { onSelect, onClose, onIcons } = {}) {
     const tree = document.querySelector('#git-files');
     const treeStatus = document.querySelector('#git-files-status');
-    const preview = document.querySelector('#git-file-preview');
-    const title = document.querySelector('#git-file-title');
-    const openButton = document.querySelector('#git-file-open');
-    const status = document.querySelector('#git-file-status');
-    const content = document.querySelector('#git-file-content');
     let checkout;
     let version;
     let treeGeneration = 0;
     let loadingVersion;
-    let contentGeneration = 0;
-    let selected;
     let icons;
     const openDirectories = new Set();
     const visibleCounts = new Map();
     const pageSize = 200;
+    const filePreview = installGitFilePreview(request, { onSelect, onClose });
 
     function render(files) {
         const root = { directories: new Map(), files: [] };
@@ -54,6 +48,8 @@ export function installGitFiles(request, { onSelect, onClose, onIcons } = {}) {
                     const disclosure = document.createElement('details');
                     disclosure.open = openDirectories.has(child.path);
                     const summary = document.createElement('summary');
+                    summary.dataset.gitFocusControl = 'directory';
+                    summary.dataset.gitFocusPath = child.path;
                     const icon = document.createElement('img');
                     icon.className = 'git-tree-icon';
                     icon.alt = '';
@@ -93,13 +89,15 @@ export function installGitFiles(request, { onSelect, onClose, onIcons } = {}) {
                 const button = document.createElement('button');
                 button.type = 'button';
                 button.dataset.gitFile = file.path;
-                if (selected?.path === file.path) button.setAttribute('aria-current', 'true');
+                button.dataset.gitFocusControl = 'file';
+                button.dataset.gitFocusPath = file.path;
+                if (filePreview.selected?.path === file.path) button.setAttribute('aria-current', 'true');
                 button.title = file.path;
                 appendGitFileLabel(button, file, icons);
                 button.setAttribute('aria-label', `${file.path}${file.kind === 'submodule' ? ', submodule' : ''}`
                     + (file.renameFrom ? `, renamed from ${file.renameFrom}` : '')
                     + (file.index || file.worktree ? `, index ${file.index ?? ' '}, working tree ${file.worktree ?? ' '}` : ''));
-                button.addEventListener('click', () => { void select(file.path, 'content'); });
+                button.addEventListener('click', () => { void filePreview.select(file.path, 'content'); });
                 item.append(button);
                 list.append(item);
             }
@@ -108,6 +106,8 @@ export function installGitFiles(request, { onSelect, onClose, onIcons } = {}) {
                 const more = document.createElement('button');
                 more.type = 'button';
                 more.className = 'quiet';
+                more.dataset.gitFocusControl = 'page';
+                more.dataset.gitFocusPath = directoryPath;
                 more.textContent = `Show more (${Math.min(limit, entries.length)} of ${entries.length} shown)`;
                 more.addEventListener('click', () => {
                     visibleCounts.set(directoryPath, limit + pageSize);
@@ -119,81 +119,20 @@ export function installGitFiles(request, { onSelect, onClose, onIcons } = {}) {
                 list.append(item);
             }
         }
-        const focusedPath = tree.contains(document.activeElement) ? document.activeElement.dataset.gitFile : undefined;
+        const active = tree.contains(document.activeElement)
+            ? document.activeElement.closest('[data-git-focus-control]') : undefined;
+        const focusedControl = active && {
+            control: active.dataset.gitFocusControl,
+            path: active.dataset.gitFocusPath
+        };
         tree.replaceChildren();
         append(tree, root);
-        if (focusedPath) [...tree.querySelectorAll('[data-git-file]')]
-            .find(button => button.dataset.gitFile === focusedPath)?.focus({ preventScroll: true });
-    }
-
-    async function select(path, side, { reveal = true } = {}) {
-        selected = { path, side };
-        tree.querySelectorAll('[data-git-file][aria-current]').forEach(button => button.removeAttribute('aria-current'));
-        tree.querySelector(`[data-git-file="${CSS.escape(path)}"]`)?.setAttribute('aria-current', 'true');
-        const id = ++contentGeneration;
-        const expectedCheckout = checkout;
-        const opening = preview.hidden;
-        preview.hidden = false;
-        preview.toggleAttribute('data-git-diff', side !== 'content');
-        if (reveal) onSelect?.(opening);
-        preview.classList.remove('surface-reveal');
-        if (motionAllowed()) {
-            void preview.offsetWidth;
-            preview.classList.add('surface-reveal');
-        }
-        openButton.hidden = true;
-        openButton.disabled = false;
-        title.textContent = `${path}${side === 'content' ? '' : ` — ${side} diff`}`;
-        content.replaceChildren();
-        status.textContent = 'Loading...';
-        try {
-            const params = new URLSearchParams({ path, ...(side === 'content' ? {} : { side }) });
-            const result = await request(`repository/${side === 'content' ? 'content' : 'diff'}?${params}`);
-            if (id !== contentGeneration || !checkout || checkout !== expectedCheckout) return;
-            if (result.checkout !== expectedCheckout) {
-                status.textContent = 'Checkout changed. Refresh the repository before inspecting files.';
-                return;
-            }
-            status.textContent = '';
-            if (result.binary) {
-                status.textContent = 'Binary diff; text content is not available.';
-                return;
-            }
-            if (side === 'content') {
-                const pre = document.createElement('pre');
-                pre.textContent = result.text;
-                content.append(pre);
-                openButton.hidden = false;
-            } else {
-                content.append(renderFileChanges({ patches: [{ name: path, text: result.text }] }));
-            }
-        } catch (error) {
-            if (id !== contentGeneration || checkout !== expectedCheckout) return;
-            status.textContent = `Cannot inspect ${path}: ${error.message}`;
+        if (focusedControl) {
+            [...tree.querySelectorAll('[data-git-focus-control]')]
+                .find(node => node.dataset.gitFocusControl === focusedControl.control
+                    && node.dataset.gitFocusPath === focusedControl.path)?.focus({ preventScroll: true });
         }
     }
-
-    preview.addEventListener('animationend', event => {
-        if (event.target === preview && event.animationName === 'surface-reveal') preview.classList.remove('surface-reveal');
-    });
-
-    openButton.addEventListener('click', async () => {
-        const target = selected;
-        if (!target || target.side !== 'content') return;
-        const id = contentGeneration;
-        const expectedCheckout = checkout;
-        openButton.disabled = true;
-        try {
-            await request('repository/open', { path: target.path });
-            if (id !== contentGeneration || checkout !== expectedCheckout) return;
-            status.textContent = `Opened ${target.path} in the default application.`;
-        } catch (error) {
-            if (id !== contentGeneration || checkout !== expectedCheckout) return;
-            status.textContent = `Cannot open ${target.path}: ${error.message}`;
-        } finally {
-            if (id === contentGeneration && checkout === expectedCheckout) openButton.disabled = false;
-        }
-    });
 
     async function refresh(snapshot) {
         if (snapshot?.state !== 'available') {
@@ -203,13 +142,14 @@ export function installGitFiles(request, { onSelect, onClose, onIcons } = {}) {
         if (snapshot.checkout !== checkout) {
             close();
             checkout = snapshot.checkout;
+            filePreview.setCheckout(checkout);
         }
         if (snapshot.version === version || snapshot.version === loadingVersion) return;
         const id = ++treeGeneration;
         loadingVersion = snapshot.version;
         const expectedCheckout = checkout;
         treeStatus.textContent = 'Reading files...';
-        if (selected) void select(selected.path, selected.side, { reveal: false });
+        if (filePreview.selected) void filePreview.select(filePreview.selected.path, filePreview.selected.side, { reveal: false });
         try {
             const [result, loadedIcons] = await Promise.all([
                 request('repository/files'), icons ? Promise.resolve(icons) : loadGitFileIcons()
@@ -240,21 +180,6 @@ export function installGitFiles(request, { onSelect, onClose, onIcons } = {}) {
         }
     }
 
-    function closePreview() {
-        contentGeneration++;
-        selected = undefined;
-        tree.querySelectorAll('[data-git-file][aria-current]').forEach(button => button.removeAttribute('aria-current'));
-        const wasOpen = !preview.hidden;
-        const returnFocus = preview.contains(document.activeElement);
-        preview.hidden = true;
-        preview.classList.remove('surface-reveal');
-        openButton.hidden = true;
-        openButton.disabled = false;
-        content.replaceChildren();
-        status.textContent = '';
-        if (wasOpen) onClose?.(returnFocus);
-    }
-
     function close() {
         treeGeneration++;
         checkout = undefined;
@@ -263,10 +188,14 @@ export function installGitFiles(request, { onSelect, onClose, onIcons } = {}) {
         openDirectories.clear();
         visibleCounts.clear();
         tree.replaceChildren();
-        closePreview();
+        filePreview.close();
         treeStatus.textContent = '';
     }
 
-    document.querySelector('#git-file-close').addEventListener('click', closePreview);
-    return { refresh, select, close, closePreview };
+    return {
+        refresh,
+        select: filePreview.select,
+        close,
+        closePreview: filePreview.closePreview
+    };
 }

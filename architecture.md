@@ -86,6 +86,35 @@ The Agent Hub replaces an idle chat connection through the same transition in
 both directions. Only the current connection can deliver events or desktop
 requests. The chat reports active access separately from the saved default.
 
+## Git panel
+
+The shared renderer composes Changes, Files/preview, and History behind
+`installGitPanel`. The layout module owns presentation state (open/closing,
+manual or preview-triggered maximization, browsing, and preview visibility).
+It derives active columns, default tracks, resize handles, focus return, and
+disclosure behavior together. Column widths are session-only; only panel
+visibility is saved per project. Panel-local CSS tokens define geometry,
+and shared heading, surface, and action-group styles keep columns aligned.
+The outer frame never scrolls; each content region owns its scroll position.
+
+The refresh module owns repository-read invalidation and operation polling.
+Changes owns submission and draft state separately: dismissing the panel
+invalidates reads and feedback, not an already prepared/accepted mutation.
+Files and preview retain their own generation checks for independent reads.
+Shared status predicates describe Git semantics in both the renderer and
+repository control; they do not replace server input validation.
+
+Repository control checks freshness before and after bounded reads and again
+under the common-directory operation lease before executing a prepared action.
+The lease lasts until the Git process finishes, even after the execute request
+returns. Keep endpoint-specific symlink, encoding, size, and executable checks.
+Do not turn those checks into a permissive generic file reader.
+
+History applies metadata, commits, and retained selection in one graph update.
+Imperative graph updates are synchronous; scroll and resize rendering is
+coalesced per animation frame and skipped when the visible row range is unchanged.
+Lane assignment and long edges remain independent of viewport rendering.
+
 ## UI colors
 
 The shared roles in [base.css](src/base.css) define surface levels, text,

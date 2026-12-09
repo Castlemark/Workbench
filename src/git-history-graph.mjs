@@ -1,3 +1,13 @@
+const ROW_HEIGHT = 32;
+const LANE_WIDTH = 24;
+const LANE_CENTER = LANE_WIDTH / 2;
+const MIN_GRAPH_WIDTH = 120;
+const ROW_LABEL_WIDTH = 340;
+const OVERSCAN_ROWS = 4;
+const MAX_RENDERED_ROWS = 80;
+const LANE_HUE_STEP = 137.50776405003785;
+const laneHue = lane => `${(250 + lane * LANE_HUE_STEP) % 360}deg`;
+
 export function mountGraph(container, { onSelect = () => {}, onSelectWorking = () => {} } = {}) {
     const rows = [];
     const byId = new Map();
@@ -8,9 +18,9 @@ export function mountGraph(container, { onSelect = () => {}, onSelectWorking = (
     let lanes = 1;
     let complete = true;
     let badges = new Map();
+    let badgeLabels = new Map();
     let headOid;
     let headBranch;
-    const rowHeight = 32;
     const namespace = 'http://www.w3.org/2000/svg';
     const svg = document.createElementNS(namespace, 'svg');
     const canvas = document.createElement('div');
@@ -22,8 +32,17 @@ export function mountGraph(container, { onSelect = () => {}, onSelectWorking = (
     container.tabIndex = 0;
     container.append(canvas);
     canvas.append(svg);
-    container.addEventListener('scroll', render);
-    new ResizeObserver(render).observe(container);
+    let renderFrame;
+    let lastRenderedRange;
+    const scheduleRender = () => {
+        if (renderFrame !== undefined) return;
+        renderFrame = requestAnimationFrame(() => {
+            renderFrame = undefined;
+            render(true);
+        });
+    };
+    container.addEventListener('scroll', scheduleRender);
+    new ResizeObserver(scheduleRender).observe(container);
     container.addEventListener('keydown', event => {
         if ((!rows.length && !workingCount) || !['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
         event.preventDefault();
@@ -33,35 +52,39 @@ export function mountGraph(container, { onSelect = () => {}, onSelectWorking = (
             : Math.max(0, Math.min(rows.length + offset - 1, position + (event.key === 'ArrowDown' ? 1 : -1)));
         workingSelected = Boolean(offset && next === 0);
         if (!workingSelected) selected = next - offset;
-        if (next * rowHeight < container.scrollTop) container.scrollTop = next * rowHeight;
-        if ((next + 1) * rowHeight > container.scrollTop + container.clientHeight) {
-            container.scrollTop = (next + 1) * rowHeight - container.clientHeight;
+        if (next * ROW_HEIGHT < container.scrollTop) container.scrollTop = next * ROW_HEIGHT;
+        if ((next + 1) * ROW_HEIGHT > container.scrollTop + container.clientHeight) {
+            container.scrollTop = (next + 1) * ROW_HEIGHT - container.clientHeight;
         }
         render();
         container.querySelector('[aria-selected="true"]')?.focus({ preventScroll: true });
         if (workingSelected) onSelectWorking();
         else onSelect(rows[selected]);
     });
-    function render() {
+    function render(skipUnchangedRange = false) {
         const hadFocus = container.contains(document.activeElement);
+        const offset = workingCount ? 1 : 0;
+        const first = Math.max(0, Math.floor(container.scrollTop / ROW_HEIGHT) - OVERSCAN_ROWS);
+        const end = Math.min(rows.length + offset, first + Math.min(MAX_RENDERED_ROWS,
+            Math.ceil(container.clientHeight / ROW_HEIGHT) + OVERSCAN_ROWS * 2));
+        const range = `${offset}:${first}:${end}`;
+        if (skipUnchangedRange && range === lastRenderedRange) return;
+        lastRenderedRange = range;
         canvas.querySelectorAll('button').forEach(row => row.remove());
         svg.replaceChildren();
-        const offset = workingCount ? 1 : 0;
-        const first = Math.max(0, Math.floor(container.scrollTop / rowHeight) - 4);
-        const end = Math.min(rows.length + offset, first + Math.min(80, Math.ceil(container.clientHeight / rowHeight) + 8));
-        const graphWidth = Math.max(120, lanes * 24);
+        const graphWidth = Math.max(MIN_GRAPH_WIDTH, lanes * LANE_WIDTH);
         canvas.style.setProperty('--git-graph-width', `${graphWidth}px`);
-        canvas.style.height = `${(rows.length + offset) * rowHeight}px`;
-        canvas.style.minWidth = `${graphWidth + 340}px`;
+        canvas.style.height = `${(rows.length + offset) * ROW_HEIGHT}px`;
+        canvas.style.minWidth = `${graphWidth + ROW_LABEL_WIDTH}px`;
         svg.setAttribute('width', String(graphWidth));
-        svg.setAttribute('height', String((rows.length + offset) * rowHeight));
+        svg.setAttribute('height', String((rows.length + offset) * ROW_HEIGHT));
         if (workingCount) {
             const head = byId.get(headOid);
-            const x = (head?.lane ?? 0) * 24 + 12;
+            const x = (head?.lane ?? 0) * LANE_WIDTH + LANE_CENTER;
             if (head) {
                 const edge = document.createElementNS(namespace, 'path');
                 edge.dataset.workingHead = head.id;
-                edge.setAttribute('d', `M${x},16 L${x},${(head.index + 1) * rowHeight + 16}`);
+                edge.setAttribute('d', `M${x},16 L${x},${(head.index + 1) * ROW_HEIGHT + 16}`);
                 edge.classList.add('git-history-working-edge');
                 svg.append(edge);
             }
@@ -94,22 +117,23 @@ export function mountGraph(container, { onSelect = () => {}, onSelectWorking = (
         }
         for (let index = 0; index < rows.length; index++) {
             const commit = rows[index];
-            const x = commit.lane * 24 + 12;
-            const y = (index + offset) * rowHeight + 16;
+            const x = commit.lane * LANE_WIDTH + LANE_CENTER;
+            const y = (index + offset) * ROW_HEIGHT + 16;
             for (const parent of commit.parents) {
                 const target = byId.get(parent.id);
-                const endY = target ? (target.index + offset) * rowHeight + 16 : (rows.length + offset) * rowHeight + 16;
-                if (y > end * rowHeight || endY < first * rowHeight) continue;
-                const parentX = (target?.lane ?? parent.lane) * 24 + 12;
+                const endY = target ? (target.index + offset) * ROW_HEIGHT + 16
+                    : (rows.length + offset) * ROW_HEIGHT + 16;
+                if (y > end * ROW_HEIGHT || endY < first * ROW_HEIGHT) continue;
+                const parentX = (target?.lane ?? parent.lane) * LANE_WIDTH + LANE_CENTER;
                 const edge = document.createElementNS(namespace, 'path');
                 edge.dataset.from = commit.id;
                 edge.dataset.to = parent.id;
-                edge.style.setProperty('--git-lane-hue', `${(250 + parent.colorLane * 137.50776405003785) % 360}deg`);
+                edge.style.setProperty('--git-lane-hue', laneHue(parent.colorLane));
                 if (x === parentX) {
                     edge.setAttribute('d', `M${x},${y} L${parentX},${endY}`);
                 } else {
-                    const startY = parent.joins ? Math.max(y, endY - rowHeight) : y;
-                    const finishY = Math.min(endY, startY + rowHeight);
+                    const startY = parent.joins ? Math.max(y, endY - ROW_HEIGHT) : y;
+                    const finishY = Math.min(endY, startY + ROW_HEIGHT);
                     const middleY = (startY + finishY) / 2;
                     edge.setAttribute('d', `M${x},${y} L${x},${startY} C${x},${middleY} ${parentX},${middleY} ${parentX},${finishY} L${parentX},${endY}`);
                 }
@@ -123,12 +147,12 @@ export function mountGraph(container, { onSelect = () => {}, onSelectWorking = (
             circle.setAttribute('cy', String(y));
             circle.setAttribute('r', '4');
             if (commit.id === headOid && !workingCount) circle.classList.add('git-history-head');
-            circle.style.setProperty('--git-lane-hue', `${(250 + commit.lane * 137.50776405003785) % 360}deg`);
+            circle.style.setProperty('--git-lane-hue', laneHue(commit.lane));
             svg.append(circle);
             const row = document.createElement('button');
             row.type = 'button';
             row.dataset.commit = commit.id;
-            row.style.setProperty('--git-lane-hue', `${(250 + commit.lane * 137.50776405003785) % 360}deg`);
+            row.style.setProperty('--git-lane-hue', laneHue(commit.lane));
             const names = badges.get(commit.id) ?? [];
             const subject = document.createElement('span');
             subject.className = 'git-history-subject';
@@ -178,9 +202,9 @@ export function mountGraph(container, { onSelect = () => {}, onSelectWorking = (
             hash.textContent = commit.id.slice(0, 8);
             row.append(hash);
             row.setAttribute('role', 'option');
-            const labels = names.map(ref => ref.label);
-            row.setAttribute('aria-label', `${commit.subject || '(no subject)'} (${commit.id})${labels.length ? `; ${labels.join(', ')}` : ''}`);
-            row.title = `${commit.subject}\n${commit.id}\n${commit.author ?? ''} ${commit.date ?? ''}\n${labels.join(', ')}`;
+            const labels = badgeLabels.get(commit.id) ?? '';
+            row.setAttribute('aria-label', `${commit.subject || '(no subject)'} (${commit.id})${labels ? `; ${labels}` : ''}`);
+            row.title = `${commit.subject}\n${commit.id}\n${commit.author ?? ''} ${commit.date ?? ''}\n${labels}`;
             row.setAttribute('aria-selected', String(!workingSelected && index === selected));
             row.setAttribute('aria-posinset', String(index + offset + 1));
             row.setAttribute('aria-setsize', complete ? String(rows.length + offset) : '-1');
@@ -192,7 +216,7 @@ export function mountGraph(container, { onSelect = () => {}, onSelectWorking = (
                 container.querySelector('[aria-selected="true"]')?.focus({ preventScroll: true });
                 onSelect(commit);
             });
-            row.style.top = `${(index + offset) * rowHeight}px`;
+            row.style.top = `${(index + offset) * ROW_HEIGHT}px`;
             row.style.left = '0';
             canvas.append(row);
         }
@@ -201,104 +225,155 @@ export function mountGraph(container, { onSelect = () => {}, onSelectWorking = (
             (active ?? container).focus({ preventScroll: true });
         }
     }
-    const graph = {
-        append(commits) {
-            for (const commit of commits) {
-                if (byId.has(commit.id)) throw new Error('Duplicate commit in history page. Reload history.');
-                let lane = frontier.indexOf(commit.id);
-                if (lane === -1) {
-                    lane = frontier.indexOf(null);
-                    if (lane === -1) lane = frontier.length;
-                }
-                frontier[lane] = null;
-                const parents = commit.parents.map(id => {
-                    let parentLane = frontier.indexOf(id);
-                    const joins = parentLane !== -1;
-                    if (parentLane === -1) {
-                        parentLane = frontier[lane] === null ? lane : frontier.indexOf(null);
-                        if (parentLane === -1) parentLane = frontier.length;
-                        frontier[parentLane] = id;
-                    }
-                    return { id, lane: parentLane, joins, colorLane: joins ? lane : parentLane };
-                });
-                lanes = Math.max(lanes, frontier.length);
-                const row = { ...commit, parents, lane, index: rows.length };
-                rows.push(row);
-                byId.set(row.id, row);
+    function preflightCommits(commits, replacing = false) {
+        const incoming = new Set();
+        for (const commit of commits) {
+            if ((!replacing && byId.has(commit.id)) || incoming.has(commit.id)) {
+                throw new Error('Duplicate commit in history page. Reload history.');
             }
+            incoming.add(commit.id);
+        }
+    }
+
+    function appendCommits(commits) {
+        for (const commit of commits) {
+            let lane = frontier.indexOf(commit.id);
+            if (lane === -1) {
+                lane = frontier.indexOf(null);
+                if (lane === -1) lane = frontier.length;
+            }
+            frontier[lane] = null;
+            const parents = commit.parents.map(id => {
+                let parentLane = frontier.indexOf(id);
+                const joins = parentLane !== -1;
+                if (parentLane === -1) {
+                    parentLane = frontier[lane] === null ? lane : frontier.indexOf(null);
+                    if (parentLane === -1) parentLane = frontier.length;
+                    frontier[parentLane] = id;
+                }
+                return { id, lane: parentLane, joins, colorLane: joins ? lane : parentLane };
+            });
+            lanes = Math.max(lanes, frontier.length);
+            const row = { ...commit, parents, lane, index: rows.length };
+            rows.push(row);
+            byId.set(row.id, row);
+        }
+    }
+
+    function resetData() {
+        rows.length = 0;
+        byId.clear();
+        frontier.length = 0;
+        selected = 0;
+        workingSelected = false;
+        lanes = 1;
+    }
+
+    function setMetadata({ refs = [], stashes = [], head, complete: done = true } = {}) {
+        complete = done;
+        headOid = head?.oid;
+        headBranch = head?.branch;
+        badges = new Map();
+        const add = (id, ref) => {
+            if (!id) return;
+            if (!badges.has(id)) badges.set(id, []);
+            badges.get(id).push(ref);
+        };
+        const refsByName = new Map(refs.map(ref => [ref.name, ref]));
+        const groupedRemotes = new Set();
+        for (const ref of refs) {
+            const upstream = refsByName.get(ref.upstream);
+            if (ref.name.startsWith('refs/heads/') && ref.upstreamRemote && ref.upstreamRemote !== '.'
+                && upstream?.name.startsWith('refs/remotes/') && !upstream.symbolicTarget && upstream.oid === ref.oid) {
+                groupedRemotes.add(upstream.name);
+            }
+        }
+        for (const ref of refs) {
+            if (ref.name === 'refs/stash' || groupedRemotes.has(ref.name)) continue;
+            const label = ref.name.replace(/^refs\/(heads|remotes|tags)\//, '$1/');
+            const branch = /^refs\/(heads|remotes)\//.test(ref.name);
+            const current = Boolean(head?.branch && ref.oid === head.oid
+                && ref.name === `refs/heads/${head.branch}`);
+            const display = branch ? ref.name.replace(/^refs\/(heads|remotes)\//, '') : label;
+            const combined = ref.name.startsWith('refs/heads/') && groupedRemotes.has(ref.upstream)
+                && refsByName.get(ref.upstream)?.oid === ref.oid;
+            const remoteName = combined ? ref.upstream.slice('refs/remotes/'.length) : '';
+            const remote = combined ? remoteName === `${ref.upstreamRemote}/${display}` ? ref.upstreamRemote : remoteName : undefined;
+            const accessible = `${label}${combined ? `, remotes/${remoteName}` : ''}${current ? `, HEAD: ${head.branch}` : ''}`;
+            add(ref.oid, { label: accessible, display, branch, current, remote });
+        }
+        for (const stash of stashes) {
+            const label = `${stash.name}: ${stash.subject}`;
+            add(stash.oid, { label, display: label });
+        }
+        if (head?.oid && (!head.branch || !(badges.get(head.oid) ?? []).some(ref => ref.current))) {
+            const label = head.branch ? `HEAD: ${head.branch}` : 'HEAD (detached)';
+            add(head.oid, { label, display: label, current: true });
+        }
+        badgeLabels = new Map(Array.from(badges, ([id, refs]) => [id, refs.map(ref => ref.label).join(', ')]));
+    }
+
+    function setWorkingChanges(count) {
+        if (count === workingCount) return false;
+        const oldOffset = workingCount ? ROW_HEIGHT : 0;
+        workingCount = count;
+        if (!count) workingSelected = false;
+        if (container.scrollTop > 0) container.scrollTop += (count ? ROW_HEIGHT : 0) - oldOffset;
+        return true;
+    }
+
+    function setSelection(id) {
+        const row = byId.get(id);
+        if (!row) return false;
+        selected = row.index;
+        workingSelected = false;
+        return true;
+    }
+
+    function setWorkingSelection() {
+        if (!workingCount) return false;
+        workingSelected = true;
+        return true;
+    }
+
+    function applyUpdate({ reset = false, metadata, append, select, selectWorking = false, workingChanges } = {}) {
+        if (append) preflightCommits(append, reset);
+        if (reset) resetData();
+        if (metadata !== undefined) setMetadata(metadata);
+        if (append) appendCommits(append);
+        if (workingChanges !== undefined) setWorkingChanges(workingChanges);
+        if (select !== undefined) setSelection(select);
+        else if (selectWorking) setWorkingSelection();
+        render();
+        return graph;
+    }
+
+    const graph = {
+        update: applyUpdate,
+        append(commits) {
+            preflightCommits(commits);
+            appendCommits(commits);
             render();
         },
         reset() {
-            rows.length = 0;
-            byId.clear();
-            frontier.length = 0;
-            selected = 0;
-            workingSelected = false;
-            lanes = 1;
+            resetData();
             render();
         },
-        metadata({ refs = [], stashes = [], head, complete: done = true } = {}) {
-            complete = done;
-            headOid = head?.oid;
-            headBranch = head?.branch;
-            badges = new Map();
-            const add = (id, ref) => {
-                if (!id) return;
-                if (!badges.has(id)) badges.set(id, []);
-                badges.get(id).push(ref);
-            };
-            const refsByName = new Map(refs.map(ref => [ref.name, ref]));
-            const groupedRemotes = new Set();
-            for (const ref of refs) {
-                const upstream = refsByName.get(ref.upstream);
-                if (ref.name.startsWith('refs/heads/') && ref.upstreamRemote && ref.upstreamRemote !== '.'
-                    && upstream?.name.startsWith('refs/remotes/') && !upstream.symbolicTarget && upstream.oid === ref.oid) {
-                    groupedRemotes.add(upstream.name);
-                }
-            }
-            for (const ref of refs) {
-                if (ref.name === 'refs/stash' || groupedRemotes.has(ref.name)) continue;
-                const label = ref.name.replace(/^refs\/(heads|remotes|tags)\//, '$1/');
-                const branch = /^refs\/(heads|remotes)\//.test(ref.name);
-                const current = Boolean(head?.branch && ref.oid === head.oid
-                    && ref.name === `refs/heads/${head.branch}`);
-                const display = branch ? ref.name.replace(/^refs\/(heads|remotes)\//, '') : label;
-                const combined = ref.name.startsWith('refs/heads/') && groupedRemotes.has(ref.upstream)
-                    && refsByName.get(ref.upstream)?.oid === ref.oid;
-                const remoteName = combined ? ref.upstream.slice('refs/remotes/'.length) : '';
-                const remote = combined ? remoteName === `${ref.upstreamRemote}/${display}` ? ref.upstreamRemote : remoteName : undefined;
-                const accessible = `${label}${combined ? `, remotes/${remoteName}` : ''}${current ? `, HEAD: ${head.branch}` : ''}`;
-                add(ref.oid, { label: accessible, display, branch, current, remote });
-            }
-            for (const stash of stashes) {
-                const label = `${stash.name}: ${stash.subject}`;
-                add(stash.oid, { label, display: label });
-            }
-            if (head?.oid && (!head.branch || !(badges.get(head.oid) ?? []).some(ref => ref.current))) {
-                const label = head.branch ? `HEAD: ${head.branch}` : 'HEAD (detached)';
-                add(head.oid, { label, display: label, current: true });
-            }
+        metadata(value) {
+            setMetadata(value);
             render();
         },
         select(id) {
-            const row = byId.get(id);
-            if (!row) return false;
-            selected = row.index;
-            workingSelected = false;
+            if (!setSelection(id)) return false;
             render();
             return true;
         },
         workingChanges(count) {
-            if (count === workingCount) return;
-            const oldOffset = workingCount ? rowHeight : 0;
-            workingCount = count;
-            if (!count) workingSelected = false;
-            if (container.scrollTop > 0) container.scrollTop += (count ? rowHeight : 0) - oldOffset;
+            if (!setWorkingChanges(count)) return;
             render();
         },
         selectWorking() {
-            if (!workingCount) return false;
-            workingSelected = true;
+            if (!setWorkingSelection()) return false;
             render();
             return true;
         },

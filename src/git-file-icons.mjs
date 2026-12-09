@@ -1,3 +1,5 @@
+import { gitFileStatus } from './git-status.mjs';
+
 export async function loadGitFileIcons() {
     const response = await fetch('/material-icons.json');
     if (!response.ok) throw new Error(`Icon theme request failed (${response.status}).`);
@@ -38,27 +40,6 @@ export async function loadGitFileIcons() {
             return pathFor(id || theme.file);
         }
     };
-}
-
-export function gitFileStatus(file, side) {
-    const index = file.index ?? ' ';
-    const worktree = file.worktree ?? ' ';
-    const pair = index + worktree;
-    if (!side && file.kind === 'submodule') return { letter: 'S', color: 'submodule', text: 'Submodule' };
-    if (['DD', 'AU', 'UD', 'UA', 'DU', 'AA', 'UU'].includes(pair)) {
-        return { letter: '!', color: 'conflicting', text: 'Conflicted' };
-    }
-    if (pair === '??') return { letter: 'U', color: 'untracked', text: 'Untracked' };
-    const code = side === 'staged' ? index : side === 'unstaged' ? worktree
-        : worktree !== ' ' ? worktree : index;
-    const statuses = {
-        M: ['modified', 'Modified'], A: ['added', 'Added'], D: ['deleted', 'Deleted'],
-        R: ['renamed', 'Renamed'], C: ['renamed', 'Copied'], T: ['modified', 'Type changed']
-    };
-    if (code === ' ' || !code) return undefined;
-    const status = statuses[code];
-    if (!status) throw new Error(`Unknown Git status: ${pair}`);
-    return { letter: code, color: status[0], text: status[1] };
 }
 
 export function appendGitFileLabel(button, file, icons, side) {

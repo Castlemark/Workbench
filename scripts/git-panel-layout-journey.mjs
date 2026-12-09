@@ -1,0 +1,186 @@
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import { createGitPanelFixture } from './git-panel-fixture.mjs';
+
+export async function runLayoutMotionAccessibility(desktopWindow) {
+    const fixture = await createGitPanelFixture(desktopWindow);
+    try {
+        await fixture.openPanel();
+        const bounds = await fixture.evaluate(`(() => {
+            const panel = document.querySelector('#git-panel').getBoundingClientRect();
+            return { width: panel.width, top: panel.top, headerBottom: document.querySelector('header').getBoundingClientRect().bottom };
+        })()`);
+        assert.equal(bounds.width, 480);
+        assert.ok(await fixture.evaluate(`(() => {
+            const panel = document.querySelector('#git-panel').getBoundingClientRect();
+            const scroll = document.querySelector('#git-scroll').getBoundingClientRect();
+            return Math.abs(panel.right - scroll.right) < 1;
+        })()`), 'The repository scrollbar reaches the right edge of the Git panel');
+        assert.ok(await fixture.evaluate(`(() => {
+            const panel = document.querySelector('#git-panel').getBoundingClientRect();
+            const workspace = document.querySelector('.workspace').getBoundingClientRect();
+            return Math.abs(panel.left - workspace.right - 8) < 1;
+        })()`), 'The dashboard and Git panel have an 8-pixel gutter');
+        assert.ok(bounds.top >= bounds.headerBottom);
+        await fixture.evaluate(`document.querySelector('#git-maximize').click()`);
+        assert.equal(await fixture.evaluate(`document.querySelector('#git-maximize').getAttribute('aria-label')`), 'Restore');
+        assert.equal(await fixture.evaluate(`getComputedStyle(document.querySelector('#git-maximize .git-restore-icon')).opacity`), '1');
+        assert.equal(await fixture.evaluate(`getComputedStyle(document.querySelector('#git-maximize .git-maximize-icon')).opacity`), '0');
+        assert.equal(await fixture.evaluate(`document.querySelector('#git-maximize .git-restore-icon').getAnimations().length`), 0);
+        assert.ok(await fixture.evaluate(`document.querySelector('#git-panel').getBoundingClientRect().width === document.documentElement.clientWidth`));
+        await fixture.evaluate(`document.querySelector('#git-maximize').click()`);
+        assert.equal(await fixture.evaluate(`document.querySelector('#git-panel').getBoundingClientRect().width`), 480);
+        const context = await fixture.evaluate(`(() => {
+            const workspace = document.querySelector('.workspace');
+            workspace.dataset.fixtureSelection = 'preserve-me';
+            const scroll = document.querySelector('#git-changes');
+            const content = document.createElement('p');
+            content.textContent = 'Details '.repeat(4000);
+            scroll.append(content); scroll.scrollTop = scroll.scrollHeight;
+            return scroll.scrollTop;
+        })()`);
+        assert.ok(context > 0, 'Changes scrolls independently');
+        assert.equal(await fixture.evaluate(`document.querySelector('#git-scroll').scrollTop`), 0);
+        assert.ok(await fixture.evaluate(`(() => {
+            const scroll = document.querySelector('#git-scroll');
+            const history = document.querySelector('#git-history').getBoundingClientRect();
+            const panel = document.querySelector('#git-panel').getBoundingClientRect();
+            const changes = document.querySelector('#git-changes').getBoundingClientRect();
+            const pagination = document.querySelector('.git-history-pagination').getBoundingClientRect();
+            return scroll.scrollHeight <= scroll.clientHeight + 1
+                && history.height > 0 && history.top >= changes.bottom
+                && pagination.bottom <= panel.bottom
+                && getComputedStyle(scroll).overflowY === 'hidden';
+        })()`), 'Overflowing Changes leaves History and its pagination accessible without scrolling the outer panel');
+        await fixture.evaluate(`document.querySelector('#git-maximize').click()`);
+        await fixture.until(`document.querySelector('#git-panel').getBoundingClientRect().width === document.documentElement.clientWidth`);
+        await fixture.evaluate(`document.querySelector('#git-maximize').click()`);
+        assert.ok(await fixture.evaluate(`document.querySelector('#git-changes').scrollTop > 0`),
+            'Changes retains scroll context within the resized viewport');
+        assert.equal(await fixture.evaluate(`document.querySelector('.workspace').dataset.fixtureSelection`), 'preserve-me');
+        fixture.readError = new Error('Fixture disk unavailable');
+        await fixture.evaluate(`document.querySelector('#git-refresh').click()`);
+        await fixture.until(`document.querySelector('#git-status').textContent.includes('Fixture disk unavailable')`);
+        assert.equal(await fixture.evaluate(`document.querySelector('#git-details').hidden`), true);
+        fixture.readError = undefined;
+        fixture.response = { state: 'unavailable', reason: 'missing-git', message: 'Git is not installed or is not available on PATH.' };
+        await fixture.evaluate(`document.querySelector('#git-refresh').click()`);
+        await fixture.until(`document.querySelector('#git-status').textContent.includes('Git is not installed')`);
+        fixture.response = { state: 'available', version: 'v2', checkout: fixture.root,
+            commonDirectory: path.join(fixture.root, '.git'), head: { kind: 'unborn', branch: 'topic', oid: null } };
+        await fixture.evaluate(`document.querySelector('#git-refresh').click()`);
+        await fixture.until(`document.querySelector('#git-head').textContent === 'topic (no commits yet)'`);
+        assert.equal(await fixture.evaluate(`document.querySelector('#git-details').hidden`), false);
+        assert.ok(fixture.errors.length > 0, 'Repository read failures are reported to the host');
+        const motionStarted = Promise.withResolvers();
+        const motionRead = Promise.withResolvers();
+        fixture.delayedRead = { started: motionStarted.resolve, result: motionRead.promise };
+        await fixture.evaluate(`document.querySelector('#git-refresh').click()`);
+        await motionStarted.promise;
+        assert.equal(await fixture.evaluate(`document.querySelector('#git-refresh svg').getAnimations().length`), 0);
+        await fixture.evaluate(`document.documentElement.dataset.motionPreference = 'system'`);
+        if (!await fixture.evaluate(`matchMedia('(prefers-reduced-motion: reduce)').matches`)) {
+            await fixture.evaluate(`document.querySelector('#git-maximize').click()`);
+            await fixture.until(`document.querySelector('#git-panel').getBoundingClientRect().width === document.documentElement.clientWidth`);
+            await fixture.evaluate(`document.querySelector('#git-maximize').click()`);
+            await fixture.until(`document.querySelector('#git-panel').getBoundingClientRect().width === 480`);
+        }
+        motionRead.resolve(fixture.response);
+        await fixture.until(`!document.querySelector('#git-refresh').disabled`);
+        assert.equal(await fixture.evaluate(`document.querySelector('#git-refresh svg').getAnimations().length`), 0);
+        await fixture.evaluate(`document.documentElement.dataset.motionPreference = 'reduce'`);
+        await fixture.evaluate(`(() => {
+            const fetch = window.fetch;
+            window.pendingRequests = 0;
+            window.observedHeads = [];
+            new MutationObserver(() => window.observedHeads.push(document.querySelector('#git-head').textContent))
+                .observe(document.querySelector('#git-head'), { childList: true });
+            window.fetch = async (...args) => {
+                window.pendingRequests++;
+                try { return await fetch(...args); } finally { window.pendingRequests--; }
+            };
+        })()`);
+        const started = Promise.withResolvers();
+        const delayed = Promise.withResolvers();
+        fixture.delayedRead = { started: started.resolve, result: delayed.promise };
+        await fixture.evaluate(`document.querySelector('#git-refresh').click()`);
+        await started.promise;
+        await fixture.evaluate(`document.querySelector('#git-close').click(); document.querySelector('#project-branch').click()`);
+        delayed.resolve({ ...fixture.response, head: { kind: 'branch', branch: 'stale-branch', oid: 'old' } });
+        await fixture.until(`window.pendingRequests === 0`);
+        await fixture.until(`document.querySelector('#git-status').textContent === 'Repository ready.'`);
+        assert.equal(await fixture.evaluate(`document.querySelector('#git-head').textContent`), 'topic (no commits yet)');
+        assert.equal(await fixture.evaluate(`window.observedHeads.includes('stale-branch')`), false);
+        await fixture.evaluate(`document.querySelector('#git-close').click()`);
+        assert.equal(await fixture.evaluate(`document.querySelector('#git-panel').hidden`), true);
+        assert.equal(await fixture.evaluate(`document.activeElement.id`), 'project-branch');
+        assert.ok(await fixture.evaluate(`document.querySelector('#project-branch').getAttribute('aria-expanded') === 'false'
+            && getComputedStyle(document.querySelector('#project-branch')).borderColor
+                === getComputedStyle(document.querySelector('#project-button')).borderColor`),
+        'Closing the panel clears the Git button selected style');
+        await fixture.evaluate(`void Object.defineProperty(document, 'hidden', { configurable: true, value: false })`);
+        const readsWhileClosed = fixture.repositoryReads;
+        await new Promise(resolve => setTimeout(resolve, 3200));
+        assert.equal(fixture.repositoryReads, readsWhileClosed);
+        fixture.window.setSize(600, 900);
+        await fixture.evaluate(`document.querySelector('#project-branch').click()`);
+        await fixture.until(`document.querySelector('#git-panel').getBoundingClientRect().width === document.documentElement.clientWidth`);
+        assert.equal(await fixture.evaluate(`document.querySelector('#git-maximize').hidden`), true);
+        assert.equal(await fixture.evaluate(`document.querySelector('.workspace').inert`), true);
+        for (const appearance of ['light', 'dark']) {
+            for (const contrast of ['system', 'high']) {
+                await fixture.evaluate(`document.documentElement.dataset.appearance = '${appearance}';
+                    document.documentElement.dataset.contrast = '${contrast}'`);
+                const ratio = await fixture.evaluate(`(() => {
+                    const luminance = color => {
+                        const rgb = color.match(/[\\d.]+/g).slice(0, 3).map(Number).map(value => value / 255)
+                            .map(value => value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4);
+                        return rgb[0] * 0.2126 + rgb[1] * 0.7152 + rgb[2] * 0.0722;
+                    };
+                    const text = luminance(getComputedStyle(document.querySelector('#git-status')).color);
+                    const background = luminance(getComputedStyle(document.querySelector('#git-panel')).backgroundColor);
+                    return (Math.max(text, background) + 0.05) / (Math.min(text, background) + 0.05);
+                })()`);
+                assert.ok(ratio >= 4.5, `${appearance}/${contrast} status contrast ${ratio}`);
+            }
+        }
+        fixture.window.setSize(800, 900);
+        await fixture.until(`innerWidth < 1000`);
+        await fixture.until(`document.querySelector('#git-panel').getBoundingClientRect().width === document.documentElement.clientWidth`);
+        fixture.response = { ...fixture.response, version: 'narrow-preview', changes: [{ index: ' ', worktree: 'M', path: 'narrow.txt' }] };
+        await fixture.evaluate(`document.querySelector('#git-refresh').click()`);
+        await fixture.until(`document.querySelector('#git-unstaged [data-git-diff="narrow.txt"]')`);
+        await fixture.evaluate(`document.querySelector('#git-unstaged [data-git-diff="narrow.txt"]').focus();
+            document.querySelector('#git-unstaged [data-git-diff="narrow.txt"]').click()`);
+        await fixture.until(`document.querySelector('#git-file-preview').checkVisibility()`);
+        assert.ok(await fixture.evaluate(`!document.querySelector('#git-changes').checkVisibility()
+            && !document.querySelector('#git-history-group').checkVisibility()
+            && document.activeElement.id === 'git-file-close'`),
+        'Narrow preview takes focus and replaces the repository view');
+        await fixture.evaluate(`document.querySelector('#git-file-close').click()`);
+        assert.ok(await fixture.evaluate(`document.querySelector('#git-changes').checkVisibility()
+            && document.querySelector('#git-history-group').checkVisibility()
+            && document.activeElement.dataset.gitDiff === 'narrow.txt'`),
+        'Closing a narrow preview restores the view and focus to its trigger');
+        fixture.window.setSize(360, 800);
+        await fixture.until(`innerWidth < 400`);
+        await fixture.until(`document.querySelector('#git-panel').getBoundingClientRect().width === document.documentElement.clientWidth`);
+        assert.equal(await fixture.evaluate(`(() => {
+            const panel = document.querySelector('#git-panel').getBoundingClientRect();
+            return ['git-refresh', 'git-close'].every(id => {
+                const button = document.getElementById(id).getBoundingClientRect();
+                return button.left >= panel.left && button.right <= panel.right;
+            });
+        })()`), true);
+        await fixture.evaluate(`document.querySelector('#git-panel').dispatchEvent(new KeyboardEvent('keydown',
+            { key: 'Escape', bubbles: true, cancelable: true }))`);
+        assert.equal(await fixture.evaluate(`document.querySelector('#git-panel').hidden`), true);
+        await fixture.evaluate(`document.documentElement.dataset.motionPreference = 'system';
+            document.querySelector('#project-branch').click()`);
+        await fixture.until(`!document.querySelector('#git-panel').hidden`);
+        await fixture.evaluate(`document.querySelector('#git-close').click()`);
+        await fixture.until(`document.querySelector('#git-panel').hidden`);
+    } finally {
+        await fixture.close();
+    }
+}

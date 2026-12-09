@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { once } from 'node:events';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -9,6 +11,95 @@ import { createWorkbench } from '../src/store.mjs';
 import { serveWorkbench } from '../src/server.mjs';
 
 app.on('window-all-closed', () => {});
+
+async function queuedRetryProof() {
+    const initial = {
+        checkout: 'fixture', version: 'unchanged', head: { oid: 'one', branch: 'main' },
+        refs: [{ name: 'refs/heads/main', oid: 'one' }], stashes: [], complete: false,
+        next: { offset: 1, version: 'unchanged' },
+        commits: [{ id: 'one', parents: [], subject: 'Initial commit' }]
+    };
+    const server = createServer(async (request, response) => {
+        if (request.url === '/git-history.mjs') {
+            response.setHeader('Content-Type', 'text/javascript');
+            response.end(await readFile(new URL('../src/git-history.mjs', import.meta.url)));
+        } else if (request.url === '/git-history-graph.mjs') {
+            response.setHeader('Content-Type', 'text/javascript');
+            response.end(await readFile(new URL('../src/git-history-graph.mjs', import.meta.url)));
+        } else if (request.url === '/') {
+            response.setHeader('Content-Type', 'text/html');
+            response.end(`<!doctype html><meta charset="utf-8">
+                <details id="git-history-group"><div id="git-history"></div></details>
+                <div id="git-history-status"></div><div id="git-history-selection"></div>
+                <button id="git-history-more"></button><button id="git-history-retry" hidden></button>
+                <details id="git-changes-group"></details><input id="git-message">
+                <script type="module">
+                    import { installGitHistory } from '/git-history.mjs';
+                    window.metadataCalls = 0;
+                    window.fixtureRequest = route => {
+                        if (route.startsWith('repository/history?')) {
+                            return Promise.reject(new Error('Synthetic pagination failure'));
+                        }
+                        window.metadataCalls++;
+                        if (window.metadataCalls === 1) return Promise.resolve(${JSON.stringify(initial)});
+                        if (window.metadataCalls === 2) return new Promise(resolve => { window.releaseFirst = resolve; });
+                        if (window.metadataCalls === 3) return new Promise(resolve => { window.releaseSecond = resolve; });
+                        throw new Error('Unexpected history request');
+                    };
+                    window.historyController = installGitHistory(window.fixtureRequest);
+                    window.beginHistory = () => window.historyController.refresh({
+                        state: 'available', checkout: 'fixture', changes: []
+                    });
+                    window.ready = true;
+                </script>`);
+        } else {
+            response.writeHead(404).end();
+        }
+    });
+    let window;
+    try {
+        server.listen(0, '127.0.0.1');
+        await once(server, 'listening');
+        window = new BrowserWindow({ show: false, width: 800, height: 600,
+            webPreferences: { backgroundThrottling: false } });
+        await window.loadURL(`http://127.0.0.1:${server.address().port}`);
+        const evaluate = source => window.webContents.executeJavaScript(source);
+        const until = expression => evaluate(`new Promise((resolve, reject) => {
+            const deadline = Date.now() + 5000;
+            const check = () => (${expression}) ? resolve() : Date.now() > deadline
+                ? reject(new Error('Queued retry proof timed out: ' + JSON.stringify({
+                    expression: ${JSON.stringify(expression)},
+                    status: document.querySelector('#git-history-status')?.textContent,
+                    metadataCalls: window.metadataCalls,
+                    labels: Array.from(document.querySelectorAll('#git-history [data-commit="one"] .git-history-ref-name'),
+                        label => label.textContent)
+                })))
+                : setTimeout(check, 10);
+            check();
+        })`);
+        await until('window.ready');
+        await evaluate('window.beginHistory()');
+        await until(`document.querySelector('#git-history [data-commit="one"]')`);
+        await evaluate(`document.querySelector('#git-history [data-commit="one"]').click();
+            document.querySelector('#git-history-more').click()`);
+        await until(`document.querySelector('#git-history-status').textContent.includes('History incomplete')`);
+        await evaluate(`document.querySelector('#git-history-retry').click();
+            document.querySelector('#git-history-retry').click()`);
+        await until('typeof window.releaseFirst === "function"');
+        await evaluate(`window.releaseFirst(${JSON.stringify(initial)})`);
+        await until('typeof window.releaseSecond === "function"');
+        const refreshed = { ...initial,
+            refs: [...initial.refs, { name: 'refs/heads/extra', oid: 'one' }] };
+        await evaluate(`window.releaseSecond(${JSON.stringify(refreshed)})`);
+        await until(`Array.from(document.querySelectorAll('#git-history [data-commit="one"] .git-history-ref-name'),
+            label => label.textContent).includes('extra')`);
+        assert.equal(await evaluate(`document.querySelector('#git-history [aria-selected="true"]')?.dataset.commit`), 'one',
+            'A queued forced retry refreshes metadata while retaining selection');
+    } finally {
+        window?.destroy();
+        server.close();
+    }
+}
 
 async function run(desktopWindow) {
     const root = await mkdtemp(path.join(os.tmpdir(), 'workbench-history-renderer-'));
@@ -388,6 +479,6 @@ async function run(desktopWindow) {
     }
 }
 
-app.whenReady().then(async () => { await run(true); await run(false); })
+app.whenReady().then(async () => { await queuedRetryProof(); await run(true); await run(false); })
     .catch(error => { console.error(error); process.exitCode = 1; })
     .finally(() => app.exit(process.exitCode ?? 0));
