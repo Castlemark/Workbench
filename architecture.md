@@ -151,6 +151,36 @@ tints for each summary kind. Check labels, outcomes, and icons against the
 actual summary surface in both appearances, both contrast settings, and
 forced colors. Icons and labels remain the non-color cues for kind and outcome.
 
+## Popup styling
+
+Use a native `<dialog>` for modal forms and confirmations, or a native
+popover for anchored menus. For a compact action dialog, use **Create Branch**
+as the visual reference ([markup](src/index.html), [styles](src/git-panel.css)).
+Reuse the neutral dialog, heading, and action button styles from
+[workspace.css](src/workspace.css) and [base.css](src/base.css). The Git
+dialog is a reference, not a component that unrelated popups should depend on.
+
+- Center the title and actions. Use a regular-weight 16px title in compact
+  action dialogs, with stronger emphasis reserved for the selected target
+  when it appears in the title.
+- Use an even inset around the content and the same spacing between the
+  title and the first field. Create Branch uses 17px. Put labels and controls
+  in aligned columns, with control edges lining up across rows. Match
+  checkbox corners to the text fields; the reference uses 24px checkboxes
+  and the shared input radius. Keep primary, cancel, and destructive actions
+  visually distinct using the existing button styles.
+- Use theme roles for surfaces, text, borders, and control states. Keep
+  the shared `:focus-visible` outline instead of adding a popup-specific
+  focus ring, and preserve readable states in forced colors.
+- Use `closedby="any"` on dismissible modal dialogs and native light
+  dismissal on ordinary menus. Outside click and Escape should cancel,
+  not submit, and return focus to the invoking control when it still exists.
+  Fullscreen views and explicitly locked dialogs are not light-dismissed.
+- Reuse the top-layer entrance and exit transitions in [base.css](src/base.css).
+  Native dialogs also fade their backdrop. Anchored previews can use
+  `surface-fade` to keep the anchor edge still. Reduced motion skips these
+  transitions; fullscreen views and inline chat are not popups.
+
 ## UI motion
 
 The **Reduce motion** switch defaults to off, which follows the system. The
@@ -399,13 +429,7 @@ active dialog or popover. Use the same approach for anchored overlays that
 must extend beyond a scrollable modal or popover: merely appending a fixed
 element to that surface can still clip it. Keep ownership, focus restoration,
 Escape handling and cleanup tied to the originating surface.
-Dismissible modal popups use native `closedby="any"` so backdrop clicks follow
-the same cancellation path as Escape. Fullscreen views and explicitly locked
-dialogs are not light-dismissed.
-Modal popups and native popovers share the top-layer reveal and dismissal
-transitions in [base.css](src/base.css), including backdrop fades for modals.
-Reduced motion skips the transitions; fullscreen views and inline chat are
-not popups.
+See [Popup styling](#popup-styling) for shared dismissal and motion rules.
 Dismissing or reanchoring a document preview
 invalidates both its pending content and any pending fullscreen open. The
 viewer keeps Back outside the document scroller. When opened from modal chat,
