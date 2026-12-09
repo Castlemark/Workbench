@@ -217,7 +217,7 @@ export function installGitHistory(request) {
             }
         }
     }
-    async function loadAnnotations(oid, container, feedback, isCurrent) {
+    async function loadAnnotations(oid, container, stashFiles, feedback, isCurrent) {
         try {
             const result = await request(`repository/revision?${new URLSearchParams({ oid, view: 'annotations' })}`);
             if (!isCurrent()) return;
@@ -233,6 +233,14 @@ export function installGitHistory(request) {
                 item.textContent = `${stash.name}: ${stash.subject}`;
                 item.append(copyButton(stash.name, 'Copy stash name', 'stash', feedback));
                 container.append(item);
+            }
+            for (const group of result.stashChanges ?? []) {
+                const heading = document.createElement('h4');
+                heading.textContent = group.label;
+                const list = document.createElement('ul');
+                list.className = 'git-file-list git-revision-files';
+                for (const file of group.files) list.append(revisionFileRow(file, group.from, group.to, feedback, group.to));
+                if (group.files.length) stashFiles.append(heading, list);
             }
         } catch (error) {
             if (isCurrent()) container.textContent = `Cannot load tag or stash details: ${error.message}`;
@@ -314,16 +322,15 @@ export function installGitHistory(request) {
             const files = document.createElement('ul');
             files.className = 'git-file-list git-revision-files';
             for (const file of result.files) {
-                const revision = file.untrackedRevision ?? commit.id;
-                files.append(revisionFileRow(file, file.untrackedRevision ? 'root' : result.commit.parents[0] ?? 'root',
-                    revision, feedback, revision));
+                files.append(revisionFileRow(file, result.commit.parents[0] ?? 'root', commit.id, feedback, commit.id));
             }
             const comparison = document.createElement('div');
             comparison.id = 'git-revision-comparison';
-            fileDetails.append(files, comparison, feedback);
+            const stashFiles = document.createElement('div');
+            fileDetails.append(files, stashFiles, comparison, feedback);
             detail.replaceChildren(columns);
             restartSurfaceReveal(detail, { fade: true });
-            void loadAnnotations(commit.id, annotations, feedback, isCurrent);
+            void loadAnnotations(commit.id, annotations, stashFiles, feedback, isCurrent);
             if (activeComparison) void compare(activeComparison, comparison);
         } catch (error) {
             if (id === detailGeneration && checkout === expectedCheckout) detail.textContent = `Cannot inspect revision: ${error.message}`;

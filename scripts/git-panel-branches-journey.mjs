@@ -36,6 +36,17 @@ export async function runBranchManagement(desktopWindow) {
         assert.equal(fixture.preparedAction.restoreIndex, true);
         await fixture.evaluate(`document.querySelector('#git-branch-cancel').click()`);
         assert.equal(fixture.executedAction, undefined);
+        await openContext('[data-git-stash]');
+        await fixture.evaluate(`document.querySelector('[data-branch-action="stash-pop"]').click();
+            document.querySelector('#git-branch-submit').click();`);
+        await fixture.until(`!document.querySelector('#git-branch-confirm').hidden`);
+        await fixture.evaluate(`document.querySelector('#git-branch-confirm').click()`);
+        await fixture.until(`document.querySelector('#git-operation-status').textContent.includes('Running')`);
+        fixture.completeAction('Uncertain restore. The saved stash is still present.');
+        await fixture.until(`document.querySelector('#git-operation-status').textContent.includes('saved stash is still present')`);
+        assert.equal(await fixture.evaluate(`Boolean(document.querySelector('[data-git-stash]'))`), true);
+        const afterStashVersion = fixture.response.version;
+        fixture.executedAction = undefined;
         fixture.preparedResponse = undefined;
         fixture.preparedAction = undefined;
         await fixture.until(`document.querySelector('[data-commit="${older}"]')`);
@@ -109,7 +120,7 @@ export async function runBranchManagement(desktopWindow) {
             document.querySelector('#git-branch-checkout-after').click();
             document.querySelector('#git-branch-form').requestSubmit(); })()`);
         await fixture.until(`document.querySelector('#git-operation-status').textContent.includes('Running')`);
-        assert.deepEqual(fixture.preparedAction, { action: 'create-branch', version: 'v1', target: older,
+        assert.deepEqual(fixture.preparedAction, { action: 'create-branch', version: afterStashVersion, target: older,
             name: 'new-topic', checkout: true });
         fixture.completeAction();
         await fixture.until(`document.querySelector('#git-operation-status').textContent.includes('Completed.')`);
@@ -150,7 +161,7 @@ export async function runBranchManagement(desktopWindow) {
             document.querySelector('#git-branch-no-commit').click();
             document.querySelector('#git-branch-form').requestSubmit();`);
         await fixture.until(`document.querySelector('#git-operation-status').textContent.includes('Running')`);
-        assert.deepEqual(fixture.preparedAction, { action: 'merge', target: remote, oid: older, version: 'v1-next',
+        assert.deepEqual(fixture.preparedAction, { action: 'merge', target: remote, oid: older, version: `${afterStashVersion}-next`,
             mode: 'no-fast-forward', noCommit: true });
         fixture.completeAction();
         await fixture.until(`document.querySelector('#git-operation-status').textContent.includes('Completed.')`);

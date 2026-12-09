@@ -7,7 +7,7 @@ const remotePrefix = 'refs/remotes/';
 const safeSwitch = ['switch', '--no-recurse-submodules', '--no-overwrite-ignore'];
 export const branchActions = new Set(['create-branch', 'checkout-branch', 'checkout-commit', 'rename-branch', 'delete-branch']);
 
-async function branchName(root, name) {
+export async function branchName(root, name) {
     requireValue(typeof name === 'string' && name.length <= 1024 && name !== 'HEAD'
         && !name.startsWith('-') && !name.includes('\0') && !name.includes('@{'), 'Enter a valid local branch name.');
     try {

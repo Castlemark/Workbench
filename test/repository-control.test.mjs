@@ -91,8 +91,8 @@ test('stash creation saves tracked edits and optionally includes untracked files
     assert.equal(await git('show', 'stash@{0}^3:new'), 'untracked');
     await assert.rejects(readFile(path.join(root, 'new')), { code: 'ENOENT' });
     const oid = second.stashes[0].oid;
-    const details = await request(`repository/revision?view=details&oid=${oid}`);
-    assert.equal(details.files.find(file => file.path === 'new').untrackedRevision, await git('rev-parse', `${oid}^3`));
+    const details = await request(`repository/revision?view=annotations&oid=${oid}`);
+    assert.equal(details.stashChanges.find(group => group.files.some(file => file.path === 'new')).to, await git('rev-parse', `${oid}^3`));
 });
 
 test('stash apply restores the index, conflicted pop keeps the stash, and branch from stash consumes it', async t => {
@@ -107,6 +107,8 @@ test('stash apply restores the index, conflicted pop keeps the stash, and branch
     await write('tracked', 'working');
     await git('stash', 'push', '-m', 'Saved edits');
     const { name: target, oid } = (await request()).stashes[0];
+    const annotations = await request(`repository/revision?view=annotations&oid=${oid}`);
+    assert.equal(annotations.stashChanges.find(group => group.label === 'Saved index').files[0].path, 'tracked');
     const prepare = async (action, options = {}) => request('repository/prepare',
         { action, target, oid, version: (await request()).version, ...options });
     const applied = await branchResult(request, await prepare('stash-apply', { restoreIndex: true }));
@@ -152,6 +154,23 @@ test('stash drop rejects a shifted selector even when the stash ref tip is uncha
     const dropped = await branchResult(request, await prepare((await request()).stashes[1]));
     assert.equal(dropped.operation.state, 'succeeded', dropped.operation.message);
     assert.deepEqual(dropped.stashes.map(stash => stash.oid), [stashes[0].oid]);
+});
+
+test('stash branch reports a partial restore and keeps the saved entry', async t => {
+    const { root, git, request } = await repositoryFixture(t);
+    await git('commit', '--allow-empty', '-qm', 'Base');
+    const file = path.join(root, 'untracked');
+    await writeFile(file, 'saved');
+    await git('stash', 'push', '-u', '-m', 'Untracked');
+    await writeFile(file, 'keep me');
+    const { version, stashes: [{ name, oid }] } = await request();
+    const partial = await branchResult(request, await request('repository/prepare',
+        { version, action: 'stash-branch', target: name, oid, name: 'partial' }));
+    assert.equal(partial.operation.state, 'uncertain');
+    assert.match(partial.operation.message, /stash is still present/);
+    assert.equal(partial.head.branch, 'partial');
+    assert.equal(partial.stashes[0].oid, oid);
+    assert.equal(await readFile(file, 'utf8'), 'keep me');
 });
 
 test('branch actions create and check out a branch from a selected commit', async t => {

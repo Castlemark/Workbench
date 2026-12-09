@@ -1,6 +1,7 @@
 import { requireValue } from './errors.mjs';
 import { conflicted } from './git-status.mjs';
 import { runGit } from './git.mjs';
+import { branchName } from './repository-branches.mjs';
 
 export const stashFields = {
     'stash-save': ['message', 'includeUntracked'],
@@ -43,20 +44,20 @@ export async function planStash(input, snapshot, revisionId) {
     requireValue(index >= 0 && target === `stash@{${index}}`, 'The selected stash changed. Refresh and retry.', 'STALE_REPOSITORY');
     requireValue(typeof restoreIndex === 'boolean', 'Select a valid restore-index option.');
     const exact = `${checkout}: ${target} (${oid})`;
+    const restore = [...args, 'apply', restoreIndex ? '--index' : '--no-index', oid];
     if (action === 'stash-apply') {
-        return { args: [...args, 'apply', ...(restoreIndex ? ['--index'] : []), oid], stashEffect: 'keep' };
+        return { args: restore, stashEffect: 'keep' };
     }
     if (action === 'stash-branch') {
-        requireValue(typeof name === 'string' && name.length <= 240 && !name.startsWith('-') && !name.includes('\0'),
-            'Enter a valid new branch name.');
-        requireValue((await runGit(checkout, ['check-ref-format', '--normalize', `refs/heads/${name}`])).trim() === `refs/heads/${name}`,
-            'Enter a valid new branch name.');
+        await branchName(checkout, name);
         requireValue(!snapshot.refs.some(ref => ref.name === `refs/heads/${name}`), 'That branch already exists.');
-        return { args: [...args, 'branch', name, target], stashEffect: index,
+        const base = revisionId((await runGit(checkout, ['rev-parse', `${oid}^1`])).trim());
+        return { args: ['switch', '--no-recurse-submodules', '--no-overwrite-ignore', '-c', name, base],
+            stashRestore: [...args, 'apply', '--index', oid], stashDrop: [...args, 'drop', target], stashEffect: index,
             confirmation: `${exact}: Create and check out ${name} at the stash base, restore the index and files, and remove the saved stash on success?` };
     }
     const pop = action === 'stash-pop';
-    return { args: [...args, pop ? 'pop' : 'drop', ...(pop && restoreIndex ? ['--index'] : []), target], stashEffect: index,
+    return { args: pop ? restore : [...args, 'drop', target], ...(pop && { stashDrop: [...args, 'drop', target] }), stashEffect: index,
         confirmation: `${exact}: ${pop ? 'Restore the changes and remove the saved stash on success' : 'Remove the saved stash without restoring it'}?` };
 }
 

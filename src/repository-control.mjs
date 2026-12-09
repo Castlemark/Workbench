@@ -76,6 +76,7 @@ export function createRepositoryControl(projectRoot, reportError) {
             }
             const current = await revisionContext();
             const history = await historyIdentity(current);
+            const stashes = history.stashes.filter(stash => stash.oid === id);
             const annotationsOnly = input.view === 'annotations';
             const [details, refOutput, headAncestry] = await Promise.all([
                 annotationsOnly ? null : readRevisionDetails(current.checkout, id),
@@ -97,12 +98,13 @@ export function createRepositoryControl(projectRoot, reportError) {
                     tag: { name: tagName, tagger, date, message: tagMessage }
                 } : {}) });
             }
+            const stashChanges = stashes.length ? await readStashChanges(current.checkout, id) : [];
             const after = await revisionContext();
             requireValue(after.checkout === current.checkout && after.commonDirectory === current.commonDirectory
                 && (await historyIdentity(after)).version === history.version,
                 'History changed while reading the revision. Refresh and retry.', 'STALE_REPOSITORY');
             return { checkout: current.checkout, ...details, ...(annotationsOnly ? {} : { headAncestry }),
-                refs, stashes: history.stashes.filter(stash => stash.oid === id) };
+                refs, stashes, stashChanges };
         },
         async revisionContent(input) {
             requireValue(input && Object.keys(input).length === 2, 'Select a revision and file.');
@@ -495,7 +497,7 @@ export function createRepositoryControl(projectRoot, reportError) {
                         ? ['rm', '--cached', '-f', '--ignore-unmatch', '--pathspec-from-file=-', '--pathspec-file-nul']
                         : ['reset', '--quiet', 'HEAD', '--pathspec-from-file=-', '--pathspec-file-nul']);
             // The lease belongs to the Git process, not the HTTP request that returns this record.
-            void runGit(current.checkout, args, undefined, 120000, {
+            const run = args => runGit(current.checkout, args, undefined, 120000, {
                 // Stash push generates its own wildcard pathspec for untracked cleanup.
                 literalPathspecs: prepared.action !== 'stash-save',
                 input: prepared.plan || prepared.action === 'commit' ? undefined : `${prepared.paths.join('\0')}\0`,
@@ -503,7 +505,15 @@ export function createRepositoryControl(projectRoot, reportError) {
                     GIT_SEQUENCE_EDITOR: prepared.plan?.todo ? 'sh -c \'printf "%s" "$WORKBENCH_REBASE_TODO" > "$1"\' --' : 'false',
                     ...(prepared.plan?.todo && { WORKBENCH_REBASE_TODO: prepared.plan.todo }),
                     ...(prepared.plan && { GIT_NO_LAZY_FETCH: '1' }) }
-            }).then(async () => {
+            });
+            void run(args).then(async () => {
+                if (prepared.plan?.stashRestore) await run(prepared.plan.stashRestore);
+                if (prepared.plan?.stashDrop) {
+                    const observed = await readStashes(current.checkout);
+                    requireValue(JSON.stringify(observed) === JSON.stringify(current.stashes),
+                        'Files were restored, but the stash list changed. Workbench did not remove a stash.');
+                    await run(prepared.plan.stashDrop);
+                }
                 if (prepared.plan?.stashEffect !== undefined) {
                     await verifyStash(current.checkout, current.stashes, prepared.plan.stashEffect);
                 }
@@ -579,13 +589,22 @@ export function createRepositoryControl(projectRoot, reportError) {
         const names = await boundedGitText(checkout, ['diff-tree', '--root', '--no-ext-diff', '--no-textconv',
             '--no-commit-id', '--name-status', '-r', '-M', '-z', ...(parentIds.length ? [parentIds[0], id] : [id])],
         16 * 1024 * 1024, 'Changed-file listing');
-        const untracked = parentIds.length === 3 && (await readStashes(checkout)).some(stash => stash.oid === oid)
-            ? await boundedGitText(checkout, ['diff-tree', '--root', '--no-commit-id', '--name-status',
-                '-r', '-z', parentIds[2]], 16 * 1024 * 1024, 'Stashed untracked files') : '';
         return { checkout, commit: { id, parents: parentIds, subject, message,
             author: { name: authorName, email: authorEmail, date: authorDate },
             committer: { name: committerName, email: committerEmail, date: committerDate } },
-        files: [...changedFiles(names), ...changedFiles(untracked).map(file => ({ ...file, untrackedRevision: parentIds[2] }))] };
+        files: changedFiles(names) };
+    }
+
+    async function readStashChanges(checkout, oid) {
+        const [, base, index, untracked] = (await runGit(checkout, ['rev-list', '--parents', '-n', '1', oid])).trim().split(' ');
+        const groups = [{ label: 'Saved index', from: base, to: index }, ...(untracked
+            ? [{ label: 'Saved untracked files', from: 'root', to: untracked }] : [])];
+        return Promise.all(groups.map(async group => ({
+            ...group,
+            files: changedFiles(await boundedGitText(checkout, ['diff-tree', '--root', '--no-commit-id',
+                '--name-status', '-r', '-z', ...(group.from === 'root' ? [group.to] : [group.from, group.to])],
+            16 * 1024 * 1024, group.label))
+        })));
     }
 
     async function safeWorkingPath(checkout, filePath) {
