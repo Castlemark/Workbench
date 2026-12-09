@@ -1,7 +1,7 @@
 {
   "format": "workbench-dashboard",
   "version": 2,
-  "revision": 391,
+  "revision": 399,
   "items": [
     {
       "id": "6507286d-4dbe-4813-af45-c872ca1dee2e",
@@ -774,7 +774,7 @@
       "id": "50a1f0cb-1a0f-4a2b-9849-8dbb017b3682",
       "workflow": "feature",
       "title": "Add a Git control side panel",
-      "updatedAt": "2026-12-08T20:19:25.139Z",
+      "updatedAt": "2026-12-09T19:56:05.656Z",
       "context": "Show the repository tree and pending changes, and let users commit and push from the panel. Let users expand the panel to full screen. Show a git tree. The side panel should appear on the right when clicking on the branch on the header. I'd like the side panel to have the same UI/UX as https://github.com/mhutchie/vscode-git-graph, even though it's a vs code extension\n\n",
       "currentStepId": "implement",
       "history": [
@@ -819,14 +819,25 @@
           "nextStepId": "implement",
           "confirmedAt": "2026-12-08T20:09:42.979Z",
           "notes": "Completed exactly issues/04-browse-commit-graph.md; Status: resolved.\nBranch: git-side-panel\nImplementation: e269ab12e96beb524eeda83c82d8bf70af651386\nResolution: 98cbfcc9f03609d4148a69e8298a8bd4ebf4ab5c\n\nApproved reuse: promoted ticket 01's native renderer into shared production; proof now exercises it. No upstream code/assets or new dependencies.\nHistory uses authenticated 250-commit pages, versioned continuations, the existing 3-second refresh and 500ms mutation polling. No implicit network fetch or fixed history cutoff.\nSelection/scroll and loaded depth survive refresh where possible; stale pagination and missing selections are explained.\n\nVerification/evidence and limitations are recorded in ticket 04's Answer. All 20 renderer journeys passed; Node 472 passed, 2 failed, 3 skipped. Known unchanged preview failure reproduces alone; unrelated acquisition timing failure passes alone. Two-axis review against approved c06e949: Standards 0, Spec 0.\nNo installed-package or actual screen-reader certification.\n\nRemaining ready frontier: 05, 08, 09, 12, 13, 17. No other ticket started.\nNo temporary worktrees or cleanup pending. Only pre-existing dashboard state remains uncommitted and excluded. No push, PR or dashboard advancement."
+        },
+        {
+          "stepId": "implement",
+          "nextStepId": "implement",
+          "confirmedAt": "2026-12-09T15:23:44.455Z"
+        },
+        {
+          "stepId": "implement",
+          "nextStepId": "implement",
+          "confirmedAt": "2026-12-09T19:55:50.741Z",
+          "notes": "Fixed fullscreen file navigation closing the Git panel. The viewer already hides the dashboard, so navigation leaves the existing panel state intact instead of reopening it from the saved project preference. Explicit close and project-reopen behavior are unchanged.\n\nCommit: ac2141ec2c8f4aa4dd1b3bfddff0cee429fc0f4a. The regression reproduced before the fix; `npm run test:renderer -- git-panel git-history` passed afterward on desktop and side tab.\n\nTicket 07 remains `wontfix`. Ready frontier: 08, 09, 12, 13, 17. No new ticket started or dashboard progress changed."
         }
       ],
       "status": "awaiting-confirmation",
-      "messageId": "c477b082-9d39-4907-ab2c-096316580014",
+      "messageId": "d4576fe5-4408-43c9-968c-d530611e5d48",
       "error": null,
       "targetBranch": "main",
       "workflowBranch": "git-side-panel",
-      "sessionId": "b7dd2266-23df-4f7d-ba77-a64158705653",
+      "sessionId": "7b1ad234-17d4-44b8-bcc0-ae6cfd9313af",
       "trackerFolder": ".scratch/git-side-panel"
     }
   ]

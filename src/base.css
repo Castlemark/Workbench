@@ -17,7 +17,7 @@
     --gold: light-dark(#76500d, #f1d398);
     --lavender: light-dark(#6341a1, #c3b4fa);
     --orange: light-dark(#883f0c, #ff9a3d);
-    --focus-ring: light-dark(#174b9e, #9edbff);
+    --focus-color: var(--orange);
     --info: light-dark(#205690, #9dc8ff);
     --success: light-dark(#166243, #52e5ad);
     --danger: light-dark(#98283f, #e46b78);
@@ -38,6 +38,7 @@
 :root[data-appearance="system"] { color-scheme: light dark; }
 @media (forced-colors: active) {
     :root[data-appearance] { color-scheme: light dark; }
+    :root { --focus-color: Highlight; }
 }
 @media (forced-colors: none) {
     :root[data-contrast="high"] {
@@ -63,7 +64,6 @@
         --gold: light-dark(#654400, #ffe19a);
         --lavender: light-dark(#481e8b, #d9c3ff);
         --orange: light-dark(#713105, #ffc190);
-        --focus-ring: light-dark(#0037ad, #a6dbff);
         --info: light-dark(#104581, #b6d6ff);
         --success: var(--mint);
         --danger: light-dark(#84182e, #ffaaba);
@@ -192,7 +192,6 @@ header:has(#workflow-picker:not([hidden])) #project-button { flex: 0 1 auto; min
 .native-switch:has(> input:enabled) { cursor: pointer; }
 .native-switch:has(> input:enabled):hover { background: var(--surface-hover); }
 .native-switch:has(> input:disabled) { color: var(--muted); }
-.native-switch:has(> input:focus-visible) { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .native-switch > input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 0; opacity: 0; cursor: inherit; }
 .native-switch-track {
     --switch-thumb: 12px; --switch-inset: 4px;
@@ -481,8 +480,7 @@ input, textarea, select { width: 100%; background: var(--canvas); color: var(--t
     }
     select option { gap: 12px; padding: 6px 9px; border-radius: 6px; }
     select option:checked { background: color-mix(in srgb, var(--accent, var(--pink)) 14%, transparent); }
-    select option:enabled:hover, select option:focus-visible { background: var(--option-hover); }
-    select option:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+    select option:enabled:hover { background: var(--option-hover); }
     select option::checkmark { order: 1; margin-inline-start: auto; color: var(--accent, var(--pink)); }
     select > .select-button { all: unset; display: flex; align-items: center; min-width: 0; }
     selectedcontent { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
@@ -500,7 +498,17 @@ input, textarea, select { width: 100%; background: var(--canvas); color: var(--t
 textarea { resize: vertical; }
 button { font: inherit; color: inherit; cursor: pointer; }
 button:disabled { cursor: not-allowed; }
-:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: 4px; }
+:focus-visible,
+.chat-composer:focus-within,
+.native-switch:has(> input:focus-visible),
+.ticket-graph-frame:has(> .ticket-graph-viewport:focus-visible),
+#chat-info-button:focus-visible .chat-info-pill {
+    outline: 1px solid var(--focus-color);
+    outline-offset: -1px;
+}
+:is(.chat-composer textarea, .native-switch > input, .ticket-graph-frame > .ticket-graph-viewport, #chat-info-button):focus-visible {
+    outline: none;
+}
 .primary { background: var(--pink); color: var(--text-on-accent); border: none; border-radius: 7px; padding: 12px 16px; font-weight: 700; font-size: 12px; margin-top: 16px; }
 .primary:disabled { opacity: .5; }
 .quiet { background: transparent; border: 1px solid var(--button-border); padding: 8px 12px; border-radius: 7px; font-size: 12px; }

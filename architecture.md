@@ -52,6 +52,14 @@ subscription that finishes opening after closure is still removed. The
 side-tab presence connection stays separate so it can track tab lifetime
 across project switches.
 
+### Keyboard focus
+
+Workbench uses one 1 px inset focus outline, including on the chat composer.
+It uses the theme's orange palette rather than the workflow accent, and the
+system highlight color in forced-colors mode. For compound controls such as
+the composer text field and custom switches, draw the indicator on the visible
+container instead of duplicating it on the underlying input.
+
 Desktop computer use Settings reuses the [.NET prerequisite decision
 lifecycle](src/prerequisite-download.mjs) and [progress card](src/download-card.mjs)
 without attaching a chat session. Both surfaces can acquire the pinned Windows

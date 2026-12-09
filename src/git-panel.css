@@ -131,7 +131,7 @@
     color: inherit; text-align: start;
 }
 .git-tree :is(summary, button):hover { background: var(--surface-hover); }
-.git-tree button[aria-current="true"] { background: color-mix(in srgb, var(--focus-ring) 25%, var(--surface)); }
+.git-tree button[aria-current="true"] { background: color-mix(in srgb, var(--info) 25%, var(--surface)); }
 .git-tree-icon { flex: none; width: 18px; height: 18px; }
 .git-tree-name { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .git-tree-file-status, .git-tree-directory-status { flex: none; margin-inline-start: auto; color: var(--git-status-color, var(--gold)); }
@@ -286,7 +286,7 @@
     #dashboard[data-git-expanded] .git-column-resize::after {
         content: ''; display: block; width: 1px; height: 100%; margin: auto; background: var(--line);
     }
-    #dashboard[data-git-expanded] .git-column-resize:is(:hover, :focus-visible)::after { width: 3px; background: var(--focus-ring); }
+    #dashboard[data-git-expanded] .git-column-resize:hover::after { width: 3px; background: var(--info); }
 }
 .git-history-canvas { position: relative; }
 .git-history-canvas > svg { position: absolute; inset: 0; z-index: 1; pointer-events: none; }

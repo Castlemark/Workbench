@@ -2217,6 +2217,41 @@ async function checkAppearance(contents) {
     await contents.executeJavaScript(`Array.from(document.querySelectorAll('button')).find(button => button.textContent === 'Open chat').click()`);
     await until(`document.querySelector('#chat-log .chat-tool.running > summary')?.textContent.includes('Color fixture: running')
         && document.querySelector('#chat-log .chat-group[data-kind="edit"]') && document.querySelector('#chat-log .chat-pair-group')`);
+    for (const [scheme, forced, color] of [
+        ['dark', 'none', 'rgb(255, 154, 61)'],
+        ['light', 'none', 'rgb(136, 63, 12)'],
+        ['dark', 'active', null]
+    ]) {
+        await media(scheme, forced);
+        const focus = await contents.executeJavaScript(`(() => {
+            Object.assign(document.documentElement.dataset, { appearance: ${JSON.stringify(scheme)}, contrast: 'system' });
+            const draft = document.querySelector('.chat-composer textarea');
+            const composer = draft.closest('.chat-composer');
+            const summary = document.querySelector('#chat-log .chat-tool > summary');
+            const outline = node => {
+                const { outlineWidth, outlineStyle, outlineColor, outlineOffset } = getComputedStyle(node);
+                return [outlineWidth, outlineStyle, outlineColor, outlineOffset];
+            };
+            draft.focus();
+            const composerFocus = outline(composer);
+            const draftOutline = outline(draft)[1];
+            summary.focus();
+            const probe = document.createElement('span');
+            probe.style.cssText = 'color: Highlight; forced-color-adjust: none';
+            document.body.append(probe);
+            const systemHighlight = getComputedStyle(probe).color;
+            probe.remove();
+            return { composerFocus, draftOutline, controlFocus: outline(summary), composerBlur: outline(composer)[1], systemHighlight };
+        })()`);
+        assert.equal(focus.draftOutline, 'none', 'The draft does not get a second focus outline');
+        assert.equal(focus.composerBlur, 'none', 'The composer indicator clears when focus leaves');
+        assert.deepEqual(focus.controlFocus, focus.composerFocus, 'The composer and keyboard controls share one focus indicator');
+        const [width, style, ink, offset] = focus.controlFocus;
+        assert.equal(style, 'solid');
+        assert.ok(parseFloat(width) > 0 && parseFloat(width) <= 1, `Expected a thin focus outline, got ${width}`);
+        assert.equal(parseFloat(offset), -parseFloat(width));
+        assert.equal(ink, color ?? focus.systemHighlight);
+    }
     for (const [scheme, contrast, forced] of [['dark', 'system', 'none'], ['light', 'system', 'none'],
         ['dark', 'high', 'none'], ['light', 'high', 'none'], ['dark', 'high', 'active'], ['light', 'high', 'active']]) {
         await media(forced === 'active' ? (scheme === 'dark' ? 'light' : 'dark') : scheme, forced);
