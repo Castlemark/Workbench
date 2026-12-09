@@ -288,8 +288,8 @@ export async function runFilesPreview(desktopWindow) {
                 box: box.toJSON(), title: title.toJSON(), close: close.toJSON() };
         })()`);
         assert.ok(editorButtonLayout.heading && editorButtonLayout.betweenTitleAndClose && editorButtonLayout.square
-            && editorButtonLayout.label === 'Open in editor' && editorButtonLayout.icon === '#git-external-open-icon'
-            && editorButtonLayout.aligned, `Open in editor uses the shared icon in the preview header: ${JSON.stringify(editorButtonLayout)}`);
+            && editorButtonLayout.label === 'Open in default application' && editorButtonLayout.icon === '#git-external-open-icon'
+            && editorButtonLayout.aligned, `Open in default application uses the shared icon in the preview header: ${JSON.stringify(editorButtonLayout)}`);
         await fixture.evaluate(`document.querySelector('#git-file-open').click()`);
         await fixture.waitForOpen('readme.md');
         await fixture.until(`document.querySelector('#git-file-status').textContent.includes('Opened')`);

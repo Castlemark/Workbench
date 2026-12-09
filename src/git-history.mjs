@@ -63,7 +63,7 @@ export function installGitHistory(request, { onPreview } = {}) {
         }
         const open = document.createElement('button');
         open.type = 'button';
-        open.textContent = 'Open current file';
+        open.textContent = 'Open in default application';
         open.addEventListener('click', () => {
             const id = detailGeneration;
             const expectedCheckout = checkout;
@@ -127,10 +127,12 @@ export function installGitHistory(request, { onPreview } = {}) {
             const feedback = document.createElement('p');
             feedback.id = 'git-revision-feedback';
             feedback.setAttribute('role', 'status');
+            const capability = document.createElement('p');
+            capability.textContent = 'Editor integration is unavailable. The default application may not be an editor.';
             const message = document.createElement('pre');
             appendMessage(message, result.commit.message);
             detail.append(message, copyButton(commit.id, 'Copy hash', 'hash', feedback),
-                copyButton(result.commit.subject, 'Copy subject', 'subject', feedback), feedback);
+                copyButton(result.commit.subject, 'Copy subject', 'subject', feedback), feedback, capability);
             const metadata = document.createElement('p');
             metadata.textContent = `Author: ${result.commit.author.name} <${result.commit.author.email}> ${result.commit.author.date}\n`
                 + `Committer: ${result.commit.committer.name} <${result.commit.committer.email}> ${result.commit.committer.date}\n`

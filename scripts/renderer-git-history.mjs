@@ -233,6 +233,9 @@ async function run(desktopWindow) {
         await until(`document.querySelector('#git-history [data-commit="${pendingCommit}"]')`);
         await evaluate(`document.querySelector('#git-history [data-commit="${pendingCommit}"]').click()`);
         await until(`document.querySelector('#git-revision-detail [data-revision-diff="pending.txt"]')`);
+        assert.ok(await evaluate(`document.querySelector('#git-revision-detail').textContent.includes('Editor integration is unavailable')`));
+        assert.ok(await evaluate(`Array.from(document.querySelectorAll('#git-revision-detail button'))
+            .some(button => button.textContent === 'Open in default application')`));
         assert.ok(await evaluate(`document.querySelector('#git-revision-detail a[href="https://example.com/details"]')`));
         assert.equal(await evaluate(`document.querySelectorAll('#git-revision-detail script, #git-revision-detail a[href*="user:pass"]').length`), 0);
         await evaluate(`Object.defineProperty(navigator, 'clipboard', { configurable: true,

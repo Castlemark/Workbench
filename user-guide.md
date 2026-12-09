@@ -226,17 +226,19 @@ working-tree status when a file has both, and marks conflicts with `!`.
 Select a file for a read-only preview, or select a filename in Staged or Unstaged to
 inspect that side's diff. A preview maximizes the panel and appears beside
 the current view; close it to restore the previous side-panel size. On narrow
-windows the preview replaces the current view until closed. **Open in editor**
-launches the selected file through the
-desktop host's default application; the side tab reports when that host action
-is unavailable. Clicking a changed filename opens its staged or unstaged diff;
+windows the preview replaces the current view until closed. **Open in default
+application** uses the desktop host's default application, which may not be an
+editor; the side tab reports when that host action is unavailable. Workbench
+does not currently provide a separate editor integration. Clicking a changed filename opens its staged or unstaged diff;
 the external-open icon opens the file in the default application.
 Previews are limited to 1 MiB and Git diffs to 2 MiB; binary, non-UTF-8,
 unavailable and oversized content reports an explicit message. File previews
 do not follow symbolic links.
 
 **History** shows commit relationships, HEAD, local and remote refs, tags and
-saved stashes. Select a row for its full commit ID, author and date; use the
+saved stashes. Select a row for its metadata, message, refs and changed files.
+Set a comparison base, then select another commit or compare with the index or
+working tree. Changed files open read-only revision content or diffs. Use the
 arrow keys, Home and End to navigate loaded commits. **Load older commits**
 adds 250 rows at a time without a fixed history cutoff. Scroll horizontally
 when the graph or ref labels exceed the panel width. Curved connections and
