@@ -1,7 +1,7 @@
 {
   "format": "workbench-dashboard",
   "version": 2,
-  "revision": 403,
+  "revision": 407,
   "items": [
     {
       "id": "6507286d-4dbe-4813-af45-c872ca1dee2e",
@@ -774,7 +774,7 @@
       "id": "50a1f0cb-1a0f-4a2b-9849-8dbb017b3682",
       "workflow": "feature",
       "title": "Add a Git control side panel",
-      "updatedAt": "2026-12-09T21:19:58.468Z",
+      "updatedAt": "2026-12-09T21:50:54.196Z",
       "context": "Show the repository tree and pending changes, and let users commit and push from the panel. Let users expand the panel to full screen. Show a git tree. The side panel should appear on the right when clicking on the branch on the header. I'd like the side panel to have the same UI/UX as https://github.com/mhutchie/vscode-git-graph, even though it's a vs code extension\n\n",
       "currentStepId": "implement",
       "history": [
@@ -836,10 +836,16 @@
           "nextStepId": "implement",
           "confirmedAt": "2026-12-09T21:19:38.410Z",
           "notes": "Ticket: .scratch/git-side-panel/issues/08-manage-branches.md\n\nTicket 08 is resolved. The user confirmed one-branch-at-a-time deletion and accepted that no external Git process mutates local refs during a Workbench branch action. This supersedes the open review questions about batch deletion and atomic protection against external local writers. Workbench still rechecks local targets under its lease, honors Git worktree safeguards, and uses an expected-tip lease for remote deletion. The Workbench lease does not exclude external processes.\n\nImplementation: `02fb5a4`, hardened in `5c000de`. Four focused real-Git HTTP tests and the desktop and side-tab Git panel and History journeys passed on that implementation. This turn changed only the spec and tracker.\n\nResolution commit: `5f8d2c282ca23b10de37d9c21cfeb9b16b0fd611` on `git-side-panel`. Ready frontier: 09, 12, 13, 17. No dashboard advancement, push, PR, or temporary worktree."
+        },
+        {
+          "stepId": "implement",
+          "nextStepId": "implement",
+          "confirmedAt": "2026-12-09T21:50:27.823Z",
+          "notes": "Ticket: .scratch/git-side-panel/issues/09-merge-and-recover-conflicts.md\nSpec: .scratch/git-side-panel/spec.md\nBranch: git-side-panel\nCommits: 294107a (implementation), e1f0834 (recovery confirmation and docs), 1dc0934d980baa35a27eb060601aa86eff83d275 (resolution).\nStatus: resolved. No other ticket started. Ready frontier: 10, 11, 12, 13, 17.\n\nAgreed: Extend the shared repository action flow and use pinned Git Graph as an interaction reference, not an implementation dependency. Recovery appears in Changes and reflects native Git state. Abort and Skip require target-specific confirmation. Rebase recovery remains out of scope for this ticket.\nGit constraints: No commit cannot stop a plain fast-forward. Squash stages changes for a separate commit. Squash and no-commit cherry-pick can conflict without native continuation markers; Workbench then shows the conflicted files without offering unsupported recovery commands.\n\nVerification: Three focused real-Git HTTP tests passed after review refinements. Git panel and History renderer suites passed on desktop and side tab. Full Node suite: 521 passed, 4 skipped. Evidence: ticket-09-git-graph-ux.md, ticket-09-node.log, and ticket-09-renderer.log under C:\\Users\\Marc\\.copilot\\session-state\\7b1ad234-17d4-44b8-bcc0-ae6cfd9313af\\files\\.\n\nNo temporary worktrees or cleanup pending. Dashboard and unrelated files were excluded; no push, PR, or dashboard advancement."
         }
       ],
       "status": "awaiting-confirmation",
-      "messageId": "0062315a-b7dc-499c-9432-b0901d4fa088",
+      "messageId": "430de3b1-8fad-42c4-9841-ca83abbafd62",
       "error": null,
       "targetBranch": "main",
       "workflowBranch": "git-side-panel",
