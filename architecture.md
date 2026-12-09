@@ -123,6 +123,8 @@ are invalidated when the checkout or observed repository state changes.
 Working-tree comparisons build an isolated temporary Git index and object
 directory, so staged deletions, additions and renames do not distort the
 working-tree result or modify the checkout's actual index and object store.
+Sparse-checkout entries that are not materialized use the real index as an
+explicitly labeled fallback instead of being reported as working-tree deletions.
 
 ## UI colors
 

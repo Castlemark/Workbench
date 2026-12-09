@@ -156,17 +156,34 @@ export function createRepositoryControl(projectRoot, reportError) {
                     ...(to === 'index' ? ['--cached', from] : to === 'working' ? [from] : [from, to])];
             async function readComparison(env) {
                 const additions = new Set();
+                let sparseFiles = [];
+                let sparsePaths = new Set();
                 if (to === 'working') {
-                    const [others, baseline, tracked] = await Promise.all([
-                        boundedGitText(current.checkout, ['ls-files', '--others', '--exclude-standard', '-z'],
-                            16 * 1024 * 1024, 'Comparison file listing', env),
+                    const [baseline, tracked, tagged] = await Promise.all([
                         boundedGitText(current.checkout, ['ls-files', '-z'], 16 * 1024 * 1024, 'Comparison file listing', env),
-                        boundedGitText(current.checkout, ['ls-files', '-z'], 16 * 1024 * 1024, 'Comparison file listing')
+                        boundedGitText(current.checkout, ['ls-files', '-z'], 16 * 1024 * 1024, 'Comparison file listing'),
+                        boundedGitText(current.checkout, ['ls-files', '-t', '-z'], 16 * 1024 * 1024, 'Comparison file listing')
                     ]);
-                    for (const file of others.split('\0')) if (file && !file.endsWith('/')) additions.add(file);
+                    sparsePaths = new Set(tagged.split('\0').filter(record => record.startsWith('S ')).map(record => record.slice(2)));
                     const baselinePaths = new Set(baseline.split('\0'));
+                    const sparseBaseline = [...sparsePaths].filter(file => baselinePaths.has(file));
+                    if (sparseBaseline.length) {
+                        await runGit(current.checkout, ['update-index', '--skip-worktree', '-z', '--stdin'],
+                            1024 * 1024, 15000, { env, input: `${sparseBaseline.join('\0')}\0` });
+                    }
+                    if (sparsePaths.size) {
+                        const sparseNames = await boundedGitText(current.checkout, ['diff', '--cached', '--no-ext-diff',
+                            '--no-textconv', '--no-color', '-M', from, '--name-status', '-z', '--'],
+                        16 * 1024 * 1024, 'Comparison file listing');
+                        sparseFiles = changedFiles(sparseNames).filter(file =>
+                            sparsePaths.has(file.path) || file.oldPath && sparsePaths.has(file.oldPath))
+                            .map(file => ({ ...file, source: 'sparse-index' }));
+                    }
+                    const others = await boundedGitText(current.checkout, ['ls-files', '--others', '--exclude-standard', '-z'],
+                        16 * 1024 * 1024, 'Comparison file listing', env);
+                    for (const file of others.split('\0')) if (file && !file.endsWith('/')) additions.add(file);
                     for (const file of new Set(tracked.split('\0').filter(Boolean))) {
-                        if (baselinePaths.has(file) || additions.has(file)) continue;
+                        if (baselinePaths.has(file) || additions.has(file) || sparsePaths.has(file)) continue;
                         repositoryFilePath(file, 'Select a valid comparison file.');
                         const parent = file.split('/').slice(0, -1).join('/');
                         if (parent) await safeWorkingPath(current.checkout, parent);
@@ -185,22 +202,27 @@ export function createRepositoryControl(projectRoot, reportError) {
                 }
                 const names = await boundedGitText(current.checkout, [...args, '--name-status', '-z', '--'],
                     16 * 1024 * 1024, 'Comparison file listing', env);
-                const files = changedFiles(names);
+                const sparseChangedPaths = new Set(sparseFiles.flatMap(file => [file.path, file.oldPath].filter(Boolean)));
+                const files = changedFiles(names).filter(file => !sparseChangedPaths.has(file.path)
+                    && !(file.oldPath && sparseChangedPaths.has(file.oldPath))).concat(sparseFiles);
                 if (!filePath) {
                     await assertUnchanged(current, 'Repository changed while comparing revisions. Refresh and retry.');
                     return { checkout: current.checkout, from, to, files };
                 }
                 const file = files.find(item => item.path === filePath);
                 requireValue(file, 'Select a changed file in this comparison.');
-                if (to === 'working') {
+                const sparse = sparseFiles.some(item => item.path === filePath);
+                if (to === 'working' && !sparse) {
                     await safeWorkingPath(current.checkout, filePath);
                     if (file.oldPath) await safeWorkingPath(current.checkout, file.oldPath);
                 }
-                const text = await boundedGitText(current.checkout, [...args, ...(from === 'root' ? ['-p'] : []),
-                    '--', ...(file.oldPath ? [file.oldPath] : []), filePath], 2 * 1024 * 1024, 'Diff', env);
+                const diffArgs = sparse ? ['diff', '--cached', '--no-ext-diff', '--no-textconv', '--no-color', '-M', from] : args;
+                const text = await boundedGitText(current.checkout, [...diffArgs, ...(from === 'root' ? ['-p'] : []),
+                    '--', ...(file.oldPath ? [file.oldPath] : []), filePath], 2 * 1024 * 1024, 'Diff', sparse ? undefined : env);
                 await assertUnchanged(current, 'Repository changed while comparing revisions. Refresh and retry.');
                 return { checkout: current.checkout, from, to, path: filePath,
-                    text, binary: /^Binary files .* differ$/m.test(text) || text.includes('GIT binary patch') };
+                    text, ...(sparse ? { source: 'sparse-index' } : {}),
+                    binary: /^Binary files .* differ$/m.test(text) || text.includes('GIT binary patch') };
             }
             if (to !== 'working') return readComparison();
             const directory = await mkdtemp(path.join(os.tmpdir(), 'workbench-git-comparison-'));

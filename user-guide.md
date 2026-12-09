@@ -238,8 +238,10 @@ do not follow symbolic links.
 **History** shows commit relationships, HEAD, local and remote refs, tags and
 saved stashes. Select a row for its metadata, message, refs and changed files.
 Set a comparison base, then select another commit or compare with the index or
-working tree. Changed files open read-only revision content or diffs. Use the
-arrow keys, Home and End to navigate loaded commits. **Load older commits**
+working tree. Changed files open read-only revision content or diffs.
+Sparse-checkout files absent from the working tree are labeled when their
+comparison uses index content instead. Use the arrow keys, Home and End to
+navigate loaded commits. **Load older commits**
 adds 250 rows at a time without a fixed history cutoff. Scroll horizontally
 when the graph or ref labels exceed the panel width. Curved connections and
 distinct lane colors make parallel histories easier to follow; topology remains

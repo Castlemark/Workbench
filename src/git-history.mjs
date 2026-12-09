@@ -97,7 +97,8 @@ export function installGitHistory(request, { onPreview } = {}) {
                 const button = document.createElement('button');
                 button.type = 'button';
                 button.dataset.comparisonDiff = file.path;
-                button.textContent = `${file.status}: ${file.oldPath ? `${file.oldPath} → ` : ''}${file.path}`;
+                button.textContent = `${file.status}: ${file.oldPath ? `${file.oldPath} → ` : ''}${file.path}`
+                    + (file.source === 'sparse-index' ? ' (sparse index)' : '');
                 button.addEventListener('click', () => onPreview?.(file.path, 'comparison', { from, to }));
                 item.append(button);
                 copyPaths(item, file, detail.querySelector('#git-revision-feedback'));

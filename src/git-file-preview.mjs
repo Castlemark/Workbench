@@ -40,9 +40,10 @@ export function installGitFilePreview(request, { onSelect, onClose } = {}) {
                 status.textContent = 'Checkout changed. Refresh the repository before inspecting files.';
                 return;
             }
-            status.textContent = '';
+            status.textContent = result.source === 'sparse-index'
+                ? 'Sparse-checkout file: showing index content because the working file is not materialized.' : '';
             if (result.binary) {
-                status.textContent = 'Binary diff; text content is not available.';
+                status.textContent = `${result.source === 'sparse-index' ? 'Sparse index content. ' : ''}Binary diff; text content is not available.`;
                 openButton.hidden = side !== 'comparison';
                 return;
             }

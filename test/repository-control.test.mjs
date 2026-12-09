@@ -248,6 +248,29 @@ test('working comparison preserves staged rename paths', async t => {
     assert.match(diff.text, /rename from before.txt/);
 });
 
+test('working comparison does not report sparse-checkout exclusions as deletions', async t => {
+    const { root, git, request } = await repositoryFixture(t);
+    await mkdir(path.join(root, 'included'));
+    await mkdir(path.join(root, 'omitted'));
+    await writeFile(path.join(root, 'included', 'a.txt'), 'a\n');
+    await writeFile(path.join(root, 'omitted', 'b.txt'), 'b\n');
+    await git('add', 'included', 'omitted');
+    await git('commit', '-qm', 'Initial');
+    const from = await git('rev-parse', 'HEAD');
+    await writeFile(path.join(root, 'omitted', 'b.txt'), 'updated\n');
+    await git('commit', '-qam', 'Update omitted file');
+    const tip = await git('rev-parse', 'HEAD');
+    await git('sparse-checkout', 'set', 'included');
+    const unchanged = await request(`repository/comparison?${new URLSearchParams({ from: tip, to: 'working' })}`);
+    assert.deepEqual(unchanged.files, []);
+    const query = { from, to: 'working' };
+    const result = await request(`repository/comparison?${new URLSearchParams(query)}`);
+    assert.deepEqual(result.files, [{ status: 'M', path: 'omitted/b.txt', source: 'sparse-index' }]);
+    const diff = await request(`repository/comparison?${new URLSearchParams({ ...query, path: 'omitted/b.txt' })}`);
+    assert.match(diff.text, /-b\n\+updated/);
+    assert.equal(diff.source, 'sparse-index');
+});
+
 test('revision endpoints reject unauthenticated, malformed and escaping requests', async t => {
     const { root, git, live, token } = await repositoryFixture(t);
     await writeFile(path.join(root, 'file.txt'), 'content\n');
