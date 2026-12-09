@@ -75,6 +75,20 @@ test('commit inspection returns the message and renamed files for a selected rev
     assert.deepEqual(detail.files, [{ status: 'R', oldPath: 'before.txt', path: 'after.txt' }]);
 });
 
+test('commit details can open without reading live repository state', async t => {
+    const { root, git, request } = await repositoryFixture(t);
+    await writeFile(path.join(root, 'file.txt'), 'committed\n');
+    await git('add', 'file.txt');
+    await git('commit', '-qm', 'Inspect this revision');
+    const oid = await git('rev-parse', 'HEAD');
+    const untracked = path.join(root, 'untracked.bin');
+    await writeFile(untracked, '');
+    await truncate(untracked, 64 * 1024 * 1024 + 1);
+    const detail = await request(`repository/revision?${new URLSearchParams({ oid })}`);
+    assert.equal(detail.commit.subject, 'Inspect this revision');
+    assert.deepEqual(detail.files, [{ status: 'A', path: 'file.txt' }]);
+});
+
 test('commit inspection lists merge changes relative to the first parent', async t => {
     const { root, git, request } = await repositoryFixture(t);
     await writeFile(path.join(root, 'base.txt'), 'base\n');

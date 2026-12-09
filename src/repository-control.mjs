@@ -64,21 +64,30 @@ export function createRepositoryControl(projectRoot, reportError) {
         async revision(input) {
             requireValue(input && Object.keys(input).length === 1, 'Select a valid commit.');
             revisionId(input.oid);
-            const current = await availableSnapshot('Repository revisions are unavailable.');
-            const history = await historyIdentity(current);
-            const metadata = await boundedGitText(current.checkout, ['show', '-s', '--no-show-signature', '--encoding=UTF-8',
-                '--format=%H%x00%P%x00%s%x00%B%x00%an%x00%ae%x00%aI%x00%cn%x00%ce%x00%cI%x00',
-                `${input.oid}^{commit}`], 8 * 1024 * 1024, 'Commit metadata');
+            const current = await revisionContext();
+            const [history, metadata] = await Promise.all([
+                historyIdentity(current),
+                boundedGitText(current.checkout, ['show', '-s', '--no-show-signature', '--encoding=UTF-8',
+                    '--format=%H%x00%P%x00%s%x00%B%x00%an%x00%ae%x00%aI%x00%cn%x00%ce%x00%cI%x00',
+                    `${input.oid}^{commit}`], 8 * 1024 * 1024, 'Commit metadata')
+            ]);
             const [id, parents, subject, message, authorName, authorEmail, authorDate,
                 committerName, committerEmail, committerDate] = metadata.split('\0');
             requireValue(id === input.oid && typeof message === 'string', 'Git returned incomplete commit metadata.');
             const parentIds = parents.split(' ').filter(Boolean);
-            const names = await boundedGitText(current.checkout, ['diff-tree', '--root', '--no-ext-diff', '--no-textconv', '--no-commit-id',
-                '--name-status', '-r', '-M', '-z', ...(parentIds.length ? [parentIds[0], input.oid] : [input.oid])],
-            16 * 1024 * 1024, 'Changed-file listing');
-            const refOutput = await boundedGitText(current.checkout, ['for-each-ref', '--contains', id,
-                '--format=%(refname)%00%(objecttype)%00%(tag)%00%(taggername)%00%(taggerdate:iso-strict)%00%(contents)%00',
-                'refs/heads', 'refs/remotes', 'refs/tags'], 8 * 1024 * 1024, 'Revision references');
+            const [names, refOutput, headAncestry] = await Promise.all([
+                boundedGitText(current.checkout, ['diff-tree', '--root', '--no-ext-diff', '--no-textconv',
+                    '--no-commit-id', '--name-status', '-r', '-M', '-z', ...(parentIds.length ? [parentIds[0], id] : [id])],
+                16 * 1024 * 1024, 'Changed-file listing'),
+                boundedGitText(current.checkout, ['for-each-ref', '--contains', id,
+                    '--format=%(refname)%00%(objecttype)%00%(tag)%00%(taggername)%00%(taggerdate:iso-strict)%00%(contents)%00',
+                    'refs/heads', 'refs/remotes', 'refs/tags'], 8 * 1024 * 1024, 'Revision references'),
+                id === current.head.oid || (current.head.oid ? runGit(current.checkout, ['merge-base', '--is-ancestor', id, current.head.oid])
+                    .then(() => true, error => {
+                        if (error.cause?.code !== 1) throw error;
+                        return history.shallow ? null : false;
+                    }) : false)
+            ]);
             const refFields = refOutput.split('\0');
             const refs = [];
             for (let index = 0; index + 5 < refFields.length; index += 6) {
@@ -87,19 +96,10 @@ export function createRepositoryControl(projectRoot, reportError) {
                     tag: { name: tagName, tagger, date, message: tagMessage }
                 } : {}) });
             }
-            let headAncestry = false;
-            if (current.head.oid) {
-                try {
-                    await runGit(current.checkout, ['merge-base', '--is-ancestor', id, current.head.oid]);
-                    headAncestry = true;
-                } catch (error) {
-                    if (error.cause?.code !== 1) throw error;
-                    if (history.shallow) headAncestry = null;
-                }
-            }
             const files = changedFiles(names);
-            await assertUnchanged(current, 'Repository changed while reading the revision. Refresh and retry.');
-            requireValue((await historyIdentity(await readSnapshot())).version === history.version,
+            const after = await revisionContext();
+            requireValue(after.checkout === current.checkout && after.commonDirectory === current.commonDirectory
+                && (await historyIdentity(after)).version === history.version,
                 'History changed while reading the revision. Refresh and retry.', 'STALE_REPOSITORY');
             return { checkout: current.checkout, commit: { id, parents: parentIds, subject, message,
                 author: { name: authorName, email: authorEmail, date: authorDate },
@@ -574,7 +574,7 @@ export function createRepositoryControl(projectRoot, reportError) {
         const version = createHash('sha256').update(JSON.stringify([current.checkout, current.head, refs, stashes, shallow])).digest('hex');
         return { version, refs, stashes, shallow: Boolean(shallow.trim()) };
     }
-    async function readSnapshot() {
+    async function discoverCheckout() {
         requireValue(projectRoot, 'Repository control needs an active project.', 'NOT_FOUND');
         const project = await realpath(projectRoot);
         let topLevel;
@@ -589,10 +589,33 @@ export function createRepositoryControl(projectRoot, reportError) {
             }
             throw error;
         }
-        const checkout = await realpath(topLevel.replace(/\r?\n$/, ''));
+        return { state: 'available', checkout: await realpath(topLevel.replace(/\r?\n$/, '')) };
+    }
+
+    function resolveGitDirectory(checkout, args) {
+        return runGit(checkout, args).then(value => realpath(value.replace(/\r?\n$/, '')));
+    }
+
+    async function revisionContext() {
+        const current = await discoverCheckout();
+        requireValue(current.state === 'available', current.message ?? 'Repository revisions are unavailable.');
+        const [commonDirectory, oid] = await Promise.all([
+            resolveGitDirectory(current.checkout, ['rev-parse', '--path-format=absolute', '--git-common-dir']),
+            runGit(current.checkout, ['rev-parse', '--verify', '--quiet', 'HEAD']).then(value => value.trim(), error => {
+                if (error.cause?.code === 1) return null;
+                throw error;
+            })
+        ]);
+        return { ...current, commonDirectory, head: { oid } };
+    }
+
+    async function readSnapshot() {
+        const current = await discoverCheckout();
+        if (current.state !== 'available') return current;
+        const { checkout } = current;
         const [commonDirectory, gitDirectory] = await Promise.all([
-            runGit(checkout, ['rev-parse', '--path-format=absolute', '--git-common-dir']).then(value => realpath(value.replace(/\r?\n$/, ''))),
-            runGit(checkout, ['rev-parse', '--absolute-git-dir']).then(value => realpath(value.replace(/\r?\n$/, '')))
+            resolveGitDirectory(checkout, ['rev-parse', '--path-format=absolute', '--git-common-dir']),
+            resolveGitDirectory(checkout, ['rev-parse', '--absolute-git-dir'])
         ]);
         const status = await runGit(checkout, ['status', '--porcelain=v2', '--branch', '-z', '--untracked-files=no']);
         const records = status.split('\0');
