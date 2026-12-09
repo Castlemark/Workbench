@@ -107,13 +107,13 @@ export function installGitPanel(request, { onError }) {
             .catch(error => onError(new Error(`Could not save Git panel visibility: ${error.message}`, { cause: error })));
     }
 
-    function close({ focus = true, remember = true } = {}) {
-        if (remember) saveVisibility(false);
+    function close() {
+        saveVisibility(false);
         session++;
         reads.invalidate();
         history.close();
         fileBrowser.close();
-        layout.close({ focus });
+        layout.close();
     }
 
     function open({ focus = true, remember = true } = {}) {
@@ -142,7 +142,6 @@ export function installGitPanel(request, { onError }) {
         else close();
     });
     refresh.addEventListener('click', () => { shineBranch(); void reads.refresh(); });
-    document.addEventListener('workbench:navigate', () => close({ focus: false, remember: false }));
     return {
         refreshBackground: () => { void reads.refresh({ background: true }); },
         restoreVisibility(opened, supported) {

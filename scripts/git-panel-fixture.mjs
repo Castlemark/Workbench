@@ -55,6 +55,7 @@ export async function createGitPanelFixture(desktopWindow, { width = 1400, heigh
     };
 
     const board = {
+        getProjectAttachment: async () => ({ bytes: Buffer.from('Fullscreen fixture\n'), mimeType: 'text/plain' }),
         getRepositoryHistory: async () => ({
             checkout: fixture.response.checkout,
             version: 'fixture-history',

@@ -157,7 +157,8 @@ The button stays highlighted while the panel is open and shines when the branch
 changes or you refresh Git, unless reduced motion is enabled.
 Workbench remembers whether the Git panel is open per project and restores it
 in side-panel mode when the project is reopened. Maximization and panel contents
-are not restored.
+are not restored when reopening the project. Returning from a fullscreen file
+in the same tab keeps the Git panel open if it was already open.
 When maximized on a wide window, Changes occupies a left column and History
 fills the remaining space. Narrow windows keep the stacked layout.
 When files have uncommitted changes, History shows a working-tree row linked to

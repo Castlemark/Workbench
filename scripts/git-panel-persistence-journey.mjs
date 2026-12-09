@@ -27,11 +27,22 @@ export async function runPersistenceLifecycle(desktopWindow) {
             && document.activeElement.id !== 'git-heading'`),
         'Restoring Git opens in side mode without stealing focus');
         assert.equal(fixture.savedGitPanelOpen, true, 'Restoring does not overwrite the saved preference');
-        await fixture.evaluate(`document.dispatchEvent(new Event('workbench:navigate'))`);
-        assert.equal(fixture.savedGitPanelOpen, true, 'Project navigation does not save a panel close');
-        await fixture.reload();
-        await fixture.until(`!document.querySelector('#git-panel').hidden
-            && document.querySelector('#git-checkout').textContent === ${JSON.stringify(fixture.root)}`);
+        await fixture.evaluate(`(() => {
+            const link = document.createElement('a');
+            link.href = '/ticket.html#file=fixture.txt';
+            link.textContent = 'fixture.txt';
+            document.querySelector('#dashboard').append(link);
+            link.click();
+        })()`);
+        await fixture.until(`document.querySelector('#document-view').checkVisibility()
+            && document.querySelector('#ticket-contents').textContent.includes('Fullscreen fixture')`);
+        assert.equal(await fixture.evaluate(`document.querySelector('#git-panel').checkVisibility()`), false,
+            'The Git panel does not cover the fullscreen file');
+        await fixture.evaluate(`document.querySelector('#document-back').click()`);
+        await fixture.until(`location.pathname === '/' && !document.querySelector('#dashboard').hidden`);
+        assert.equal(await fixture.evaluate(`document.querySelector('#git-panel').checkVisibility()`), true,
+            'Returning from a fullscreen file keeps the Git panel open');
+        assert.equal(fixture.savedGitPanelOpen, true, 'Document navigation does not save a panel close');
         await fixture.evaluate(`document.querySelector('#git-close').click()`);
         await fixture.waitForVisibility(false);
         assert.equal(fixture.savedGitPanelOpen, false, 'Closing Git saves the project preference');
