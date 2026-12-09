@@ -217,18 +217,41 @@ export function installGitHistory(request) {
             }
         }
     }
+    async function loadAnnotations(oid, container, feedback, isCurrent) {
+        try {
+            const result = await request(`repository/revision?${new URLSearchParams({ oid, view: 'annotations' })}`);
+            if (!isCurrent()) return;
+            if (result.checkout !== checkout) throw new Error('Checkout changed. Refresh and retry.');
+            for (const { tag } of result.refs) {
+                if (!tag) continue;
+                const item = document.createElement('p');
+                appendMessage(item, `Tagger: ${tag.tagger} ${tag.date}\n${tag.message}`);
+                container.append(item);
+            }
+            for (const stash of result.stashes) {
+                const item = document.createElement('p');
+                item.textContent = `${stash.name}: ${stash.subject}`;
+                item.append(copyButton(stash.name, 'Copy stash name', 'stash', feedback));
+                container.append(item);
+            }
+        } catch (error) {
+            if (isCurrent()) container.textContent = `Cannot load tag or stash details: ${error.message}`;
+        }
+    }
+
     async function inspect(commit, { preserve = false } = {}) {
         if (!detail) return;
         closeFilePreview();
         if (!preserve) activeComparison = undefined;
         const id = ++detailGeneration;
         const expectedCheckout = checkout;
+        const isCurrent = () => id === detailGeneration && checkout === expectedCheckout;
         if (!preserve) detail.textContent = 'Loading revision...';
         expandedCommit = commit.id;
         graph.showDetail(commit.id);
         try {
-            const result = await request(`repository/revision?${new URLSearchParams({ oid: commit.id })}`);
-            if (id !== detailGeneration || checkout !== expectedCheckout) return;
+            const result = await request(`repository/revision?${new URLSearchParams({ oid: commit.id, view: 'details' })}`);
+            if (!isCurrent()) return;
             if (result.checkout !== expectedCheckout) throw new Error('Checkout changed. Refresh and retry.');
             const feedback = document.createElement('p');
             feedback.id = 'git-revision-feedback';
@@ -285,18 +308,9 @@ export function installGitHistory(request) {
             }
             commitDetails.append(metadata, message, copyButton(commit.id, 'Copy hash', 'hash', feedback),
                 copyButton(result.commit.subject, 'Copy subject', 'subject', feedback));
-            for (const ref of result.refs) {
-                if (!ref.tag) continue;
-                const item = document.createElement('p');
-                appendMessage(item, `Tagger: ${ref.tag.tagger} ${ref.tag.date}\n${ref.tag.message}`);
-                commitDetails.append(item);
-            }
-            for (const stash of result.stashes) {
-                const item = document.createElement('p');
-                item.textContent = `${stash.name}: ${stash.subject}`;
-                item.append(copyButton(stash.name, 'Copy stash name', 'stash', feedback));
-                commitDetails.append(item);
-            }
+            const annotations = document.createElement('div');
+            annotations.setAttribute('aria-live', 'polite');
+            commitDetails.append(annotations);
             const files = document.createElement('ul');
             files.className = 'git-file-list git-revision-files';
             for (const file of result.files) {
@@ -307,6 +321,7 @@ export function installGitHistory(request) {
             fileDetails.append(files, comparison, feedback);
             detail.replaceChildren(columns);
             restartSurfaceReveal(detail, { fade: true });
+            void loadAnnotations(commit.id, annotations, feedback, isCurrent);
             if (activeComparison) void compare(activeComparison, comparison);
         } catch (error) {
             if (id === detailGeneration && checkout === expectedCheckout) detail.textContent = `Cannot inspect revision: ${error.message}`;

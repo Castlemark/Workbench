@@ -62,31 +62,28 @@ export function createRepositoryControl(projectRoot, reportError) {
     const preparations = new Map();
     const control = {
         async revision(input) {
-            requireValue(input && Object.keys(input).length === 1, 'Select a valid commit.');
-            revisionId(input.oid);
+            requireValue(input && Object.keys(input).every(key => ['oid', 'view'].includes(key))
+                && [undefined, 'details', 'annotations'].includes(input.view), 'Select a valid commit view.');
+            const id = revisionId(input.oid);
+            if (input.view === 'details') {
+                const current = await discoverCheckout();
+                requireValue(current.state === 'available', current.message ?? 'Repository revisions are unavailable.');
+                return readRevisionDetails(current.checkout, id);
+            }
             const current = await revisionContext();
-            const [history, metadata] = await Promise.all([
-                historyIdentity(current),
-                boundedGitText(current.checkout, ['show', '-s', '--no-show-signature', '--encoding=UTF-8',
-                    '--format=%H%x00%P%x00%s%x00%B%x00%an%x00%ae%x00%aI%x00%cn%x00%ce%x00%cI%x00',
-                    `${input.oid}^{commit}`], 8 * 1024 * 1024, 'Commit metadata')
-            ]);
-            const [id, parents, subject, message, authorName, authorEmail, authorDate,
-                committerName, committerEmail, committerDate] = metadata.split('\0');
-            requireValue(id === input.oid && typeof message === 'string', 'Git returned incomplete commit metadata.');
-            const parentIds = parents.split(' ').filter(Boolean);
-            const [names, refOutput, headAncestry] = await Promise.all([
-                boundedGitText(current.checkout, ['diff-tree', '--root', '--no-ext-diff', '--no-textconv',
-                    '--no-commit-id', '--name-status', '-r', '-M', '-z', ...(parentIds.length ? [parentIds[0], id] : [id])],
-                16 * 1024 * 1024, 'Changed-file listing'),
+            const history = await historyIdentity(current);
+            const annotationsOnly = input.view === 'annotations';
+            const [details, refOutput, headAncestry] = await Promise.all([
+                annotationsOnly ? null : readRevisionDetails(current.checkout, id),
                 boundedGitText(current.checkout, ['for-each-ref', '--contains', id,
                     '--format=%(refname)%00%(objecttype)%00%(tag)%00%(taggername)%00%(taggerdate:iso-strict)%00%(contents)%00',
-                    'refs/heads', 'refs/remotes', 'refs/tags'], 8 * 1024 * 1024, 'Revision references'),
-                id === current.head.oid || (current.head.oid ? runGit(current.checkout, ['merge-base', '--is-ancestor', id, current.head.oid])
+                    ...(annotationsOnly ? ['refs/tags'] : ['refs/heads', 'refs/remotes', 'refs/tags'])],
+                8 * 1024 * 1024, 'Revision references'),
+                !annotationsOnly && (id === current.head.oid || (current.head.oid ? runGit(current.checkout, ['merge-base', '--is-ancestor', id, current.head.oid])
                     .then(() => true, error => {
                         if (error.cause?.code !== 1) throw error;
                         return history.shallow ? null : false;
-                    }) : false)
+                    }) : false))
             ]);
             const refFields = refOutput.split('\0');
             const refs = [];
@@ -96,15 +93,12 @@ export function createRepositoryControl(projectRoot, reportError) {
                     tag: { name: tagName, tagger, date, message: tagMessage }
                 } : {}) });
             }
-            const files = changedFiles(names);
             const after = await revisionContext();
             requireValue(after.checkout === current.checkout && after.commonDirectory === current.commonDirectory
                 && (await historyIdentity(after)).version === history.version,
                 'History changed while reading the revision. Refresh and retry.', 'STALE_REPOSITORY');
-            return { checkout: current.checkout, commit: { id, parents: parentIds, subject, message,
-                author: { name: authorName, email: authorEmail, date: authorDate },
-                committer: { name: committerName, email: committerEmail, date: committerDate } },
-            headAncestry, refs, stashes: history.stashes.filter(stash => stash.oid === id), files };
+            return { checkout: current.checkout, ...details, ...(annotationsOnly ? {} : { headAncestry }),
+                refs, stashes: history.stashes.filter(stash => stash.oid === id) };
         },
         async revisionContent(input) {
             requireValue(input && Object.keys(input).length === 2, 'Select a revision and file.');
@@ -511,6 +505,23 @@ export function createRepositoryControl(projectRoot, reportError) {
         const current = await readSnapshot();
         requireValue(current.state === 'available', current.message ?? message);
         return current;
+    }
+
+    async function readRevisionDetails(checkout, oid) {
+        const metadata = await boundedGitText(checkout, ['show', '-s', '--no-show-signature', '--encoding=UTF-8',
+            '--format=%H%x00%P%x00%s%x00%B%x00%an%x00%ae%x00%aI%x00%cn%x00%ce%x00%cI%x00',
+            `${oid}^{commit}`], 8 * 1024 * 1024, 'Commit metadata');
+        const [id, parents, subject, message, authorName, authorEmail, authorDate,
+            committerName, committerEmail, committerDate] = metadata.split('\0');
+        requireValue(id === oid && typeof message === 'string', 'Git returned incomplete commit metadata.');
+        const parentIds = parents.split(' ').filter(Boolean);
+        const names = await boundedGitText(checkout, ['diff-tree', '--root', '--no-ext-diff', '--no-textconv',
+            '--no-commit-id', '--name-status', '-r', '-M', '-z', ...(parentIds.length ? [parentIds[0], id] : [id])],
+        16 * 1024 * 1024, 'Changed-file listing');
+        return { checkout, commit: { id, parents: parentIds, subject, message,
+            author: { name: authorName, email: authorEmail, date: authorDate },
+            committer: { name: committerName, email: committerEmail, date: committerDate } },
+        files: changedFiles(names) };
     }
 
     async function safeWorkingPath(checkout, filePath) {

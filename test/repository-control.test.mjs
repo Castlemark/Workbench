@@ -73,6 +73,8 @@ test('commit inspection returns the message and renamed files for a selected rev
     assert.equal(detail.commit.subject, 'Rename file');
     assert.match(detail.commit.message, /Detailed message/);
     assert.deepEqual(detail.files, [{ status: 'R', oldPath: 'before.txt', path: 'after.txt' }]);
+    const firstPaint = await request(`repository/revision?oid=${oid}&view=details`);
+    assert.deepEqual(firstPaint, { checkout: detail.checkout, commit: detail.commit, files: detail.files });
 });
 
 test('commit details can open without reading live repository state', async t => {

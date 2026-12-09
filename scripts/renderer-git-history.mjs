@@ -168,7 +168,24 @@ async function run(desktopWindow) {
         await until(`!document.querySelector('#project-branch').hidden`);
         await evaluate(`document.querySelector('#project-branch').click()`);
         await until(`document.querySelector('#git-history-status').textContent.includes('250 commits loaded')`);
+        await evaluate(`(() => {
+            const fetchOriginal = window.fetch;
+            window.fetch = async (url, ...args) => {
+                const query = new URL(url, location.href);
+                if (query.pathname === '/api/repository/revision' && query.searchParams.get('view') === 'annotations'
+                    && query.searchParams.get('oid') === '${merge}') {
+                    await new Promise(resolve => { window.releaseAnnotations = resolve; });
+                }
+                return fetchOriginal(url, ...args);
+            };
+            window.restoreFetch = () => { window.fetch = fetchOriginal; };
+        })()`);
         await evaluate(`document.querySelector('#git-history [data-commit="${merge}"]').click()`);
+        await until(`typeof window.releaseAnnotations === 'function'
+            && document.querySelector('.git-revision-message')?.textContent.includes('Merge work')
+            && document.querySelector('.git-revision-files')`);
+        assert.equal(await evaluate(`document.querySelector('#git-revision-detail').textContent.includes('First version')`), false);
+        await evaluate(`window.restoreFetch(); window.releaseAnnotations();`);
         await until(`document.querySelector('#git-revision-detail')?.textContent.includes('First version')`);
         assert.ok(await evaluate(`document.querySelector('#git-revision-detail').textContent.includes('Merge work')`),
             'Selecting a graph commit shows its message and annotated tag');

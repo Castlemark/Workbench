@@ -481,9 +481,12 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
                 } } : {})
             };
             const queryReads = board ? {
-                '/api/repository/revision': () => board.getRepositoryRevision({
-                    oid: parameter('oid', 'Provide exactly one commit identifier.')
-                }),
+                '/api/repository/revision': () => {
+                    requireValue(url.searchParams.getAll('oid').length === 1
+                        && [...url.searchParams.keys()].every(key => ['oid', 'view'].includes(key)
+                            && url.searchParams.getAll(key).length === 1), 'Unsupported revision parameters.');
+                    return board.getRepositoryRevision(Object.fromEntries(url.searchParams));
+                },
                 '/api/repository/revision-content': () => {
                     requireValue([...url.searchParams.keys()].every(key => ['oid', 'path'].includes(key)
                         && url.searchParams.getAll(key).length === 1), 'Unsupported revision content parameters.');
