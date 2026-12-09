@@ -392,26 +392,51 @@ dialog.neutral-dialog.new-work-dialog { max-width: 900px; max-height: calc(100dv
 @keyframes surface-dismiss {
     to { opacity: 0; transform: var(--surface-hidden-transform); }
 }
-:is(.surface-reveal, dialog.chat-dialog) {
-    --surface-hidden-transform: translateY(6px) scale(.98);
+:is(.surface-reveal, dialog, [popover]) {
+    --surface-hidden-transform: translateY(var(--picker-popover-offset, 6px)) scale(.98);
     --surface-reveal-duration: 250ms;
     --surface-reveal-easing: ease-out;
     --surface-dismiss-easing: ease-in;
     transform-origin: top center;
 }
-.surface-reveal.surface-fade { --surface-hidden-transform: none; }
+.surface-fade { --surface-hidden-transform: none; }
 @container workbench-motion style(--motion: full) {
-    .surface-reveal { animation: surface-reveal var(--surface-reveal-duration) var(--surface-reveal-easing) both; }
+    .surface-reveal:not(dialog, [popover]) { animation: surface-reveal var(--surface-reveal-duration) var(--surface-reveal-easing) both; }
     :is(.surface-reveal, dialog.chat-dialog[data-presentation="inline"][open])[data-leaving] { animation: surface-dismiss var(--fold-duration) var(--surface-dismiss-easing) both; }
     .project-chevron { transition: rotate var(--fold-duration) var(--fold-easing); }
-    .picker-popover {
+    :is(dialog:not(#document-overlay, [data-presentation="inline"]), [popover]) {
+        --popup-duration: var(--fold-duration);
+        --popup-easing: var(--surface-dismiss-easing);
         opacity: 0;
-        transform: translateY(var(--picker-popover-offset, 4px));
-        transition: opacity .15s, transform .15s, overlay .15s allow-discrete, display .15s allow-discrete;
+        transform: var(--surface-hidden-transform);
+        transition: opacity var(--popup-duration) var(--popup-easing),
+            transform var(--popup-duration) var(--popup-easing),
+            display var(--popup-duration) allow-discrete,
+            overlay var(--popup-duration) allow-discrete;
     }
-    .picker-popover:popover-open { opacity: 1; transform: none; }
+    :is(dialog[open]:not(#document-overlay, [data-presentation="inline"]):modal, :popover-open) {
+        --popup-duration: var(--surface-reveal-duration);
+        --popup-easing: var(--surface-reveal-easing);
+        opacity: 1;
+        transform: none;
+    }
+    :is(dialog:not(#document-overlay, [data-presentation="inline"], [open]), [popover]:not(:popover-open)) { pointer-events: none; }
+    dialog:not(#document-overlay)::backdrop {
+        opacity: 0;
+        transition: opacity var(--fold-duration) var(--surface-dismiss-easing),
+            display var(--fold-duration) allow-discrete, overlay var(--fold-duration) allow-discrete;
+    }
+    dialog[open]:not(#document-overlay):modal::backdrop {
+        opacity: 1;
+        transition-duration: var(--surface-reveal-duration);
+        transition-timing-function: var(--surface-reveal-easing);
+    }
     @starting-style {
-        .picker-popover:popover-open { opacity: 0; transform: translateY(var(--picker-popover-offset, 4px)); }
+        :is(dialog[open]:not(#document-overlay, [data-presentation="inline"]):modal, :popover-open) {
+            opacity: 0;
+            transform: var(--surface-hidden-transform);
+        }
+        dialog[open]:not(#document-overlay):modal::backdrop { opacity: 0; }
     }
 }
 details > summary { cursor: pointer; font-size: 13px; font-weight: 600; list-style: none; }

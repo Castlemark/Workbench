@@ -75,9 +75,8 @@ export function installBranchActions({ runAction, canAct, hasCommit }) {
             }
         }
         if (!menu.matches(':popover-open')) menu.showPopover({ source: row });
-        const box = menu.getBoundingClientRect();
-        menu.style.left = `${Math.max(4, Math.min(x, innerWidth - box.width - 4))}px`;
-        menu.style.top = `${Math.max(4, Math.min(y, innerHeight - box.height - 4))}px`;
+        menu.style.left = `${Math.max(4, Math.min(x, innerWidth - menu.offsetWidth - 4))}px`;
+        menu.style.top = `${Math.max(4, Math.min(y, innerHeight - menu.offsetHeight - 4))}px`;
         menu.firstElementChild.focus({ preventScroll: true });
     }
 

@@ -399,6 +399,13 @@ active dialog or popover. Use the same approach for anchored overlays that
 must extend beyond a scrollable modal or popover: merely appending a fixed
 element to that surface can still clip it. Keep ownership, focus restoration,
 Escape handling and cleanup tied to the originating surface.
+Dismissible modal popups use native `closedby="any"` so backdrop clicks follow
+the same cancellation path as Escape. Fullscreen views and explicitly locked
+dialogs are not light-dismissed.
+Modal popups and native popovers share the top-layer reveal and dismissal
+transitions in [base.css](src/base.css), including backdrop fades for modals.
+Reduced motion skips the transitions; fullscreen views and inline chat are
+not popups.
 Dismissing or reanchoring a document preview
 invalidates both its pending content and any pending fullscreen open. The
 viewer keeps Back outside the document scroller. When opened from modal chat,

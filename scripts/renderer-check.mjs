@@ -2649,7 +2649,7 @@ async function checkLinkOpening(contents) {
         const dialog = document.querySelector('#link-error-dialog');
         const body = document.querySelector('#link-error-scroll');
         return body.scrollHeight > body.clientHeight
-            && getComputedStyle(dialog).animationName === 'surface-reveal'
+            && getComputedStyle(dialog).transitionProperty.includes('opacity')
             && getComputedStyle(dialog).maskImage === 'none';
     })()`);
     await contents.executeJavaScript(`(() => {
@@ -2712,7 +2712,7 @@ async function checkLinkOpening(contents) {
 
     await window.loadURL(new URL('/ticket.html#file=README.md&line=4&endLine=2', live.url).href);
     await until(`document.querySelector('#link-error-dialog').matches(':modal')
-        && getComputedStyle(document.querySelector('#link-error-dialog')).animationName === 'none'
+        && getComputedStyle(document.querySelector('#link-error-dialog')).transitionDuration === '0s'
         && document.querySelector('#link-error-title').textContent === 'Link format not supported'
         && document.querySelector('#link-issue-preview').checkVisibility()
         && document.querySelector('#link-open-issue').checkVisibility()`);
@@ -3050,8 +3050,16 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
                 wedgePointsToDraft: wedge.clipPath !== 'none' && parseFloat(wedge.bottom) < 0
                     && wedge.backgroundColor === style.backgroundColor && style.overflow === 'visible' };
         })()`));
-        contents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
-        contents.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' });
+        if (draft.startsWith('/')) {
+            contents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
+            contents.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' });
+        } else {
+            const { x, y } = await contents.executeJavaScript(`(() => {
+                const { left, top, width, height } = document.querySelector('#chat-title').getBoundingClientRect();
+                return { x: left + width / 2, y: top + height / 2 };
+            })()`);
+            await clickAt(x, y);
+        }
         await until(`!document.querySelector('#chat-skill-menu').checkVisibility() && document.querySelector('#chat-dialog').open`);
     }
     assert.deepEqual(autocompleteLayout, Array.from({ length: 2 }, () => ({
@@ -3060,7 +3068,7 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
     await contents.debugger.sendCommand('Emulation.setEmulatedMedia', {
         features: [{ name: 'prefers-reduced-motion', value: 'reduce' }]
     });
-    await contents.executeJavaScript(`document.querySelector('#chat-input').value = ''`);
+    await contents.executeJavaScript(`const input = document.querySelector('#chat-input'); input.value = ''; input.focus();`);
     await contents.insertText('/example');
     await until(`document.querySelector('#chat-skill-options li:last-child strong')?.textContent === '/example-11'`);
     assert.deepEqual(await contents.executeJavaScript(`(() => {

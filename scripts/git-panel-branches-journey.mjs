@@ -29,16 +29,57 @@ export async function runBranchManagement(desktopWindow) {
         await fixture.evaluate(`document.querySelector('[data-branch-action="checkout-commit"]').click()`);
         assert.match(await fixture.evaluate(`document.querySelector('#git-branch-heading').textContent`), /bbbbbbbb.*detached HEAD/);
         assert.equal(await fixture.evaluate(`document.querySelector('#git-branch-submit').textContent`), 'Yes, checkout');
-        await fixture.evaluate(`document.querySelector('#git-branch-cancel').click()`);
-        assert.equal(fixture.preparedAction, undefined, 'Cancel does not prepare detached checkout');
+        const branchPopupStyle = `(() => {
+            const dialog = document.querySelector('#git-branch-dialog');
+            const heading = dialog.querySelector('h2');
+            return [getComputedStyle(dialog).padding, getComputedStyle(heading).fontWeight,
+                getComputedStyle(heading.querySelector('strong')).fontWeight,
+                getComputedStyle(dialog.querySelector('.git-branch-actions')).marginBlockStart];
+        })()`;
+        const checkoutStyle = await fixture.evaluate(branchPopupStyle);
+        const outside = await fixture.evaluate(`(() => {
+            const { left, top, height } = document.querySelector('#git-branch-dialog').getBoundingClientRect();
+            return { x: Math.floor(left / 2), y: Math.floor(top + height / 2) };
+        })()`);
+        fixture.contents.debugger.attach('1.3');
+        try {
+            await fixture.evaluate(`new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))`);
+            for (const [type, buttons] of [['mousePressed', 1], ['mouseReleased', 0]]) {
+                await fixture.contents.debugger.sendCommand('Input.dispatchMouseEvent',
+                    { type, ...outside, button: 'left', buttons, clickCount: 1 });
+            }
+            await fixture.until(`!document.querySelector('#git-branch-dialog').open`);
+        } finally {
+            fixture.contents.debugger.detach();
+        }
+        assert.equal(fixture.preparedAction, undefined, 'Dismissal does not prepare detached checkout');
         await openContext(`[data-commit="${older}"] .git-history-subject`);
         await fixture.evaluate(`document.querySelector('[data-branch-action="create-branch"]').click()`);
         assert.match(await fixture.evaluate(`document.querySelector('#git-branch-heading').textContent`), /Create branch at commit bbbbbbbb/);
+        assert.deepEqual(await fixture.evaluate(branchPopupStyle), checkoutStyle, 'Both popups share typography and spacing');
+        const spacing = await fixture.evaluate(`(() => {
+            const bounds = selector => document.querySelector(selector).getBoundingClientRect();
+            const dialog = bounds('#git-branch-dialog');
+            const title = bounds('#git-branch-heading');
+            const name = bounds('#git-branch-name');
+            const actions = bounds('#git-branch-dialog .dialog-actions');
+            return { offset: name.top - dialog.top, inset: name.top - title.bottom,
+                edges: [title.top - dialog.top, actions.left - dialog.left, dialog.right - name.right,
+                    dialog.bottom - actions.bottom] };
+        })()`);
+        assert.ok(Math.abs(spacing.offset - 57.4) < 1 && spacing.edges.every(gap => Math.abs(gap - spacing.inset) <= 1),
+            `Create Branch keeps the textbox offset and balances the surrounding spacing: ${JSON.stringify(spacing)}`);
         assert.ok(await fixture.evaluate(`(() => {
-            const checkbox = document.querySelector('#git-branch-checkout-after').getBoundingClientRect();
-            const name = document.querySelector('#git-branch-name').getBoundingClientRect();
-            return Math.abs(checkbox.left - name.left) < 1 && checkbox.width < name.width / 2;
-        })()`), 'The checkout checkbox aligns with the name field without stretching');
+            const checkboxInput = document.querySelector('#git-branch-checkout-after');
+            const nameInput = document.querySelector('#git-branch-name');
+            const checkbox = checkboxInput.getBoundingClientRect();
+            const name = nameInput.getBoundingClientRect();
+            return Math.abs(checkbox.left - name.left) < 1
+                && checkbox.width >= 24 && checkbox.width < name.width / 2
+                && Math.abs(checkbox.width - checkbox.height) < 1
+                && getComputedStyle(checkboxInput).appearance === 'none'
+                && getComputedStyle(checkboxInput).borderRadius === getComputedStyle(nameInput).borderRadius;
+        })()`), 'The checkout checkbox aligns with the name field and matches its rounded corners');
         assert.equal(await fixture.evaluate(`document.querySelector('#git-branch-submit').disabled`), true);
         assert.equal(await fixture.evaluate(`document.querySelector('#git-branch-force-field').checkVisibility()`), false);
         await fixture.evaluate(`(() => { const name = document.querySelector('#git-branch-name');
@@ -94,6 +135,28 @@ export async function runBranchManagement(desktopWindow) {
         assert.equal(fixture.preparedAction.target, local);
         fixture.completeAction();
         await fixture.until(`document.querySelector('#git-operation-status').textContent.includes('Completed.')`);
+
+        fixture.contents.debugger.attach('1.3');
+        try {
+            await fixture.contents.debugger.sendCommand('Emulation.setEmulatedMedia', {
+                features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }]
+            });
+            await fixture.evaluate(`delete document.documentElement.dataset.motionPreference`);
+            for (const action of ['create-branch', 'checkout-commit']) {
+                await openContext(`[data-commit="${older}"] .git-history-subject`);
+                await fixture.evaluate(`document.querySelector('[data-branch-action="${action}"]').click()`);
+                await fixture.until(`getComputedStyle(document.querySelector('#git-branch-dialog')).opacity === '1'`);
+                assert.ok(await fixture.evaluate(`(() => {
+                    const popup = document.querySelector('#git-branch-dialog');
+                    popup.querySelector('#git-branch-cancel').click();
+                    return !popup.open && popup.getAnimations().some(animation => animation.transitionProperty === 'opacity')
+                        && getComputedStyle(popup).display !== 'none';
+                })()`), `${action} stays visible while fading out after cancellation`);
+                await fixture.until(`getComputedStyle(document.querySelector('#git-branch-dialog')).display === 'none'`);
+            }
+        } finally {
+            fixture.contents.debugger.detach();
+        }
 
         const heldPreparation = Promise.withResolvers();
         const started = Promise.withResolvers();

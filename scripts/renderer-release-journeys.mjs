@@ -7,7 +7,7 @@ export async function checkUpdateNotifications(contents, { until, releaseNotific
     const setReducedMotion = value => contents.debugger.sendCommand('Emulation.setEmulatedMedia', {
         features: [{ name: 'prefers-reduced-motion', value }]
     });
-    const animation = `getComputedStyle(document.querySelector('#update-dialog form')).animationName`;
+    const transition = `getComputedStyle(document.querySelector('#update-dialog')).transition`;
     await execute(`document.querySelector('#settings-button').click()`);
     await until(`document.querySelector('#settings-update-action').checkVisibility()`);
     await execute(`document.querySelector('#settings-update-action').click()`);
@@ -16,9 +16,9 @@ export async function checkUpdateNotifications(contents, { until, releaseNotific
     await setReducedMotion('no-preference');
     await releaseNotifications.launch();
     await until(`document.querySelector('#update-dialog').open`);
-    assert.equal(await execute(animation), 'surface-reveal', 'The launch notification uses the shared reveal with full motion');
+    assert.match(await execute(transition), /opacity.*overlay/, 'The launch notification uses the shared popup transition');
     await setReducedMotion('reduce');
-    await until(`${animation} === 'none'`);
+    await until(`getComputedStyle(document.querySelector('#update-dialog')).transitionDuration === '0s'`);
     assert.ok(await execute(`document.querySelector('#update-dialog').open`));
     await execute(`document.querySelector('#update-dialog button[autofocus]').click()`);
     await until(`!document.querySelector('#update-dialog').open`);

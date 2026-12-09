@@ -2722,6 +2722,9 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
     });
     input.addEventListener('click', () => void updateSkillMenu());
     input.addEventListener('blur', hideSkillMenu);
+    dialog.addEventListener('pointerdown', event => {
+        if (skillMenu.matches(':popover-open') && !skillMenu.contains(event.target) && event.target !== input) hideSkillMenu();
+    });
     $('#chat-composer').onsubmit = event => {
         event.preventDefault();
         void submit();

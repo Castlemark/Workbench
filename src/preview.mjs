@@ -257,6 +257,7 @@ export function installDocumentPreviews(loadDocument) {
 export function installSubagentPreview(dialog, chatIntent, scrollToBottom) {
     const { panel, header, eyebrow, title, meta, body } = previewPanel('subagent-preview');
     panel.popover = 'manual';
+    panel.classList.add('surface-fade');
     eyebrow.textContent = 'SUBAGENT CHAT';
     body.className = 'subagent-preview-body';
     const intent = chatIntent.cloneNode(true);

@@ -24,6 +24,9 @@ export function showTip(target) {
                 hideTip();
             }
         });
+        document.addEventListener('pointerdown', event => {
+            if (!anchor?.contains(event.target) && !tip.contains(event.target)) hideTip();
+        });
     }
     hideTip();
     anchor = target;
