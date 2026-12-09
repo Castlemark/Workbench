@@ -11,19 +11,23 @@ const commitDrafts = new Map();
 const conflicted = change => change.index === 'U' || change.worktree === 'U'
     || ['AA', 'DD'].includes(change.index + change.worktree);
 const canUnstage = change => ![' ', '?'].includes(change.index) && !conflicted(change);
+function repositoryFilePath(file, message) {
+    requireValue(typeof file === 'string' && file.length <= 4096 && !file.includes('\0')
+        && !path.isAbsolute(file) && !file.split(/[\\/]/).some(part => !part
+            || ['.', '..', '.git'].includes(part.toLowerCase())), message);
+    return file;
+}
 
 export function createRepositoryControl(projectRoot, reportError) {
     const preparations = new Map();
     const control = {
         async content(input) {
-            requireValue(input && Object.keys(input).length === 1 && typeof input.path === 'string'
-                && input.path.length <= 4096 && !input.path.includes('\0') && !path.isAbsolute(input.path)
-                && !input.path.split(/[\\/]/).some(part => !part || ['.', '..', '.git'].includes(part.toLowerCase())),
-            'Select a valid repository file path.');
+            requireValue(input && Object.keys(input).length === 1, 'Select a valid repository file path.');
+            const filePath = repositoryFilePath(input.path, 'Select a valid repository file path.');
             const listing = await control.files();
-            const entry = listing.files.find(file => file.path === input.path);
+            const entry = listing.files.find(file => file.path === filePath);
             requireValue(entry && entry.kind === 'file', 'Select a current repository file, not a submodule.');
-            const requested = path.resolve(listing.checkout, input.path);
+            const requested = path.resolve(listing.checkout, filePath);
             const relative = path.relative(listing.checkout, requested);
             requireValue(relative && relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative),
                 'Select a file inside the checkout.');
@@ -54,32 +58,31 @@ export function createRepositoryControl(projectRoot, reportError) {
                 }
                 const after = await readSnapshot();
                 requireValue(after.version === listing.version, 'Repository changed while reading the file. Refresh and retry.', 'STALE_REPOSITORY');
-                return { checkout: listing.checkout, path: input.path, text };
+                return { checkout: listing.checkout, path: filePath, text };
             } finally {
                 await handle.close();
             }
         },
         async diff(input) {
-            requireValue(input && Object.keys(input).length === 2 && typeof input.path === 'string'
-                && input.path.length <= 4096 && !input.path.includes('\0') && !path.isAbsolute(input.path)
-                && !input.path.split(/[\\/]/).some(part => !part || ['.', '..', '.git'].includes(part.toLowerCase()))
+            requireValue(input && Object.keys(input).length === 2
                 && ['staged', 'unstaged'].includes(input.side), 'Select a staged or unstaged file.');
+            const filePath = repositoryFilePath(input.path, 'Select a staged or unstaged file.');
             const current = await readSnapshot();
             requireValue(current.state === 'available', current.message ?? 'Repository diffs are unavailable.');
-            const change = current.changes.find(item => item.path === input.path);
+            const change = current.changes.find(item => item.path === filePath);
             requireValue(change && (input.side === 'staged' ? ![' ', '?'].includes(change.index)
                 : change.worktree !== ' '), 'Select a current change.');
             if (change.index === '?' && input.side === 'unstaged') {
-                const file = await control.content({ path: input.path });
+                const file = await control.content({ path: filePath });
                 const after = await readSnapshot();
                 requireValue(after.version === current.version && file.checkout === current.checkout,
                     'Repository changed while reading the diff. Refresh and retry.', 'STALE_REPOSITORY');
-                return { checkout: current.checkout, path: input.path, side: input.side,
-                    text: createPatch(input.path, '', file.text) };
+                return { checkout: current.checkout, path: filePath, side: input.side,
+                    text: createPatch(filePath, '', file.text) };
             }
             if (input.side === 'unstaged') {
                 let target = current.checkout;
-                const parts = input.path.split(/[\\/]/);
+                const parts = filePath.split(/[\\/]/);
                 for (let index = 0; index < parts.length; index++) {
                     target = path.join(target, parts[index]);
                     let info;
@@ -98,7 +101,7 @@ export function createRepositoryControl(projectRoot, reportError) {
             let bytes;
             try {
                 bytes = await runGit(current.checkout, ['diff', '--no-ext-diff', '--no-textconv', '--no-color',
-                    '--no-renames', ...(input.side === 'staged' ? ['--cached'] : []), '--', input.path],
+                    '--no-renames', ...(input.side === 'staged' ? ['--cached'] : []), '--', filePath],
                 2 * 1024 * 1024, 15000, { encoding: 'buffer' });
             } catch (error) {
                 if (error.cause?.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') {
@@ -116,7 +119,7 @@ export function createRepositoryControl(projectRoot, reportError) {
                 requireValue(false, 'Diff contains unsupported non-UTF-8 content; no content is shown.');
             }
             const binary = /^Binary files .* differ$/m.test(text) || text.includes('GIT binary patch');
-            return { checkout: current.checkout, path: input.path, side: input.side, text, binary };
+            return { checkout: current.checkout, path: filePath, side: input.side, text, binary };
         },
         async files() {
             const current = await readSnapshot();
@@ -201,15 +204,13 @@ export function createRepositoryControl(projectRoot, reportError) {
                 complete, next: complete ? null : { offset: offset + 250, version: before.version } };
         },
         async fileToOpen(input) {
-            requireValue(input && Object.keys(input).length === 1 && typeof input.path === 'string'
-                && input.path.length <= 4096 && !input.path.includes('\0') && !path.isAbsolute(input.path)
-                && !input.path.split(/[\\/]/).some(part => !part || ['..', '.'].includes(part)
-                    || part.toLowerCase() === '.git'), 'Select a changed file path.');
-            const current = await control.snapshot();
-            requireValue(current.state === 'available' && current.changes.some(change => change.path === input.path),
-                'Select a file from the current changes.');
-            const requested = path.resolve(current.checkout, input.path);
-            const relative = path.relative(current.checkout, requested);
+            requireValue(input && Object.keys(input).length === 1, 'Select a repository file path.');
+            const filePath = repositoryFilePath(input.path, 'Select a repository file path.');
+            const listing = await control.files();
+            const entry = listing.files.find(file => file.path === filePath);
+            requireValue(entry && entry.kind === 'file', 'Select a current repository file, not a submodule.');
+            const requested = path.resolve(listing.checkout, filePath);
+            const relative = path.relative(listing.checkout, requested);
             requireValue(relative && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative),
                 'Select a file inside the checkout.');
             requireValue(path.relative(requested, await realpath(requested)) === '',
@@ -217,6 +218,8 @@ export function createRepositoryControl(projectRoot, reportError) {
             requireValue((await lstat(requested)).isFile(), 'Only existing regular files can be opened.');
             requireValue(!/\.(?:exe|com|bat|cmd|ps1|vbs|vbe|js|jse|wsf|wsh|msi|msp|scr|cpl|lnk|url|desktop|app|application|command|sh)$/i.test(requested),
                 'Executable files and launchers cannot be opened from the Git panel. Open them in an editor instead.');
+            const after = await readSnapshot();
+            requireValue(after.version === listing.version, 'Repository changed while preparing to open the file. Refresh and retry.', 'STALE_REPOSITORY');
             return requested;
         },
         async prepare(input) {

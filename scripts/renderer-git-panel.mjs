@@ -22,15 +22,21 @@ async function run(desktopWindow) {
         let completeAction;
         let operationStarted;
         const openedFiles = [];
-        const fileOpened = Promise.withResolvers();
         let openError;
         let repositoryReads = 0;
         let repositoryFiles = [];
+        let repositoryFileVersion;
         let diffIsBinary = false;
+        const waitForOpen = async file => {
+            const end = Date.now() + 5000;
+            while (!openedFiles.includes(file) && Date.now() < end) await new Promise(resolve => setTimeout(resolve, 20));
+            assert.ok(openedFiles.includes(file), `Expected ${file} to be sent to the OS opener`);
+        };
         const board = {
             getRepositoryHistory: async () => ({ checkout: response.checkout, version: 'fixture-history',
                 commits: [], refs: [], stashes: [], head: response.head, complete: true, next: null }),
-            getRepositoryFiles: async () => ({ checkout: response.checkout, version: response.version, files: repositoryFiles }),
+            getRepositoryFiles: async () => ({ checkout: response.checkout,
+                version: repositoryFileVersion ?? response.version, files: repositoryFiles }),
             getRepositoryContent: async input => ({ checkout: response.checkout, path: input.path, text: 'preview content\n' }),
             getRepositoryDiff: async input => ({ checkout: response.checkout, path: input.path, side: input.side,
                 text: `diff --git a/${input.path} b/${input.path}\n+changed\n`, binary: diffIsBinary }),
@@ -82,7 +88,7 @@ async function run(desktopWindow) {
         const errors = [];
         server = await serveWorkbench(board, error => { errors.push(error); }, undefined,
             { list: async () => ({ current: root, projects: [{ path: root, name: 'Fixture', available: true }] }) },
-            { desktopWindow, openPath: async () => { fileOpened.resolve(); return openError ?? ''; }, motionPreference: { load: async () => 'reduce' },
+            { desktopWindow, openPath: async () => openError ?? '', motionPreference: { load: async () => 'reduce' },
                 checkSetup: async () => ({ ready: true, authenticated: true, missingSkills: [] }) });
         window = new BrowserWindow({ show: false, width: 1400, height: 900,
             webPreferences: { backgroundThrottling: false } });
@@ -116,6 +122,15 @@ async function run(desktopWindow) {
         response = { ...response, version: 'tree-empty' };
         await evaluate(`document.querySelector('#git-refresh').click()`);
         await until(`document.querySelector('#git-files-status').textContent === 'No repository files.'`);
+        repositoryFiles = [{ path: 'stale.txt', kind: 'file' }];
+        repositoryFileVersion = 'stale-listing';
+        response = { ...response, version: 'tree-stale' };
+        await evaluate(`document.querySelector('#git-refresh').click()`);
+        await until(`document.querySelector('#git-files-status').textContent ===
+            'Repository changed while loading files. Refresh to try again.'`);
+        repositoryFileVersion = undefined;
+        await evaluate(`document.querySelector('#git-refresh').click()`);
+        await until(`document.querySelector('#git-files [data-git-file="stale.txt"]')`);
         assert.ok(await evaluate(`(() => {
             const summary = document.querySelector('#git-changes-group > summary').getBoundingClientRect();
             return ['pull', 'push'].every(action => {
@@ -167,8 +182,22 @@ async function run(desktopWindow) {
         await evaluate(`document.querySelector('#git-refresh').click()`);
         await until(`document.querySelector('#git-unstaged').textContent.includes('external.txt')`);
         await until(`document.querySelector('#git-files [data-git-file="external.txt"]')`);
+        repositoryFiles = [{ path: 'readme.md', kind: 'file' }, ...repositoryFiles];
+        response = { ...response, version: 'external-file-tree' };
+        await evaluate(`document.querySelector('#git-refresh').click()`);
+        await until(`document.querySelector('#git-files [data-git-file="readme.md"]')`);
+        await evaluate(`document.documentElement.dataset.motionPreference = 'system'`);
+        await evaluate(`document.querySelector('#git-files [data-git-file="readme.md"]').click()`);
+        await until(`getComputedStyle(document.querySelector('#git-file-preview')).animationName === 'surface-reveal'`);
+        await until(`document.querySelector('#git-file-open') && !document.querySelector('#git-file-open').hidden`);
+        await evaluate(`document.querySelector('#git-file-open').click()`);
+        await waitForOpen('readme.md');
+        await until(`document.querySelector('#git-file-status').textContent.includes('Opened')`);
+        assert.ok(await evaluate(`document.querySelector('#git-file-status').textContent.includes('readme.md')`));
+        await evaluate(`document.documentElement.dataset.motionPreference = 'reduce'`);
         await evaluate(`document.querySelector('#git-files [data-git-file="external.txt"]').click()`);
         await until(`document.querySelector('#git-file-content').textContent.includes('preview content')`);
+        assert.equal(await evaluate(`getComputedStyle(document.querySelector('#git-file-preview')).animationName`), 'none');
         await evaluate(`document.querySelector('#git-unstaged [data-git-diff="external.txt"]').click()`);
         await until(`document.querySelector('#git-file-content').textContent.includes('+changed')`);
         diffIsBinary = true;
@@ -196,8 +225,15 @@ async function run(desktopWindow) {
         })()`);
         assert.ok(statusPlacement.sameRow && statusPlacement.statusRightOfHeading,
             `Repository status is beside the Git heading: ${JSON.stringify(statusPlacement)}`);
-        response = { ...response, changes: [{ index: 'M', worktree: 'M', path: 'mixed.txt' },
+        response = { ...response, version: 'mixed-tree', changes: [{ index: 'M', worktree: 'M', path: 'mixed.txt' },
             { index: '?', worktree: '?', path: 'new.txt' }, { index: 'U', worktree: 'U', path: 'conflict.txt' }] };
+        repositoryFiles = [
+            { path: 'readme.md', kind: 'file' },
+            { path: 'external.txt', kind: 'file', index: ' ', worktree: 'M' },
+            { path: 'mixed.txt', kind: 'file', index: 'M', worktree: 'M' },
+            { path: 'new.txt', kind: 'file', index: '?', worktree: '?' },
+            { path: 'conflict.txt', kind: 'file', index: 'U', worktree: 'U' }
+        ];
         await evaluate(`document.querySelector('#git-refresh').click()`);
         await until(`document.querySelector('#git-unstaged')?.textContent.includes('mixed.txt')`);
         assert.ok(await evaluate(`document.querySelector('#git-commit-form').compareDocumentPosition(
@@ -260,8 +296,8 @@ async function run(desktopWindow) {
             return Math.abs(button.getBoundingClientRect().right - allButton.getBoundingClientRect().right) < 1;
         })`), 'Per-file actions align with the right edge of their section action');
         await evaluate(`document.querySelector('#git-unstaged .git-file-open').click()`);
-        await fileOpened.promise;
-        assert.deepEqual(openedFiles, ['mixed.txt']);
+        await waitForOpen('mixed.txt');
+        assert.deepEqual(openedFiles, ['readme.md', 'mixed.txt']);
         assert.equal(preparedAction, undefined);
         assert.ok(await evaluate(`(() => {
             const file = document.querySelector('#git-unstaged .git-file-open');

@@ -1,10 +1,12 @@
 import { renderFileChanges } from './preview.mjs';
+import { motionAllowed } from './motion.mjs';
 
 export function installGitFiles(request) {
     const tree = document.querySelector('#git-files');
     const treeStatus = document.querySelector('#git-files-status');
     const preview = document.querySelector('#git-file-preview');
     const title = document.querySelector('#git-file-title');
+    const openButton = document.querySelector('#git-file-open');
     const status = document.querySelector('#git-file-status');
     const content = document.querySelector('#git-file-content');
     let checkout;
@@ -109,6 +111,13 @@ export function installGitFiles(request) {
         const id = ++contentGeneration;
         const expectedCheckout = checkout;
         preview.hidden = false;
+        preview.classList.remove('surface-reveal');
+        if (motionAllowed()) {
+            void preview.offsetWidth;
+            preview.classList.add('surface-reveal');
+        }
+        openButton.hidden = true;
+        openButton.disabled = false;
         title.textContent = `${path}${side === 'content' ? '' : ` — ${side} diff`}`;
         content.replaceChildren();
         status.textContent = 'Loading...';
@@ -129,6 +138,7 @@ export function installGitFiles(request) {
                 const pre = document.createElement('pre');
                 pre.textContent = result.text;
                 content.append(pre);
+                openButton.hidden = false;
             } else {
                 content.append(renderFileChanges({ patches: [{ name: path, text: result.text }] }));
             }
@@ -137,6 +147,28 @@ export function installGitFiles(request) {
             status.textContent = `Cannot inspect ${path}: ${error.message}`;
         }
     }
+
+    preview.addEventListener('animationend', event => {
+        if (event.target === preview && event.animationName === 'surface-reveal') preview.classList.remove('surface-reveal');
+    });
+
+    openButton.addEventListener('click', async () => {
+        const target = selected;
+        if (!target || target.side !== 'content') return;
+        const id = contentGeneration;
+        const expectedCheckout = checkout;
+        openButton.disabled = true;
+        try {
+            await request('repository/open', { path: target.path });
+            if (id !== contentGeneration || checkout !== expectedCheckout) return;
+            status.textContent = `Opened ${target.path} in the default application.`;
+        } catch (error) {
+            if (id !== contentGeneration || checkout !== expectedCheckout) return;
+            status.textContent = `Cannot open ${target.path}: ${error.message}`;
+        } finally {
+            if (id === contentGeneration && checkout === expectedCheckout) openButton.disabled = false;
+        }
+    });
 
     async function refresh(snapshot) {
         if (snapshot?.state !== 'available') {
@@ -162,7 +194,7 @@ export function installGitFiles(request) {
                 return;
             }
             if (result.version !== snapshot.version) {
-                treeStatus.textContent = 'Repository changed while loading files. Refreshing...';
+                treeStatus.textContent = 'Repository changed while loading files. Refresh to try again.';
                 return;
             }
             render(result.files);
@@ -188,6 +220,9 @@ export function installGitFiles(request) {
         visibleCounts.clear();
         tree.replaceChildren();
         preview.hidden = true;
+        preview.classList.remove('surface-reveal');
+        openButton.hidden = true;
+        openButton.disabled = false;
         content.replaceChildren();
         status.textContent = '';
         treeStatus.textContent = '';

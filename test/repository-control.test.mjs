@@ -202,26 +202,27 @@ test('repository diffs explicitly reject output over the limit', async t => {
     assert.match((await response.json()).error, /2 MiB limit/i);
 });
 
-test('panel opens only current regular changed files through the OS dispatcher', async t => {
+test('panel opens only current regular repository files through the OS dispatcher', async t => {
     const opened = [];
     const { root, request, reject, git } = await repositoryFixture(t, {
         openPath: async file => { opened.push(file); return file.endsWith('failed.txt') ? 'No application available.' : ''; }
     });
+    await writeFile(path.join(root, 'clean.txt'), 'clean');
+    await git('add', 'clean.txt');
+    await git('commit', '-qm', 'Initial');
     await writeFile(path.join(root, 'changed.txt'), 'changed');
     await writeFile(path.join(root, 'failed.txt'), 'failed');
     await writeFile(path.join(root, 'launch.cmd'), 'exit');
     await request('repository/open', { path: 'changed.txt' });
-    assert.deepEqual(opened, [path.join(await realpath(root), 'changed.txt')]);
+    await request('repository/open', { path: 'clean.txt' });
+    assert.deepEqual(opened, [path.join(await realpath(root), 'changed.txt'), path.join(await realpath(root), 'clean.txt')]);
     await reject('repository/open', { path: '../outside.txt' }, /select|path/i);
     await reject('repository/open', { path: '.git/config' }, /select|path/i);
     await reject('repository/open', { path: 'launch.cmd' }, /executable|launcher/i);
     await reject('repository/open', { path: 'failed.txt' }, /No application/);
-    await git('add', 'changed.txt');
-    await git('commit', '-qm', 'Initial');
-    await reject('repository/open', { path: 'changed.txt' }, /select|changed/i);
     await rm(path.join(root, 'changed.txt'));
-    await reject('repository/open', { path: 'changed.txt' }, /no longer|exist|ENOENT/i);
-    assert.equal(opened.length, 2);
+    await reject('repository/open', { path: 'changed.txt' }, /current repository file/i);
+    assert.equal(opened.length, 3);
 });
 
 test('history pages preserve real merge parents and include refs, stashes and checkout identity', async t => {

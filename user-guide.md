@@ -201,8 +201,10 @@ available yet.
 **Files** lists tracked and non-ignored untracked checkout files, including
 hidden files; submodules are shown without browsing their contents. Select a
 file for a read-only preview, or use **Diff** in Staged or Unstaged to inspect
-that side of a change. Clicking a changed filename still opens it in the default
-application. Dedicated Open in editor is unavailable in the current hosts.
+that side of a change. **Open in editor** launches the selected file through the
+desktop host's default application; the side tab reports when that host action
+is unavailable. Clicking a changed filename still opens it in the default
+application.
 Previews are limited to 1 MiB and Git diffs to 2 MiB; binary, non-UTF-8,
 unavailable and oversized content reports an explicit message. File previews
 do not follow symbolic links.
