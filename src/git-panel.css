@@ -202,6 +202,10 @@
 }
 .git-revision-columns > section:first-child { padding-inline-end: 8px; }
 .git-revision-columns > section > :is(pre, p) { white-space: pre-wrap; }
+.git-revision-metadata { margin: 0; }
+.git-revision-metadata :is(dt, dd) { display: inline; margin: 0; }
+.git-revision-metadata dt { font-weight: 700; }
+.git-revision-message { margin-block: 1.5em 1em; white-space: pre-wrap; }
 .git-revision-columns button { max-inline-size: 100%; white-space: normal; overflow-wrap: anywhere; }
 .git-revision-preview { margin-block: 8px; border-block-start: 1px solid var(--line); }
 .git-revision-preview h4 { margin-block: 6px; }

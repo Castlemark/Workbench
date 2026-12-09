@@ -182,7 +182,8 @@ export function installGitHistory(request) {
             feedback.setAttribute('role', 'status');
             const capability = document.createElement('p');
             capability.textContent = 'Editor integration is unavailable. The default application may not be an editor.';
-            const message = document.createElement('pre');
+            const message = document.createElement('div');
+            message.className = 'git-revision-message';
             appendMessage(message, result.commit.message);
             const columns = document.createElement('div');
             columns.className = 'git-revision-columns';
@@ -191,12 +192,32 @@ export function installGitHistory(request) {
             const fileDetails = document.createElement('section');
             fileDetails.setAttribute('aria-label', 'Changed files and comparisons');
             columns.append(commitDetails, fileDetails);
-            const metadata = document.createElement('p');
-            metadata.textContent = `Author: ${result.commit.author.name} <${result.commit.author.email}> ${result.commit.author.date}\n`
-                + `Committer: ${result.commit.committer.name} <${result.commit.committer.email}> ${result.commit.committer.date}\n`
-                + `HEAD ancestry: ${result.headAncestry === null ? 'unknown (shallow history)' : result.headAncestry ? 'yes' : 'no'}`;
+            const metadata = document.createElement('dl');
+            metadata.className = 'git-revision-metadata';
+            const identity = ({ name, email }) => `${name} <${email}>`;
+            const { author, committer, parents } = result.commit;
+            const date = new Date(author.date);
+            for (const [label, value] of [
+                ['Commit', result.commit.id],
+                ['Parents', parents.join(', ') || 'None (root commit)'],
+                ['Author', identity(author)],
+                ['Committer', identity(committer)],
+                ['Date', Number.isNaN(date.getTime()) ? author.date : date.toString()]
+            ]) {
+                const row = document.createElement('div');
+                const term = document.createElement('dt');
+                term.textContent = `${label}:`;
+                const definition = document.createElement('dd');
+                definition.textContent = value;
+                if (label === 'Committer') definition.title = committer.date;
+                row.append(term, ' ', definition);
+                metadata.append(row);
+            }
             commitDetails.append(metadata, message, copyButton(commit.id, 'Copy hash', 'hash', feedback),
                 copyButton(result.commit.subject, 'Copy subject', 'subject', feedback));
+            const ancestry = document.createElement('p');
+            ancestry.textContent = `HEAD ancestry: ${result.headAncestry === null ? 'unknown (shallow history)' : result.headAncestry ? 'yes' : 'no'}`;
+            commitDetails.append(ancestry);
             for (const ref of result.refs) {
                 const item = document.createElement('p');
                 appendMessage(item, ref.tag

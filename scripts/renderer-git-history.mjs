@@ -172,6 +172,19 @@ async function run(desktopWindow) {
         await until(`document.querySelector('#git-revision-detail')?.textContent.includes('First version')`);
         assert.ok(await evaluate(`document.querySelector('#git-revision-detail').textContent.includes('Merge work')`),
             'Selecting a graph commit shows its message and annotated tag');
+        const commitDetails = await evaluate(`(() => {
+            const details = document.querySelector('#git-revision-detail [aria-label="Commit details"]');
+            const metadata = details.querySelector('dl');
+            return {
+                labels: Array.from(metadata.querySelectorAll('dt'), term => term.textContent),
+                values: Array.from(metadata.querySelectorAll('dd'), definition => definition.textContent),
+                message: metadata.nextElementSibling.textContent.trim()
+            };
+        })()`);
+        assert.deepEqual(commitDetails.labels, ['Commit:', 'Parents:', 'Author:', 'Committer:', 'Date:']);
+        assert.deepEqual(commitDetails.values.slice(0, 4), [merge, `${main}, ${topic}`, 'Test <test@example.com>', 'Test <test@example.com>']);
+        assert.match(commitDetails.values[4], /GMT[+-]\d{4}/);
+        assert.equal(commitDetails.message, 'Merge work');
         await evaluate(`document.querySelector('#git-comparison-base').click()`);
         await until(`document.querySelector('#git-files [data-git-file="pending.txt"]')`);
         await evaluate(`document.querySelector('#git-browse-toggle').click()`);
