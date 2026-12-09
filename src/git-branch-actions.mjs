@@ -92,6 +92,9 @@ export function installBranchActions({ runAction, canAct, hasCommit, commitParen
         const target = field('target');
         const isCommit = !action.ref;
         dialog.dataset.action = action.action;
+        dialog.classList.toggle('git-action-popup', ['create-branch', 'checkout-commit'].includes(action.action)
+            || integrationAction(action.action) || Boolean(action.recovery));
+        field('name-field').classList.toggle('git-action-field', action.action === 'create-branch');
         if (integrationAction(action.action) || action.recovery) {
             heading.textContent = action.label.replace(/…$/, '');
             target.hidden = false;

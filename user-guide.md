@@ -182,7 +182,8 @@ Current Branch** to merge its selected tip. Choose **no fast-forward** with
 **No commit** to review the merge before recording it; a fast-forward does
 not stop for **No commit**. **Squash** leaves the result staged for a separate
 commit. A commit's menu also offers **Cherry Pick** and **Revert**. For a merge
-commit, choose the parent to use as the baseline.
+commit, choose the parent to use as the baseline. These actions use the same
+dialog layout as **Create Branch**.
 
 If Git stops with conflicts, **Changes** lists the affected files. Resolve them
 outside Workbench, stage the files, then choose **Continue**. **Abort** and,

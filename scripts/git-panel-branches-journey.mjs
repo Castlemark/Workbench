@@ -32,8 +32,8 @@ export async function runBranchManagement(desktopWindow) {
         const branchPopupStyle = `(() => {
             const dialog = document.querySelector('#git-branch-dialog');
             const heading = dialog.querySelector('h2');
-            return [getComputedStyle(dialog).padding, getComputedStyle(heading).fontWeight,
-                getComputedStyle(heading.querySelector('strong')).fontWeight,
+            const { fontSize, fontWeight, textAlign } = getComputedStyle(heading);
+            return [getComputedStyle(dialog).padding, fontSize, fontWeight, textAlign,
                 getComputedStyle(dialog.querySelector('.git-branch-actions')).marginBlockStart];
         })()`;
         const checkoutStyle = await fixture.evaluate(branchPopupStyle);
@@ -98,8 +98,23 @@ export async function runBranchManagement(desktopWindow) {
         fixture.completeAction();
         await fixture.until(`document.querySelector('#git-operation-status').textContent.includes('Completed.')`);
 
+        for (const action of ['cherry-pick', 'revert']) {
+            await openContext(`[data-commit="${older}"] .git-history-subject`);
+            await fixture.evaluate(`document.querySelector('[data-branch-action="${action}"]').click()`);
+            assert.deepEqual(await fixture.evaluate(branchPopupStyle), checkoutStyle, `${action} matches Create Branch styling`);
+            await fixture.evaluate(`document.querySelector('#git-branch-cancel').click()`);
+        }
         await openContext(`[data-git-ref="${remote}"]`);
-        await fixture.evaluate(`document.querySelector('[data-branch-action="merge"]').click();
+        await fixture.evaluate(`document.querySelector('[data-branch-action="merge"]').click()`);
+        assert.deepEqual(await fixture.evaluate(branchPopupStyle), checkoutStyle, 'Merge matches Create Branch styling');
+        assert.ok(await fixture.evaluate(`(() => {
+            const checkbox = document.querySelector('#git-branch-no-commit');
+            const select = document.querySelector('#git-branch-mode');
+            return Math.abs(checkbox.getBoundingClientRect().left - select.getBoundingClientRect().left) < 1
+                && getComputedStyle(checkbox).appearance === 'none'
+                && getComputedStyle(checkbox).borderRadius === getComputedStyle(select).borderRadius;
+        })()`), 'Merge controls align and share rounded corners');
+        await fixture.evaluate(`
             const mode = document.querySelector('#git-branch-mode');
             mode.value = 'no-fast-forward';
             mode.dispatchEvent(new Event('change'));
@@ -200,6 +215,7 @@ export async function runBranchManagement(desktopWindow) {
             && !document.querySelector('[data-recovery="abort"]').hidden`));
         await fixture.evaluate(`document.querySelector('[data-recovery="abort"]').click()`);
         assert.match(await fixture.evaluate(`document.querySelector('#git-branch-heading').textContent`), /Abort merge/);
+        assert.deepEqual(await fixture.evaluate(branchPopupStyle), checkoutStyle, 'Recovery matches Create Branch styling');
     } finally {
         await fixture.close();
     }

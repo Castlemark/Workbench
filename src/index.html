@@ -149,21 +149,21 @@
                 <label id="git-branch-name-field"><span id="git-branch-name-label">Branch name</span>
                     <input id="git-branch-name" type="text" spellcheck="false" autocomplete="off">
                 </label>
-                <label id="git-branch-checkout-field"><span>Check out:</span><input id="git-branch-checkout-after" type="checkbox"></label>
+                <label id="git-branch-checkout-field" class="git-action-field"><span>Check out:</span><input id="git-branch-checkout-after" type="checkbox"></label>
                 <label id="git-branch-force-field"><input id="git-branch-force" type="checkbox"> <span id="git-branch-force-label"></span></label>
                 <fieldset id="git-branch-integration" hidden>
-                    <legend>Git action options</legend>
-                    <label id="git-branch-mode-field">Merge mode
+                    <legend class="visually-hidden">Git action options</legend>
+                    <label id="git-branch-mode-field" class="git-action-field"><span>Merge mode</span>
                         <select id="git-branch-mode">
                             <option value="normal">Normal (allow fast-forward)</option>
                             <option value="no-fast-forward">Create a merge commit (no fast-forward)</option>
                             <option value="squash">Squash into staged changes</option>
                         </select>
                     </label>
-                    <label id="git-branch-no-commit-field"><input id="git-branch-no-commit" type="checkbox"> No commit <small id="git-branch-fast-forward-note">(does not stop a fast-forward)</small></label>
-                    <label id="git-branch-origin-field"><input id="git-branch-origin" type="checkbox"> Record origin</label>
-                    <label id="git-branch-mainline-field">Mainline parent <select id="git-branch-mainline"></select></label>
-                    <label id="git-branch-message-field">Commit message
+                    <label id="git-branch-no-commit-field" class="git-action-field"><span>No commit <small id="git-branch-fast-forward-note">(does not stop a fast-forward)</small></span><input id="git-branch-no-commit" type="checkbox"></label>
+                    <label id="git-branch-origin-field" class="git-action-field"><span>Record origin</span><input id="git-branch-origin" type="checkbox"></label>
+                    <label id="git-branch-mainline-field" class="git-action-field"><span>Mainline parent</span><select id="git-branch-mainline"></select></label>
+                    <label id="git-branch-message-field" class="git-action-field"><span>Commit message</span>
                         <textarea id="git-branch-message" rows="2" maxlength="12000"></textarea>
                     </label>
                 </fieldset>
