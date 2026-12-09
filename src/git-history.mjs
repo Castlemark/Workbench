@@ -1,10 +1,14 @@
 import { mountGraph } from './git-history-graph.mjs';
+import { webUrl } from './link-target.mjs';
+import { openGitFile } from './git-open-file.mjs';
+import { restartSurfaceReveal } from './motion.mjs';
 
-export function installGitHistory(request) {
+export function installGitHistory(request, { onPreview } = {}) {
     const section = document.querySelector('#git-history-group');
     const viewport = document.querySelector('#git-history');
     const status = document.querySelector('#git-history-status');
     const selection = document.querySelector('#git-history-selection');
+    const detail = document.querySelector('#git-revision-detail');
     const more = document.querySelector('#git-history-more');
     const retry = document.querySelector('#git-history-retry');
     let page;
@@ -12,10 +16,209 @@ export function installGitHistory(request) {
     let generation = 0;
     let loading = false;
     let refreshQueued;
+    let detailGeneration = 0;
+    let comparisonGeneration = 0;
+    let comparisonBase;
+    let activeComparison;
+    let snapshotVersion;
+    function copyButton(value, label, key, feedback) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.dataset.copy = key;
+        button.textContent = label;
+        button.addEventListener('click', async () => {
+            const id = detailGeneration;
+            try {
+                await navigator.clipboard.writeText(value);
+                if (id === detailGeneration) feedback.textContent = `Copied ${label.toLowerCase()}.`;
+            } catch (error) {
+                if (id === detailGeneration) feedback.textContent = `Cannot copy: ${error.message}`;
+            }
+        });
+        return button;
+    }
+    function appendMessage(node, text) {
+        const expression = /https?:\/\/[^\s<>"']+/gi;
+        let last = 0;
+        for (const match of text.matchAll(expression)) {
+            const url = webUrl(match[0]);
+            if (!url || url.username || url.password
+                || [...url.searchParams.keys()].some(key => /(?:token|secret|password|credential|api[-_]?key|auth)/i.test(key))) continue;
+            node.append(document.createTextNode(text.slice(last, match.index)));
+            const link = document.createElement('a');
+            link.href = url.href;
+            link.dataset.workbenchWebLink = '';
+            link.textContent = match[0];
+            node.append(link);
+            last = match.index + match[0].length;
+        }
+        node.append(document.createTextNode(text.slice(last)));
+    }
+    function copyPaths(item, file, feedback) {
+        const slash = checkout.includes('\\') ? '\\' : '/';
+        for (const [filePath, prefix] of [[file.path, ''], ...(file.oldPath ? [[file.oldPath, 'old ']] : [])]) {
+            const absolute = `${checkout.replace(/[\\/]$/, '')}${slash}${filePath.replace(/\//g, slash)}`;
+            item.append(copyButton(filePath, `Copy ${prefix}relative path`, `${prefix}relative-path`, feedback),
+                copyButton(absolute, `Copy ${prefix}absolute path`, `${prefix}absolute-path`, feedback));
+        }
+        const open = document.createElement('button');
+        open.type = 'button';
+        open.textContent = 'Open current file';
+        open.addEventListener('click', () => {
+            const id = detailGeneration;
+            const expectedCheckout = checkout;
+            void openGitFile(request, file.path, {
+                isCurrent: () => id === detailGeneration && checkout === expectedCheckout,
+                onSuccess: message => { feedback.textContent = message; },
+                onError: message => { feedback.textContent = message; }
+            });
+        });
+        item.append(open);
+    }
+    async function compare(to, container) {
+        const from = comparisonBase;
+        if (!from) return;
+        activeComparison = { to, container };
+        const id = detailGeneration;
+        const comparisonId = ++comparisonGeneration;
+        const expectedCheckout = checkout;
+        container.textContent = 'Comparing revisions...';
+        try {
+            const result = await request(`repository/comparison?${new URLSearchParams({ from, to })}`);
+            if (id !== detailGeneration || comparisonId !== comparisonGeneration || checkout !== expectedCheckout) return;
+            if (result.checkout !== expectedCheckout) throw new Error('Checkout changed. Refresh and retry.');
+            container.replaceChildren();
+            const description = document.createElement('p');
+            description.textContent = `Comparing ${from} → ${to}: ${result.files.length} changed files`;
+            container.append(description);
+            const list = document.createElement('ul');
+            for (const file of result.files) {
+                const item = document.createElement('li');
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.dataset.comparisonDiff = file.path;
+                button.textContent = `${file.status}: ${file.oldPath ? `${file.oldPath} → ` : ''}${file.path}`;
+                button.addEventListener('click', () => onPreview?.(file.path, 'comparison', { from, to }));
+                item.append(button);
+                copyPaths(item, file, detail.querySelector('#git-revision-feedback'));
+                list.append(item);
+            }
+            container.append(list);
+            restartSurfaceReveal(container, { fade: true });
+        } catch (error) {
+            if (id === detailGeneration && comparisonId === comparisonGeneration && checkout === expectedCheckout) {
+                container.textContent = `Cannot compare revisions: ${error.message}`;
+            }
+        }
+    }
+    async function inspect(commit, { preserve = false } = {}) {
+        if (!detail) return;
+        const previousTo = preserve ? activeComparison?.to : undefined;
+        const previousScroll = preserve ? detail.scrollTop : 0;
+        activeComparison = undefined;
+        const id = ++detailGeneration;
+        const expectedCheckout = checkout;
+        detail.textContent = 'Loading revision...';
+        try {
+            const result = await request(`repository/revision?${new URLSearchParams({ oid: commit.id })}`);
+            if (id !== detailGeneration || checkout !== expectedCheckout) return;
+            if (result.checkout !== expectedCheckout) throw new Error('Checkout changed. Refresh and retry.');
+            detail.replaceChildren();
+            const feedback = document.createElement('p');
+            feedback.id = 'git-revision-feedback';
+            feedback.setAttribute('role', 'status');
+            const message = document.createElement('pre');
+            appendMessage(message, result.commit.message);
+            detail.append(message, copyButton(commit.id, 'Copy hash', 'hash', feedback),
+                copyButton(result.commit.subject, 'Copy subject', 'subject', feedback), feedback);
+            const metadata = document.createElement('p');
+            metadata.textContent = `Author: ${result.commit.author.name} <${result.commit.author.email}> ${result.commit.author.date}\n`
+                + `Committer: ${result.commit.committer.name} <${result.commit.committer.email}> ${result.commit.committer.date}\n`
+                + `HEAD ancestry: ${result.headAncestry === null ? 'unknown (shallow history)' : result.headAncestry ? 'yes' : 'no'}`;
+            detail.append(metadata);
+            for (const ref of result.refs) {
+                const item = document.createElement('p');
+                appendMessage(item, ref.tag
+                    ? `${ref.name}\nTagger: ${ref.tag.tagger} ${ref.tag.date}\n${ref.tag.message}`
+                    : ref.name);
+                item.append(copyButton(ref.name.replace(/^refs\/(?:heads|remotes|tags)\//, ''), 'Copy ref name', 'ref', feedback));
+                detail.append(item);
+            }
+            for (const stash of result.stashes) {
+                const item = document.createElement('p');
+                item.textContent = `${stash.name}: ${stash.subject}`;
+                item.append(copyButton(stash.name, 'Copy stash name', 'stash', feedback));
+                detail.append(item);
+            }
+            const files = document.createElement('ul');
+            for (const file of result.files) {
+                const item = document.createElement('li');
+                const diff = document.createElement('button');
+                diff.type = 'button';
+                diff.dataset.revisionDiff = file.path;
+                diff.textContent = `${file.status}: ${file.oldPath ? `${file.oldPath} → ` : ''}${file.path}`;
+                diff.addEventListener('click', () => onPreview?.(file.path, 'comparison',
+                    { from: result.commit.parents[0] ?? 'root', to: commit.id }));
+                const content = document.createElement('button');
+                content.type = 'button';
+                content.dataset.revisionContent = file.path;
+                content.textContent = 'View at revision';
+                content.addEventListener('click', () => onPreview?.(file.path, 'revision', { oid: commit.id }));
+                item.append(diff, content);
+                copyPaths(item, file, feedback);
+                files.append(item);
+            }
+            detail.append(files);
+            const controls = document.createElement('div');
+            const base = document.createElement('button');
+            base.id = 'git-comparison-base';
+            base.type = 'button';
+            base.textContent = 'Set comparison base';
+            const baseLabel = document.createElement('span');
+            const buttons = [];
+            const updateBase = () => {
+                baseLabel.textContent = comparisonBase ? `Base: ${comparisonBase}` : 'No comparison base selected';
+                buttons.forEach(button => { button.disabled = !comparisonBase; });
+            };
+            base.addEventListener('click', () => {
+                comparisonBase = commit.id;
+                comparisonGeneration++;
+                activeComparison = undefined;
+                comparison.replaceChildren();
+                updateBase();
+            });
+            controls.append(base, baseLabel);
+            const comparison = document.createElement('div');
+            for (const [id, label, to] of [
+                ['git-compare-selected', 'Compare with selected commit', commit.id],
+                ['git-compare-index', 'Compare with index', 'index'],
+                ['git-compare-working', 'Compare with working tree', 'working']
+            ]) {
+                const button = document.createElement('button');
+                button.id = id;
+                button.type = 'button';
+                button.textContent = label;
+                button.addEventListener('click', () => { void compare(to, comparison); });
+                buttons.push(button);
+                controls.append(button);
+            }
+            updateBase();
+            detail.append(controls, comparison);
+            restartSurfaceReveal(detail, { fade: true });
+            if (previousTo && comparisonBase) void compare(previousTo, comparison);
+            if (preserve) detail.scrollTop = previousScroll;
+        } catch (error) {
+            if (id === detailGeneration && checkout === expectedCheckout) detail.textContent = `Cannot inspect revision: ${error.message}`;
+        }
+    }
     const graph = mountGraph(viewport, { onSelect(commit) {
         selection.textContent = `${commit.subject || '(no subject)'} — ${commit.id} · ${commit.author ?? ''} ${commit.date ?? ''}`;
+        void inspect(commit);
     }, onSelectWorking() {
         selection.textContent = '';
+        detailGeneration++;
+        activeComparison = undefined;
+        if (detail) detail.replaceChildren();
         document.querySelector('#git-changes-group').open = true;
         document.querySelector('#git-message').focus();
     } });
@@ -58,10 +261,16 @@ export function installGitHistory(request) {
                     commits.push(...next.commits);
                 }
                 const retained = previousSelection && commits.some(commit => commit.id === previousSelection);
+                if (hadSelection && !retained) {
+                    detailGeneration++;
+                    activeComparison = undefined;
+                    if (detail) detail.replaceChildren();
+                }
                 viewport.scrollTop = retained ? previousScroll : 0;
                 viewport.scrollLeft = previousLeft;
                 graph.update({ reset: true, metadata: next, append: commits,
                     ...(retained ? { select: previousSelection } : workingSelected ? { selectWorking: true } : {}) });
+                if (retained && page && next.version !== page.version) void inspect({ id: previousSelection }, { preserve: true });
                 if (page) {
                     selection.textContent = hadSelection && !retained
                         ? 'Selected commit is no longer in the reloaded page. Load older history to find it, or select another commit.'
@@ -98,6 +307,10 @@ export function installGitHistory(request) {
     return {
         refresh(snapshot) {
             if (snapshot?.state !== 'available') {
+                detailGeneration++;
+                activeComparison = undefined;
+                snapshotVersion = undefined;
+                if (detail) detail.replaceChildren();
                 section.hidden = true;
                 generation++;
                 loading = false;
@@ -108,6 +321,11 @@ export function installGitHistory(request) {
             section.hidden = false;
             const workingChanges = snapshot.changes?.length ?? 0;
             if (checkout !== snapshot.checkout) {
+                detailGeneration++;
+                if (detail) detail.replaceChildren();
+                comparisonBase = undefined;
+                activeComparison = undefined;
+                snapshotVersion = undefined;
                 generation++;
                 loading = false;
                 refreshQueued = undefined;
@@ -118,10 +336,20 @@ export function installGitHistory(request) {
                 status.textContent = 'Loading history...';
             } else {
                 graph.workingChanges(workingChanges);
+                if (snapshotVersion !== snapshot.version && activeComparison
+                    && ['index', 'working'].includes(activeComparison.to)) {
+                    void compare(activeComparison.to, activeComparison.container);
+                }
             }
+            snapshotVersion = snapshot.version;
             void read();
         },
         close() {
+            detailGeneration++;
+            if (detail) detail.replaceChildren();
+            comparisonBase = undefined;
+            activeComparison = undefined;
+            snapshotVersion = undefined;
             generation++;
             loading = false;
             refreshQueued = undefined;

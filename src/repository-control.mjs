@@ -16,38 +16,169 @@ function repositoryFilePath(file, message) {
     return file;
 }
 
+function revisionId(oid) {
+    requireValue(typeof oid === 'string' && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(oid), 'Select a valid commit.');
+    return oid;
+}
+
+function changedFiles(output) {
+    const fields = output.split('\0');
+    const files = [];
+    for (let index = 0; index < fields.length && fields[index];) {
+        const status = fields[index++][0];
+        const first = fields[index++];
+        requireValue(first, 'Git returned an incomplete changed-file listing.');
+        if (status === 'R' || status === 'C') {
+            const target = fields[index++];
+            requireValue(target, 'Git returned an incomplete changed-file listing.');
+            files.push({ status, oldPath: first, path: target });
+        } else {
+            files.push({ status, path: first });
+        }
+    }
+    return files;
+}
+
+async function boundedGitText(root, args, limit, label) {
+    let bytes;
+    try {
+        bytes = await runGit(root, args, limit, 15000, { encoding: 'buffer' });
+    } catch (error) {
+        if (error.cause?.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') {
+            requireValue(false, `${label} exceeds the ${limit / (1024 * 1024)} MiB limit; no content is shown.`);
+        }
+        throw error;
+    }
+    try {
+        return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    } catch (error) {
+        if (!(error instanceof TypeError)) throw error;
+        requireValue(false, `${label} contains unsupported non-UTF-8 content; no content is shown.`);
+    }
+}
+
 export function createRepositoryControl(projectRoot, reportError) {
     const preparations = new Map();
     const control = {
         async revision(input) {
-            requireValue(input && Object.keys(input).length === 1 && typeof input.oid === 'string'
-                && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(input.oid), 'Select a valid commit.');
+            requireValue(input && Object.keys(input).length === 1, 'Select a valid commit.');
+            revisionId(input.oid);
             const current = await availableSnapshot('Repository revisions are unavailable.');
-            const metadata = await runGit(current.checkout, ['show', '-s', '--no-show-signature', '--encoding=UTF-8',
-                '--format=%H%x00%P%x00%s%x00%B%x00', `${input.oid}^{commit}`], 8 * 1024 * 1024);
-            const [id, parents, subject, message] = metadata.split('\0');
+            const history = await historyIdentity(current);
+            const metadata = await boundedGitText(current.checkout, ['show', '-s', '--no-show-signature', '--encoding=UTF-8',
+                '--format=%H%x00%P%x00%s%x00%B%x00%an%x00%ae%x00%aI%x00%cn%x00%ce%x00%cI%x00',
+                `${input.oid}^{commit}`], 8 * 1024 * 1024, 'Commit metadata');
+            const [id, parents, subject, message, authorName, authorEmail, authorDate,
+                committerName, committerEmail, committerDate] = metadata.split('\0');
             requireValue(id === input.oid && typeof message === 'string', 'Git returned incomplete commit metadata.');
             const parentIds = parents.split(' ').filter(Boolean);
-            const names = await runGit(current.checkout, ['diff-tree', '--root', '--no-ext-diff', '--no-textconv', '--no-commit-id',
+            const names = await boundedGitText(current.checkout, ['diff-tree', '--root', '--no-ext-diff', '--no-textconv', '--no-commit-id',
                 '--name-status', '-r', '-M', '-z', ...(parentIds.length ? [parentIds[0], input.oid] : [input.oid])],
-            16 * 1024 * 1024);
-            const fields = names.split('\0');
-            const files = [];
-            for (let index = 0; index < fields.length && fields[index];) {
-                const status = fields[index++][0];
-                const first = fields[index++];
-                requireValue(first, 'Git returned an incomplete changed-file listing.');
-                if (status === 'R' || status === 'C') {
-                    const target = fields[index++];
-                    requireValue(target, 'Git returned an incomplete changed-file listing.');
-                    files.push({ status, oldPath: first, path: target });
-                } else {
-                    files.push({ status, path: first });
+            16 * 1024 * 1024, 'Changed-file listing');
+            const refOutput = await boundedGitText(current.checkout, ['for-each-ref', '--contains', id,
+                '--format=%(refname)%00%(objecttype)%00%(tag)%00%(taggername)%00%(taggerdate:iso-strict)%00%(contents)%00',
+                'refs/heads', 'refs/remotes', 'refs/tags'], 8 * 1024 * 1024, 'Revision references');
+            const refFields = refOutput.split('\0');
+            const refs = [];
+            for (let index = 0; index + 5 < refFields.length; index += 6) {
+                const [name, type, tagName, tagger, date, tagMessage] = refFields.slice(index, index + 6);
+                refs.push({ name: name.replace(/^\r?\n/, ''), ...(type === 'tag' ? {
+                    tag: { name: tagName, tagger, date, message: tagMessage }
+                } : {}) });
+            }
+            let headAncestry = false;
+            if (current.head.oid) {
+                try {
+                    await runGit(current.checkout, ['merge-base', '--is-ancestor', id, current.head.oid]);
+                    headAncestry = true;
+                } catch (error) {
+                    if (error.cause?.code !== 1) throw error;
+                    if (history.shallow) headAncestry = null;
                 }
             }
+            const files = changedFiles(names);
             await assertUnchanged(current, 'Repository changed while reading the revision. Refresh and retry.');
-            return { checkout: current.checkout, commit: { id, parents: parentIds,
-                subject, message }, files };
+            requireValue((await historyIdentity(await readSnapshot())).version === history.version,
+                'History changed while reading the revision. Refresh and retry.', 'STALE_REPOSITORY');
+            return { checkout: current.checkout, commit: { id, parents: parentIds, subject, message,
+                author: { name: authorName, email: authorEmail, date: authorDate },
+                committer: { name: committerName, email: committerEmail, date: committerDate } },
+            headAncestry, refs, stashes: history.stashes.filter(stash => stash.oid === id), files };
+        },
+        async revisionContent(input) {
+            requireValue(input && Object.keys(input).length === 2, 'Select a revision and file.');
+            const oid = revisionId(input.oid);
+            const filePath = repositoryFilePath(input.path, 'Select a valid revision file path.');
+            const current = await availableSnapshot('Revision content is unavailable.');
+            const entry = await boundedGitText(current.checkout, ['ls-tree', '-z', oid, '--', filePath],
+                1024 * 1024, 'Revision file listing');
+            const match = /^(100644|100755) blob [a-f0-9]+\t([\s\S]+)\0$/.exec(entry);
+            requireValue(match && match[2] === filePath, 'Only regular revision files can be previewed.');
+            let bytes;
+            try {
+                bytes = await runGit(current.checkout, ['cat-file', 'blob', `${oid}:${filePath}`],
+                    1024 * 1024 + 1, 15000, { encoding: 'buffer' });
+            } catch (error) {
+                if (error.cause?.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') {
+                    requireValue(false, 'File exceeds the 1 MiB preview limit.');
+                }
+                throw error;
+            }
+            requireValue(bytes.length <= 1024 * 1024, 'File exceeds the 1 MiB preview limit.');
+            requireValue(!bytes.includes(0), 'Binary file content cannot be previewed.');
+            let text;
+            try {
+                text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+            } catch (error) {
+                if (!(error instanceof TypeError)) throw error;
+                requireValue(false, 'File uses unsupported non-UTF-8 encoding.');
+            }
+            await assertUnchanged(current, 'Repository changed while reading the revision. Refresh and retry.');
+            return { checkout: current.checkout, oid, path: filePath, text };
+        },
+        async comparison(input) {
+            requireValue(input && Object.keys(input).every(key => ['from', 'to', 'path'].includes(key)),
+                'Select valid comparison revisions.');
+            const from = input.from === 'root' ? 'root' : revisionId(input.from);
+            const to = ['index', 'working'].includes(input.to) ? input.to : revisionId(input.to);
+            requireValue(from !== 'root' || !['index', 'working'].includes(to), 'Select a root commit.');
+            const filePath = input.path === undefined ? undefined
+                : repositoryFilePath(input.path, 'Select a valid comparison file.');
+            const current = await availableSnapshot('Repository comparisons are unavailable.');
+            if (from === 'root') {
+                const parents = (await runGit(current.checkout, ['rev-list', '--parents', '-n', '1', to])).trim().split(' ');
+                requireValue(parents.length === 1 && parents[0] === to, 'Select a root commit.');
+            }
+            const args = from === 'root'
+                ? ['diff-tree', '--root', '--no-commit-id', '-r', '--no-ext-diff', '--no-textconv', '--no-color', '-M', to]
+                : ['diff', '--no-ext-diff', '--no-textconv', '--no-color', '-M',
+                    ...(to === 'index' ? ['--cached', from] : to === 'working' ? [from] : [from, to])];
+            const names = await boundedGitText(current.checkout, [...args, '--name-status', '-z', '--'],
+                16 * 1024 * 1024, 'Comparison file listing');
+            const files = changedFiles(names);
+            const untracked = to === 'working' ? current.changes.filter(change => change.index === '?') : [];
+            files.push(...untracked.map(change => ({ status: 'A', path: change.path })));
+            if (!filePath) {
+                await assertUnchanged(current, 'Repository changed while comparing revisions. Refresh and retry.');
+                return { checkout: current.checkout, from, to, files };
+            }
+            const file = files.find(item => item.path === filePath);
+            requireValue(file, 'Select a changed file in this comparison.');
+            if (untracked.some(change => change.path === filePath)) {
+                const content = await control.content({ path: filePath });
+                await assertUnchanged(current, 'Repository changed while comparing revisions. Refresh and retry.');
+                return { checkout: current.checkout, from, to, path: filePath,
+                    text: createPatch(filePath, '', content.text), binary: false };
+            }
+            if (to === 'working') {
+                await safeWorkingPath(current.checkout, filePath);
+                if (file.oldPath) await safeWorkingPath(current.checkout, file.oldPath);
+            }
+            const text = await boundedGitText(current.checkout, [...args, ...(from === 'root' ? ['-p'] : []),
+                '--', ...(file.oldPath ? [file.oldPath] : []), filePath], 2 * 1024 * 1024, 'Diff');
+            await assertUnchanged(current, 'Repository changed while comparing revisions. Refresh and retry.');
+            return { checkout: current.checkout, from, to, path: filePath, text,
+                binary: /^Binary files .* differ$/m.test(text) || text.includes('GIT binary patch') };
         },
         async content(input) {
             requireValue(input && Object.keys(input).length === 1, 'Select a valid repository file path.');
@@ -100,22 +231,7 @@ export function createRepositoryControl(projectRoot, reportError) {
                     text: createPatch(filePath, '', file.text) };
             }
             if (input.side === 'unstaged') {
-                let target = current.checkout;
-                const parts = filePath.split(/[\\/]/);
-                for (let index = 0; index < parts.length; index++) {
-                    target = path.join(target, parts[index]);
-                    let info;
-                    try {
-                        info = await lstat(target);
-                    } catch (error) {
-                        if (error.code === 'ENOENT' || error.code === 'ENOTDIR') break;
-                        throw error;
-                    }
-                    requireValue(!info.isSymbolicLink(),
-                        'Diffs through symbolic links are unavailable. Inspect the link in Git externally.');
-                    requireValue(index === parts.length - 1 || info.isDirectory(),
-                        'Diff path contains a non-directory parent.');
-                }
+                await safeWorkingPath(current.checkout, filePath);
             }
             let bytes;
             try {
@@ -333,6 +449,25 @@ export function createRepositoryControl(projectRoot, reportError) {
         return current;
     }
 
+    async function safeWorkingPath(checkout, filePath) {
+        let target = checkout;
+        const parts = filePath.split(/[\\/]/);
+        for (let index = 0; index < parts.length; index++) {
+            target = path.join(target, parts[index]);
+            let info;
+            try {
+                info = await lstat(target);
+            } catch (error) {
+                if (error.code === 'ENOENT' || error.code === 'ENOTDIR') break;
+                throw error;
+            }
+            requireValue(!info.isSymbolicLink(),
+                'Diffs through symbolic links are unavailable. Inspect the link in Git externally.');
+            requireValue(index === parts.length - 1 || info.isDirectory(),
+                'Diff path contains a non-directory parent.');
+        }
+    }
+
     async function assertUnchanged(before, message) {
         const after = await readSnapshot();
         requireValue(after.state === 'available' && after.checkout === before.checkout && after.version === before.version,
@@ -373,7 +508,7 @@ export function createRepositoryControl(projectRoot, reportError) {
             if (error.code !== 'ENOENT') throw error;
         }
         const version = createHash('sha256').update(JSON.stringify([current.checkout, current.head, refs, stashes, shallow])).digest('hex');
-        return { version, refs, stashes };
+        return { version, refs, stashes, shallow: Boolean(shallow.trim()) };
     }
     async function readSnapshot() {
         requireValue(projectRoot, 'Repository control needs an active project.', 'NOT_FOUND');

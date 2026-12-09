@@ -13,25 +13,28 @@ export function installGitFilePreview(request, { onSelect, onClose } = {}) {
     let contentGeneration = 0;
     let selected;
 
-    async function select(path, side, { reveal = true } = {}) {
-        selected = { path, side };
+    async function select(path, side, { reveal = true, revision } = {}) {
+        selected = { path, side, revision };
         tree.querySelectorAll('[data-git-file][aria-current]').forEach(button => button.removeAttribute('aria-current'));
         tree.querySelector(`[data-git-file="${CSS.escape(path)}"]`)?.setAttribute('aria-current', 'true');
         const id = ++contentGeneration;
         const expectedCheckout = checkout;
         const opening = preview.hidden;
         preview.hidden = false;
-        preview.toggleAttribute('data-git-diff', side !== 'content');
+        preview.toggleAttribute('data-git-diff', !['content', 'revision'].includes(side));
         if (reveal) onSelect?.(opening);
         restartSurfaceReveal(preview, { fade: true });
         openButton.hidden = true;
         openButton.disabled = false;
-        title.textContent = `${path}${side === 'content' ? '' : ` — ${side} diff`}`;
+        title.textContent = `${path}${['content', 'revision'].includes(side) ? '' : ` — ${side} diff`}`;
         content.replaceChildren();
         status.textContent = 'Loading...';
         try {
-            const params = new URLSearchParams({ path, ...(side === 'content' ? {} : { side }) });
-            const result = await request(`repository/${side === 'content' ? 'content' : 'diff'}?${params}`);
+            const route = side === 'revision' ? 'revision-content' : side === 'comparison' ? 'comparison'
+                : side === 'content' ? 'content' : 'diff';
+            const params = new URLSearchParams({ path, ...(revision ?? {}),
+                ...(['staged', 'unstaged'].includes(side) ? { side } : {}) });
+            const result = await request(`repository/${route}?${params}`);
             if (id !== contentGeneration || !checkout || checkout !== expectedCheckout) return;
             if (result.checkout !== expectedCheckout) {
                 status.textContent = 'Checkout changed. Refresh the repository before inspecting files.';
@@ -40,16 +43,17 @@ export function installGitFilePreview(request, { onSelect, onClose } = {}) {
             status.textContent = '';
             if (result.binary) {
                 status.textContent = 'Binary diff; text content is not available.';
+                openButton.hidden = side !== 'comparison';
                 return;
             }
-            if (side === 'content') {
+            if (side === 'content' || side === 'revision') {
                 const pre = document.createElement('pre');
                 pre.textContent = result.text;
                 content.append(pre);
-                openButton.hidden = false;
             } else {
                 content.append(renderFileChanges({ patches: [{ name: path, text: result.text }] }));
             }
+            openButton.hidden = !['content', 'revision', 'comparison'].includes(side);
         } catch (error) {
             if (id !== contentGeneration || checkout !== expectedCheckout) return;
             status.textContent = `Cannot inspect ${path}: ${error.message}`;
@@ -58,7 +62,7 @@ export function installGitFilePreview(request, { onSelect, onClose } = {}) {
 
     openButton.addEventListener('click', async () => {
         const target = selected;
-        if (!target || target.side !== 'content') return;
+        if (!target) return;
         const id = contentGeneration;
         const expectedCheckout = checkout;
         openButton.disabled = true;

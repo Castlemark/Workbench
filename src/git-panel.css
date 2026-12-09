@@ -191,6 +191,12 @@
 .git-history-pagination button { flex: none; padding: 4px; }
 #git-history-status, #git-history-selection { font-size: 12px; overflow-wrap: anywhere; }
 #git-history-selection:empty { display: none; }
+#git-revision-detail:not(:empty) {
+    flex: none; max-block-size: min(16vh, 120px); overflow: auto; font-size: 12px;
+    overflow-wrap: anywhere; border: 1px solid var(--line); border-radius: 6px; padding: 6px;
+}
+#git-revision-detail pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+#git-revision-detail p { white-space: pre-wrap; }
 .git-history-viewport {
     position: relative; block-size: 384px; overflow: auto; margin-block-start: 6px;
 }

@@ -114,6 +114,12 @@ History applies metadata, commits, and retained selection in one graph update.
 Imperative graph updates are synchronous; scroll and resize rendering is
 coalesced per animation frame and skipped when the visible row range is unchanged.
 Lane assignment and long edges remain independent of viewport rendering.
+Revision inspection uses immutable commit IDs and first-parent changed-file
+lists. Comparisons distinguish another commit, the index, and the working
+tree, including non-ignored untracked files. Historical content and diffs
+reuse the file preview and its 1 MiB and 2 MiB limits; changed-file listings
+are bounded at 16 MiB. Repository text remains untrusted, and revision reads
+are invalidated when the checkout or observed repository state changes.
 
 ## UI colors
 

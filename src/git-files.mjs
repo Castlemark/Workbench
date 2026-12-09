@@ -149,7 +149,8 @@ export function installGitFiles(request, { onSelect, onClose, onIcons } = {}) {
         loadingVersion = snapshot.version;
         const expectedCheckout = checkout;
         treeStatus.textContent = 'Reading files...';
-        if (filePreview.selected) void filePreview.select(filePreview.selected.path, filePreview.selected.side, { reveal: false });
+        if (filePreview.selected) void filePreview.select(filePreview.selected.path, filePreview.selected.side,
+            { reveal: false, revision: filePreview.selected.revision });
         try {
             const [result, loadedIcons] = await Promise.all([
                 request('repository/files'), icons ? Promise.resolve(icons) : loadGitFileIcons()

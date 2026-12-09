@@ -484,6 +484,16 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
                 '/api/repository/revision': () => board.getRepositoryRevision({
                     oid: parameter('oid', 'Provide exactly one commit identifier.')
                 }),
+                '/api/repository/revision-content': () => {
+                    requireValue([...url.searchParams.keys()].every(key => ['oid', 'path'].includes(key)
+                        && url.searchParams.getAll(key).length === 1), 'Unsupported revision content parameters.');
+                    return board.getRepositoryRevisionContent(Object.fromEntries(url.searchParams));
+                },
+                '/api/repository/comparison': () => {
+                    requireValue([...url.searchParams.keys()].every(key => ['from', 'to', 'path'].includes(key)
+                        && url.searchParams.getAll(key).length === 1), 'Unsupported comparison parameters.');
+                    return board.getRepositoryComparison(Object.fromEntries(url.searchParams));
+                },
                 '/api/repository/content': () => board.getRepositoryContent({
                     path: parameter('path', 'Provide exactly one repository file path.')
                 }),

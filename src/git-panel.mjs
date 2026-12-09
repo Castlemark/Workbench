@@ -13,7 +13,9 @@ export function installGitPanel(request, { onError }) {
     const status = document.querySelector('#git-status');
     const details = document.querySelector('#git-details');
     const branchName = document.querySelector('#project-branch-name');
-    const history = installGitHistory(request);
+    const history = installGitHistory(request, {
+        onPreview: (path, side, revision) => { void fileBrowser.select(path, side, { revision }); }
+    });
     let snapshot;
     let loading = false;
     let session = 0;

@@ -94,6 +94,145 @@ test('commit inspection lists merge changes relative to the first parent', async
     assert.deepEqual(detail.files, [{ status: 'A', path: 'feature.txt' }]);
 });
 
+test('commit inspection identifies ancestry, containing refs and annotated tag metadata', async t => {
+    const { root, git, request } = await repositoryFixture(t);
+    await writeFile(path.join(root, 'file.txt'), 'one\n');
+    await git('add', 'file.txt');
+    await git('commit', '-qm', 'Initial');
+    const oid = await git('rev-parse', 'HEAD');
+    await git('tag', '-a', 'v1', '-m', 'Release message', oid);
+    await writeFile(path.join(root, 'file.txt'), 'two\n');
+    await git('commit', '-qam', 'Second');
+    await git('switch', '--detach', '-q');
+    const detail = await request(`repository/revision?${new URLSearchParams({ oid })}`);
+    assert.equal(detail.commit.author.name, 'Test');
+    assert.match(detail.commit.author.date, /^\d{4}-\d\d-\d\dT/);
+    assert.equal(detail.headAncestry, true);
+    assert.ok(detail.refs.some(ref => ref.name === 'refs/heads/main'));
+    const tag = detail.refs.find(ref => ref.name === 'refs/tags/v1');
+    assert.equal(tag.tag.name, 'v1');
+    assert.equal(tag.tag.tagger, 'Test');
+    assert.match(tag.tag.message, /Release message/);
+});
+
+test('revision file content is read-only and bounded independently of working files', async t => {
+    const { root, git, request, live, token } = await repositoryFixture(t);
+    await writeFile(path.join(root, 'file.txt'), 'old content\n');
+    await writeFile(path.join(root, 'binary.txt'), Buffer.from([0, 1, 2]));
+    await git('add', 'file.txt', 'binary.txt');
+    await git('commit', '-qm', 'Initial');
+    const oid = await git('rev-parse', 'HEAD');
+    await writeFile(path.join(root, 'file.txt'), 'working content\n');
+    const content = await request(`repository/revision-content?${new URLSearchParams({ oid, path: 'file.txt' })}`);
+    assert.equal(content.text, 'old content\n');
+    for (const path of ['binary.txt', '../file.txt']) {
+        const response = await fetch(new URL(`api/repository/revision-content?${new URLSearchParams({ oid, path })}`, live.url),
+            { headers: { 'X-Workbench-Token': token } });
+        assert.equal(response.ok, false);
+    }
+});
+
+test('commit inspection identifies a stash and its original subject', async t => {
+    const { root, git, request } = await repositoryFixture(t);
+    await writeFile(path.join(root, 'file.txt'), 'initial\n');
+    await git('add', 'file.txt');
+    await git('commit', '-qm', 'Initial');
+    await writeFile(path.join(root, 'file.txt'), 'stashed\n');
+    await git('stash', 'push', '-qm', 'Save for later');
+    const oid = await git('rev-parse', 'stash@{0}');
+    const detail = await request(`repository/revision?${new URLSearchParams({ oid })}`);
+    assert.ok(detail.stashes.some(stash => stash.name === 'stash@{0}' && stash.subject.includes('Save for later')));
+});
+
+test('comparisons distinguish committed, index and working content including untracked files', async t => {
+    const { root, git, request } = await repositoryFixture(t);
+    await writeFile(path.join(root, 'file.txt'), 'original\n');
+    await git('add', 'file.txt');
+    await git('commit', '-qm', 'Initial');
+    const from = await git('rev-parse', 'HEAD');
+    await writeFile(path.join(root, 'file.txt'), 'committed\n');
+    await git('commit', '-qam', 'Second');
+    const to = await git('rev-parse', 'HEAD');
+    await writeFile(path.join(root, 'file.txt'), 'staged\n');
+    await git('add', 'file.txt');
+    await writeFile(path.join(root, 'file.txt'), 'working\n');
+    await writeFile(path.join(root, 'new.txt'), 'untracked\n');
+    const query = (end, path) => new URLSearchParams({ from, to: end, ...(path ? { path } : {}) });
+    const committed = await request(`repository/comparison?${query(to, 'file.txt')}`);
+    const index = await request(`repository/comparison?${query('index', 'file.txt')}`);
+    const working = await request(`repository/comparison?${query('working', 'file.txt')}`);
+    assert.match(committed.text, /-original\n\+committed/);
+    assert.match(index.text, /-original\n\+staged/);
+    assert.match(working.text, /-original\n\+working/);
+    const listing = await request(`repository/comparison?${query('working')}`);
+    assert.ok(listing.files.some(file => file.path === 'new.txt' && file.status === 'A'));
+    const untracked = await request(`repository/comparison?${query('working', 'new.txt')}`);
+    assert.match(untracked.text, /\+untracked/);
+});
+
+test('revision comparisons preserve rename paths and expose binary and root-commit diffs', async t => {
+    const { root, git, request } = await repositoryFixture(t);
+    await writeFile(path.join(root, 'old.txt'), 'original\n');
+    await writeFile(path.join(root, 'binary.txt'), Buffer.from([0, 1, 2]));
+    await git('add', 'old.txt', 'binary.txt');
+    await git('commit', '-qm', 'Initial');
+    const first = await git('rev-parse', 'HEAD');
+    const rootDiff = await request(`repository/comparison?${new URLSearchParams({ from: 'root', to: first, path: 'old.txt' })}`);
+    assert.match(rootDiff.text, /\+original/);
+    await git('mv', 'old.txt', 'new.txt');
+    await writeFile(path.join(root, 'binary.txt'), Buffer.from([0, 1, 3]));
+    await git('add', 'binary.txt');
+    await git('commit', '-qm', 'Rename and binary');
+    const second = await git('rev-parse', 'HEAD');
+    const query = { from: first, to: second };
+    const listing = await request(`repository/comparison?${new URLSearchParams(query)}`);
+    assert.ok(listing.files.some(file => file.status === 'R' && file.oldPath === 'old.txt' && file.path === 'new.txt'));
+    const renamed = await request(`repository/comparison?${new URLSearchParams({ ...query, path: 'new.txt' })}`);
+    assert.match(renamed.text, /rename from old.txt/);
+    const binary = await request(`repository/comparison?${new URLSearchParams({ ...query, path: 'binary.txt' })}`);
+    assert.equal(binary.binary, true);
+});
+
+test('revision endpoints reject unauthenticated, malformed and escaping requests', async t => {
+    const { root, git, live, token } = await repositoryFixture(t);
+    await writeFile(path.join(root, 'file.txt'), 'content\n');
+    await git('add', 'file.txt');
+    await git('commit', '-qm', 'Initial');
+    const oid = await git('rev-parse', 'HEAD');
+    for (const route of [
+        `repository/revision?oid=${oid}`,
+        `repository/revision-content?oid=${oid}&path=file.txt`,
+        `repository/comparison?from=${oid}&to=working`
+    ]) {
+        assert.equal((await fetch(new URL(`api/${route}`, live.url))).status, 403);
+    }
+    for (const route of [
+        'repository/revision?oid=HEAD',
+        `repository/revision?oid=${oid}&oid=${oid}`,
+        `repository/revision-content?oid=${oid}&path=..%2Ffile.txt`,
+        `repository/comparison?from=${oid}&to=HEAD`,
+        `repository/comparison?from=${oid}&to=working&path=..%2Ffile.txt`
+    ]) {
+        const response = await fetch(new URL(`api/${route}`, live.url), { headers: { 'X-Workbench-Token': token } });
+        assert.equal(response.status, 400, route);
+    }
+});
+
+test('historical previews report oversized and unsupported encoded content', async t => {
+    const { root, git, live, token } = await repositoryFixture(t);
+    await writeFile(path.join(root, 'large.txt'), Buffer.alloc(1024 * 1024 + 1, 65));
+    await writeFile(path.join(root, 'invalid.txt'), Buffer.from([0xff, 0xfe, 0x41]));
+    await git('add', 'large.txt', 'invalid.txt');
+    await git('commit', '-qm', 'Large and invalid');
+    const oid = await git('rev-parse', 'HEAD');
+    for (const [file, expected] of [['large.txt', /1 MiB/], ['invalid.txt', /UTF-8/i]]) {
+        const response = await fetch(new URL(`api/repository/revision-content?${new URLSearchParams({ oid, path: file })}`, live.url),
+            { headers: { 'X-Workbench-Token': token } });
+        assert.equal(response.status, 400);
+        assert.match((await response.json()).error, expected);
+    }
+});
+
 test('repository tree includes tracked and untracked non-ignored files with their current status', async t => {
     const { root, git, request, live } = await repositoryFixture(t);
     await mkdir(path.join(root, 'nested'));
@@ -716,7 +855,10 @@ test('repository snapshot discovers the enclosing checkout and distinguishes unb
 });
 
 for (const route of ['repository', 'repository/history', 'repository/files',
-    'repository/content?path=file.txt', 'repository/diff?path=file.txt&side=staged']) test(`${route} requests reject late results when the active project changes`, async t => {
+    'repository/content?path=file.txt', 'repository/diff?path=file.txt&side=staged',
+    `repository/revision?oid=${'a'.repeat(40)}`,
+    `repository/revision-content?oid=${'a'.repeat(40)}&path=file.txt`,
+    `repository/comparison?from=${'a'.repeat(40)}&to=working`]) test(`${route} requests reject late results when the active project changes`, async t => {
     let started;
     const reading = new Promise(resolve => { started = resolve; });
     let release;
@@ -726,7 +868,10 @@ for (const route of ['repository', 'repository/history', 'repository/files',
         getRepositoryHistory: async () => { started(); return pending; },
         getRepositoryFiles: async () => { started(); return pending; },
         getRepositoryContent: async () => { started(); return pending; },
-        getRepositoryDiff: async () => { started(); return pending; }
+        getRepositoryDiff: async () => { started(); return pending; },
+        getRepositoryRevision: async () => { started(); return pending; },
+        getRepositoryRevisionContent: async () => { started(); return pending; },
+        getRepositoryComparison: async () => { started(); return pending; }
     }, assert.fail);
     t.after(() => live.close());
     const token = (await (await fetch(live.url)).text()).match(/name="workbench-token" content="([^"]+)"/)[1];
