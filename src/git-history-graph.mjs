@@ -2,7 +2,6 @@ const ROW_HEIGHT = 24;
 const ROW_CENTER = ROW_HEIGHT / 2;
 const LANE_WIDTH = 24;
 const LANE_CENTER = LANE_WIDTH / 2;
-const MIN_GRAPH_WIDTH = 120;
 const ROW_LABEL_WIDTH = 340;
 const OVERSCAN_ROWS = 4;
 const MAX_RENDERED_ROWS = 80;
@@ -104,9 +103,12 @@ export function mountGraph(container, { detail, onSelect = () => {}, onSelectWor
         canvas.querySelectorAll('.git-history-row').forEach(row => row.remove());
         svg.replaceChildren();
         const rightmostLane = lanes * LANE_WIDTH - LANE_CENTER;
-        const graphWidth = Math.max(lanes * LANE_WIDTH, (MIN_GRAPH_WIDTH + rightmostLane) / 2);
+        // Include the label inset in the one-lane gap after the final branch.
+        const labelInset = 6;
+        const graphWidth = rightmostLane + LANE_WIDTH - labelInset;
         if (detail && Number.isFinite(boundary)) detail.style.top = `${boundary}px`;
         canvas.style.setProperty('--git-graph-width', `${graphWidth}px`);
+        canvas.style.setProperty('--git-history-label-inset', `${labelInset}px`);
         canvas.style.height = `${(rows.length + offset) * ROW_HEIGHT + gap}px`;
         canvas.style.minWidth = `${graphWidth + ROW_LABEL_WIDTH}px`;
         svg.setAttribute('width', String(graphWidth));

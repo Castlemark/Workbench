@@ -62,9 +62,12 @@ try {
     ]);
     assert.equal(await evaluate(`(() => {
         const lane = document.querySelector('circle[data-vertex="topic"]');
-        const edge = Number(lane.ownerSVGElement.getAttribute('width'));
-        return edge - Number(lane.getAttribute('cx'));
-    })()`), (120 - 36) / 2, 'Halves the empty gutter after the last lane');
+        const previousLane = document.querySelector('circle[data-vertex="merge"]');
+        const label = document.querySelector('[data-commit="topic"] .git-history-subject');
+        const laneX = Number(lane.getAttribute('cx'));
+        return Math.abs(label.getBoundingClientRect().left - lane.ownerSVGElement.getBoundingClientRect().left
+            - laneX - (laneX - Number(previousLane.getAttribute('cx')))) < 1;
+    })()`), true, 'Commit text starts one branch lane beyond the graph');
     const appearance = await evaluate(`(() => {
         const edge = (from, to) => document.querySelector(\`path[data-from="\${from}"][data-to="\${to}"]\`);
         const vertex = id => document.querySelector(\`circle[data-vertex="\${id}"]\`);
