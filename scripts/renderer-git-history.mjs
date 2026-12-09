@@ -303,7 +303,8 @@ async function run(desktopWindow) {
                 && Math.abs(detail.getBoundingClientRect().top - selected.getBoundingClientRect().bottom) < 2
                 && Math.abs(detail.getBoundingClientRect().left - selected.getBoundingClientRect().left) < 2
                 && Math.abs(next.getBoundingClientRect().top - detail.getBoundingClientRect().bottom) < 2
-                && Number(lane.getAttribute('cy')) === next.offsetTop + 16;
+                && next.offsetHeight === 24
+                && Number(lane.getAttribute('cy')) === next.offsetTop + next.offsetHeight / 2;
         })()`);
         assert.equal(await evaluate(`document.querySelector('#git-revision-detail').textContent.includes('Editor integration is unavailable')`), false);
         await until(`(() => {
@@ -418,7 +419,7 @@ async function run(desktopWindow) {
             'Keyboard resizing adjusts the adjacent columns');
         assert.ok(await evaluate(`Number(document.querySelector('#git-resize-changes').getAttribute('aria-valuenow')) > 0`));
         await until(`document.querySelectorAll('#git-history [role="option"]').length
-            >= Math.ceil(document.querySelector('#git-history').clientHeight / 32)`);
+            >= Math.ceil(document.querySelector('#git-history').clientHeight / 24)`);
         assert.ok(await evaluate(`(() => {
             const changes = document.querySelector('#git-changes');
             const graph = document.querySelector('#git-history');

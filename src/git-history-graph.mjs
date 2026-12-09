@@ -1,4 +1,5 @@
-const ROW_HEIGHT = 32;
+const ROW_HEIGHT = 24;
+const ROW_CENTER = ROW_HEIGHT / 2;
 const LANE_WIDTH = 24;
 const LANE_CENTER = LANE_WIDTH / 2;
 const MIN_GRAPH_WIDTH = 120;
@@ -26,6 +27,7 @@ export function mountGraph(container, { detail, onSelect = () => {}, onSelectWor
     const svg = document.createElementNS(namespace, 'svg');
     const canvas = document.createElement('div');
     canvas.className = 'git-history-canvas';
+    canvas.style.setProperty('--git-history-row-height', `${ROW_HEIGHT}px`);
     svg.setAttribute('aria-hidden', 'true');
     container.classList.add('git-history-viewport');
     const options = detail ? document.createElement('div') : container;
@@ -116,14 +118,14 @@ export function mountGraph(container, { detail, onSelect = () => {}, onSelectWor
             if (head) {
                 const edge = document.createElementNS(namespace, 'path');
                 edge.dataset.workingHead = head.id;
-                edge.setAttribute('d', `M${x},16 L${x},${y((head.index + 1) * ROW_HEIGHT + 16)}`);
+                edge.setAttribute('d', `M${x},${ROW_CENTER} L${x},${y((head.index + 1) * ROW_HEIGHT + ROW_CENTER)}`);
                 edge.classList.add('git-history-working-edge');
                 svg.append(edge);
             }
             if (first === 0) {
                 const circle = document.createElementNS(namespace, 'circle');
                 circle.setAttribute('cx', String(x));
-                circle.setAttribute('cy', '16');
+                circle.setAttribute('cy', String(ROW_CENTER));
                 circle.setAttribute('r', '4');
                 circle.classList.add('git-history-working-marker');
                 svg.append(circle);
@@ -152,12 +154,12 @@ export function mountGraph(container, { detail, onSelect = () => {}, onSelectWor
         for (let index = 0; index < rows.length; index++) {
             const commit = rows[index];
             const x = commit.lane * LANE_WIDTH + LANE_CENTER;
-            const baseY = (index + offset) * ROW_HEIGHT + 16;
+            const baseY = (index + offset) * ROW_HEIGHT + ROW_CENTER;
             const center = y(baseY);
             for (const parent of commit.parents) {
                 const target = byId.get(parent.id);
-                const baseEnd = target ? (target.index + offset) * ROW_HEIGHT + 16
-                    : (rows.length + offset) * ROW_HEIGHT + 16;
+                const baseEnd = target ? (target.index + offset) * ROW_HEIGHT + ROW_CENTER
+                    : (rows.length + offset) * ROW_HEIGHT + ROW_CENTER;
                 if (baseY > end * ROW_HEIGHT || baseEnd < first * ROW_HEIGHT) continue;
                 const endY = y(baseEnd);
                 const parentX = (target?.lane ?? parent.lane) * LANE_WIDTH + LANE_CENTER;

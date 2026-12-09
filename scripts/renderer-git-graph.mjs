@@ -51,14 +51,14 @@ try {
     const positions = () => evaluate(`Array.from(document.querySelectorAll('circle'),
         node => [node.dataset.vertex, node.getAttribute('cx'), node.getAttribute('cy')])`);
     const before = await positions();
-    assert.deepEqual(before, [['merge', '12', '16'], ['main', '12', '48']]);
+    assert.deepEqual(before, [['merge', '12', '12'], ['main', '12', '36']]);
     await evaluate(`graph.append([
         { id: 'topic', parents: ['base'], subject: 'Topic change' },
         { id: 'base', parents: [], subject: 'Root' }
     ])`);
     assert.deepEqual((await positions()).slice(0, 2), before, 'Appending parents must not move existing vertices');
     assert.deepEqual(await positions(), [
-        ['merge', '12', '16'], ['main', '12', '48'], ['topic', '36', '80'], ['base', '12', '112']
+        ['merge', '12', '12'], ['main', '12', '36'], ['topic', '36', '60'], ['base', '12', '84']
     ]);
     assert.equal(await evaluate(`(() => {
         const lane = document.querySelector('circle[data-vertex="topic"]');
@@ -153,8 +153,8 @@ try {
     assert.deepEqual((await positions()).slice(0, 6), octopusBefore);
     assert.equal(await evaluate(`document.activeElement.dataset.commit`), 'topic', 'Append preserves selection and focus');
     assert.deepEqual((await positions()).slice(4), [
-        ['octopus', '12', '144'], ['p', '12', '176'],
-        ['q', '36', '208'], ['s', '60', '240'], ['ancestor', '12', '272']
+        ['octopus', '12', '108'], ['p', '12', '132'],
+        ['q', '36', '156'], ['s', '60', '180'], ['ancestor', '12', '204']
     ]);
     assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('path[data-from="octopus"]'),
         edge => edge.dataset.to)`), ['p', 'q', 's']);
