@@ -40,8 +40,9 @@ export function installGitPanel(request, { onError }) {
     const branches = installBranchActions({
         runAction: changes.runAction,
         hasCommit: history.hasCommit,
-        canAct: () => layout.isOpen && snapshot?.state === 'available' && !loading && !changes.submitting
-            && snapshot.operation?.state !== 'running' && !snapshot.activeOperation
+        commitParents: history.commitParents,
+        canAct: recovery => layout.isOpen && snapshot?.state === 'available' && !loading && !changes.submitting
+            && snapshot.operation?.state !== 'running' && (recovery ? Boolean(snapshot.recovery) : !snapshot.activeOperation)
     });
     const fileBrowser = installGitFiles(request, {
         onSelect: () => layout.showPreview(),

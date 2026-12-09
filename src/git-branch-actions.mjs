@@ -1,4 +1,4 @@
-export function installBranchActions({ runAction, canAct, hasCommit }) {
+export function installBranchActions({ runAction, canAct, hasCommit, commitParents }) {
     const graph = document.querySelector('#git-history');
     const menu = document.querySelector('#git-branch-menu');
     const dialog = document.querySelector('#git-branch-dialog');
@@ -10,6 +10,9 @@ export function installBranchActions({ runAction, canAct, hasCommit }) {
     const message = field('confirmation');
     const submit = field('submit');
     const confirm = field('confirm');
+    const recovery = document.querySelector('#git-recovery');
+    const verbs = { merge: 'Merge', 'cherry-pick': 'Cherry Pick', revert: 'Revert' };
+    const integrationAction = action => Object.hasOwn(verbs, action);
     let snapshot, active, awaiting, menuRow;
     graph.setAttribute('data-branch-actions', '');
 
@@ -30,19 +33,23 @@ export function installBranchActions({ runAction, canAct, hasCommit }) {
     const close = () => { hideMenu(); closeDialog(); };
     const findRef = (target, oid) => snapshot?.refs?.find(ref =>
         ref.name === target && ref.oid === oid && !ref.symbolicTarget);
-    const valid = ({ target, oid, ref }) => hasCommit(oid) && (!ref || Boolean(findRef(target, oid)));
+    const valid = ({ target, oid, ref, recovery }) => recovery ? snapshot?.recovery?.actions.includes(recovery)
+        : hasCommit(oid) && (!ref || Boolean(findRef(target, oid)));
 
     function actionsFor(row, ref) {
         const oid = row.dataset.commit;
         if (!ref) return [
             { action: 'create-branch', label: 'Create Branch…', target: oid, oid, nameLabel: 'Name:' },
-            { action: 'checkout-commit', label: 'Checkout…', target: oid, oid }
+            { action: 'checkout-commit', label: 'Checkout…', target: oid, oid },
+            ...Object.entries(verbs).map(([action, label]) => ({ action, target: oid, oid,
+                label: action === 'merge' ? 'Merge into Current Branch…' : `${label}…` }))
         ];
         if (!findRef(ref, oid)) return [];
         const local = ref.startsWith('refs/heads/');
         const current = local && ref === `refs/heads/${snapshot.head.branch}`;
         const target = { target: ref, oid, ref: true };
         return [
+            ...(!current ? [{ ...target, action: 'merge', label: 'Merge into Current Branch…' }] : []),
             ...(!current ? [{ ...target, action: 'checkout-branch', label: local ? 'Checkout Branch' : 'Checkout Branch…',
                 ...(local ? {} : { nameLabel: 'Local tracking branch name', initialName: ref.split('/').slice(3).join('/') }) }] : []),
             ...(local ? [{ ...target, action: 'rename-branch', label: 'Rename Branch…', nameLabel: 'New branch name' }] : []),
@@ -85,6 +92,14 @@ export function installBranchActions({ runAction, canAct, hasCommit }) {
         const target = field('target');
         const isCommit = !action.ref;
         dialog.dataset.action = action.action;
+        if (integrationAction(action.action) || action.recovery) {
+            heading.textContent = action.label.replace(/…$/, '');
+            target.hidden = false;
+            const source = action.ref ? action.target : action.oid?.slice(0, 8);
+            target.textContent = action.recovery ? `${snapshot.activeOperation} in ${snapshot.checkout}`
+                : `${verbs[action.action]} ${source} ${action.action === 'merge' ? 'into' : 'on'} ${snapshot.head.branch ?? 'detached HEAD'}?`;
+            return;
+        }
         target.hidden = isCommit;
         target.textContent = isCommit ? '' : action.target;
         if (!isCommit) {
@@ -111,7 +126,7 @@ export function installBranchActions({ runAction, canAct, hasCommit }) {
     }
 
     function openAction(row, action) {
-        if (!canAct() || !valid(action)) { hideMenu(); return; }
+        if (!canAct(action.recovery) || !valid(action)) { hideMenu(); return; }
         hideMenu();
         active = { ...action, row };
         if (action.action === 'checkout-branch' && !action.nameLabel) {
@@ -130,10 +145,22 @@ export function installBranchActions({ runAction, canAct, hasCommit }) {
         const forceLabel = action.forceLabel ?? (action.action === 'create-branch' ? 'Replace an existing branch with this name' : '');
         field('force-field').hidden = !forceLabel;
         field('force-label').textContent = forceLabel;
+        const integrating = integrationAction(action.action);
+        const parents = ['cherry-pick', 'revert'].includes(action.action) ? commitParents(action.oid) : [];
+        field('integration').hidden = !integrating && !(action.recovery === 'continue' && snapshot.activeOperation === 'merge');
+        field('mode-field').hidden = action.action !== 'merge';
+        field('mode').value = 'normal';
+        field('origin-field').hidden = action.action !== 'cherry-pick';
+        field('origin').checked = field('no-commit').checked = false;
+        field('mainline-field').hidden = parents.length < 2;
+        field('mainline').replaceChildren(...parents.map((oid, index) => new Option(`${index + 1}: ${oid.slice(0, 8)}`, index + 1)));
+        field('message').value = '';
+        updateIntegrationOptions();
         message.hidden = confirm.hidden = true;
         submit.hidden = false;
         submit.disabled = false;
-        submit.textContent = action.action === 'checkout-commit' ? 'Yes, checkout'
+        submit.textContent = integrating ? `Yes, ${verbs[action.action].toLowerCase()}`
+            : action.action === 'checkout-commit' ? 'Yes, checkout'
             : action.action === 'delete-branch' ? 'Review deletion' : action.label.replace(/…$/, '');
         updateName();
         dialog.showModal();
@@ -141,10 +168,26 @@ export function installBranchActions({ runAction, canAct, hasCommit }) {
         if (action.action === 'delete-branch' && !action.forceLabel) execute(active);
     }
 
+    function updateIntegrationOptions() {
+        const action = active?.action;
+        const mergeCommit = action === 'merge' && field('mode').value !== 'squash';
+        field('no-commit-field').hidden = !mergeCommit && action !== 'cherry-pick';
+        field('fast-forward-note').hidden = !mergeCommit || field('mode').value !== 'normal';
+        field('message-field').hidden = !(mergeCommit && !field('no-commit').checked
+            || active?.recovery === 'continue' && snapshot.activeOperation === 'merge');
+    }
+
     function execute(opened) {
         if (!valid(opened)) { closeDialog(); return; }
         const { action, target, nameLabel } = opened;
-        const input = { action, target,
+        const text = field('message').value.trim();
+        const input = { action, ...(target !== undefined && { target }),
+            ...(integrationAction(action) && { oid: opened.oid }),
+            ...(action === 'merge' && { mode: field('mode').value }),
+            ...(!field('integration').hidden && !field('no-commit-field').hidden && field('no-commit').checked && { noCommit: true }),
+            ...(action === 'cherry-pick' && field('origin').checked && { recordOrigin: true }),
+            ...(!field('integration').hidden && !field('mainline-field').hidden && { mainline: Number(field('mainline').value) }),
+            ...(!field('integration').hidden && !field('message-field').hidden && text && { message: text }),
             ...(nameLabel && { name: name.value.trim() }),
             ...(action === 'create-branch' && checkout.checked && { checkout: true }),
             ...((opened.forceLabel || action === 'create-branch') && force.checked && { force: true }) };
@@ -212,9 +255,17 @@ export function installBranchActions({ runAction, canAct, hasCommit }) {
     });
     form.addEventListener('submit', event => {
         event.preventDefault();
-        if (active && !submit.hidden && !submit.disabled && canAct()) execute(active);
+        if (active && !submit.hidden && !submit.disabled && canAct(active.recovery)) execute(active);
     });
     name.addEventListener('input', updateName);
+    field('mode').addEventListener('change', updateIntegrationOptions);
+    field('no-commit').addEventListener('change', updateIntegrationOptions);
+    recovery.addEventListener('click', event => {
+        const button = event.target.closest('[data-recovery]');
+        if (!button || button.disabled) return;
+        openAction(button, { action: `${button.dataset.recovery}-operation`, recovery: button.dataset.recovery,
+            label: `${button.textContent} ${snapshot.activeOperation}` });
+    });
     field('cancel').onclick = closeDialog;
     confirm.onclick = () => {
         awaiting?.(true);
@@ -227,7 +278,7 @@ export function installBranchActions({ runAction, canAct, hasCommit }) {
         close,
         update(next) {
             const changed = next?.state !== 'available' || next.checkout !== snapshot?.checkout
-                || next.version !== snapshot.version || next.activeOperation || next.operation?.state === 'running';
+                || next.version !== snapshot.version || next.operation?.state === 'running';
             const interrupted = Boolean(changed && (active || menu.matches(':popover-open')) && next?.checkout === snapshot?.checkout);
             snapshot = next;
             if (changed) close();

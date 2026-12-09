@@ -448,6 +448,7 @@ export function installGitHistory(request) {
     retry.addEventListener('click', () => { void read({ force: true }); });
     return {
         hasCommit(id) { return graph.hasCommit(id); },
+        commitParents(id) { return graph.commitParents(id); },
         setIcons(value) {
             icons = value;
             for (const button of detail?.querySelectorAll('.git-revision-files .git-change-label:not(:has(img))') ?? []) {

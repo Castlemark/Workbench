@@ -7,7 +7,13 @@ const branchActions = {
     'checkout-branch': 'Checkout branch',
     'checkout-commit': 'Checkout commit',
     'rename-branch': 'Rename branch',
-    'delete-branch': 'Delete branch'
+    'delete-branch': 'Delete branch',
+    merge: 'Merge',
+    'cherry-pick': 'Cherry-pick',
+    revert: 'Revert',
+    'continue-operation': 'Continue Git operation',
+    'abort-operation': 'Abort Git operation',
+    'skip-operation': 'Skip current commit'
 };
 
 export function installGitChanges(request, { onSelect, onComplete, onBusyChange, captureView }) {
@@ -18,6 +24,7 @@ export function installGitChanges(request, { onSelect, onComplete, onBusyChange,
     const status = document.querySelector('#git-operation-status');
     const stageAll = document.querySelector('#git-stage-all');
     const unstageAll = document.querySelector('#git-unstage-all');
+    const recovery = document.querySelector('#git-recovery');
     let snapshot;
     let icons;
     let reading = false;
@@ -33,6 +40,14 @@ export function installGitChanges(request, { onSelect, onComplete, onBusyChange,
         });
         message.disabled = !available || busy;
         const files = snapshot?.changes ?? [];
+        const actions = snapshot?.recovery?.actions ?? [];
+        recovery.hidden = !snapshot?.activeOperation && !files.some(conflicted);
+        recovery.querySelector('p').textContent = snapshot?.activeOperation
+            ? `${snapshot.activeOperation} in progress.${files.some(conflicted) ? ' Resolve conflicts externally and stage the files.' : ''}`
+            : 'Unresolved conflicts. Resolve them externally and stage the files. No resumable Git operation was found.';
+        for (const button of recovery.querySelectorAll('button')) {
+            button.hidden = !actions.includes(button.dataset.recovery);
+        }
         stageAll.disabled = !available || busy || !files.some(unstaged);
         unstageAll.disabled = !available || busy || !files.some(canUnstage);
         commit.disabled = !available || busy || !message.value.trim() || !files.some(staged)
@@ -146,7 +161,7 @@ export function installGitChanges(request, { onSelect, onComplete, onBusyChange,
                 if (!isCurrent() || snapshot?.checkout !== checkout || snapshot.version !== version) return;
             }
             beforeExecute?.();
-            if (authorize) status.textContent = `${label} (${input.target}): Starting…`;
+            if (authorize) status.textContent = `${label}${input.target ? ` (${input.target})` : ''}: Starting…`;
             executing = true;
             const operation = await request('repository/execute', {
                 preparation: prepared.id,

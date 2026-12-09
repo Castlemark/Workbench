@@ -98,6 +98,19 @@ export async function runBranchManagement(desktopWindow) {
         fixture.completeAction();
         await fixture.until(`document.querySelector('#git-operation-status').textContent.includes('Completed.')`);
 
+        await openContext(`[data-git-ref="${remote}"]`);
+        await fixture.evaluate(`document.querySelector('[data-branch-action="merge"]').click();
+            const mode = document.querySelector('#git-branch-mode');
+            mode.value = 'no-fast-forward';
+            mode.dispatchEvent(new Event('change'));
+            document.querySelector('#git-branch-no-commit').click();
+            document.querySelector('#git-branch-form').requestSubmit();`);
+        await fixture.until(`document.querySelector('#git-operation-status').textContent.includes('Running')`);
+        assert.deepEqual(fixture.preparedAction, { action: 'merge', target: remote, oid: older, version: 'v1-next',
+            mode: 'no-fast-forward', noCommit: true });
+        fixture.completeAction();
+        await fixture.until(`document.querySelector('#git-operation-status').textContent.includes('Completed.')`);
+
         fixture.preparedResponse = { confirmation };
         await openContext(`[data-git-ref="${remote}"]`);
         await fixture.until(menuOpen);
@@ -174,6 +187,19 @@ export async function runBranchManagement(desktopWindow) {
         } finally {
             heldPreparation.resolve();
         }
+
+        fixture.preparationGate = undefined;
+        fixture.response = { ...fixture.response, version: 'conflict', activeOperation: 'merge',
+            recovery: { actions: ['abort'] }, changes: [{ path: 'conflict.txt', index: 'U', worktree: 'U' }] };
+        await fixture.reload();
+        if (await fixture.evaluate(`document.querySelector('#git-panel').hidden`)) await fixture.openPanel();
+        await fixture.until(`!document.querySelector('#git-recovery').hidden
+            && document.querySelector('#git-recovery-status').textContent.includes('Resolve conflicts')`);
+        assert.ok(await fixture.evaluate(`document.querySelector('[data-recovery="continue"]').hidden
+            && document.querySelector('[data-recovery="skip"]').hidden
+            && !document.querySelector('[data-recovery="abort"]').hidden`));
+        await fixture.evaluate(`document.querySelector('[data-recovery="abort"]').click()`);
+        assert.match(await fixture.evaluate(`document.querySelector('#git-branch-heading').textContent`), /Abort merge/);
     } finally {
         await fixture.close();
     }

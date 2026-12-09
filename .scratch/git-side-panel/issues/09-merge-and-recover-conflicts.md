@@ -1,6 +1,6 @@
 # 09: Merge and recover conflicts
 
-Status: ready-for-agent
+Status: claimed
 Blocked by: 03, 04
 
 **What to build:** A user merges, cherry-picks or reverts from the graph and can safely recover when Git stops for conflicts.

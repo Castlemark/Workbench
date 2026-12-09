@@ -87,6 +87,98 @@ test('branch actions create and check out a branch from a selected commit', asyn
     assert.equal(await git('rev-parse', 'HEAD'), target);
 });
 
+test('graph merge can stop before committing and continue with an explicit message', async t => {
+    const { root, git, request } = await repositoryFixture(t);
+    await git('commit', '--allow-empty', '-qm', 'Initial');
+    const base = await git('rev-parse', 'HEAD');
+    await git('switch', '-qc', 'topic');
+    await writeFile(path.join(root, 'topic.txt'), 'topic\n');
+    await git('add', 'topic.txt');
+    await git('commit', '-qm', 'Topic');
+    const topic = await git('rev-parse', 'HEAD');
+    await git('switch', '-q', 'main');
+    const run = async input => {
+        const { version } = await request();
+        return branchResult(request, await request('repository/prepare', { ...input, version }));
+    };
+    const merged = await run({ action: 'merge', target: 'refs/heads/topic', oid: topic,
+        mode: 'no-fast-forward', noCommit: true });
+    assert.equal(merged.operation.state, 'succeeded', merged.operation.message);
+    assert.equal(merged.activeOperation, 'merge');
+    assert.equal(merged.head.oid, base);
+    assert.deepEqual(merged.recovery.actions, ['continue', 'abort']);
+    const continued = await run({ action: 'continue-operation', message: 'Join topic' });
+    assert.equal(continued.operation.state, 'succeeded', continued.operation.message);
+    assert.equal(continued.activeOperation, null);
+    assert.equal(await git('show', '-s', '--format=%s%n%P', 'HEAD'), `Join topic\n${base} ${topic}`);
+});
+
+test('graph cherry-pick exposes staged conflict recovery and supports revert and skip', async t => {
+    const { root, git, request, reject, act } = await repositoryFixture(t);
+    await git('config', 'core.autocrlf', 'false');
+    const file = path.join(root, 'shared.txt');
+    const commit = async text => {
+        await writeFile(file, `${text}\n`);
+        await git('add', 'shared.txt');
+        await git('commit', '-qm', text);
+        return git('rev-parse', 'HEAD');
+    };
+    await commit('base');
+    await git('switch', '-qc', 'topic');
+    const topic = await commit('topic');
+    await git('switch', '-q', 'main');
+    const main = await commit('main');
+    const prepare = async input => request('repository/prepare', { ...input, version: (await request()).version });
+    const run = async input => branchResult(request, await prepare(input));
+    const pick = { action: 'cherry-pick', target: topic, oid: topic, recordOrigin: true };
+    const stopped = await run(pick);
+    assert.equal(stopped.operation.state, 'failed');
+    assert.equal(stopped.activeOperation, 'cherry-pick');
+    assert.deepEqual(stopped.recovery.actions, ['abort', 'skip']);
+    await reject('repository/prepare', { action: 'continue-operation', version: stopped.version }, /resolve and stage/i);
+    const skip = await prepare({ action: 'skip-operation' });
+    await reject('repository/execute', { preparation: skip.id }, /confirm/i);
+    const skipped = await branchResult(request, skip);
+    assert.equal(skipped.activeOperation, null);
+    assert.equal(skipped.head.oid, main);
+    assert.equal(await readFile(file, 'utf8'), 'main\n');
+    await run(pick);
+    await writeFile(file, 'resolved\n');
+    await act('stage', ['shared.txt']);
+    const continued = await run({ action: 'continue-operation' });
+    assert.equal(continued.operation.state, 'succeeded', continued.operation.message);
+    assert.equal(continued.activeOperation, null);
+    const oid = continued.head.oid;
+    const reverted = await run({ action: 'revert', target: oid, oid });
+    assert.equal(reverted.operation.state, 'succeeded', reverted.operation.message);
+    assert.equal(await readFile(file, 'utf8'), 'main\n');
+});
+
+test('graph cherry-pick and revert require a valid mainline for merge commits', async t => {
+    const { root, git, request, reject } = await repositoryFixture(t);
+    await git('config', 'core.autocrlf', 'false');
+    await git('commit', '--allow-empty', '-qm', 'Base');
+    await git('switch', '-qc', 'topic');
+    await writeFile(path.join(root, 'topic.txt'), 'topic\n');
+    await git('add', 'topic.txt');
+    await git('commit', '-qm', 'Topic');
+    await git('switch', '-q', 'main');
+    const base = await git('rev-parse', 'HEAD');
+    await git('merge', '--no-ff', '--no-edit', 'topic');
+    const oid = await git('rev-parse', 'HEAD');
+    await git('switch', '-qc', 'review', base);
+    const prepare = async input => request('repository/prepare', { ...input, target: oid, oid, version: (await request()).version });
+    await reject('repository/prepare', { action: 'cherry-pick', target: oid, oid, version: (await request()).version }, /mainline/i);
+    const picked = await branchResult(request, await prepare({ action: 'cherry-pick', mainline: 1, noCommit: true }));
+    assert.equal(picked.operation.state, 'succeeded', picked.operation.message);
+    assert.equal(picked.head.oid, base);
+    assert.equal(await git('show', ':topic.txt'), 'topic');
+    await git('commit', '-qm', 'Keep topic');
+    const reverted = await branchResult(request, await prepare({ action: 'revert', mainline: 1 }));
+    assert.equal(reverted.operation.state, 'succeeded', reverted.operation.message);
+    assert.equal(await git('ls-tree', '--name-only', 'HEAD'), '');
+});
+
 test('branch checkout refuses to overwrite an ignored local file', async t => {
     const { root, git, request } = await repositoryFixture(t);
     const file = path.join(root, 'ignored.txt');

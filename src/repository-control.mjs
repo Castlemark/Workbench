@@ -8,6 +8,7 @@ import { acquireGitOperation, runGit } from './git.mjs';
 import { requireValue } from './errors.mjs';
 import { conflicted, staged, canUnstage, unstaged } from './git-status.mjs';
 import { branchActions, planBranchAction, reconcileRemoteDeletion } from './repository-branches.mjs';
+import { integrationFields, planIntegration, recoveryFor } from './repository-integration.mjs';
 
 const operations = new Map();
 const commitDrafts = new Map();
@@ -409,12 +410,14 @@ export function createRepositoryControl(projectRoot, reportError) {
         },
         async prepare(input) {
             const branchAction = branchActions.has(input?.action);
+            const integrationAction = typeof input?.action === 'string' && Object.hasOwn(integrationFields, input.action);
             requireValue(input && typeof input === 'object' && !Array.isArray(input)
-                && Object.keys(input).every(key => (branchAction ? ['action', 'version', 'target', 'name', 'checkout', 'force']
+                && Object.keys(input).every(key => (integrationAction ? ['action', 'version', ...integrationFields[input.action]]
+                    : branchAction ? ['action', 'version', 'target', 'name', 'checkout', 'force']
                     : ['action', 'version', 'paths', 'message']).includes(key)),
             'Unsupported repository action fields.');
-            requireValue(branchAction || ['stage', 'unstage', 'commit'].includes(input.action), 'Choose a supported repository action.');
-            requireValue(input.action === 'commit' ? input.paths === undefined : input.message === undefined,
+            requireValue(branchAction || integrationAction || ['stage', 'unstage', 'commit'].includes(input.action), 'Choose a supported repository action.');
+            requireValue(integrationAction || (input.action === 'commit' ? input.paths === undefined : input.message === undefined),
                 'Unsupported fields for this repository action.');
             requireValue(input.paths === undefined || Array.isArray(input.paths) && input.paths.length,
                 'Select changed files or omit paths for all eligible files.');
@@ -424,7 +427,7 @@ export function createRepositoryControl(projectRoot, reportError) {
             requireValue(current.operation?.state !== 'running', 'A repository operation is already running.', 'REPOSITORY_BUSY');
             const eligible = input.action === 'stage' ? unstaged : canUnstage;
             const paths = input.paths ?? current.changes.filter(eligible).map(change => change.path);
-            requireValue(branchAction || input.action === 'commit' || Array.isArray(paths) && paths.length
+            requireValue(branchAction || integrationAction || input.action === 'commit' || Array.isArray(paths) && paths.length
                 && paths.every(file => typeof file === 'string' && !file.includes('\0')
                     && !file.split(/[\\/]/).some(part => part === '..' || part === '.')
                     && !path.isAbsolute(file) && current.changes.some(change => change.path === file
@@ -437,7 +440,8 @@ export function createRepositoryControl(projectRoot, reportError) {
                     'Finish the active Git operation and resolve conflicts before committing.');
                 requireValue(current.changes.some(staged), 'Stage changes before committing.');
             }
-            const plan = branchAction ? await planBranchAction(input, current, revisionId) : undefined;
+            const plan = integrationAction ? await planIntegration(input, current, revisionId)
+                : branchAction ? await planBranchAction(input, current, revisionId) : undefined;
             const id = randomUUID();
             for (const [key, value] of preparations) {
                 if (Date.now() - value.created > 60000) preparations.delete(key);
@@ -463,10 +467,11 @@ export function createRepositoryControl(projectRoot, reportError) {
                 requireValue(current.version === prepared.version && current.commonDirectory === lease.identity,
                     'Repository changed. Refresh and retry.', 'STALE_REPOSITORY');
                 if (prepared.plan) {
-                    const plan = await planBranchAction(prepared.input, current, revisionId);
+                    const plan = branchActions.has(prepared.action) ? await planBranchAction(prepared.input, current, revisionId)
+                        : await planIntegration(prepared.input, current, revisionId);
                     requireValue(JSON.stringify(plan) === JSON.stringify(prepared.plan),
-                        'Branch destination changed. Refresh and retry.', 'STALE_REPOSITORY');
-                    await assertUnchanged(current, 'Repository changed while validating the branch action. Refresh and retry.');
+                        'Action target changed. Refresh and retry.', 'STALE_REPOSITORY');
+                    await assertUnchanged(current, 'Repository changed while validating the action. Refresh and retry.');
                 }
             } catch (error) {
                 lease.release();
@@ -485,7 +490,8 @@ export function createRepositoryControl(projectRoot, reportError) {
             // The lease belongs to the Git process, not the HTTP request that returns this record.
             void runGit(current.checkout, args, undefined, 120000, {
                 input: prepared.plan || prepared.action === 'commit' ? undefined : `${prepared.paths.join('\0')}\0`,
-                env: { GIT_EDITOR: 'false', GIT_SEQUENCE_EDITOR: 'false', ...(prepared.plan && { GIT_NO_LAZY_FETCH: '1' }) }
+                env: { GIT_EDITOR: prepared.plan?.noEditor ? 'true' : 'false', GIT_SEQUENCE_EDITOR: 'false',
+                    ...(prepared.plan && { GIT_NO_LAZY_FETCH: '1' }) }
             }).then(() => {
                 if (prepared.action === 'commit') commitDrafts.delete(current.checkout);
                 record.state = 'succeeded';
@@ -683,7 +689,24 @@ export function createRepositoryControl(projectRoot, reportError) {
             }
         }
         const snapshot = { state: 'available', checkout, commonDirectory, gitDirectory, head, changes, refs, activeOperation };
+        snapshot.recovery = recoveryFor(snapshot);
         const digest = createHash('sha256').update(JSON.stringify(snapshot));
+        if (snapshot.recovery) {
+            for (const file of ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'MERGE_MSG', 'MERGE_AUTOSTASH',
+                'sequencer/head', 'sequencer/todo', 'sequencer/opts']) {
+                const state = await open(path.join(gitDirectory, file), 'r').catch(error => {
+                    if (error.code !== 'ENOENT') throw error;
+                });
+                if (!state) continue;
+                try {
+                    const { size } = await state.stat();
+                    requireValue(size <= 1024 * 1024, 'Git recovery metadata exceeds the freshness-check limit. Use Git externally.');
+                    digest.update(file).update(await state.readFile());
+                } finally {
+                    await state.close();
+                }
+            }
+        }
         digest.update(await runGit(checkout, ['ls-files', '--stage', '-z']));
         let bytes = 0;
         for (const change of changes) {
