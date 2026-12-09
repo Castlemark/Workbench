@@ -202,6 +202,13 @@ test('revision comparisons preserve rename paths and expose binary and root-comm
     assert.match(renamed.text, /rename from old.txt/);
     const binary = await request(`repository/comparison?${new URLSearchParams({ ...query, path: 'binary.txt' })}`);
     assert.equal(binary.binary, true);
+    await git('rm', '-q', 'new.txt');
+    await git('commit', '-qm', 'Delete file');
+    const deleted = await git('rev-parse', 'HEAD');
+    const detail = await request(`repository/revision?${new URLSearchParams({ oid: deleted })}`);
+    assert.deepEqual(detail.files, [{ status: 'D', path: 'new.txt' }]);
+    const deletedDiff = await request(`repository/comparison?${new URLSearchParams({ from: second, to: deleted, path: 'new.txt' })}`);
+    assert.match(deletedDiff.text, /-original/);
 });
 
 test('working comparison reports a staged deletion followed by an untracked replacement without duplicating paths', async t => {
