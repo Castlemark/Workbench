@@ -186,7 +186,8 @@
 }
 #git-history-group[open]::details-content { flex: 1; }
 #git-history { flex: 1; min-block-size: 0; }
-.git-history-pagination { display: flex; align-items: center; gap: 4px; flex: none; }
+.git-history-pagination { display: flex; align-items: center; gap: 8px; flex: none; }
+.git-history-pagination #git-history-selection { margin-block: 6px; }
 .git-history-pagination #git-history-status { flex: 1; margin-block: 6px; }
 .git-history-pagination button { flex: none; padding: 4px; }
 #git-history-status, #git-history-selection { font-size: 12px; overflow-wrap: anywhere; }

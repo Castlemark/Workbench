@@ -8,7 +8,7 @@ const MAX_RENDERED_ROWS = 80;
 const LANE_HUE_STEP = 137.50776405003785;
 const laneHue = lane => `${(250 + lane * LANE_HUE_STEP) % 360}deg`;
 
-export function mountGraph(container, { detail, onSelect = () => {}, onSelectWorking = () => {} } = {}) {
+export function mountGraph(container, { detail, onSelect = () => {}, onSelectWorking = () => {}, onCompare } = {}) {
     const rows = [];
     const byId = new Map();
     const frontier = [];
@@ -47,6 +47,17 @@ export function mountGraph(container, { detail, onSelect = () => {}, onSelectWor
     container.addEventListener('scroll', scheduleRender);
     new ResizeObserver(scheduleRender).observe(container);
     if (detail) new ResizeObserver(scheduleRender).observe(detail);
+    function compareOnActivate(row, target) {
+        const compare = event => {
+            if (!(event.ctrlKey || event.metaKey) || !onCompare?.(target)) return;
+            event.preventDefault();
+            event.stopImmediatePropagation();
+        };
+        row.addEventListener('click', compare);
+        row.addEventListener('keydown', event => {
+            if (!event.repeat && ['Enter', ' '].includes(event.key)) compare(event);
+        });
+    }
     function geometry() {
         const offset = workingCount ? 1 : 0;
         const owner = byId.get(detailId);
@@ -127,6 +138,7 @@ export function mountGraph(container, { detail, onSelect = () => {}, onSelectWor
                 row.setAttribute('aria-posinset', '1');
                 row.setAttribute('aria-setsize', complete ? String(rows.length + 1) : '-1');
                 row.tabIndex = workingSelected ? 0 : -1;
+                compareOnActivate(row, 'working');
                 row.addEventListener('click', () => {
                     workingSelected = true;
                     render();
@@ -240,6 +252,7 @@ export function mountGraph(container, { detail, onSelect = () => {}, onSelectWor
             row.setAttribute('aria-posinset', String(index + offset + 1));
             row.setAttribute('aria-setsize', complete ? String(rows.length + offset) : '-1');
             row.tabIndex = !workingSelected && index === selected ? 0 : -1;
+            compareOnActivate(row, commit.id);
             row.addEventListener('click', () => {
                 workingSelected = false;
                 selected = index;
@@ -387,12 +400,13 @@ export function mountGraph(container, { detail, onSelect = () => {}, onSelectWor
             detail.hidden = !id;
             render();
         },
-        focusSelection() {
+        focusSelection({ revealDetail = false } = {}) {
             if (!workingSelected && rows[selected]) {
                 const { offset, y } = geometry();
                 const top = y((selected + offset) * ROW_HEIGHT);
-                if (top < container.scrollTop) container.scrollTop = top;
-                else if (top + ROW_HEIGHT > container.scrollTop + container.clientHeight) {
+                if (top < container.scrollTop || (revealDetail && top > container.scrollTop + container.clientHeight / 2)) {
+                    container.scrollTop = top;
+                } else if (top + ROW_HEIGHT > container.scrollTop + container.clientHeight) {
                     container.scrollTop = top + ROW_HEIGHT - container.clientHeight;
                 }
                 render(true);

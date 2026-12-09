@@ -193,7 +193,11 @@ async function run(desktopWindow) {
             && document.querySelector('.git-revision-message')?.textContent.includes('Topic work')`);
         await evaluate(`document.querySelector('#git-history [data-commit="${merge}"]').click()`);
         await until(`document.querySelector('.git-revision-message')?.textContent.includes('Merge work')`);
-        await evaluate(`document.querySelector('#git-comparison-base').click()`);
+        assert.ok(await evaluate(`(() => {
+            const hint = document.querySelector('#git-history-selection');
+            const status = document.querySelector('#git-history-status');
+            return hint.parentElement === status.parentElement && hint.textContent === 'Ctrl+click to compare commits';
+        })()`));
         await until(`document.querySelector('#git-files [data-git-file="pending.txt"]')`);
         await evaluate(`document.querySelector('#git-browse-toggle').click()`);
         assert.ok(await evaluate(`(() => {
@@ -209,9 +213,6 @@ async function run(desktopWindow) {
         await git('add', 'pending.txt');
         await evaluate(`document.querySelector('#git-refresh').click()`);
         await until(`document.querySelector('#git-staged [data-git-diff="pending.txt"]')`);
-        await until(`document.querySelector('#git-compare-index')`);
-        await evaluate(`document.querySelector('#git-compare-index').click()`);
-        await until(`document.querySelector('#git-revision-detail [data-comparison-diff="pending.txt"]')`);
         await evaluate(`document.querySelector('#git-staged [data-git-diff="pending.txt"]').click()`);
         await until(`document.querySelector('#git-file-title').textContent.includes('staged diff')
             && document.querySelector('#git-file-content').textContent.includes('+pending')`);
@@ -254,7 +255,7 @@ async function run(desktopWindow) {
             const right = files.getBoundingClientRect();
             return Math.abs(left.top - right.top) < 1 && right.left >= left.right - 1
                 && commit.textContent.includes('Author:') && commit.querySelector('[data-copy="hash"]')
-                && files.querySelector('[data-revision-diff="pending.txt"]') && files.querySelector('#git-compare-working');
+                && files.querySelector('[data-revision-diff="pending.txt"]') && !files.querySelector('#git-comparison-base');
         })()`), 'Commit details and changed files occupy separate, side-by-side columns');
         await until(`(() => {
             const graph = document.querySelector('#git-history');
@@ -302,8 +303,10 @@ async function run(desktopWindow) {
         await evaluate(`document.querySelector('#git-revision-detail [data-revision-content="pending.txt"]').click()`);
         await until(`document.querySelector('#git-revision-preview-content')?.textContent.includes('pending')`);
         await evaluate(`document.querySelector('#git-revision-preview-close').click()`);
-        await evaluate(`document.querySelector('#git-compare-selected').click()`);
+        await evaluate(`document.querySelector('#git-history [data-commit="${merge}"]').click();
+            document.querySelector('#git-history [data-commit="${pendingCommit}"]').dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }))`);
         await until(`document.querySelector('#git-revision-detail [data-comparison-diff="pending.txt"]')`);
+        assert.equal(await evaluate(`document.querySelector('#git-history [aria-selected="true"]').dataset.commit`), merge);
         await evaluate(`document.querySelector('#git-revision-detail [data-comparison-diff="pending.txt"]').click()`);
         await until(`document.querySelector('#git-revision-preview-content')?.textContent.includes('+pending')`);
         await evaluate(`document.querySelector('#git-revision-detail [data-comparison-diff="pending.txt"]').click()`);
@@ -315,9 +318,7 @@ async function run(desktopWindow) {
         await rm(path.join(root, 'second-pending.txt'));
         await evaluate(`document.querySelector('#git-refresh').click()`);
         await until(`document.querySelector('#git-history [data-working-changes]')?.textContent.includes('Uncommitted Changes (1)')`);
-        await evaluate(`document.querySelector('#git-history [data-commit="${merge}"]').click()`);
-        await until(`document.querySelector('#git-compare-working')`);
-        await evaluate(`document.querySelector('#git-compare-working').click()`);
+        await evaluate(`document.querySelector('#git-history [data-working-changes]').dispatchEvent(new MouseEvent('click', { bubbles: true, metaKey: true }))`);
         await until(`document.querySelector('#git-revision-detail [data-comparison-diff="pending.txt"]')`);
         await evaluate(`document.querySelector('#git-revision-detail [data-comparison-diff="pending.txt"]').click()`);
         await until(`document.querySelector('#git-revision-preview-content')?.textContent.includes('+pending')`);
@@ -560,8 +561,9 @@ async function run(desktopWindow) {
         await until(`!document.querySelector('#git-history-group').hasAttribute('aria-busy')`);
         await evaluate(`document.querySelector('#git-history [aria-selected="true"]').dispatchEvent(
             new KeyboardEvent('keydown', { key: 'End', bubbles: true, cancelable: true }))`);
-        await until(`document.querySelector('#git-compare-selected') && !document.querySelector('#git-compare-selected').disabled`);
-        await evaluate(`document.querySelector('#git-compare-selected').click()`);
+        await until(`document.querySelector('.git-revision-message')?.textContent.includes('Commit 0')`);
+        await evaluate(`document.querySelector('#git-history [aria-selected="true"]').previousElementSibling
+            .dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }))`);
         await until(`document.querySelector('#git-revision-detail').textContent.includes('0 changed files')`);
         await evaluate(`document.querySelector('#git-close').click()`);
         await git('checkout', '--orphan', 'replacement');
@@ -604,14 +606,15 @@ async function run(desktopWindow) {
         await writeFile(path.join(sparse, 'omitted', 'b.txt'), 'new\n');
         await git('-C', sparse, 'commit', '-qam', 'Sparse update');
         await git('-C', sparse, 'sparse-checkout', 'set', 'included');
+        await writeFile(path.join(sparse, 'included', 'a.txt'), 'dirty\n');
         server.setProject(createWorkbench(path.join(root, '.git', 'sparse-state.json'), assert.fail, { projectRoot: sparse }));
         await window.loadURL(server.url);
         await until(`!document.querySelector('#project-branch').hidden`);
         await evaluate(`document.querySelector('#project-branch').click()`);
         await until(`document.querySelector('#git-history [data-commit="${sparseBase}"]')`);
         await evaluate(`document.querySelector('#git-history [data-commit="${sparseBase}"]').click()`);
-        await until(`document.querySelector('#git-comparison-base')`);
-        await evaluate(`document.querySelector('#git-comparison-base').click(); document.querySelector('#git-compare-working').click()`);
+        await until(`document.querySelector('#git-history [data-working-changes]')`);
+        await evaluate(`document.querySelector('#git-history [data-working-changes]').dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }))`);
         await until(`document.querySelector('#git-revision-detail [data-comparison-diff="omitted/b.txt"]')?.textContent.includes('sparse index')`);
         await evaluate(`document.querySelector('#git-revision-detail [data-comparison-diff="omitted/b.txt"]').click()`);
         await until(`document.querySelector('#git-revision-preview-status')?.textContent.includes('showing index content')`);

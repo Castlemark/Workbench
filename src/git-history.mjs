@@ -20,8 +20,9 @@ export function installGitHistory(request) {
     let refreshQueued;
     let detailGeneration = 0;
     let comparisonGeneration = 0;
-    let comparisonBase;
     let activeComparison;
+    let hadSelection = false;
+    const shortcut = /Mac/i.test(navigator.platform) ? 'Cmd' : 'Ctrl';
     let snapshotVersion;
     let expandedCommit;
     let filePreview;
@@ -34,6 +35,7 @@ export function installGitHistory(request) {
         activeComparison = undefined;
         closeFilePreview();
         expandedCommit = undefined;
+        selection.textContent = '';
         detail?.replaceChildren();
         graph.showDetail();
     }
@@ -185,9 +187,10 @@ export function installGitHistory(request) {
         return row;
     }
     async function compare(to, container) {
-        const from = comparisonBase;
-        if (!from) return;
-        activeComparison = { to, container };
+        const from = expandedCommit;
+        activeComparison = to;
+        if (!container) return;
+        container.previousElementSibling.hidden = true;
         const id = detailGeneration;
         const comparisonId = ++comparisonGeneration;
         const expectedCheckout = checkout;
@@ -199,7 +202,7 @@ export function installGitHistory(request) {
             if (result.checkout !== expectedCheckout) throw new Error('Checkout changed. Refresh and retry.');
             container.replaceChildren();
             const description = document.createElement('p');
-            description.textContent = `Comparing ${from} → ${to}: ${result.files.length} changed files`;
+            description.textContent = `Comparing ${from.slice(0, 12)} → ${to === 'working' ? 'Uncommitted Changes' : to.slice(0, 12)}: ${result.files.length} changed files`;
             container.append(description);
             const list = document.createElement('ul');
             list.className = 'git-file-list git-revision-files';
@@ -216,9 +219,8 @@ export function installGitHistory(request) {
     }
     async function inspect(commit, { preserve = false } = {}) {
         if (!detail) return;
-        const previousTo = preserve ? activeComparison?.to : undefined;
         closeFilePreview();
-        activeComparison = undefined;
+        if (!preserve) activeComparison = undefined;
         const id = ++detailGeneration;
         const expectedCheckout = checkout;
         if (!preserve) detail.textContent = 'Loading revision...';
@@ -300,46 +302,12 @@ export function installGitHistory(request) {
             for (const file of result.files) {
                 files.append(revisionFileRow(file, result.commit.parents[0] ?? 'root', commit.id, feedback, commit.id));
             }
-            fileDetails.append(files, feedback);
-            const controls = document.createElement('div');
-            const base = document.createElement('button');
-            base.id = 'git-comparison-base';
-            base.type = 'button';
-            base.textContent = 'Set comparison base';
-            const baseLabel = document.createElement('span');
-            const buttons = [];
-            const updateBase = () => {
-                baseLabel.textContent = comparisonBase ? `Base: ${comparisonBase}` : 'No comparison base selected';
-                buttons.forEach(button => { button.disabled = !comparisonBase; });
-            };
-            base.addEventListener('click', () => {
-                comparisonBase = commit.id;
-                comparisonGeneration++;
-                activeComparison = undefined;
-                if (filePreview && comparison.contains(filePreview.block)) closeFilePreview();
-                comparison.replaceChildren();
-                updateBase();
-            });
-            controls.append(base, baseLabel);
             const comparison = document.createElement('div');
-            for (const [id, label, to] of [
-                ['git-compare-selected', 'Compare with selected commit', commit.id],
-                ['git-compare-index', 'Compare with index', 'index'],
-                ['git-compare-working', 'Compare with working tree', 'working']
-            ]) {
-                const button = document.createElement('button');
-                button.id = id;
-                button.type = 'button';
-                button.textContent = label;
-                button.addEventListener('click', () => { void compare(to, comparison); });
-                buttons.push(button);
-                controls.append(button);
-            }
-            updateBase();
-            fileDetails.append(controls, comparison);
+            comparison.id = 'git-revision-comparison';
+            fileDetails.append(files, comparison, feedback);
             detail.replaceChildren(columns);
             restartSurfaceReveal(detail, { fade: true });
-            if (previousTo && comparisonBase) void compare(previousTo, comparison);
+            if (activeComparison) void compare(activeComparison, comparison);
         } catch (error) {
             if (id === detailGeneration && checkout === expectedCheckout) detail.textContent = `Cannot inspect revision: ${error.message}`;
         }
@@ -350,10 +318,19 @@ export function installGitHistory(request) {
             resetDetail();
             return;
         }
-        selection.textContent = `${commit.subject || '(no subject)'} — ${commit.id} · ${commit.author ?? ''} ${commit.date ?? ''}`;
+        hadSelection = true;
+        selection.textContent = `${shortcut}+click to compare commits`;
         void inspect(commit);
+    }, onCompare(target) {
+        if (!expandedCommit) return false;
+        if (target !== expandedCommit) {
+            closeFilePreview();
+            void compare(target, detail.querySelector('#git-revision-comparison'));
+            graph.focusSelection({ revealDetail: true });
+        }
+        return true;
     }, onSelectWorking() {
-        selection.textContent = '';
+        hadSelection = false;
         resetDetail();
         document.querySelector('#git-changes-group').open = true;
         document.querySelector('#git-message').focus();
@@ -401,7 +378,6 @@ export function installGitHistory(request) {
             } else if (force || next.version !== page?.version) {
                 const previousSelection = graph.selectedId;
                 const workingSelected = graph.isWorkingSelected;
-                const hadSelection = selection.textContent !== '';
                 const previousScroll = viewport.scrollTop;
                 const previousLeft = viewport.scrollLeft;
                 const previousSize = graph.size;
@@ -422,9 +398,10 @@ export function installGitHistory(request) {
                     void inspect({ id: previousSelection }, { preserve: true });
                 }
                 if (page) {
-                    selection.textContent = hadSelection && !retained
-                        ? 'Selected commit is no longer in the reloaded page. Load older history to find it, or select another commit.'
-                        : selection.textContent;
+                    if (hadSelection && !retained) {
+                        selection.textContent = 'Selected commit is no longer in the reloaded page. Load older history to find it, or select another commit.';
+                        hadSelection = false;
+                    }
                     status.textContent = 'History changed. Pagination restarted.';
                 }
             } else {
@@ -476,7 +453,7 @@ export function installGitHistory(request) {
             const workingChanges = snapshot.changes?.length ?? 0;
             if (checkout !== snapshot.checkout) {
                 resetDetail();
-                comparisonBase = undefined;
+                hadSelection = false;
                 snapshotVersion = undefined;
                 generation++;
                 loading = false;
@@ -488,9 +465,8 @@ export function installGitHistory(request) {
                 status.textContent = 'Loading history...';
             } else {
                 graph.workingChanges(workingChanges);
-                if (snapshotVersion !== snapshot.version && activeComparison
-                    && ['index', 'working'].includes(activeComparison.to)) {
-                    void compare(activeComparison.to, activeComparison.container);
+                if (snapshotVersion !== snapshot.version && activeComparison === 'working') {
+                    void compare('working', detail.querySelector('#git-revision-comparison'));
                 }
             }
             snapshotVersion = snapshot.version;
@@ -498,7 +474,6 @@ export function installGitHistory(request) {
         },
         close() {
             resetDetail();
-            comparisonBase = undefined;
             snapshotVersion = undefined;
             generation++;
             loading = false;

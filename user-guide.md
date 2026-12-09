@@ -246,11 +246,10 @@ commit message.
 Select a parent hash to open that commit in the same graph. Workbench loads
 older history as needed.
 Click the same commit again (or press Enter or Space on its row) to collapse it.
-Select a commit and choose **Set comparison base**. Then choose **Compare with
-selected commit** after selecting another commit, **Compare with index** for
-staged content, or **Compare with working tree** for current files, including
-unstaged changes. The comparison does not change the checkout. Changed files
-open read-only revision content or diffs inline,
+Select a commit, then **Ctrl-click** (**Cmd-click** on macOS) another commit or
+the **Uncommitted Changes** row to compare it with the selected commit. The
+comparison does not change the checkout. Changed files open read-only
+revision content or diffs inline,
 without opening a separate preview column.
 Select the same file row again to collapse its diff.
 Sparse-checkout files absent from the working tree are labeled when their
