@@ -64,6 +64,7 @@
                                 <input id="git-message" type="text" maxlength="12000" aria-label="Commit message" placeholder="Commit message">
                                 <div class="git-commit-actions" role="group" aria-label="Commit and synchronize">
                                     <button id="git-commit" type="submit" class="primary" disabled>Commit staged</button>
+                                    <button id="git-stash-save" type="button" class="quiet" disabled>Stash…</button>
                                     <div class="git-network-actions">
                                         <button id="git-pull" class="quiet symbol-button" type="button" disabled data-not-available aria-label="Pull (not yet available)" title="Pull is not yet available">
                                             <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v9M4.5 7.5 8 11l3.5-3.5M3 14h10"/></svg>
@@ -146,6 +147,14 @@
         <p id="git-branch-confirmation" role="status" hidden></p>
         <form id="git-branch-form">
             <div id="git-branch-controls">
+                <fieldset id="git-branch-stash" hidden>
+                    <legend class="visually-hidden">Stash options</legend>
+                    <label id="git-branch-stash-message-field" class="git-action-field"><span>Message</span>
+                        <input id="git-branch-stash-message" type="text" maxlength="12000" placeholder="Optional">
+                    </label>
+                    <label id="git-branch-stash-untracked-field" class="git-action-field"><span>Include untracked</span><input id="git-branch-stash-untracked" type="checkbox"></label>
+                    <label id="git-branch-stash-index-field" class="git-action-field"><span>Restore index</span><input id="git-branch-stash-index" type="checkbox"></label>
+                </fieldset>
                 <label id="git-branch-name-field"><span id="git-branch-name-label">Branch name</span>
                     <input id="git-branch-name" type="text" spellcheck="false" autocomplete="off">
                 </label>

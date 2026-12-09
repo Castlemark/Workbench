@@ -211,6 +211,7 @@ export function mountGraph(container, { detail, onSelect = () => {}, onSelectWor
             for (const ref of names) {
                 const badge = document.createElement('span');
                 badge.className = 'git-history-ref';
+                if (ref.stash) badge.dataset.gitStash = ref.stash;
                 if (ref.branch) {
                     badge.classList.add('git-history-ref-branch');
                     if (ref.actionRef) badge.dataset.gitRef = ref.actionRef;
@@ -357,7 +358,7 @@ export function mountGraph(container, { detail, onSelect = () => {}, onSelectWor
         }
         for (const stash of stashes) {
             const label = `${stash.name}: ${stash.subject}`;
-            add(stash.oid, { label, display: label });
+            add(stash.oid, { label, display: label, stash: stash.name });
         }
         if (head?.oid && (!head.branch || !(badges.get(head.oid) ?? []).some(ref => ref.current))) {
             const label = head.branch ? `HEAD: ${head.branch}` : 'HEAD (detached)';

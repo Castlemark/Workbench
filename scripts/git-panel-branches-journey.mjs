@@ -9,11 +9,13 @@ export async function runBranchManagement(desktopWindow) {
     const local = 'refs/heads/topic';
     const confirmation = 'Delete topic from origin?';
     try {
-        fixture.historyCommits = [{ id: head, parents: [older], subject: 'Current' },
+        const stash = { name: 'stash@{0}', oid: 'c'.repeat(40), subject: 'Saved changes' };
+        fixture.historyCommits = [{ id: stash.oid, parents: [head], subject: stash.subject },
+            { id: head, parents: [older], subject: 'Current' },
             { id: older, parents: [], subject: 'Older commit' }];
         const refs = [{ name: 'refs/heads/main', oid: head },
             { name: local, oid: older, upstream: remote, upstreamRemote: 'origin' }, { name: remote, oid: older }];
-        fixture.response = { ...fixture.response, head: { kind: 'branch', branch: 'main', oid: head }, refs };
+        fixture.response = { ...fixture.response, head: { kind: 'branch', branch: 'main', oid: head }, refs, stashes: [stash] };
         await fixture.openPanel();
         assert.ok(await fixture.evaluate(`['#git-refresh', '#git-browse-toggle', '#git-maximize'].every(selector => {
             const { width, height } = document.querySelector(selector).getBoundingClientRect();
@@ -22,6 +24,20 @@ export async function runBranchManagement(desktopWindow) {
         const menuOpen = `document.querySelector('#git-branch-menu')?.matches(':popover-open')`;
         const openContext = selector => fixture.evaluate(`document.querySelector(${JSON.stringify(selector)})
             .dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 240, clientY: 180 }))`);
+        await fixture.until(`document.querySelector('[data-git-stash]')`);
+        await openContext('[data-git-stash]');
+        fixture.preparedResponse = { confirmation: 'Pop the saved stash?' };
+        await fixture.evaluate(`document.querySelector('[data-branch-action="stash-pop"]').click();
+            document.querySelector('#git-branch-stash-index').click();
+            document.querySelector('#git-branch-submit').click();`);
+        await fixture.until(`!document.querySelector('#git-branch-confirm').hidden`);
+        assert.equal(fixture.preparedAction.target, stash.name);
+        assert.equal(fixture.preparedAction.oid, stash.oid);
+        assert.equal(fixture.preparedAction.restoreIndex, true);
+        await fixture.evaluate(`document.querySelector('#git-branch-cancel').click()`);
+        assert.equal(fixture.executedAction, undefined);
+        fixture.preparedResponse = undefined;
+        fixture.preparedAction = undefined;
         await fixture.until(`document.querySelector('[data-commit="${older}"]')`);
         await openContext(`[data-commit="${older}"] .git-history-subject`);
         await fixture.until(menuOpen);

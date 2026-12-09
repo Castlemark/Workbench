@@ -2,9 +2,11 @@ import { requireValue } from './errors.mjs';
 import { runGit } from './git.mjs';
 import { conflicted } from './git-status.mjs';
 import { planRewrite, protectLocalFiles, rewriteFields } from './repository-rewrite.mjs';
+import { planStash, stashFields } from './repository-stash.mjs';
 
 export const integrationFields = {
     ...rewriteFields,
+    ...stashFields,
     merge: ['target', 'oid', 'mode', 'noCommit', 'message'],
     'cherry-pick': ['target', 'oid', 'mainline', 'noCommit', 'recordOrigin'],
     revert: ['target', 'oid', 'mainline'],
@@ -24,6 +26,7 @@ export function recoveryFor(snapshot) {
 export async function planIntegration(input, snapshot, commitId) {
     const { action, target, oid, mode = 'normal', noCommit = false, recordOrigin = false, mainline, message } = input;
     if (Object.hasOwn(rewriteFields, action)) return planRewrite(input, snapshot, commitId);
+    if (Object.hasOwn(stashFields, action)) return planStash(input, snapshot, commitId);
     const { checkout, activeOperation, changes, head, refs } = snapshot;
     const validMessage = typeof message === 'string' && message.trim() && message.length <= 12000 && !message.includes('\0');
     requireValue(message === undefined || validMessage, 'Enter a nonempty message of at most 12,000 characters.');

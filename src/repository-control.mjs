@@ -10,6 +10,7 @@ import { conflicted, staged, canUnstage, unstaged } from './git-status.mjs';
 import { branchActions, planBranchAction, reconcileRemoteDeletion } from './repository-branches.mjs';
 import { integrationFields, planIntegration, recoveryFor } from './repository-integration.mjs';
 import { protectLocalFiles } from './repository-rewrite.mjs';
+import { readStashes, verifyStash } from './repository-stash.mjs';
 
 const operations = new Map();
 const commitDrafts = new Map();
@@ -495,16 +496,21 @@ export function createRepositoryControl(projectRoot, reportError) {
                         : ['reset', '--quiet', 'HEAD', '--pathspec-from-file=-', '--pathspec-file-nul']);
             // The lease belongs to the Git process, not the HTTP request that returns this record.
             void runGit(current.checkout, args, undefined, 120000, {
+                // Stash push generates its own wildcard pathspec for untracked cleanup.
+                literalPathspecs: prepared.action !== 'stash-save',
                 input: prepared.plan || prepared.action === 'commit' ? undefined : `${prepared.paths.join('\0')}\0`,
                 env: { GIT_EDITOR: prepared.plan?.noEditor ? 'true' : 'false',
                     GIT_SEQUENCE_EDITOR: prepared.plan?.todo ? 'sh -c \'printf "%s" "$WORKBENCH_REBASE_TODO" > "$1"\' --' : 'false',
                     ...(prepared.plan?.todo && { WORKBENCH_REBASE_TODO: prepared.plan.todo }),
                     ...(prepared.plan && { GIT_NO_LAZY_FETCH: '1' }) }
-            }).then(() => {
+            }).then(async () => {
+                if (prepared.plan?.stashEffect !== undefined) {
+                    await verifyStash(current.checkout, current.stashes, prepared.plan.stashEffect);
+                }
                 if (prepared.action === 'commit') commitDrafts.delete(current.checkout);
                 record.state = 'succeeded';
                 record.message = `${prepared.action} completed.`;
-            }, async error => {
+            }).catch(async error => {
                 let outcome = error.cause?.killed || error.cause?.signal || error.cause?.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER'
                     ? 'uncertain' : 'failed';
                 if (prepared.plan?.remoteDeletion) {
@@ -522,6 +528,16 @@ export function createRepositoryControl(projectRoot, reportError) {
                         if (after.state !== 'available' || after.head.oid !== current.head.oid
                             || after.head.branch !== current.head.branch
                             || prepared.plan && JSON.stringify(after.refs) !== JSON.stringify(current.refs)) outcome = 'uncertain';
+                        if (prepared.plan?.stashEffect !== undefined && after.state === 'available') {
+                            const retained = JSON.stringify(after.stashes) === JSON.stringify(current.stashes);
+                            const conflicts = after.changes.some(conflicted);
+                            record.message = `${error.message.slice(0, 3000)} ${retained && prepared.input.target
+                                ? 'The saved stash is still present.' : 'Inspect the stash list before retrying.'}${conflicts
+                                ? ' Resolve the files in Changes; Git has no stash Continue or Abort command.' : ''}`;
+                            record.state = retained && (conflicts || outcome === 'failed' && !prepared.input.target) ? outcome : 'uncertain';
+                            reportError?.(error);
+                            return;
+                        }
                     } catch (reconcileError) {
                         outcome = 'uncertain';
                         reportError?.(reconcileError);
@@ -563,10 +579,13 @@ export function createRepositoryControl(projectRoot, reportError) {
         const names = await boundedGitText(checkout, ['diff-tree', '--root', '--no-ext-diff', '--no-textconv',
             '--no-commit-id', '--name-status', '-r', '-M', '-z', ...(parentIds.length ? [parentIds[0], id] : [id])],
         16 * 1024 * 1024, 'Changed-file listing');
+        const untracked = parentIds.length === 3 && (await readStashes(checkout)).some(stash => stash.oid === oid)
+            ? await boundedGitText(checkout, ['diff-tree', '--root', '--no-commit-id', '--name-status',
+                '-r', '-z', parentIds[2]], 16 * 1024 * 1024, 'Stashed untracked files') : '';
         return { checkout, commit: { id, parents: parentIds, subject, message,
             author: { name: authorName, email: authorEmail, date: authorDate },
             committer: { name: committerName, email: committerEmail, date: committerDate } },
-        files: changedFiles(names) };
+        files: [...changedFiles(names), ...changedFiles(untracked).map(file => ({ ...file, untrackedRevision: parentIds[2] }))] };
     }
 
     async function safeWorkingPath(checkout, filePath) {
@@ -607,20 +626,15 @@ export function createRepositoryControl(projectRoot, reportError) {
 
     async function historyIdentity(current) {
         requireValue(current.state === 'available', 'Repository history is unavailable.');
-        const [refOutput, stashOutput] = await Promise.all([
+        const [refOutput, stashes] = await Promise.all([
             runGit(current.checkout, ['for-each-ref', '--format=%(refname)%00%(objectname)%00%(objecttype)%00%(*objectname)%00%(*objecttype)%00%(upstream)%00%(upstream:remotename)%00%(symref)']),
-            runGit(current.checkout, ['stash', 'list', '--format=%H%x00%gd%x00%gs%x00'], 4 * 1024 * 1024)
+            readStashes(current.checkout)
         ]);
         const refs = refOutput.trimEnd().split('\n').filter(Boolean).map(line => {
             const [name, oid, type, peeled, peeledType, upstream, upstreamRemote, symbolicTarget] = line.split('\0');
             return { name, oid: type === 'commit' ? oid : peeledType === 'commit' ? peeled : null,
                 ...(upstream && { upstream, upstreamRemote }), ...(symbolicTarget && { symbolicTarget }) };
         }).filter(ref => ref.oid && !ref.name.startsWith('refs/agents/'));
-        const fields = stashOutput.split('\0');
-        const stashes = [];
-        for (let index = 0; index + 2 < fields.length; index += 3) {
-            stashes.push({ oid: fields[index].trimStart(), name: fields[index + 1], subject: fields[index + 2] });
-        }
         let shallow = '';
         try {
             shallow = await readFile(path.join(current.commonDirectory, 'shallow'), 'utf8');
@@ -703,7 +717,8 @@ export function createRepositoryControl(projectRoot, reportError) {
                 if (error.code !== 'ENOENT') throw error;
             }
         }
-        const snapshot = { state: 'available', checkout, commonDirectory, gitDirectory, head, changes, refs, activeOperation };
+        const stashes = await readStashes(checkout);
+        const snapshot = { state: 'available', checkout, commonDirectory, gitDirectory, head, changes, refs, stashes, activeOperation };
         snapshot.recovery = recoveryFor(snapshot);
         const digest = createHash('sha256').update(JSON.stringify(snapshot));
         if (snapshot.recovery) {

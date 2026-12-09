@@ -179,7 +179,7 @@
 #git-branch-dialog :is(p, label) { overflow-wrap: anywhere; }
 #git-branch-controls :is(label, input[type="text"]):not([hidden]) { display: block; margin-block: .3rem; max-inline-size: 100%; }
 #git-branch-controls [hidden] { display: none; }
-:is(#git-branch-integration, #git-branch-rewrite) {
+:is(#git-branch-integration, #git-branch-rewrite, #git-branch-stash) {
     --git-action-label-width: min(9em, 40%);
     min-inline-size: 0; margin: var(--branch-dialog-spacing) 0 0; padding: 0; border: 0;
 }
@@ -199,7 +199,7 @@
     > p { margin: var(--branch-dialog-spacing) 0 0; text-align: center; }
     .git-branch-actions { margin-block-start: var(--branch-dialog-spacing); }
 }
-#git-branch-dialog:is([data-action="cherry-pick"], [data-action="revert"], [data-action="reset-history"],
+#git-branch-dialog:is([data-action="cherry-pick"], [data-action="revert"], [data-action="reset-history"], [data-action^="stash-"],
     [data-action="rebase"]:not(:has(#git-branch-interactive:checked))) {
     inline-size: fit-content;
     max-inline-size: min(34rem, calc(100% - 2rem));
@@ -234,7 +234,7 @@
     border: solid currentColor; border-width: 0 2px 2px 0;
     transform: translateY(-1px) rotate(45deg);
 }
-#git-history [data-git-ref] { cursor: context-menu; }
+#git-history :is([data-git-ref], [data-git-stash]) { cursor: context-menu; }
 #git-branch-confirmation { white-space: pre-wrap; }
 #git-branch-dialog :where(.git-branch-actions) { justify-content: center; margin-block-start: 16px; }
 #git-commit-form { display: grid; margin-block-start: 6px; }

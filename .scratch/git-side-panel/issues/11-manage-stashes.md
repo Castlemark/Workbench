@@ -1,6 +1,6 @@
 # 11: Manage stashes
 
-Status: ready-for-agent
+Status: claimed
 Blocked by: 09
 
 **What to build:** A user can set aside pending changes, inspect a stash and restore or deliberately remove it.

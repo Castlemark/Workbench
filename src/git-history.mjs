@@ -314,7 +314,9 @@ export function installGitHistory(request) {
             const files = document.createElement('ul');
             files.className = 'git-file-list git-revision-files';
             for (const file of result.files) {
-                files.append(revisionFileRow(file, result.commit.parents[0] ?? 'root', commit.id, feedback, commit.id));
+                const revision = file.untrackedRevision ?? commit.id;
+                files.append(revisionFileRow(file, file.untrackedRevision ? 'root' : result.commit.parents[0] ?? 'root',
+                    revision, feedback, revision));
             }
             const comparison = document.createElement('div');
             comparison.id = 'git-revision-comparison';

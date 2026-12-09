@@ -201,12 +201,21 @@ keeps working files, and **Hard** replaces the index and tracked working files.
 Review the repository, target and selected effect in the dialog; clicking
 **Reset** confirms and starts the action without a second prompt.
 
+Use **Stash…** in **Changes** to save uncommitted edits. Give the stash an
+optional message and choose whether to include untracked files. Select the
+stash in **History** to inspect its files; right-click it to apply, pop, drop,
+or create a branch from it. **Restore index** attempts to restore the staged
+state as well as working-file changes. Pop and branch creation remove the
+stash only on success; Drop removes it without restoring anything.
+
 If Git stops with conflicts, **Changes** lists the affected files. Resolve them
 outside Workbench, stage the files, then choose **Continue**. **Abort** and,
 when Git supports it, **Skip** require confirmation. The controls reflect the
 checkout's Git state when you reopen the panel. If Git leaves conflicts without
 a resumable operation (as can happen with squash or a no-commit cherry-pick),
 Workbench shows the files but does not offer unsupported recovery commands.
+Stash conflicts also have no native Continue or Abort; check the stash list
+and resolve the affected files before trying another stash action.
 
 The label retains **Detached HEAD or Git unavailable** when the dashboard cannot
 read a branch name, or **Repository** when it has no branch information yet.
