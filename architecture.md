@@ -107,7 +107,8 @@ The outer frame never scrolls; each content region owns its scroll position.
 History tags use the shared ref badge with a blue tag icon segment and the
 unprefixed tag name. The menu matches annotated tags by their peeled commit,
 while tag mutations use the original tag object. The menu offers details, push,
-deletion, ZIP export, and copying the tag name. Remote deletion is opt-in,
+deletion, ZIP export, and copying the tag name. The push and delete dialogs
+center each checkbox together with its label. Remote deletion is opt-in,
 and remote deletion and replacement use leases against observed object IDs. ZIP
 export saves a pinned commit through the host's save dialog, outside the
 checkout, and publishes the completed file without overwriting a destination.

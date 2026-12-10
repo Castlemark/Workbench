@@ -43,6 +43,9 @@ export async function runBranchManagement(desktopWindow) {
             ['View Details', 'Delete Tag…', 'Push Tag…', 'Create Archive', 'Copy Tag Name to Clipboard']);
         await fixture.evaluate(`document.querySelector('[data-branch-action="tag-details"]').click()`);
         await fixture.until(`document.querySelector('#git-branch-confirmation').textContent.includes('Release notes')`);
+        assert.ok(await fixture.evaluate(`getComputedStyle(document.querySelector('#git-branch-confirmation')).fontSize
+            === getComputedStyle(document.querySelector('#git-branch-cancel')).fontSize`),
+        'Tag details body text matches the Close button font size');
         assert.match(await fixture.evaluate(`document.querySelector('#git-branch-confirmation').textContent`), /Object: d{40}\nCommit: b{40}\nTagger: Fixture Tagger/);
         await fixture.evaluate(`document.querySelector('#git-branch-cancel').click()`);
         const openTagMenu = () => fixture.evaluate(`document.querySelector('[data-git-ref="refs/tags/release"] svg').dispatchEvent(
@@ -55,8 +58,20 @@ export async function runBranchManagement(desktopWindow) {
         await fixture.evaluate(`delete navigator.clipboard.writeText`);
         await openTagMenu();
         fixture.preparedResponse = { confirmation: 'Push tag release to origin?' };
-        await fixture.evaluate(`document.querySelector('[data-branch-action="push-tag"]').click();
-            document.querySelector('#git-branch-submit').click()`);
+        const centeredTagOptions = async count => assert.equal(await fixture.evaluate(`(() => {
+            const dialog = document.querySelector('#git-branch-dialog');
+            const { left, right } = dialog.getBoundingClientRect();
+            const visible = [...dialog.querySelectorAll('#git-branch-push label')].filter(label => label.checkVisibility());
+            return visible.filter(label => {
+                const boxes = [...label.children].map(child => child.getBoundingClientRect());
+                const start = Math.min(...boxes.map(box => box.left));
+                const end = Math.max(...boxes.map(box => box.right));
+                return Math.abs((start + end) / 2 - (left + right) / 2) < 1;
+            }).length;
+        })()`), count, 'Visible tag options are centered as label-and-checkbox pairs');
+        await fixture.evaluate(`document.querySelector('[data-branch-action="push-tag"]').click()`);
+        await centeredTagOptions(2);
+        await fixture.evaluate(`document.querySelector('#git-branch-submit').click()`);
         await fixture.until(`!document.querySelector('#git-branch-confirm').hidden`);
         assert.equal(await fixture.evaluate(`document.querySelector('#git-branch-confirm').textContent`), 'Yes, push');
         assert.deepEqual(fixture.preparedAction.remotes, ['origin']);
@@ -67,6 +82,9 @@ export async function runBranchManagement(desktopWindow) {
         assert.equal(await fixture.evaluate(`document.querySelector('#git-branch-heading').textContent`),
             'Are you sure you want to delete the tag release?');
         assert.equal(await fixture.evaluate(`document.querySelector('#git-branch-delete-tag-remote').checked`), false);
+        await centeredTagOptions(1);
+        await fixture.evaluate(`document.querySelector('#git-branch-delete-tag-remote').click()`);
+        await centeredTagOptions(2);
         await fixture.evaluate(`document.querySelector('#git-branch-cancel').click()`);
         await fixture.evaluate(`document.querySelector('[data-git-ref="refs/tags/release"]').dispatchEvent(
             new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 200, clientY: 200 }));

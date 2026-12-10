@@ -258,6 +258,12 @@
     #git-branch-tag-options { margin: 0; padding: 0; border: 0; min-inline-size: 0; }
     #git-branch-tag-options input[type="text"], #git-branch-name { inline-size: 100%; margin: 0; }
 }
+#git-branch-dialog:is([data-action="delete-tag"], [data-action="push-tag"]) #git-branch-push {
+    .git-action-field:not([hidden]) { grid-template-columns: minmax(0, 1fr); }
+    label.git-action-field:not([hidden]), #git-branch-push-destinations label {
+        display: flex; justify-content: center; gap: 8px;
+    }
+}
 #git-branch-dialog .git-action-field input[type="checkbox"] {
     appearance: none; display: grid; place-items: center; justify-self: start;
     inline-size: 24px; block-size: 24px; margin: 0; padding: 0;
@@ -269,7 +275,7 @@
 }
 #git-history :is([data-git-ref], [data-git-stash]) { cursor: context-menu; }
 #git-branch-confirmation { white-space: pre-wrap; }
-#git-branch-dialog[data-action="tag-details"] #git-branch-confirmation { text-align: start; }
+#git-branch-dialog[data-action="tag-details"] #git-branch-confirmation { text-align: start; font-size: 12px; }
 #git-branch-dialog #git-branch-warning:not([hidden]) {
     display: flex; align-items: center; justify-content: center; gap: 8px;
     margin: 0 0 8px; color: var(--danger-text);

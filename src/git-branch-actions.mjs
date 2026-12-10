@@ -755,7 +755,7 @@ export function installBranchActions({ runAction, previewRebase, saveArchive, ca
     });
     name.addEventListener('input', updateName);
     field('tag-options').addEventListener('change', updateName);
-    field('push-destinations').addEventListener('change', event => {
+    field('push').addEventListener('change', event => {
         if ((active?.action === 'push' || active?.action === 'delete-tag' || tagNetwork(active?.action))
             && event.target.matches('input[type="checkbox"]')) updatePushUpstream();
     });
