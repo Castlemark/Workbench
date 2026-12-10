@@ -344,7 +344,7 @@ dialog.completion-dialog:has(.completion-progress:not([hidden])) { height: min(5
 .chat-freeform .primary { margin-top: 0; }
 .chat-error, #chat-error { color: var(--chat-error-ink); font-size: 13px; margin: 0; }
 .chat-notice { color: var(--muted); font-size: 12px; font-style: italic; margin: 0; }
-.chat-activity { flex: none; margin: 8px 20px; color: var(--muted); font-size: 12px; }
+.chat-activity { flex: none; margin: 0 20px 8px; color: var(--muted); font-size: 12px; }
 .chat-activity:not(:has(.chat-intent:not([hidden]), .chat-subagents:not([hidden]))) { display: none; }
 .chat-subagents > summary { display: flex; align-items: center; gap: 8px; width: fit-content; max-width: 100%; list-style: none; }
 #chat-dialog:has(> .chat-tickets[open]:not([hidden]), > #chat-wayfinder-recovery[open]:not([hidden])) { overflow-y: auto; }
@@ -355,13 +355,12 @@ dialog.completion-dialog:has(.completion-progress:not([hidden])) { height: min(5
 .chat-tickets {
     --tickets-border: 1px;
     --tickets-summary-height: 28px;
-    --tickets-bottom-gap: 6px;
 }
 .chat-tickets > summary { display: flex; align-items: center; gap: 8px; width: fit-content; block-size: var(--tickets-summary-height); font-size: 12px; }
 .chat-tickets > .ticket-graph-frame {
-    --tickets-frame-inset: calc(var(--tickets-border) + var(--tickets-summary-height) + var(--tickets-bottom-gap));
+    --tickets-frame-inset: calc(var(--tickets-border) + var(--tickets-summary-height));
     max-block-size: calc(min(90cqb, var(--tickets-resized-height, 100cqb / 3)) - var(--tickets-frame-inset));
-    margin: 0 0 var(--tickets-bottom-gap);
+    margin: 0;
     display: flex;
     flex-direction: column;
     overflow: clip;

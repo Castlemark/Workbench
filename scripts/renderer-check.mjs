@@ -6076,6 +6076,23 @@ async function checkWayfinderParallel(contents) {
     assert.equal(stepStarts[0].humanInputs, undefined);
     await contents.executeJavaScript(`document.querySelector('#refresh').click()`);
     await until(`document.querySelectorAll('.ticket-session-button:not([hidden])').length === 2`);
+    const transcriptGaps = await contents.executeJavaScript(`(() => {
+        const rect = selector => document.querySelector(selector).getBoundingClientRect();
+        const intent = document.querySelector('#chat-intent');
+        const dialog = document.querySelector('#chat-dialog');
+        const wasHidden = intent.hidden;
+        dialog.style.height = '800px';
+        intent.hidden = false;
+        const transcript = rect('#chat-log');
+        const gaps = [
+            transcript.top - rect('#chat-tickets .ticket-graph-frame').bottom,
+            rect('#chat-activity').top - transcript.bottom,
+        ];
+        intent.hidden = wasHidden;
+        dialog.style.removeProperty('height');
+        return gaps.map(gap => Math.round(gap));
+    })()`);
+    assert.deepEqual(transcriptGaps, [0, 0], 'The transcript meets the ticket graph and agent activity without gaps');
     assert.ok(await contents.executeJavaScript(`(() => {
         const panel = document.querySelector('#chat-tickets');
         const handle = panel.querySelector('.ticket-graph-resize');
