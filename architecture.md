@@ -109,7 +109,9 @@ unprefixed tag name. The menu matches annotated tags by their peeled commit,
 while tag mutations use the original tag object. The menu offers details, push,
 deletion, ZIP export, and copying the tag name. The push and delete dialogs
 center each checkbox together with its label. Remote deletion is opt-in,
-and remote deletion and replacement use leases against observed object IDs. ZIP
+and remote deletion and replacement use leases against observed object IDs.
+A normal tag push starts from the destination picker without a second
+confirmation; force pushes still require confirmation. ZIP
 export saves a pinned commit through the host's save dialog, outside the
 checkout, and publishes the completed file without overwriting a destination.
 Add Tag defaults to Annotated with an optional message. Push is off by

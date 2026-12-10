@@ -122,14 +122,14 @@ test('tag pushes and remote deletion use the selected remote and reject a moved 
         action: 'push-tag', target, remotes: ['origin'], force: true, version: (await request()).version
     });
     assert.ok(force.confirmation.includes(await git('rev-parse', 'HEAD')));
+    await reject('repository/execute', { preparation: force.id }, /Confirm/);
     assert.equal((await branchResult(request, force)).operation.state, 'succeeded');
     assert.equal(await git(`--git-dir=${bare}`, 'rev-parse', target), await git('rev-parse', target));
     assert.equal((await branchResult(request, await prepare('delete-remote-tag'))).operation.state, 'succeeded');
     assert.equal(await git(`--git-dir=${bare}`, 'tag', '--list'), '');
     assert.equal(await git('tag', '--list'), 'release');
     const push = await prepare('push-tag');
-    assert.match(push.confirmation, /Push tag.*\norigin:/);
-    await reject('repository/execute', { preparation: push.id }, /Confirm/);
+    assert.equal(push.confirmation, undefined);
     assert.equal((await branchResult(request, push)).operation.state, 'succeeded');
     const both = await prepare('delete-tag');
     assert.match(both.confirmation, /Also delete from:\norigin:.*\(expected: [a-f0-9]+\)/);

@@ -303,6 +303,7 @@ export function installBranchActions({ runAction, previewRebase, saveArchive, ca
         if (tagNetwork(active.action)) {
             field('push-upstream-field').hidden = true;
             submit.disabled = !field('push-destinations').querySelector('input:checked');
+            if (active.action === 'push-tag') submit.textContent = field('push-force').checked ? 'Review force push' : 'Push Tag';
             return;
         }
         const target = active.target;
@@ -472,7 +473,6 @@ export function installBranchActions({ runAction, previewRebase, saveArchive, ca
         submit.disabled = false;
         submit.textContent = pendingAction(action.action) ? 'Review changes'
             : action.action === 'delete-tag' ? 'Review deletion'
-            : action.action === 'push-tag' ? 'Review push'
             : action.action === 'reset-history' ? 'Reset'
             : rewriteLabels[action.action] ? `Review ${verbs[action.action].toLowerCase()}`
             : integrating ? `Yes, ${verbs[action.action].toLowerCase()}`
@@ -671,8 +671,8 @@ export function installBranchActions({ runAction, previewRebase, saveArchive, ca
                 if (!valid(opened) || prepared.action !== action || prepared.target !== target) {
                     throw new Error('The prepared action does not match a current graph target.');
                 }
-                if ((withoutLease || action === 'fetch-branch' && input.force
-                    || ['delete-tag', 'delete-remote-tag', 'push-tag'].includes(action)) && !prepared.confirmation) {
+                if ((withoutLease || ['fetch-branch', 'push-tag'].includes(action) && input.force
+                    || ['delete-tag', 'delete-remote-tag'].includes(action)) && !prepared.confirmation) {
                     throw new Error('This action requires confirmation.');
                 }
                 // Reset and stash dialogs show the consequences before the user submits.

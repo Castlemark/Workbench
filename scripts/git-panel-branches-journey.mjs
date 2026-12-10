@@ -57,7 +57,6 @@ export async function runBranchManagement(desktopWindow) {
         assert.equal(await fixture.evaluate('window.copiedTag'), 'release');
         await fixture.evaluate(`delete navigator.clipboard.writeText`);
         await openTagMenu();
-        fixture.preparedResponse = { confirmation: 'Push tag release to origin?' };
         const centeredTagOptions = async count => assert.equal(await fixture.evaluate(`(() => {
             const dialog = document.querySelector('#git-branch-dialog');
             const { left, right } = dialog.getBoundingClientRect();
@@ -71,12 +70,14 @@ export async function runBranchManagement(desktopWindow) {
         })()`), count, 'Visible tag options are centered as label-and-checkbox pairs');
         await fixture.evaluate(`document.querySelector('[data-branch-action="push-tag"]').click()`);
         await centeredTagOptions(2);
+        assert.equal(await fixture.evaluate(`document.querySelector('#git-branch-submit').textContent`), 'Push Tag');
         await fixture.evaluate(`document.querySelector('#git-branch-submit').click()`);
-        await fixture.until(`!document.querySelector('#git-branch-confirm').hidden`);
-        assert.equal(await fixture.evaluate(`document.querySelector('#git-branch-confirm').textContent`), 'Yes, push');
+        await fixture.until(`!document.querySelector('#git-branch-dialog').open && ${operationRunning}`);
         assert.deepEqual(fixture.preparedAction.remotes, ['origin']);
-        await fixture.evaluate(`document.querySelector('#git-branch-cancel').click()`);
-        await fixture.until(`!document.querySelector('#git-refresh').disabled`);
+        assert.equal(fixture.executedAction.confirmation, undefined);
+        fixture.completeAction();
+        await fixture.until(operationSettled);
+        fixture.executedAction = undefined;
         await openTagMenu();
         await fixture.evaluate(`document.querySelector('#git-branch-menu [data-branch-action="delete-tag"]').click()`);
         assert.equal(await fixture.evaluate(`document.querySelector('#git-branch-heading').textContent`),

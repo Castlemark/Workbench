@@ -42,10 +42,12 @@ export async function planTag(input, { checkout, refs, activeOperation, pushOpti
             && new Set(remotes).size === remotes.length && remotes.every(remote => pushOptions.remotes.includes(remote)),
         'Select one to sixteen configured remotes without duplicates.');
         const destinations = await planTagPush(checkout, ref.name, remotes, removing || force, removing);
-        const confirmation = `${checkout}\n${removing ? 'Delete remote tag' : force ? 'Replace remote tag if different' : 'Push tag'} ${ref.name} (${oid})?\n`
-            + destinations.map(({ remote, expected, endpoint }) => `${remote}: ${ref.name} at ${endpoint}`
-                + (removing || force ? ` (expected: ${expected || 'tag must not exist'})` : '')).join('\n')
-            + (removing ? '\nThe local tag is kept.' : force ? '\nThis can change which revision a release tag names.' : '');
+        const confirmation = removing || force
+            ? `${checkout}\n${removing ? 'Delete remote tag' : 'Replace remote tag if different'} ${ref.name} (${oid})?\n`
+                + destinations.map(({ remote, expected, endpoint }) =>
+                    `${remote}: ${ref.name} at ${endpoint} (expected: ${expected || 'tag must not exist'})`).join('\n')
+                + (removing ? '\nThe local tag is kept.' : '\nThis can change which revision a release tag names.')
+            : undefined;
         return { push: { target: ref.name, oid: removing ? '' : oid, destinations, tag: true, removing }, confirmation };
     }
     const { remotes = [] } = input;
