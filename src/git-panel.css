@@ -316,7 +316,7 @@
 #git-history-find-bar { flex: none; }
 .git-history-tools input { min-inline-size: 0; flex: 1 1 160px; }
 .git-history-tools:not(.git-history-toolbar) .quiet { padding: 3px 6px; }
-.git-history-toolbar { flex-wrap: nowrap; justify-content: space-between; column-gap: 12px; padding-block-end: 4px; }
+.git-history-toolbar { --git-history-toolbar-gap: 12px; flex-wrap: nowrap; justify-content: space-between; column-gap: var(--git-history-toolbar-gap); padding-block-end: 4px; }
 .git-history-branch-control { display: flex; align-items: center; gap: 6px; flex: 1 1 175px; min-inline-size: 0; max-inline-size: 24rem; }
 #git-history-branches-label { font-size: var(--git-history-heading-size); font-weight: 600; }
 #git-history-branches { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex: 1; min-inline-size: 0; padding: 4px 8px; border: 1px solid var(--control-border); anchor-name: --git-history-branches; }
@@ -357,8 +357,8 @@
             display: grid; grid-template-columns: 1fr auto 1fr;
         }
         #dashboard[data-git-expanded] .git-history-branch-control {
-            /* Leave equal room on both sides for the five action buttons and the toolbar gap. */
-            grid-column: 2; inline-size: max-content; max-inline-size: calc(100cqi - 356px);
+            grid-column: 2; inline-size: max-content;
+            max-inline-size: max(0px, calc(100cqi - 2 * (var(--git-history-actions-width, 0px) + var(--git-history-toolbar-gap))));
         }
         #dashboard[data-git-expanded] #git-history-branches { inline-size: var(--git-branch-button-width); }
         #dashboard[data-git-expanded] .git-history-toolbar-actions { justify-self: end; }

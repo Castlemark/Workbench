@@ -152,6 +152,8 @@ The footer uses the panel's bottom inset as its gap above the controls.
 The picker is centered in wide, expanded
 History, with actions at the right edge. The picker and menu size to the widest
 available branch name in wide, expanded History, within the available space.
+The centered picker reserves equal space on both sides based on the action
+group's actual width.
 In restored or narrow layouts, the picker and actions share one row, with the same gaps between action buttons
 as in maximized History. Only the results scroll.
 The Show Remote Branches toolbar toggle hides remote-tracking tips and badges from

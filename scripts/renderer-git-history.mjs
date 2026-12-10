@@ -12,16 +12,10 @@ import { serveWorkbench } from '../src/server.mjs';
 
 app.on('window-all-closed', () => {});
 
-async function queuedRetryProof() {
+async function withHistoryFixture(name, setup, run) {
     const markup = await readFile(new URL('../src/index.html', import.meta.url), 'utf8');
     const history = markup.match(/<details id="git-history-group"[\s\S]*?<\/details>/)[0];
     const options = markup.match(/<dialog id="git-history-options-dialog"[\s\S]*?<\/dialog>/)[0];
-    const initial = {
-        checkout: 'fixture', version: 'unchanged', head: { oid: 'one', branch: 'main' },
-        refs: [{ name: 'refs/heads/main', oid: 'one' }], stashes: [], complete: false,
-        next: { offset: 1, version: 'unchanged' },
-        commits: [{ id: 'one', parents: [], subject: 'Initial commit' }]
-    };
     const server = createServer(async (request, response) => {
         if (['/git-history.mjs', '/git-history-graph.mjs', '/link-target.mjs', '/git-open-file.mjs',
             '/motion.mjs', '/git-file-icons.mjs', '/git-status.mjs', '/git-history-display.mjs', '/git-panel-layout.mjs'].includes(request.url)) {
@@ -34,102 +28,7 @@ async function queuedRetryProof() {
                 <details id="git-changes-group"></details><input id="git-message">
                 <script type="module">
                     import { installGitHistory } from '/git-history.mjs';
-                    window.metadataCalls = 0;
-                    window.fixtureRequest = route => {
-                        if (route.startsWith('repository/history?')) {
-                            return Promise.reject(new Error('Synthetic pagination failure'));
-                        }
-                        window.metadataCalls++;
-                        if (window.metadataCalls === 1) return Promise.resolve(${JSON.stringify(initial)});
-                        if (window.metadataCalls === 2) return new Promise(resolve => { window.releaseFirst = resolve; });
-                        if (window.metadataCalls === 3) return new Promise(resolve => { window.releaseSecond = resolve; });
-                        throw new Error('Unexpected history request');
-                    };
-                    window.historyController = installGitHistory(window.fixtureRequest);
-                    window.beginHistory = () => window.historyController.refresh({
-                        state: 'available', checkout: 'fixture', changes: []
-                    });
-                    window.ready = true;
-                </script>`);
-        } else {
-            response.writeHead(404).end();
-        }
-    });
-    let window;
-    try {
-        server.listen(0, '127.0.0.1');
-        await once(server, 'listening');
-        window = new BrowserWindow({ show: false, width: 800, height: 600,
-            webPreferences: { backgroundThrottling: false } });
-        await window.loadURL(`http://127.0.0.1:${server.address().port}`);
-        const evaluate = source => window.webContents.executeJavaScript(source);
-        const until = expression => evaluate(`new Promise((resolve, reject) => {
-            const deadline = Date.now() + 5000;
-            const check = () => (${expression}) ? resolve() : Date.now() > deadline
-                ? reject(new Error('Queued retry proof timed out: ' + JSON.stringify({
-                    expression: ${JSON.stringify(expression)},
-                    status: document.querySelector('#git-history-status')?.textContent,
-                    metadataCalls: window.metadataCalls,
-                    labels: Array.from(document.querySelectorAll('#git-history [data-commit="one"] .git-history-ref-name'),
-                        label => label.textContent)
-                })))
-                : setTimeout(check, 10);
-            check();
-        })`);
-        await until('window.ready');
-        await evaluate('window.beginHistory()');
-        await until(`document.querySelector('#git-history [data-commit="one"]')`);
-        await evaluate(`document.querySelector('#git-history [data-commit="one"]').click();
-            document.querySelector('#git-history-more').click()`);
-        await until(`document.querySelector('#git-history-status').textContent.includes('History incomplete')`);
-        await evaluate(`document.querySelector('#git-history-retry').click();
-            document.querySelector('#git-history-retry').click()`);
-        await until('typeof window.releaseFirst === "function"');
-        await evaluate(`window.releaseFirst(${JSON.stringify(initial)})`);
-        await until('typeof window.releaseSecond === "function"');
-        const refreshed = { ...initial,
-            refs: [...initial.refs, { name: 'refs/heads/extra', oid: 'one' }] };
-        await evaluate(`window.releaseSecond(${JSON.stringify(refreshed)})`);
-        await until(`Array.from(document.querySelectorAll('#git-history [data-commit="one"] .git-history-ref-name'),
-            label => label.textContent).includes('extra')`);
-        assert.equal(await evaluate(`document.querySelector('#git-history [aria-selected="true"]')?.dataset.commit`), 'one',
-            'A queued forced retry refreshes metadata while retaining selection');
-    } finally {
-        window?.destroy();
-        server.close();
-    }
-}
-
-async function staleHistoryRepliesProof() {
-    const markup = await readFile(new URL('../src/index.html', import.meta.url), 'utf8');
-    const history = markup.match(/<details id="git-history-group"[\s\S]*?<\/details>/)[0];
-    const options = markup.match(/<dialog id="git-history-options-dialog"[\s\S]*?<\/dialog>/)[0];
-    const result = (checkout, version, ids, next) => ({
-        checkout, version, head: { oid: ids[0], branch: 'main' },
-        refs: [{ name: 'refs/heads/main', oid: ids[0] }, { name: 'refs/heads/extra', oid: ids[0] }],
-        stashes: [], complete: !next, next,
-        commits: ids.map(id => ({ id, parents: [], subject: id }))
-    });
-    const initial = result('first', 'initial', ['seed'], { offset: 1, version: 'initial' });
-    const server = createServer(async (request, response) => {
-        if (['/git-history.mjs', '/git-history-graph.mjs', '/link-target.mjs', '/git-open-file.mjs',
-            '/motion.mjs', '/git-file-icons.mjs', '/git-status.mjs', '/git-history-display.mjs', '/git-panel-layout.mjs'].includes(request.url)) {
-            response.setHeader('Content-Type', 'text/javascript');
-            response.end(await readFile(new URL(`../src${request.url}`, import.meta.url)));
-        } else if (request.url === '/') {
-            response.setHeader('Content-Type', 'text/html');
-            response.end(`<!doctype html><meta charset="utf-8">
-                ${history}${options}
-                <script type="module">
-                    import { installGitHistory } from '/git-history.mjs';
-                    window.historyRequests = [];
-                    window.pendingHistory = {};
-                    window.fixtureRequest = route => {
-                        const index = window.historyRequests.push(route) - 1;
-                        if (index === 0) return Promise.resolve(${JSON.stringify(initial)});
-                        return new Promise(resolve => { window.pendingHistory[index] = resolve; });
-                    };
-                    window.resolveHistory = (index, value) => window.pendingHistory[index](value);
+                    ${setup}
                     window.historyController = installGitHistory(window.fixtureRequest);
                     window.beginHistory = checkout => window.historyController.refresh({
                         state: 'available', checkout, changes: []
@@ -151,12 +50,81 @@ async function staleHistoryRepliesProof() {
         const until = expression => evaluate(`new Promise((resolve, reject) => {
             const deadline = Date.now() + 5000;
             const check = () => (${expression}) ? resolve() : Date.now() > deadline
-                ? reject(new Error('Stale History reply proof timed out: ' + ${JSON.stringify(expression)}))
+                ? reject(new Error(${JSON.stringify(name)} + ' timed out: ' + JSON.stringify({
+                    expression: ${JSON.stringify(expression)},
+                    status: document.querySelector('#git-history-status')?.textContent,
+                    rows: Array.from(document.querySelectorAll('#git-history [data-commit]'), row => row.dataset.commit)
+                })))
                 : setTimeout(check, 10);
             check();
         })`);
-        const row = id => `document.querySelector('#git-history [data-commit="${id}"]')`;
         await until('window.ready');
+        await run({ evaluate, until });
+    } finally {
+        window?.destroy();
+        server.close();
+    }
+}
+
+async function queuedRetryProof() {
+    const initial = {
+        checkout: 'fixture', version: 'unchanged', head: { oid: 'one', branch: 'main' },
+        refs: [{ name: 'refs/heads/main', oid: 'one' }], stashes: [], complete: false,
+        next: { offset: 1, version: 'unchanged' },
+        commits: [{ id: 'one', parents: [], subject: 'Initial commit' }]
+    };
+    await withHistoryFixture('Queued retry proof', `
+        window.metadataCalls = 0;
+        window.fixtureRequest = route => {
+            if (route.startsWith('repository/history?')) {
+                return Promise.reject(new Error('Synthetic pagination failure'));
+            }
+            window.metadataCalls++;
+            if (window.metadataCalls === 1) return Promise.resolve(${JSON.stringify(initial)});
+            if (window.metadataCalls === 2) return new Promise(resolve => { window.releaseFirst = resolve; });
+            if (window.metadataCalls === 3) return new Promise(resolve => { window.releaseSecond = resolve; });
+            throw new Error('Unexpected history request');
+        };
+    `, async ({ evaluate, until }) => {
+        await evaluate(`window.beginHistory('fixture')`);
+        await until(`document.querySelector('#git-history [data-commit="one"]')`);
+        await evaluate(`document.querySelector('#git-history [data-commit="one"]').click();
+            document.querySelector('#git-history-more').click()`);
+        await until(`document.querySelector('#git-history-status').textContent.includes('History incomplete')`);
+        await evaluate(`document.querySelector('#git-history-retry').click();
+            document.querySelector('#git-history-retry').click()`);
+        await until('typeof window.releaseFirst === "function"');
+        await evaluate(`window.releaseFirst(${JSON.stringify(initial)})`);
+        await until('typeof window.releaseSecond === "function"');
+        const refreshed = { ...initial,
+            refs: [...initial.refs, { name: 'refs/heads/extra', oid: 'one' }] };
+        await evaluate(`window.releaseSecond(${JSON.stringify(refreshed)})`);
+        await until(`Array.from(document.querySelectorAll('#git-history [data-commit="one"] .git-history-ref-name'),
+            label => label.textContent).includes('extra')`);
+        assert.equal(await evaluate(`document.querySelector('#git-history [aria-selected="true"]')?.dataset.commit`), 'one',
+            'A queued forced retry refreshes metadata while retaining selection');
+    });
+}
+
+async function staleHistoryRepliesProof() {
+    const result = (checkout, version, ids, next) => ({
+        checkout, version, head: { oid: ids[0], branch: 'main' },
+        refs: [{ name: 'refs/heads/main', oid: ids[0] }, { name: 'refs/heads/extra', oid: ids[0] }],
+        stashes: [], complete: !next, next,
+        commits: ids.map(id => ({ id, parents: [], subject: id }))
+    });
+    const initial = result('first', 'initial', ['seed'], { offset: 1, version: 'initial' });
+    await withHistoryFixture('Stale History reply proof', `
+        let historyRequests = 0;
+        window.pendingHistory = {};
+        window.fixtureRequest = () => {
+            const index = historyRequests++;
+            if (index === 0) return Promise.resolve(${JSON.stringify(initial)});
+            return new Promise(resolve => { window.pendingHistory[index] = resolve; });
+        };
+        window.resolveHistory = (index, value) => window.pendingHistory[index](value);
+    `, async ({ evaluate, until }) => {
+        const row = id => `document.querySelector('#git-history [data-commit="${id}"]')`;
         await evaluate(`window.beginHistory('first')`);
         await until(row('seed'));
 
@@ -203,10 +171,7 @@ async function staleHistoryRepliesProof() {
         assert.equal(await evaluate(`Boolean(${row('second-checkout')})`), true);
         assert.equal(await evaluate(row('stale-close')), null,
             'A late reply after History closes cannot add rows to the inactive view');
-    } finally {
-        window?.destroy();
-        server.close();
-    }
+    });
 }
 
 async function run(desktopWindow) {
@@ -558,14 +523,15 @@ async function run(desktopWindow) {
             JSON.stringify(expandedLayout));
         assert.ok(expandedLayout.changesHeight > expandedLayout.availableHeight * 0.8
             && expandedLayout.graphHeight > expandedLayout.availableHeight * 0.65, JSON.stringify(expandedLayout));
-        assert.ok(await evaluate(`(() => {
+        const centeredHistoryToolbar = `(() => {
             const toolbar = document.querySelector('.git-history-toolbar').getBoundingClientRect();
             const branches = document.querySelector('.git-history-branch-control').getBoundingClientRect();
             const actions = document.querySelector('.git-history-toolbar-actions').getBoundingClientRect();
             return Math.abs(branches.left + branches.right - toolbar.left - toolbar.right) < 2
                 && Math.abs(actions.right - toolbar.right) < 1
-                && actions.left >= branches.right && actions.top < branches.bottom;
-        })()`), 'Maximized History centers the branch picker and keeps actions at the right edge');
+                && branches.width > 0 && actions.left > branches.right && actions.top < branches.bottom;
+        })()`;
+        await until(centeredHistoryToolbar);
         const longBranch = 'feature/branch-picker-fits-the-widest-branch-without-wrapping';
         const initialPickerWidth = await evaluate(`document.querySelector('#git-history-branches').getBoundingClientRect().width`);
         await git('branch', longBranch, merge);
@@ -590,6 +556,15 @@ async function run(desktopWindow) {
             return picker.getBoundingClientRect().width === width;
         })()`), 'Filtering does not resize the dropdown');
         await evaluate(`document.querySelector('#git-history-branch-picker').hidePopover()`);
+        await evaluate(`(() => {
+            const actions = document.querySelector('.git-history-toolbar-actions');
+            actions.style.columnGap = '40px';
+            document.querySelector('#git-history-branches').focus();
+        })()`);
+        await until(centeredHistoryToolbar);
+        assert.equal(await evaluate('document.activeElement.id'), 'git-history-branches',
+            'Resizing the action group leaves keyboard focus on the centered picker');
+        await evaluate(`document.querySelector('.git-history-toolbar-actions').style.removeProperty('column-gap')`);
         await git('branch', '-D', longBranch);
         await until(`!document.querySelector('[data-git-ref="refs/heads/${longBranch}"]')
             && document.querySelector('#git-history-branches').getBoundingClientRect().width <= ${initialPickerWidth}`);

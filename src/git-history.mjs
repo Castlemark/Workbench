@@ -77,22 +77,11 @@ export function installGitHistory(request) {
             this.page = next;
             return restarted;
         },
-        captureSelection() {
-            return {
-                selected: graph.selectedId,
-                working: graph.isWorkingSelected,
-                scrollTop: viewport.scrollTop,
-                scrollLeft: viewport.scrollLeft,
-                size: graph.size
-            };
-        },
-        reconcileSelection(commits, previous) {
-            const retained = previous.selected && commits.some(commit => commit.id === previous.selected);
+        reconcileSelection(commits, selected) {
+            const retained = Boolean(selected && commits.some(commit => commit.id === selected));
             const missing = this.hadSelection && !retained;
             if (missing) this.hadSelection = false;
-            viewport.scrollTop = retained ? previous.scrollTop : 0;
-            viewport.scrollLeft = previous.scrollLeft;
-            return { ...previous, retained, missing };
+            return { retained, missing };
         },
         markSelected() {
             this.hadSelection = true;
@@ -104,31 +93,29 @@ export function installGitHistory(request) {
             this.generation++;
             this.inFlight = false;
             this.queuedRefresh = undefined;
-            section.removeAttribute('aria-busy');
         },
         isCurrent(id) {
             return id === this.generation;
         },
-        begin() {
+        begin({ older, force }) {
+            if (this.inFlight) {
+                if (!older) this.queuedRefresh = { force: force || this.queuedRefresh?.force === true };
+                return;
+            }
             this.inFlight = true;
             return this.generation;
         },
-        queueRefresh(force) {
-            this.queuedRefresh = { force: force || this.queuedRefresh?.force === true };
-        },
-        finish(id) {
-            if (!this.isCurrent(id)) return;
+        finish() {
             this.inFlight = false;
-            section.removeAttribute('aria-busy');
-            if (this.page && retry.hidden) more.disabled = false;
-            if (this.queuedRefresh) {
-                const queued = this.queuedRefresh;
-                this.queuedRefresh = undefined;
-                void read(queued);
-            } else if (pendingParent) followParent();
-            else if (pendingStash) navigateStash(pendingStash);
+            const queued = this.queuedRefresh;
+            this.queuedRefresh = undefined;
+            return queued;
         }
     };
+    const toolbarActions = section.querySelector('.git-history-toolbar-actions');
+    new ResizeObserver(([entry]) => {
+        toolbarActions.parentElement.style.setProperty('--git-history-actions-width', `${entry.borderBoxSize[0].inlineSize}px`);
+    }).observe(toolbarActions, { box: 'border-box' });
     let detailGeneration = 0;
     let comparisonGeneration = 0;
     let activeComparison;
@@ -802,6 +789,7 @@ export function installGitHistory(request) {
 
     function changeScope(params, focus) {
         if (!historyLoading.transitionScope(params)) return;
+        section.removeAttribute('aria-busy');
         renderBranches({ focus });
         resetDetail();
         messagesOmitted = false;
@@ -877,11 +865,8 @@ export function installGitHistory(request) {
     }
     async function read({ older = false, force = false } = {}) {
         if (!checkout) return;
-        if (historyLoading.inFlight) {
-            if (!older) historyLoading.queueRefresh(force);
-            return;
-        }
-        const id = historyLoading.begin();
+        const id = historyLoading.begin({ older, force });
+        if (id === undefined) return;
         more.disabled = true;
         section.setAttribute('aria-busy', 'true');
         try {
@@ -892,30 +877,31 @@ export function installGitHistory(request) {
                 graph.update({ metadata: next, append: next.commits });
                 messagesOmitted ||= next.messagesOmitted === true;
             } else if (force || next.version !== historyLoading.page?.version) {
-                const previousSelection = historyLoading.captureSelection();
+                const selected = graph.selectedId;
+                const working = graph.isWorkingSelected;
+                const { scrollTop, scrollLeft } = viewport;
+                const previousSize = graph.size;
                 const commits = [...next.commits];
                 let omitted = next.messagesOmitted === true;
-                while (next.next && commits.length < previousSelection.size) {
+                while (next.next && commits.length < previousSize) {
                     next = await request(`repository/history?${new URLSearchParams(next.next)}`);
                     if (!historyLoading.isCurrent(id)) return;
                     if (next.checkout !== checkout) throw new Error('Repository changed. Reopen the panel.');
                     commits.push(...next.commits);
                     omitted ||= next.messagesOmitted === true;
                 }
-                const selectionState = historyLoading.reconcileSelection(commits, previousSelection);
-                if (selectionState.missing) resetDetail();
+                const { retained, missing } = historyLoading.reconcileSelection(commits, selected);
+                viewport.scrollTop = retained ? scrollTop : 0;
+                viewport.scrollLeft = scrollLeft;
+                if (missing) resetDetail();
                 graph.update({ reset: true, metadata: next, append: commits,
-                    ...(selectionState.retained ? { select: selectionState.selected }
-                        : selectionState.working ? { selectWorking: true } : {}) });
+                    ...(retained ? { select: selected } : working ? { selectWorking: true } : {}) });
                 messagesOmitted = omitted;
-                if (selectionState.retained && expandedCommit && historyLoading.page && next.version !== historyLoading.page.version) {
-                    void inspect({ id: selectionState.selected }, { preserve: true });
+                if (retained && expandedCommit && historyLoading.page && next.version !== historyLoading.page.version) {
+                    void inspect({ id: selected }, { preserve: true });
                 }
-                if (historyLoading.page) {
-                    if (selectionState.missing) {
-                        selection.textContent = 'Selected commit is no longer in the reloaded page. Load older history to find it, or select another commit.';
-                    }
-                    status.textContent = 'History changed. Pagination restarted.';
+                if (historyLoading.page && missing) {
+                    selection.textContent = 'Selected commit is no longer in the reloaded page. Load older history to find it, or select another commit.';
                 }
             } else {
                 return;
@@ -934,7 +920,14 @@ export function installGitHistory(request) {
             retry.hidden = false;
             more.disabled = true;
         } finally {
-            historyLoading.finish(id);
+            if (historyLoading.isCurrent(id)) {
+                const queued = historyLoading.finish();
+                section.removeAttribute('aria-busy');
+                if (historyLoading.page && retry.hidden) more.disabled = false;
+                if (queued) void read(queued);
+                else if (pendingParent) followParent();
+                else if (pendingStash) navigateStash(pendingStash);
+            }
         }
     }
     more.addEventListener('click', () => { if (historyLoading.page?.next) void read({ older: true }); });
@@ -975,6 +968,7 @@ export function installGitHistory(request) {
                 snapshotVersion = undefined;
                 section.hidden = true;
                 historyLoading.invalidate();
+                section.removeAttribute('aria-busy');
                 return;
             }
             section.hidden = false;
@@ -984,6 +978,7 @@ export function installGitHistory(request) {
                 snapshotVersion = undefined;
                 checkout = snapshot.checkout;
                 historyLoading.transitionCheckout(display.remotes ? '' : 'remotes=0');
+                section.removeAttribute('aria-busy');
                 branchRefs = [];
                 renderBranches();
                 messagesOmitted = false;
@@ -1009,6 +1004,7 @@ export function installGitHistory(request) {
             resetDetail();
             snapshotVersion = undefined;
             historyLoading.invalidate();
+            section.removeAttribute('aria-busy');
         }
     };
 }
