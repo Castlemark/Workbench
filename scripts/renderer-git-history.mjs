@@ -174,6 +174,53 @@ async function staleHistoryRepliesProof() {
     });
 }
 
+async function olderPageNavigationProof() {
+    const metadata = {
+        checkout: 'fixture', version: 'history', head: { oid: 'head', branch: 'main' },
+        refs: [{ name: 'refs/heads/main', oid: 'head' }],
+        stashes: [{ oid: 'stash', name: 'stash@{0}' }]
+    };
+    const pages = {
+        'repository/history': {
+            ...metadata, complete: false, next: { offset: 1, version: 'history' },
+            commits: [{ id: 'newer', parents: ['head'], subject: 'Newer commit' }]
+        },
+        'repository/history?offset=1&version=history': {
+            ...metadata, complete: false, next: { offset: 2, version: 'history' },
+            commits: [{ id: 'head', parents: [], subject: 'HEAD commit' }]
+        },
+        'repository/history?offset=2&version=history': {
+            ...metadata, complete: true,
+            commits: [{ id: 'stash', parents: [], subject: 'Older stash', stash: true }]
+        }
+    };
+    await withHistoryFixture('Older-page navigation proof', `
+        document.documentElement.dataset.motionPreference = 'reduce';
+        const pages = ${JSON.stringify(pages)};
+        window.fixtureRequest = async route => {
+            if (Object.hasOwn(pages, route)) return pages[route];
+            const [path, query] = route.split('?');
+            if (path === 'repository/revision') {
+                const params = new URLSearchParams(query);
+                if (params.get('view') === 'annotations') return { checkout: 'fixture', refs: [], stashes: [] };
+                const id = params.get('oid');
+                return { checkout: 'fixture', commit: { id, parents: [], message: id }, files: [] };
+            }
+            throw new Error('Unexpected request: ' + route);
+        };
+    `, async ({ evaluate, until }) => {
+        await evaluate(`window.beginHistory('fixture')`);
+        await until(`document.querySelector('#git-history [data-commit="newer"]')`);
+        for (const [control, target] of [['head', 'head'], ['next-stash', 'stash']]) {
+            const row = `document.querySelector('#git-history [data-commit="${target}"]')`;
+            assert.equal(await evaluate(`Boolean(${row})`), false, `${target} must not be loaded before navigation`);
+            await evaluate(`document.querySelector('#git-history-${control}').click()`);
+            await until(`${row}?.getAttribute('aria-selected') === 'true'
+                && document.activeElement === ${row}`);
+        }
+    });
+}
+
 async function run(desktopWindow) {
     const root = await mkdtemp(path.join(os.tmpdir(), 'workbench-history-renderer-'));
     let window, server;
@@ -1132,6 +1179,7 @@ async function run(desktopWindow) {
 app.whenReady().then(async () => {
     await queuedRetryProof();
     await staleHistoryRepliesProof();
+    await olderPageNavigationProof();
     await run(true);
     await run(false);
 })
