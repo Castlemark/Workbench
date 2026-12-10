@@ -41,6 +41,8 @@ frames. Hidden Electron windows can deliver frames differently on CI, so those
 assertions can fail even when the interaction works. Keep focused tests for
 accessibility behavior such as reduced motion; review cosmetic animation
 changes manually unless a specific user-visible regression warrants a test.
+See [UI motion](architecture.md#ui-motion) for what belongs in a dedicated
+motion test.
 
 For manual testing, use the optional
 [testing grounds repository](user-guide.md#testing-grounds) instead of a real

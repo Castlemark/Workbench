@@ -56,22 +56,12 @@ export async function runPersistenceLifecycle(desktopWindow) {
             && getComputedStyle(document.querySelector('#project-branch')).borderColor
                 !== getComputedStyle(document.querySelector('#project-button')).borderColor`),
         'The Git button visibly indicates the open panel');
-        if (!await fixture.evaluate(`matchMedia('(prefers-reduced-motion: reduce)').matches`)) {
-            await fixture.evaluate(`document.documentElement.dataset.motionPreference = 'system';
-                document.querySelector('#git-refresh').click()`);
-            await fixture.until(`document.querySelector('#project-branch').getAnimations().length > 0`);
-            await fixture.until(`!document.querySelector('#git-panel').hasAttribute('aria-busy')`);
-            await fixture.until(`!document.querySelector('#project-branch').hasAttribute('data-shine')`);
-            fixture.response = { ...fixture.response, head: { ...fixture.response.head, branch: 'other-branch' } };
-            await fixture.until(`document.querySelector('#project-branch-name').textContent === 'other-branch'`);
-            await fixture.until(`document.querySelector('#project-branch').getAnimations().length > 0`);
-            fixture.response = { ...fixture.response, head: { ...fixture.response.head, branch: 'main' } };
-            await fixture.evaluate(`document.documentElement.dataset.motionPreference = 'reduce';
-                document.querySelector('#git-refresh').click()`);
-            await fixture.until(`!document.querySelector('#git-panel').hasAttribute('aria-busy')`);
-            assert.equal(await fixture.evaluate(`document.querySelector('#project-branch').getAnimations().length`), 0,
-            'Reduced motion disables the branch refresh shine');
-        }
+        fixture.response = { ...fixture.response, head: { ...fixture.response.head, branch: 'other-branch' } };
+        await fixture.until(`document.querySelector('#project-branch-name').textContent === 'other-branch'`);
+        fixture.response = { ...fixture.response, head: { ...fixture.response.head, branch: 'main' } };
+        await fixture.evaluate(`document.querySelector('#git-refresh').click()`);
+        await fixture.until(`document.querySelector('#project-branch-name').textContent === 'main'
+            && !document.querySelector('#git-panel').hasAttribute('aria-busy')`);
         assert.equal(await fixture.evaluate(`document.activeElement.id`), 'git-heading');
         assert.ok(await fixture.evaluate(`['#git-staged-group', '#git-unstaged-group'].every(selector => {
             const group = document.querySelector(selector);

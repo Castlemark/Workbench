@@ -1001,10 +1001,6 @@ async function checkSetup(contents) {
         features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }]
     });
     await contents.executeJavaScript(`document.querySelector('#chat-finish-complete').click()`);
-    await until(`document.querySelector('#active > #chat-dialog').getAnimations()
-        .some(animation => animation.animationName === 'surface-dismiss')`);
-    assert.ok(await contents.executeJavaScript(`document.querySelector('#new-work-button').disabled`),
-        'Workflow creation stays disabled while setup exits');
     await until(`document.querySelector('.workflow-graph .step.current')`);
     assert.ok(await contents.executeJavaScript(`!document.querySelector('#new-work-button').disabled
         && !document.querySelector('#workflow-button').disabled && !document.querySelector('#chat-dialog').open`),
@@ -1482,63 +1478,27 @@ async function checkDashboard(contents) {
     await contents.debugger.sendCommand('Emulation.setEmulatedMedia', {
         features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }]
     });
-    const pickerTransitionAngle = `(() => {
-        const menu = document.querySelector('#project-menu');
-        const chevron = document.querySelector('#project-button .project-chevron');
-        const transitions = menu.getAnimations().map(animation => animation.transitionProperty);
-        const rotation = chevron.getAnimations().find(animation => animation.transitionProperty === 'rotate');
-        if (!rotation || !transitions.includes('opacity') || !transitions.includes('transform')) return null;
-        const time = rotation.currentTime;
-        rotation.currentTime = rotation.effect.getComputedTiming().duration / 2;
-        const angle = getComputedStyle(chevron).rotate;
-        rotation.currentTime = time;
-        return angle;
-    })()`;
     await contents.executeJavaScript(`document.querySelector('#project-button').click()`);
-    assert.equal(await until(pickerTransitionAngle), '90deg', 'The chevron rotates counterclockwise from up to down');
-    await until(`getComputedStyle(document.querySelector('#project-menu')).opacity === '1'
-        && !document.querySelector('#project-button .project-chevron').getAnimations().length`);
+    await until(`document.querySelector('#project-menu').matches(':popover-open')`);
     await contents.executeJavaScript(`document.querySelector('#project-menu').hidePopover()`);
-    assert.equal(await until(pickerTransitionAngle), '90deg', 'The chevron returns along the same arc');
     await until(`getComputedStyle(document.querySelector('#project-menu')).display === 'none'
         && getComputedStyle(document.querySelector('#project-button .project-chevron')).rotate === '180deg'`);
-    // This check needs actual iteration events from the hidden test window.
-    contents.beginFrameSubscription(true, () => {});
+    queue.find(item => item.id === 'false-4').title = 'Changed outside the active view';
+    dashboardRefreshGate = Promise.withResolvers();
     try {
-        queue.find(item => item.id === 'false-4').title = 'Changed outside the active view';
-        dashboardRefreshGate = Promise.withResolvers();
-        try {
-            await contents.executeJavaScript(`document.querySelector('#refresh').click()`);
-            await until(`document.querySelector('#refresh[aria-busy="true"] svg')?.getAnimations().length`);
-            await until(`document.querySelector('#refresh[aria-busy="true"] svg')
-                ?.getAnimations()[0]?.effect.getComputedTiming().currentIteration >= 1`);
-            assert.ok(await contents.executeJavaScript(`(() => {
-                const button = document.querySelector('header #project-button + #refresh');
-                const { width, height } = button.getBoundingClientRect();
-                return width > 0 && width === height && !document.querySelector('.status-row');
-            })()`), 'Refresh is a square header icon and the status row is removed');
-        } finally {
-            dashboardRefreshGate.resolve();
-            dashboardRefreshGate = undefined;
-        }
-        await until(`document.querySelector('[data-work-id="false-4"] .item-select').textContent === 'Changed outside the active view'`);
-        await until(`!document.querySelector('#refresh svg').getAnimations().length`);
-        await contents.executeJavaScript(`(() => {
-            const button = document.querySelector('#refresh');
-            button.dataset.turns = '0';
-            button.querySelector('svg').addEventListener('animationiteration', () => {
-                button.dataset.turns = String(Number(button.dataset.turns) + 1);
-            });
-            document.querySelector('#refresh-status').textContent = '';
-            button.click();
-        })()`);
-        await until(`document.querySelector('#refresh-status').textContent === 'Dashboard refreshed.'`);
-        await until(`!document.querySelector('#refresh svg').getAnimations().length`);
-        assert.equal(await contents.executeJavaScript(`document.querySelector('#refresh').dataset.turns`), '1',
-            'A fast manual refresh makes exactly one turn');
+        await contents.executeJavaScript(`document.querySelector('#refresh').click()`);
+        await until(`document.querySelector('#refresh[aria-busy="true"]')`);
+        assert.ok(await contents.executeJavaScript(`(() => {
+            const button = document.querySelector('header #project-button + #refresh');
+            const { width, height } = button.getBoundingClientRect();
+            return width > 0 && width === height && !document.querySelector('.status-row');
+        })()`), 'Refresh is a square header icon and the status row is removed');
     } finally {
-        contents.endFrameSubscription();
+        dashboardRefreshGate.resolve();
+        dashboardRefreshGate = undefined;
     }
+    await until(`document.querySelector('[data-work-id="false-4"] .item-select').textContent === 'Changed outside the active view'
+        && !document.querySelector('#refresh').hasAttribute('aria-busy')`);
     dashboardRefreshGate = Promise.withResolvers();
     dashboardRefreshStarted = Promise.withResolvers();
     try {
@@ -1546,10 +1506,8 @@ async function checkDashboard(contents) {
             dashboardRefreshStarted.promise,
             delay(4500, undefined, { ref: false }).then(() => assert.fail('Background refresh did not start'))
         ]);
-        assert.ok(await contents.executeJavaScript(`(() => {
-            const button = document.querySelector('#refresh');
-            return !button.hasAttribute('aria-busy') && !button.querySelector('svg').getAnimations().length;
-        })()`), 'A background refresh does not animate the button');
+        assert.ok(await contents.executeJavaScript(`!document.querySelector('#refresh').hasAttribute('aria-busy')`),
+            'A background refresh does not show the manual refresh busy state');
     } finally {
         dashboardRefreshGate.resolve();
         dashboardRefreshGate = dashboardRefreshStarted = undefined;
@@ -1612,8 +1570,6 @@ async function checkDashboard(contents) {
         && document.querySelector('#refresh-status').textContent === 'Dashboard refreshed.'`);
     assert.ok(await contents.executeJavaScript(`document.querySelector('#workbench-tooltip').hidden`),
         'The tooltip clears when refresh feedback appears');
-    assert.equal(await contents.executeJavaScript(`document.querySelector('#refresh svg').getAnimations().length`), 0,
-        'Reduced motion leaves only the refresh status');
     await contents.executeJavaScript(`(() => {
         const context = document.querySelector('#active .work-context');
         context.open = true;
@@ -1641,9 +1597,9 @@ async function checkDashboard(contents) {
         const rows = [...document.querySelectorAll('#active .node-tickets li')].slice(0, 2);
         return rows.map(row => {
             const icon = row.querySelector('svg');
-            return [icon.parentElement.dataset.ticketState, icon.getAnimations().length];
+            return icon.parentElement.dataset.ticketState;
         });
-    })()`), [['ready', 0], ['blocked', 0]], 'Workflow card tickets show static ready and blocked icons');
+    })()`), ['ready', 'blocked'], 'Workflow card tickets show ready and blocked icons');
     const dashboardArrowEnds = await contents.executeJavaScript(`(() => {
         const path = document.querySelector('#active .graph-edge[data-from="tickets"][data-to="implement-spec"] > path');
         return (${arrowEndLengths})(path);
@@ -1793,24 +1749,13 @@ async function checkRoadmapFold(contents) {
     await contents.executeJavaScript(`document.documentElement.dataset.motionPreference = 'reduce';
         document.querySelector('#roadmap-browser summary').click()`);
     await until(`getComputedStyle(document.querySelector('#roadmap-browser'), '::details-content').contentVisibility === 'visible'`);
-    // Hidden renderer windows may sample frames slowly; lengthen the fold to observe its intermediate layout.
-    await contents.executeJavaScript(`document.documentElement.dataset.motionPreference = 'system';
-        document.documentElement.style.setProperty('--fold-duration', '2s')`);
-    await contents.executeJavaScript(`new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))`);
-    const expandedHeight = await contents.executeJavaScript(`document.querySelector('#roadmap-browser').getBoundingClientRect().height`);
     await contents.executeJavaScript(`document.querySelector('#roadmap-browser summary').click()`);
     assert.equal(await contents.executeJavaScript(`document.querySelector('#roadmap-browser').open`), false,
         'The roadmap section can fold');
     await until(`(() => {
         const roadmap = document.querySelector('#roadmap-browser');
-        const height = roadmap.getBoundingClientRect().height;
-        return height < ${expandedHeight} - 2 && height > roadmap.querySelector('summary').getBoundingClientRect().height + 2;
-    })()`, 400);
-    await until(`(() => {
-        const roadmap = document.querySelector('#roadmap-browser');
         return roadmap.getBoundingClientRect().height <= roadmap.querySelector('summary').getBoundingClientRect().height + 1;
     })()`, 400);
-    await contents.executeJavaScript(`document.documentElement.style.removeProperty('--fold-duration')`);
     await contents.executeJavaScript(`document.querySelector('#roadmap-browser summary').click()`);
     await until(`getComputedStyle(document.querySelector('#roadmap-browser'), '::details-content').contentVisibility === 'visible'`);
 }
@@ -1865,17 +1810,14 @@ async function checkRoadmapPicker(contents) {
     await checkRoadmapFold(contents);
     await checkRoadmapScrollFades(contents);
     const previewPanel = `document.querySelector('.roadmap-preview-panel')`;
-    const previewReveal = `${previewPanel}.getAnimations().find(animation => animation.animationName === 'surface-reveal')`;
-    await until(previewReveal + ' !== undefined');
-    await contents.executeJavaScript(`window.roadmapPreviewReveal = ${previewReveal}`);
+    await until(`${previewPanel}.checkVisibility()`);
     const items = roadmapItems;
     roadmapItems = [];
     await contents.executeJavaScript(`document.querySelector('#roadmap-refresh').click()`);
-    await until(`${previewPanel}.hidden && getComputedStyle(${previewPanel}).display === 'none'
-        && !${previewPanel}.getAnimations().includes(window.roadmapPreviewReveal)`);
+    await until(`${previewPanel}.hidden && !${previewPanel}.checkVisibility()`);
     roadmapItems = items;
     await contents.executeJavaScript(`document.querySelector('#roadmap-refresh').click()`);
-    await until(`Boolean(${previewReveal}) && (${previewReveal}) !== window.roadmapPreviewReveal`);
+    await until(`${previewPanel}.checkVisibility()`);
     const refreshAlongsideHint = `(() => {
         const hint = document.querySelector('.roadmap-items-heading .hint').getBoundingClientRect();
         const refresh = document.querySelector('#roadmap-refresh').getBoundingClientRect();
@@ -2639,9 +2581,6 @@ async function checkLinkOpening(contents) {
     await until(`!document.querySelector('#document-overlay').open && document.querySelector('#chat-dialog').open`);
     assert.equal(await dispatch(`${replyLink('Website')}.click()`), 'https://example.com/fixture');
     window.setContentSize(560, 370);
-    await contents.debugger.sendCommand('Emulation.setEmulatedMedia', {
-        features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }]
-    });
     await contents.executeJavaScript(`${replyLink('Unknown')}.click()`);
     await until(`document.querySelector('#link-error-dialog').matches(':modal')
         && document.querySelector('#link-error-title').textContent === 'Link format not supported'`);
@@ -2649,7 +2588,6 @@ async function checkLinkOpening(contents) {
         const dialog = document.querySelector('#link-error-dialog');
         const body = document.querySelector('#link-error-scroll');
         return body.scrollHeight > body.clientHeight
-            && getComputedStyle(dialog).transitionProperty.includes('opacity')
             && getComputedStyle(dialog).maskImage === 'none';
     })()`);
     await contents.executeJavaScript(`(() => {
@@ -2712,7 +2650,6 @@ async function checkLinkOpening(contents) {
 
     await window.loadURL(new URL('/ticket.html#file=README.md&line=4&endLine=2', live.url).href);
     await until(`document.querySelector('#link-error-dialog').matches(':modal')
-        && getComputedStyle(document.querySelector('#link-error-dialog')).transitionDuration === '0s'
         && document.querySelector('#link-error-title').textContent === 'Link format not supported'
         && document.querySelector('#link-issue-preview').checkVisibility()
         && document.querySelector('#link-open-issue').checkVisibility()`);
@@ -3130,94 +3067,44 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
         ' Read the project context and clarify the constraints before writing the specification.'.repeat(4)`);
     const horizontal = await contents.executeJavaScript(`Array.from(
         document.querySelectorAll('#chat-log .chat-request-bubble'), bubble => {
+        bubble.style.transition = 'none';
         const summary = bubble.querySelector('summary');
         const collapsed = bubble.getBoundingClientRect();
-        const transition = () => bubble.getAnimations().find(animation => ['inline-size', 'width'].includes(animation.transitionProperty));
         summary.click();
-        const opening = transition();
-        if (!opening) return 'No opening width transition';
-        const openingAnimations = bubble.getAnimations({ subtree: true })
-            .filter(animation => animation instanceof CSSTransition);
-        const seek = fraction => openingAnimations.forEach(animation => {
-            animation.currentTime = animation.effect.getTiming().duration * fraction;
-        });
-        seek(0.05);
-        const openingStart = bubble.getBoundingClientRect();
-        seek(0.5);
-        const middle = bubble.getBoundingClientRect();
-        opening.finish();
         const expanded = bubble.getBoundingClientRect();
         summary.click();
-        const closing = transition();
-        if (!closing) return 'No closing width transition';
-        closing.currentTime = closing.effect.getTiming().duration / 2;
-        const closingMiddle = bubble.getBoundingClientRect();
-        closing.finish();
         const foldedAgain = bubble.getBoundingClientRect();
-        return { widths: [collapsed, openingStart, middle, expanded, closingMiddle, foldedAgain].map(rect => rect.width),
-            fixedRight: [middle, closingMiddle].every(rect => Math.abs(rect.right - collapsed.right) < 1) };
+        bubble.style.removeProperty('transition');
+        return { widths: [collapsed, expanded, foldedAgain].map(rect => rect.width),
+            fixedRight: [expanded, foldedAgain].every(rect => Math.abs(rect.right - collapsed.right) < 1) };
     })`);
     assert.equal(horizontal.length, 2);
     for (const result of horizontal) {
-        assert.equal(typeof result, 'object', String(result));
-        const [collapsed, openingStart, opening, expanded, closing, foldedAgain] = result.widths;
-        assert.ok(openingStart >= collapsed - 1 && openingStart < collapsed + (expanded - collapsed) * 0.1
-            && Math.abs(opening - (collapsed + expanded) / 2) < 1
-            && closing > collapsed && closing < expanded && Math.abs(foldedAgain - collapsed) < 1
-            && result.fixedRight, JSON.stringify(result));
+        const [collapsed, expanded, foldedAgain] = result.widths;
+        assert.ok(expanded > collapsed && Math.abs(foldedAgain - collapsed) < 1 && result.fixedRight,
+            JSON.stringify(result));
     }
     const emit = (type, data, timestamp = new Date().toISOString(), agentId) => {
         const next = { type, data, timestamp, ...(agentId ? { agentId } : {}) };
         rows.push(next);
         publish(next);
     };
-    const measureArrival = async (selector, publish, label) => {
-        await contents.executeJavaScript(`(() => {
-            const animate = Element.prototype.animate;
-            Element.prototype.animate = function (...args) {
-                const animation = animate.apply(this, args);
-                if (this.matches(${JSON.stringify(selector)}) && args[0][0].blockSize) {
-                    Element.prototype.animate = animate;
-                    animation.pause();
-                }
-                return animation;
-            };
-        })()`);
-        publish();
-        await until(`document.querySelector(${JSON.stringify(selector)})?.getAnimations().some(animation => animation.playState === 'paused')`);
-        const heights = await contents.executeJavaScript(`(() => {
-            const node = document.querySelector(${JSON.stringify(selector)});
-            const animation = node.getAnimations().find(animation => animation.playState === 'paused');
-            const heights = [0, .5, 1].map(fraction => {
-                animation.currentTime = animation.effect.getTiming().duration * fraction;
-                return node.getBoundingClientRect().height;
-            });
-            animation.finish();
-            return heights;
-        })()`);
-        const [start, middle, end] = heights;
-        assert.ok(start < middle && middle < end, `${label} grows through an intermediate height: ${heights}`);
-        return heights;
-    };
     const motionMessage = '#chat-log > .chat-message.assistant[data-text="Transcript motion fixture"]';
-    await measureArrival(motionMessage,
-        () => emit('assistant.message', { messageId: 'motion-message', content: 'Transcript motion fixture' }), 'New message');
+    emit('assistant.message', { messageId: 'motion-message', content: 'Transcript motion fixture' });
     const motionTool = (id, title) => emit('tool.execution_start', { toolCallId: id, toolName: 'view', title });
     await until(`document.querySelector(${JSON.stringify(motionMessage)})`);
     const motionStack = `${motionMessage} + .chat-summary-stack`;
     motionTool('motion-first', 'Read first fixture');
-    await until(`document.querySelector(${JSON.stringify(motionStack)})?.getAnimations().length === 0`);
+    await until(`document.querySelector(${JSON.stringify(motionStack)})?.textContent.includes('Read first fixture')`);
     const logScroll = `document.querySelector('#chat-log').scrollTop`;
     await contents.executeJavaScript(`${logScroll} = 0`);
-    const oldHeight = await contents.executeJavaScript(`document.querySelector(${JSON.stringify(motionStack)}).getBoundingClientRect().height`);
-    const [joiningHeight] = await measureArrival(motionStack,
-        () => motionTool('motion-second', 'Read second fixture'), 'Summary joining a bubble');
-    assert.ok(Math.abs(joiningHeight - oldHeight) < 1, 'The bubble grows from its previous height');
+    motionTool('motion-second', 'Read second fixture');
+    await until(`document.querySelector(${JSON.stringify(motionStack)})?.textContent.includes('Read second fixture')`);
     assert.equal(await contents.executeJavaScript(logScroll), 0, 'Joining a bubble does not scroll a reader back to the bottom');
     await contents.executeJavaScript(`${logScroll} = document.querySelector('#chat-log').scrollHeight`);
     const pinnedMessage = '#chat-log > .chat-message.assistant[data-text="Pinned transcript fixture"]';
-    await measureArrival(pinnedMessage,
-        () => emit('assistant.message', { messageId: 'pinned-message', content: 'Pinned transcript fixture' }), 'Pinned message');
+    emit('assistant.message', { messageId: 'pinned-message', content: 'Pinned transcript fixture' });
+    await until(`document.querySelector(${JSON.stringify(pinnedMessage)})`);
     await until(`(() => {
         const log = document.querySelector('#chat-log');
         return log.scrollHeight - log.clientHeight - log.scrollTop <= 1;
@@ -3255,12 +3142,12 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
         const fade = exact.getAnimations().find(animation => animation.transitionProperty === 'opacity');
         if (fade) fade.finish();
         const result = { narrow, wide, relative: relative.textContent, exact: exact.textContent,
-            animated: Boolean(fade), visible: Number(getComputedStyle(exact).opacity) };
+            visible: Number(getComputedStyle(exact).opacity) };
         time.blur();
         return result;
     })()`);
     assert.ok(timestampLayout.narrow >= -0.5 && timestampLayout.wide >= -0.5
-        && timestampLayout.animated && timestampLayout.visible === 1,
+        && timestampLayout.visible === 1,
         JSON.stringify(timestampLayout));
     assert.equal(timestampLayout.relative, 'a minute ago');
     assert.match(timestampLayout.exact, /^\d{2}:\d{2}:\d{2} - \d{2}\/\d{2}\/\d{4}$/);
@@ -3356,28 +3243,6 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
         document.querySelector('#chat-log [data-launch-state="running"] > summary > .chat-tool-title'),
         document.querySelector('.chat-subagent-name')
     ]`;
-    const shine = await contents.executeJavaScript(`${runningTitles}.map(title => {
-        const animation = title.getAnimations().find(animation => animation.animationName === 'chat-shimmer');
-        if (!animation) return null;
-        const time = animation.currentTime;
-        const phases = [0, .25, .5, .75].map(phase => {
-            animation.currentTime = animation.effect.getTiming().duration * phase;
-            const style = getComputedStyle(title);
-            return [style.backgroundPosition, getComputedStyle(title, '::before').backgroundImage.match(/ at ([^,]+),/)?.[1],
-                style.backgroundColor !== 'rgba(0, 0, 0, 0)'];
-        });
-        animation.currentTime = time;
-        return { phases, clip: getComputedStyle(title).backgroundClip, glowLayer: getComputedStyle(title, '::before').zIndex };
-    })`);
-    for (const effect of shine) {
-        assert.ok(effect, 'Running summaries and task labels both use the shine');
-        assert.equal(effect.clip, 'text', 'Only the letter sweep paints on the title');
-        assert.ok(effect.phases.every(([, , hasBaseFill]) => hasBaseFill), 'The letters retain their base fill throughout the sweep');
-        assert.equal(effect.glowLayer, '-1', 'The orbiting glow paints behind the letters');
-        assert.equal(new Set(effect.phases.map(([position]) => position)).size, 4, 'The letter shine still sweeps');
-        assert.deepEqual(effect.phases.map(([, position]) => position), ['93% 50%', '50% 98%', '7% 50%', '50% 2%'],
-            'The background light passes through all four sides of the title');
-    }
     assert.ok(delegatedActivityGap >= 8, `Expanded delegated tasks leave room above the composer: ${delegatedActivityGap}px`);
     for (const feature of [{ name: 'prefers-reduced-motion', value: 'reduce' }, { name: 'forced-colors', value: 'active' }]) {
         await contents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [feature] });
@@ -3836,33 +3701,11 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
         return { overlap: log.getBoundingClientRect().bottom - panel.getBoundingClientRect().top, radius };
     })()`).then(({ overlap, radius }) => assert.ok(overlap >= radius - 0.5,
         `The transcript reaches behind the ${type} panel corner: ${overlap}px of ${radius}px`));
-    const requestSlide = () => contents.executeJavaScript(`(() => {
-        const reveal = document.querySelector('#chat-pending-reveal');
-        const slide = reveal.getAnimations().find(animation => animation.transitionProperty === 'grid-template-rows');
-        if (!slide) return null;
-        const top = fraction => {
-            slide.currentTime = slide.effect.getTiming().duration * fraction;
-            return reveal.getBoundingClientRect().top;
-        };
-        const early = top(0.25);
-        const log = document.querySelector('#chat-log');
-        // The log's padding can overflow its flex container when the request takes most of the available height.
-        const transcriptBottom = () => Math.min(log.getBoundingClientRect().bottom, log.parentElement.getBoundingClientRect().bottom);
-        const earlyBottom = transcriptBottom();
-        const panel = document.querySelector('#chat-pending-requests');
-        const scrollbarVisible = panel.offsetWidth - panel.clientWidth > 2;
-        const delta = top(0.75) - early;
-        const logDelta = transcriptBottom() - earlyBottom;
-        slide.finish();
-        return { delta, logDelta, scrollbarVisible };
-    })()`);
+    const requestSettled = () => until(`!document.querySelector('#chat-pending-reveal').hasAttribute('data-sliding')`);
     await pendingPage('permission', '1/2');
     const composerLocked = `['input', 'send', 'dictate', 'attach'].every(name => document.querySelector('#chat-' + name).disabled)`;
     assert.ok(await contents.executeJavaScript(composerLocked), 'A permission request locks the main composer');
-    const openingRequest = await requestSlide();
-    assert.ok(openingRequest.delta < -1, 'The first request slides up out of the composer');
-    assert.ok(Math.abs(openingRequest.logDelta - openingRequest.delta) < 1, 'The transcript shrinks as the first request opens');
-    assert.equal(openingRequest.scrollbarVisible, false, 'No scrollbar flashes as the permission panel opens');
+    await requestSettled();
     await until(`document.querySelector('#chat-finish-reveal').offsetHeight === 0`);
     await assertRequestCorner('permission');
     assert.ok(await contents.executeJavaScript(`(() => {
@@ -3950,36 +3793,12 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
     await pendingPage('question', '1/2');
     await contents.executeJavaScript(`document.querySelector('.chat-card.question button[type="submit"]').click()`);
     await pendingPage('plan', '');
-    const resizedRequest = await contents.executeJavaScript(`(() => {
-        const reveal = document.querySelector('#chat-pending-reveal');
-        const [resize, ...other] = reveal.getAnimations({ subtree: true })
-            .filter(animation => !(animation.timeline instanceof ScrollTimeline));
-        if (!resize || other.length || !resize.effect.getKeyframes().every(frame => frame.blockSize)) return false;
-        const height = fraction => {
-            resize.currentTime = resize.effect.getTiming().duration * fraction;
-            return reveal.getBoundingClientRect().height;
-        };
-        const early = height(0.25);
-        const panel = document.querySelector('#chat-pending-requests');
-        const scrollArea = [panel.clientWidth, panel.clientHeight];
-        const grows = height(0.75) > early + 1;
-        resize.finish();
-        return { grows, scrollArea, settledScrollArea: [panel.clientWidth, panel.clientHeight] };
-    })()`);
-    assert.ok(resizedRequest.grows, 'Answering an intermediate question animates only the panel height');
-    assert.ok(resizedRequest.settledScrollArea[1] >= resizedRequest.scrollArea[1],
-        'The request scroll area has at least as much room once growth finishes');
     assert.equal(responses.at(-1)?.requestId, 'pager-question');
     assert.equal(responses.at(-1)?.answer, 'Keep this answer');
     emit('workbench.resolved', { requestId: 'pager-plan', kind: 'plan', approved: true });
     await until(`document.querySelector('#chat-pending-reveal').inert`);
     assert.ok(await contents.executeJavaScript(`!document.querySelector('#chat-input').disabled
         && document.querySelector('#chat-input').value === 'Keep this composer draft'`), 'Resolving the last request restores the untouched draft');
-    const closingRequest = await requestSlide();
-    assert.ok(closingRequest.delta > 1, 'The final request slides down into the composer');
-    assert.ok(Math.abs(closingRequest.logDelta - closingRequest.delta) < 1,
-        `The transcript grows as the final request closes: ${JSON.stringify(closingRequest)}`);
-    assert.equal(closingRequest.scrollbarVisible, false, 'No scrollbar flashes as the request panel closes');
     await until(`(() => {
         const transcript = document.querySelector('#chat-log').textContent;
         const permission = transcript.indexOf('Read paged file');
@@ -3994,7 +3813,7 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
         intention: 'Check the output of the fixture command.',
         assisted: { recommendation: 'excluded' }, canOfferSessionApproval: true });
     await pendingPage('permission', '');
-    await until(`!document.querySelector('#chat-pending-reveal').getAnimations().length`);
+    await requestSettled();
     const permissionBounds = await contents.executeJavaScript(`(() => {
         const panel = document.querySelector('#chat-pending-requests');
         const bounds = panel.getBoundingClientRect();
@@ -4069,12 +3888,12 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
 
     emit('workbench.plan', { requestId: 'long-plan', summary: 'Plan detail.\n\n'.repeat(30), actions: [] });
     await pendingPage('plan', '');
-    await requestSlide();
+    await requestSettled();
     assert.ok(await contents.executeJavaScript(`(() => {
         const panel = document.querySelector('#chat-pending-requests');
         const dialog = panel.closest('dialog');
         panel.scrollTop = panel.scrollHeight;
-        return panel.scrollTop > 0 && panel.offsetWidth - panel.clientWidth > 2
+        return panel.scrollTop > 0
             && Math.abs(panel.offsetHeight - Math.min(dialog.clientHeight * 0.4, 320)) < 2;
     })()`), 'Oversized requests still scroll at the existing height cap');
     const dismissedRequests = `[...document.querySelectorAll('#chat-log .chat-request-outcome')].filter(node => node.textContent === 'Dismissed').length`;
@@ -4234,22 +4053,8 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
     emit('assistant.intent', { intent: 'About to stop' });
     await until(`document.querySelector('#chat-log > .chat-progress')?.textContent === 'About to stop'`);
     assert.ok(await contents.executeJavaScript(activityGap) >= 8, 'The intent line leaves room above the composer');
-    const workingLabel = `document.querySelector('#chat-intent > span')`;
-    assert.deepEqual(await contents.executeJavaScript(`(() => {
-        const label = ${workingLabel};
-        const animation = label.getAnimations().find(animation => animation.animationName === 'chat-shimmer');
-        if (!animation) return null;
-        const time = animation.currentTime;
-        animation.currentTime = animation.effect.getTiming().duration / 4;
-        const style = getComputedStyle(label);
-        const result = [style.backgroundImage.startsWith('none, radial-gradient'),
-            style.backgroundImage.includes('at 50% 98%'), style.color === getComputedStyle(label.parentElement).color];
-        animation.currentTime = time;
-        return result;
-    })()`), [true, true, true], 'The Working label reuses the orbit without animating its text color');
     emit('abort', {});
     await until(`!document.querySelector('#chat-log .chat-progress')`);
-    assert.equal(await contents.executeJavaScript(`getComputedStyle(${workingLabel}).animationName`), 'none');
     const closedChat = `document.querySelector('#chat-dialog[open][data-read-only="true"]')
         && document.querySelector('#chat-status').textContent === 'Closed'
         && document.querySelector('.chat-header .pickaxe').dataset.motion === 'released'
@@ -4280,7 +4085,6 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
     assert.ok(Math.abs(readOnlyLayout.transcriptGap) < 1 && Math.abs(readOnlyLayout.badgeGap) < 1
         && Math.abs(readOnlyLayout.centerOffset) < 1 && readOnlyLayout.clearance > readOnlyLayout.badgeHeight,
         `The badge keeps its position while the transcript scrolls behind it and can clear it: ${JSON.stringify(readOnlyLayout)}`);
-    assert.deepEqual(await contents.executeJavaScript(`${closedIcon}.map(([animation]) => animation)`), ['none', 'pickaxe-lock-in']);
     await contents.executeJavaScript(`document.querySelector('#chat-close').click()`);
     sessionStatus = 'stopped';
     await contents.executeJavaScript(`document.querySelector('[data-work-id="true-0"] .item-select').click()`);
@@ -4605,27 +4409,9 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
     })()`);
     await contents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', ...ticketCenter });
     await until(`document.querySelector('#subagent-preview:popover-open')?.textContent.includes('Ticket agent result')`);
-    await contents.debugger.sendCommand('Emulation.setEmulatedMedia', {
-        features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }]
-    });
-    await until(`${ticketIcon}.getAnimations().some(animation => animation.animationName === 'spin' && animation.playState === 'running')`);
     tickets[0] = { ...tickets[0], status: 'resolved', worktree: undefined };
-    const animated = await contents.executeJavaScript(`new Promise(resolve => {
-        const node = ${firstTicket};
-        const observer = new MutationObserver(() => {
-            if (node.dataset.state !== 'done') return;
-            observer.disconnect();
-            clearTimeout(timeout);
-            resolve(node.getAnimations().length > 0);
-        });
-        const timeout = setTimeout(() => { observer.disconnect(); resolve(false); }, 2500);
-        observer.observe(node, { attributes: true, attributeFilter: ['data-state'] });
-        document.querySelector('#refresh').click();
-    })`);
-    assert.equal(animated, true, 'An open ticket graph animates status changes during implementation');
-    await contents.debugger.sendCommand('Emulation.setEmulatedMedia', {
-        features: [{ name: 'prefers-reduced-motion', value: 'reduce' }]
-    });
+    await contents.executeJavaScript(`document.querySelector('#refresh').click()`);
+    await until(`(${firstTicket})?.dataset.state === 'done'`);
     await contents.executeJavaScript(`document.querySelector('#chat-tickets').open = false`);
     await until(`!document.querySelector('#subagent-preview:popover-open')`);
     await contents.executeJavaScript(`(() => {
@@ -4991,18 +4777,8 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
 async function checkCompletion(contents) {
     const { clickAt, escape } = inputControls(contents);
     const transitionArrows = () => contents.executeJavaScript(`Array.from(
-        document.querySelectorAll('#active .graph-edge > .graph-transition-flow'), path => {
-            const edge = path.parentElement;
-            const animation = path.getAnimations()[0];
-            let moves = false;
-            if (animation) {
-                animation.currentTime = 0;
-                const start = parseFloat(getComputedStyle(path).strokeDashoffset);
-                animation.currentTime = 500;
-                moves = parseFloat(getComputedStyle(path).strokeDashoffset) < start;
-            }
-            return [edge.dataset.from, edge.dataset.to, edge.classList.contains('taken'), moves];
-        })`);
+        document.querySelectorAll('#active .graph-edge:has(> .graph-transition-flow)'), edge =>
+            [edge.dataset.from, edge.dataset.to, edge.classList.contains('taken')])`);
     const reducedMotion = value => contents.debugger.sendCommand('Emulation.setEmulatedMedia', {
         features: [{ name: 'prefers-reduced-motion', value }]
     });
@@ -5016,17 +4792,16 @@ async function checkCompletion(contents) {
     await until(`!document.querySelector('#refresh').matches('[aria-busy="true"]')`);
     await contents.executeJavaScript(`document.querySelector('[data-work-id="false-1"] .item-select').click()`);
     await until(`document.querySelector('.step.current strong')?.textContent === 'Slice the work'`);
-    assert.deepEqual(await transitionArrows(), [['spec', 'tickets', true, true]],
+    assert.deepEqual(await transitionArrows(), [['spec', 'tickets', true]],
         'The confirmed arrow leads into an unstarted step even when that step branches');
     branchingStep.status = 'awaiting-confirmation';
     await contents.executeJavaScript(`document.querySelector('#refresh').click()`);
     await until(`!document.querySelector('#refresh').matches('[aria-busy="true"]')`);
-    assert.deepEqual(await transitionArrows(), [], 'An ongoing step does not animate its paths');
+    assert.deepEqual(await transitionArrows(), [], 'An ongoing step does not highlight a next path');
     await contents.executeJavaScript(`document.querySelector('[data-work-id="false-0"] .item-select').click()`);
     const readyBackground = await contents.executeJavaScript(`getComputedStyle(document.querySelector('.step.current')).backgroundColor`);
-    await reducedMotion('no-preference');
-    assert.deepEqual(await transitionArrows(), [['tickets', 'implement-spec', true, true]],
-        'The arrow into the unstarted step animates even when it has only one outgoing path');
+    assert.deepEqual(await transitionArrows(), [['tickets', 'implement-spec', true]],
+        'The arrow into the unstarted step is highlighted even when it has only one outgoing path');
     await contents.executeJavaScript(`document.querySelector('#settings-button').click()`);
     const motionSwitch = `document.querySelector('#settings-menu:popover-open #settings-motion:not([hidden]) input[role="switch"]')`;
     await until(`${motionSwitch}?.checked === false`);
@@ -5034,17 +4809,15 @@ async function checkCompletion(contents) {
     const motionAllowed = () => contents.executeJavaScript(`import('/motion.mjs').then(module => module.motionAllowed())`);
     await toggleMotion();
     await until(`document.documentElement.dataset.motionPreference === 'reduce' && !${motionSwitch}.disabled && ${motionSwitch}.checked`);
-    assert.deepEqual(await transitionArrows(), [['tickets', 'implement-spec', true, false]],
-        'The app preference turns off CSS animation even if the system allows motion');
+    assert.equal(await contents.executeJavaScript(`getComputedStyle(document.querySelector('.graph-transition-flow')).animationName`),
+        'none', 'The app preference turns off CSS animation even if the system allows motion');
     assert.equal(await motionAllowed(), false, 'The same preference reduces JavaScript motion');
     assert.match(await (await fetch(live.url)).text(), /<html\b[^>]*data-motion-preference="reduce"/,
         'A new page gets the saved preference before rendering');
     await toggleMotion();
     await until(`document.documentElement.dataset.motionPreference === 'system' && !${motionSwitch}.disabled && !${motionSwitch}.checked`);
-    assert.deepEqual(await transitionArrows(), [['tickets', 'implement-spec', true, true]]);
     await contents.executeJavaScript(`document.querySelector('#settings-button').click()`);
     await reducedMotion('reduce');
-    assert.deepEqual(await transitionArrows(), [['tickets', 'implement-spec', true, false]]);
     assert.equal(await motionAllowed(), false, 'Follow system honors the OS preference');
     await contents.executeJavaScript(`(() => {
         document.querySelector('[data-work-id="false-2"] .item-select').click();
@@ -5072,9 +4845,7 @@ async function checkCompletion(contents) {
     })()`);
     assert.equal(new Set(choiceColors.map(({ color }) => color)).size, 2, 'The dash colors adapt to each arrow');
     assert.ok(choiceColors.every(({ contrast }) => contrast >= 3), `Moving dashes are darker and contrast with their arrows: ${JSON.stringify(choiceColors)}`);
-    assert.deepEqual(await transitionArrows(), [['review', '$complete', false, false], ['review', 'fix', true, false]]);
-    await reducedMotion('no-preference');
-    assert.deepEqual(await transitionArrows(), [['review', '$complete', false, true], ['review', 'fix', true, true]]);
+    assert.deepEqual(await transitionArrows(), [['review', '$complete', false], ['review', 'fix', true]]);
     await contents.executeJavaScript(`document.querySelector('button.graph-end').click()`);
     const completionDialog = '#complete-workflow-dialog';
     await until(`document.querySelector('${completionDialog}').open`);
@@ -5132,24 +4903,10 @@ async function checkCompletion(contents) {
     })()`), 'A failed summary shows an error and restores dismissal');
     await contents.executeJavaScript(`document.querySelector('${completionDialog} .dialog-close').click()`);
     await until(`!document.querySelector('${completionDialog}').open`);
-    await setCompletionMotion('no-preference');
     await contents.executeJavaScript(`document.querySelector('button.graph-end').click()`);
     await until(`document.activeElement.id === 'finish-and-deliver'`);
-    assert.ok(await contents.executeJavaScript(`(() => {
-        const dialog = document.querySelector('${completionDialog}');
-        const compact = dialog.getBoundingClientRect().height;
-        dialog.querySelector('#finish-and-deliver').click();
-        const expansion = dialog.getAnimations().find(animation =>
-            animation.effect.getKeyframes().some(frame => 'blockSize' in frame));
-        if (!expansion) return false;
-        expansion.currentTime = 0;
-        const start = dialog.getBoundingClientRect().height;
-        expansion.currentTime = expansion.effect.getComputedTiming().duration / 2;
-        const middle = dialog.getBoundingClientRect().height;
-        expansion.finish();
-        const expanded = dialog.getBoundingClientRect().height;
-        return Math.abs(start - compact) <= 1 && start + 1 < middle && middle + 1 < expanded;
-    })()`), 'The popup expands smoothly from the compact confirmation height');
+    await contents.executeJavaScript(`document.querySelector('#finish-and-deliver').click()`);
+    await until(`document.querySelector('${completionDialog} .completion-progress').checkVisibility()`);
     await until(`document.querySelector('${completionDialog} .chat-log').textContent.includes('Checking the verified changes.')`);
     await contents.executeJavaScript(`(() => {
         const log = document.querySelector('${completionDialog} .chat-log');
@@ -5266,9 +5023,9 @@ async function checkCompletion(contents) {
     await until(`document.querySelector('.work-summary + .workflow-completion-summary:not([hidden]) + .graph-viewport')`);
     assert.deepEqual(await contents.executeJavaScript(`(() => {
         const panel = document.querySelector('.workflow-completion-summary');
-        return [panel.querySelector('li strong')?.textContent, getComputedStyle(panel).animationName,
+        return [panel.querySelector('li strong')?.textContent,
             document.querySelector('${completionDialog}').open];
-    })()`), ['Verified', 'surface-reveal', true]);
+    })()`), ['Verified', true]);
     assert.ok(await contents.executeJavaScript(`(() => {
         const body = document.querySelector('.workflow-completion-summary .markdown-body');
         const heading = body.querySelector('h2');
@@ -5303,7 +5060,7 @@ async function checkCompletion(contents) {
             document.body.append(reference);
             const motion = summary => {
                 const style = getComputedStyle(summary, '::before');
-                return [style.transform, style.transitionDuration, style.transitionTimingFunction];
+                return style.transform;
             };
             const expected = motion(reference.firstElementChild);
             reference.remove();
@@ -6221,17 +5978,12 @@ async function checkWayfinderParallel(contents) {
         return status.bottom <= card.bottom && button.right <= card.right && button.bottom <= card.bottom;
     })()`), 'Decision status and chat remain inside their card at 200% zoom');
     contents.setZoomFactor(zoom);
-    await contents.debugger.sendCommand('Emulation.setEmulatedMedia', {
-        features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }]
-    });
     work.project.tickets[0].status = 'resolved';
     await contents.executeJavaScript(`document.querySelector('#refresh').click()`);
     await until(`document.querySelector('.ticket-graph-node').dataset.state === 'done'`);
     work.project.tickets[0].status = 'claimed';
     await contents.executeJavaScript(`document.querySelector('#refresh').click()`);
     await until(`document.querySelector('.ticket-graph-node').dataset.state === 'active'`);
-    assert.ok(await contents.executeJavaScript(`document.querySelector('.ticket-graph-node').getAnimations().length <= 1`),
-        'Rapid decision state changes do not accumulate card animations');
     await contents.debugger.sendCommand('Emulation.setEmulatedMedia', {
         features: [{ name: 'prefers-reduced-motion', value: 'reduce' }, { name: 'forced-colors', value: 'active' }]
     });

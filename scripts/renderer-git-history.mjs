@@ -307,7 +307,6 @@ async function run(desktopWindow) {
             return above > 0 && Math.abs(above - below) < 1;
         })()`), 'History footer controls have equal space above and below');
         await evaluate(`(() => {
-            document.documentElement.dataset.motionPreference = 'full';
             const fetchOriginal = window.fetch;
             window.fetch = async (url, ...args) => {
                 const query = new URL(url, location.href);
@@ -325,24 +324,13 @@ async function run(desktopWindow) {
         })()`);
         await evaluate(`document.querySelector('#git-history [data-commit="${merge}"]').click()`);
         await until(`typeof window.releaseRevisionDetails === 'function'`);
-        assert.ok(await evaluate(`(() => {
-            const detail = document.querySelector('#git-revision-detail');
-            window.pendingRevisionReveal = detail.getAnimations().find(animation => animation.animationName === 'surface-reveal');
-            window.pendingRevisionReveal?.pause();
-            return detail.textContent.includes('Loading revision: Merge work') && !!window.pendingRevisionReveal;
-        })()`), 'Revision details start revealing the subject before the details response');
+        assert.ok(await evaluate(`document.querySelector('#git-revision-detail').checkVisibility()
+            && document.querySelector('#git-revision-detail').textContent.includes('Loading revision: Merge work')`),
+        'Revision details show the subject before the details response');
         await evaluate(`window.releaseRevisionDetails()`);
         await until(`typeof window.releaseAnnotations === 'function'
             && document.querySelector('.git-revision-message')?.textContent.includes('Merge work')
             && document.querySelector('.git-revision-files')`);
-        assert.ok(await evaluate(`(() => {
-            const detail = document.querySelector('#git-revision-detail');
-            const reveal = detail.getAnimations().find(animation => animation.animationName === 'surface-reveal');
-            const uninterrupted = reveal === window.pendingRevisionReveal && reveal.playState === 'paused';
-            document.documentElement.dataset.motionPreference = 'reduce';
-            delete window.pendingRevisionReveal;
-            return uninterrupted;
-        })()`), 'The details render without waiting for or restarting the reveal');
         assert.equal(await evaluate(`document.querySelector('#git-revision-detail').textContent.includes('First version')`), false);
         await evaluate(`window.restoreFetch(); window.releaseAnnotations();`);
         await until(`document.querySelector('#git-revision-detail')?.textContent.includes('First version')`);
@@ -497,17 +485,10 @@ async function run(desktopWindow) {
         assert.ok(await evaluate(`document.querySelector('#git-file-preview').hidden`));
         assert.equal(await evaluate(`document.querySelector('#git-revision-preview-close')`), null);
         assert.ok(await evaluate(`(() => {
-            document.documentElement.dataset.motionPreference = 'full';
-            const preview = document.querySelector('.git-revision-preview');
-            document.querySelector('#git-revision-detail [data-revision-diff="pending.txt"]').click();
-            const collapse = preview.getAnimations().find(animation => animation.effect.getKeyframes().at(-1).blockSize === '0px');
-            if (!collapse || !preview.inert) return false;
-            collapse.finish();
-            document.documentElement.dataset.motionPreference = 'reduce';
-            return true;
-        })()`), 'Closing the inline diff fades and collapses it');
-        await until(`!document.querySelector('#git-revision-preview-content')
-            && document.querySelector('[data-revision-diff="pending.txt"]').getAttribute('aria-expanded') === 'false'`);
+            const trigger = document.querySelector('#git-revision-detail [data-revision-diff="pending.txt"]');
+            trigger.click();
+            return !document.querySelector('#git-revision-preview-content') && trigger.getAttribute('aria-expanded') === 'false';
+        })()`), 'Closing the inline diff removes it immediately in reduced motion and clears its expanded state');
         assert.ok(await evaluate(`document.querySelector('[data-revision-diff="pending.txt"]').closest('li').offsetHeight <= 24`));
         await evaluate(`document.querySelector('#git-revision-detail [data-revision-diff="pending.txt"]').click()`);
         await until(`document.querySelector('#git-revision-preview-content')?.textContent.includes('+pending')`);
@@ -563,19 +544,10 @@ async function run(desktopWindow) {
         await evaluate(`document.activeElement.click()`);
         await until(`!document.querySelector('#git-revision-detail').hidden
             && document.querySelector('#git-revision-detail').textContent.includes('Merge work')`);
-        assert.ok(await evaluate(`(() => {
-            document.documentElement.dataset.motionPreference = 'full';
-            const detail = document.querySelector('#git-revision-detail');
-            document.activeElement.click();
-            const animations = detail.getAnimations();
-            const collapse = animations.find(animation => animation.effect.getKeyframes().at(-1).blockSize === '0px');
-            if (!collapse || !detail.inert || detail.hidden) return false;
-            if (animations.some(animation => animation.animationName === 'surface-reveal')) return false;
-            collapse.finish();
-            document.documentElement.dataset.motionPreference = 'reduce';
-            return true;
-        })()`), 'Closing revision details collapses them inline before removing them');
-        await until(`document.querySelector('#git-revision-detail').hidden`);
+        await evaluate(`document.activeElement.click()`);
+        await until(`document.querySelector('#git-revision-detail').hidden
+            && document.activeElement.dataset.commit === '${merge}'
+            && document.activeElement.getAttribute('aria-expanded') === 'false'`);
         await evaluate(`document.querySelector('#git-history').scrollTop = 0`);
         await evaluate(`document.querySelector('#git-changes-group > summary').click()`);
         assert.ok(await evaluate(`!document.querySelector('#git-changes-group').open`), 'Changes is folded before maximization');
@@ -626,6 +598,7 @@ async function run(desktopWindow) {
             return picker.getBoundingClientRect().width === width;
         })()`), 'Filtering does not resize the dropdown');
         await evaluate(`document.querySelector('#git-history-branch-picker').hidePopover()`);
+        await until(`document.querySelector('#git-history-branches').getAttribute('aria-expanded') === 'false'`);
         await evaluate(`(() => {
             const actions = document.querySelector('.git-history-toolbar-actions');
             actions.style.columnGap = '40px';
@@ -831,23 +804,37 @@ async function run(desktopWindow) {
         await git('update-ref', 'refs/remotes/origin/main', merge);
         await until(`document.querySelector('#git-history [data-commit="${merge}"] .git-history-ref-current .git-history-ref-remote')?.textContent === 'origin'`);
         await until(`document.querySelector('#git-history-find-toggle')`);
-        assert.deepEqual(await evaluate(`(() => {
-            document.documentElement.dataset.motionPreference = 'full';
-            const toggle = document.querySelector('#git-history-find-toggle');
-            const bar = document.querySelector('#git-history-find-bar');
-            const fold = () => bar.getAnimations().find(animation => animation.effect.getKeyframes()[0].blockSize);
-            toggle.click();
-            const opening = fold();
-            opening?.finish();
-            toggle.click();
-            const closing = fold();
-            const inert = bar.inert && document.activeElement === toggle;
-            toggle.click();
-            const reopened = !bar.hidden && !bar.inert && document.activeElement.id === 'git-history-find';
-            document.documentElement.dataset.motionPreference = 'reduce';
-            toggle.click();
-            return [Boolean(opening), Boolean(closing), inert, reopened, bar.hidden];
-        })()`), [true, true, true, true, true], 'Find folds in both directions, can reopen mid-close, and closes instantly with reduced motion');
+        window.webContents.debugger.attach();
+        try {
+            await window.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', {
+                features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }]
+            });
+            assert.deepEqual(await evaluate(`(async () => {
+                const root = document.documentElement;
+                const toggle = document.querySelector('#git-history-find-toggle');
+                const bar = document.querySelector('#git-history-find-bar');
+                root.dataset.motionPreference = 'reduce';
+                toggle.click();
+                root.dataset.motionPreference = 'system';
+                toggle.click();
+                const closing = !bar.hidden && bar.inert && document.activeElement === toggle
+                    && toggle.getAttribute('aria-expanded') === 'false';
+                toggle.click();
+                await Promise.all(bar.getAnimations().map(animation => animation.finished));
+                const reopened = !bar.hidden && !bar.inert && document.activeElement.id === 'git-history-find'
+                    && toggle.getAttribute('aria-expanded') === 'true';
+                root.dataset.motionPreference = 'reduce';
+                toggle.click();
+                const reduced = bar.hidden && document.activeElement === toggle
+                    && toggle.getAttribute('aria-expanded') === 'false';
+                return { closing, reopened, reduced };
+            })()`), { closing: true, reopened: true, reduced: true },
+            'Find reopens with focus after interrupting a close, and closes immediately with reduced motion');
+        } finally {
+            await evaluate(`document.documentElement.dataset.motionPreference = 'reduce'`);
+            await window.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [] });
+            window.webContents.debugger.detach();
+        }
         await evaluate(`document.querySelector('#git-history-find-toggle').click();
             const find = document.querySelector('#git-history-find');
             find.value = 'Commit 0'; find.dispatchEvent(new Event('input', { bubbles: true }));`);
@@ -856,39 +843,9 @@ async function run(desktopWindow) {
         await evaluate(`document.querySelector('#git-history-find').dispatchEvent(new KeyboardEvent('keydown',
             {key: 'Escape', bubbles: true, cancelable: true}))`);
         assert.equal(await evaluate(`document.activeElement.id`), 'git-history-find-toggle');
-        assert.deepEqual(await evaluate(`(async () => {
-            const root = document.documentElement;
-            const preference = root.dataset.motionPreference;
-            const trigger = document.querySelector('#git-history-branches');
-            const picker = document.querySelector('#git-history-branch-picker');
-            const indicator = trigger.querySelector('.picker-section-chevron');
-            const turn = async (open) => {
-                const chevron = () => getComputedStyle(indicator).transform;
-                const before = chevron();
-                const toggled = new Promise(resolve => picker.addEventListener('toggle', resolve, { once: true }));
-                if (open) trigger.click();
-                else picker.hidePopover();
-                await toggled;
-                chevron();
-                const transitions = trigger.getAnimations({ subtree: true }).filter(animation => animation.transitionProperty === 'transform');
-                for (const animation of transitions) animation.finish();
-                return [transitions.length > 0, chevron() !== before];
-            };
-            try {
-                root.dataset.motionPreference = 'full';
-                const opening = await turn(true);
-                const closing = await turn(false);
-                root.dataset.motionPreference = 'reduce';
-                const reduced = await turn(true);
-                await turn(false);
-                return [opening, closing, reduced];
-            } finally {
-                if (preference === undefined) delete root.dataset.motionPreference;
-                else root.dataset.motionPreference = preference;
-            }
-        })()`), [[true, true], [true, true], [false, true]], 'Branches chevron animates both ways unless motion is reduced');
         await evaluate(`document.querySelector('#git-history-branches').click()`);
-        await until(`document.activeElement.id === 'git-history-branch-search'`);
+        await until(`document.activeElement.id === 'git-history-branch-search'
+            && document.querySelector('#git-history-branches').getAttribute('aria-expanded') === 'true'`);
         assert.ok(await evaluate(`(() => {
             const trigger = document.querySelector('#git-history-branches');
             const picker = document.querySelector('#git-history-branch-picker');

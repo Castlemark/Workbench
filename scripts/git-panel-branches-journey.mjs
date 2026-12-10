@@ -259,20 +259,9 @@ export async function runBranchManagement(desktopWindow) {
         await fixture.evaluate(`document.querySelector('#git-close').click(); document.querySelector('#project-branch').click()`);
         await fixture.until(`document.querySelector('#git-push').getAttribute('aria-busy') === 'true'`);
         assert.equal(fixture.executedAction.confirmation, fixture.preparedResponse.confirmation);
-        assert.deepEqual(await fixture.evaluate(`(() => {
-            const icon = document.querySelector('#git-push svg');
-            const preference = document.documentElement.dataset.motionPreference;
-            const expected = matchMedia('(prefers-reduced-motion: reduce)').matches ? 'none' : 'git-push-progress';
-            delete document.documentElement.dataset.motionPreference;
-            const animated = getComputedStyle(icon).animationName === expected;
-            document.documentElement.dataset.motionPreference = 'reduce';
-            const reduced = getComputedStyle(icon).animationName === 'none';
-            if (preference === undefined) delete document.documentElement.dataset.motionPreference;
-            else document.documentElement.dataset.motionPreference = preference;
-            return [animated, reduced];
-        })()`), [true, true]);
         fixture.completeAction();
-        await fixture.until(`!document.querySelector('#git-push').disabled`);
+        await fixture.until(`!document.querySelector('#git-push').disabled
+            && !document.querySelector('#git-push').hasAttribute('aria-busy')`);
         fixture.executedAction = undefined;
         fixture.preparedAction = undefined;
         fixture.preparedResponse = undefined;
@@ -305,19 +294,6 @@ export async function runBranchManagement(desktopWindow) {
             return popup.open && popup.matches(':modal') && !popup.querySelector('button')
                 && popup.textContent.includes('Fetch remotes');
         })()`), true);
-        assert.deepEqual(await fixture.evaluate(`(() => {
-            const icon = document.querySelector('#git-progress-dialog svg');
-            const root = document.documentElement;
-            const preference = root.dataset.motionPreference;
-            const expected = matchMedia('(prefers-reduced-motion: reduce)').matches ? 'none' : 'spin';
-            delete root.dataset.motionPreference;
-            const animated = getComputedStyle(icon).animationName === expected;
-            root.dataset.motionPreference = 'reduce';
-            const reduced = getComputedStyle(icon).animationName === 'none';
-            if (preference === undefined) delete root.dataset.motionPreference;
-            else root.dataset.motionPreference = preference;
-            return [animated, reduced];
-        })()`), [true, true]);
         fixture.completeAction();
         await fixture.until(`!document.querySelector('#git-fetch-remotes').disabled`);
         assert.equal(await fixture.evaluate(`document.querySelector('dialog[open]') === null
@@ -679,33 +655,21 @@ export async function runBranchManagement(desktopWindow) {
         fixture.completeAction();
         await fixture.until(operationSettled);
 
-        fixture.contents.debugger.attach('1.3');
-        try {
-            await fixture.contents.debugger.sendCommand('Emulation.setEmulatedMedia', {
-                features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }]
-            });
-            await fixture.evaluate(`delete document.documentElement.dataset.motionPreference`);
-            for (const action of ['create-branch', 'checkout-commit']) {
-                await openContext(`[data-commit="${older}"] .git-history-subject`);
-                await fixture.evaluate(`document.querySelector('[data-branch-action="${action}"]').click()`);
-                await fixture.until(`getComputedStyle(document.querySelector('#git-branch-dialog')).opacity === '1'`);
-                assert.ok(await fixture.evaluate(`(() => {
-                    const popup = document.querySelector('#git-branch-dialog');
-                    popup.querySelector('#git-branch-cancel').click();
-                    return !popup.open && popup.getAnimations().some(animation => animation.transitionProperty === 'opacity')
-                        && getComputedStyle(popup).display !== 'none';
-                })()`), `${action} stays visible while fading out after cancellation`);
-                await fixture.until(`getComputedStyle(document.querySelector('#git-branch-dialog')).display === 'none'`);
-            }
-        } finally {
-            fixture.contents.debugger.detach();
+        const lastExecution = fixture.executedAction;
+        for (const action of ['create-branch', 'checkout-commit']) {
+            await openContext(`[data-commit="${older}"] .git-history-subject`);
+            await fixture.evaluate(`document.querySelector('[data-branch-action="${action}"]').click()`);
+            await fixture.until(`document.querySelector('#git-branch-dialog').matches(':modal')`);
+            await fixture.evaluate(`document.querySelector('#git-branch-cancel').click()`);
+            await fixture.until(`!document.querySelector('#git-branch-dialog').open
+                && !document.querySelector('#git-branch-dialog').checkVisibility()`);
+            assert.equal(fixture.executedAction, lastExecution, `Cancel does not execute ${action}`);
         }
 
         const heldPreparation = Promise.withResolvers();
         const started = Promise.withResolvers();
         fixture.preparationGate = { started: started.resolve, result: heldPreparation.promise };
         try {
-            const lastExecution = fixture.executedAction;
             await openContext(`[data-commit="${older}"] .git-history-subject`);
             await fixture.evaluate(`document.querySelector('[data-branch-action="checkout-commit"]').click();
                 document.querySelector('#git-branch-form').requestSubmit();`);

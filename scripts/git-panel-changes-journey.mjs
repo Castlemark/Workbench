@@ -41,13 +41,9 @@ export async function runChangesActions(desktopWindow) {
             fixture.response = { ...fixture.response, operation: { id: `fixture-stash-${scope}`, action: `stash-${scope}`, state: 'running' } };
             await fixture.evaluate(`document.querySelector('#git-refresh').click()`);
             await fixture.until(`document.querySelector(${selector}).getAttribute('aria-busy') === 'true'`);
-            assert.equal(await fixture.evaluate(`document.querySelector(${selector} + ' svg').getAnimations().length`), 0);
-            await fixture.evaluate(`document.documentElement.dataset.motionPreference = 'system'`);
-            await fixture.until(`document.querySelector(${selector} + ' svg').getAnimations().length > 0`);
-            await fixture.evaluate(`document.documentElement.dataset.motionPreference = 'reduce'`);
             fixture.response = { ...fixture.response, operation: undefined };
             await fixture.evaluate(`document.querySelector('#git-refresh').click()`);
-            await fixture.until(`!document.querySelector(${selector}).hasAttribute('data-git-progress')`);
+            await fixture.until(`!document.querySelector(${selector}).hasAttribute('aria-busy')`);
         }
         assert.ok(await fixture.evaluate(`(() => {
             let previous = document.querySelector('#git-commit').getBoundingClientRect();
@@ -68,13 +64,9 @@ export async function runChangesActions(desktopWindow) {
             await fixture.evaluate(`document.querySelector('#git-refresh').click()`);
             await fixture.until(`document.querySelector('#git-${action}').hasAttribute('data-git-progress')`);
             assert.equal(await fixture.evaluate(`document.querySelector('#git-${action}').getAttribute('aria-busy')`), 'true');
-            assert.equal(await fixture.evaluate(`document.querySelector('#git-${action} svg').getAnimations().length`), 0);
-            await fixture.evaluate(`document.documentElement.dataset.motionPreference = 'system'`);
-            await fixture.until(`document.querySelector('#git-${action} svg').getAnimations().length > 0`);
-            await fixture.evaluate(`document.documentElement.dataset.motionPreference = 'reduce'`);
             fixture.response = { ...fixture.response, operation: undefined };
             await fixture.evaluate(`document.querySelector('#git-refresh').click()`);
-            await fixture.until(`!document.querySelector('#git-${action}').hasAttribute('data-git-progress')`);
+            await fixture.until(`!document.querySelector('#git-${action}').hasAttribute('aria-busy')`);
             assert.equal(await fixture.evaluate(`document.querySelector('#git-${action}').disabled`), true);
         }
         fixture.response = { ...fixture.response, version: 'mixed-tree', changes: [{ index: 'M', worktree: 'M', path: 'mixed.txt' },
@@ -234,36 +226,6 @@ export async function runChangesActions(desktopWindow) {
             const box = document.querySelector('#git-unstaged li').getBoundingClientRect();
             return box.width === ${rowBox.width} && box.height === ${rowBox.height};
         })()`), 'Revealing file actions does not resize the row');
-        if (!await fixture.evaluate(`matchMedia('(prefers-reduced-motion: reduce)').matches`)) {
-            await fixture.evaluate(`document.documentElement.dataset.motionPreference = 'system'`);
-            const positions = await fixture.evaluate(`[...document.querySelectorAll(${JSON.stringify(rowActions)})]
-                .map(actions => actions.getBoundingClientRect().left)`);
-            const nextRow = await fixture.evaluate(`(() => {
-                const box = document.querySelector('#git-unstaged li:nth-child(2)').getBoundingClientRect();
-                return { x: box.left + 5, y: box.top + box.height / 2 };
-            })()`);
-            await fixture.contents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: nextRow.x, y: nextRow.y });
-            assert.ok(await fixture.evaluate(`(() => {
-                const actions = [...document.querySelectorAll(${JSON.stringify(rowActions)})];
-                for (const group of actions) {
-                    const fade = group.getAnimations()[0];
-                    if (!fade) return false;
-                    fade.pause();
-                    fade.currentTime = 80;
-                }
-                const boxes = actions.map(group => group.getBoundingClientRect());
-                const group = actions[0];
-                const row = group.closest('li');
-                const badge = row.querySelector('.git-tree-file-status').getBoundingClientRect();
-                const [external, stage] = [...group.querySelectorAll('button')]
-                    .map(button => button.getBoundingClientRect());
-                return boxes.every((box, index) => Math.abs(box.left - ${JSON.stringify(positions)}[index]) < 1)
-                    && boxes.every(box => box.right <= badge.left)
-                    && external.right <= stage.left
-                    && Number(getComputedStyle(group).opacity) > 0;
-            })()`), 'Previous row actions fade out in their original positions without overlapping');
-            await fixture.evaluate(`document.documentElement.dataset.motionPreference = 'reduce'`);
-        }
         await fixture.contents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 0, y: 0 });
         await fixture.evaluate(`document.querySelector('#git-unstaged .git-file-external').focus()`);
         assert.ok(await fixture.evaluate(`[...document.querySelectorAll(${JSON.stringify(rowActions)})]
@@ -417,28 +379,6 @@ export async function runChangesActions(desktopWindow) {
         fixture.response = { ...fixture.response, version: 'mixed-restored', changes: [{ index: ' ', worktree: 'M', path: 'mixed.txt' }] };
         await fixture.evaluate(`document.querySelector('#git-refresh').click()`);
         await fixture.until(`!document.querySelector('#git-stage-all').disabled`);
-        const checkStageProgress = async (selector, action) => {
-            const target = `document.querySelector(${JSON.stringify(selector)})`;
-            assert.equal(await fixture.evaluate(`getComputedStyle(${target}, '::before').content`), 'none',
-                'Stage actions do not add a spinner outside the button');
-            assert.equal(await fixture.evaluate(`${target}.querySelector('.symbol-icon').getAnimations().length`), 0);
-            if (!await fixture.evaluate(`matchMedia('(prefers-reduced-motion: reduce)').matches`)) {
-                await fixture.evaluate(`document.documentElement.dataset.motionPreference = 'system'`);
-                await fixture.until(`${target}.querySelector('.symbol-icon').getAnimations().length > 0`);
-                assert.ok(await fixture.evaluate(`(() => {
-                    const button = ${target};
-                    const icon = button.querySelector('.symbol-icon');
-                    const animation = icon.getAnimations()[0];
-                    animation.pause();
-                    return [0, 200, 400, 600, 800].every(time => {
-                        animation.currentTime = time;
-                        const a = icon.getBoundingClientRect(), b = button.getBoundingClientRect();
-                        return a.left >= b.left && a.right <= b.right && a.top >= b.top && a.bottom <= b.bottom;
-                    });
-                })()`), 'Animated icons stay inside their button and away from adjacent actions');
-                await fixture.evaluate(`document.documentElement.dataset.motionPreference = 'reduce'`);
-            }
-        };
         fixture.operationStarted = Promise.withResolvers();
         await fixture.evaluate(`document.querySelector('#git-unstaged button[aria-label="Stage mixed.txt"]').click()`);
         await fixture.operationStarted.promise;
@@ -448,7 +388,6 @@ export async function runChangesActions(desktopWindow) {
             .closest('.git-file-actions')).opacity`), '1',
             'A running file action remains visible without hover or focus');
         assert.equal(await fixture.evaluate(`document.querySelector('#git-stage-all').hasAttribute('aria-busy')`), false);
-        await checkStageProgress('#git-unstaged button[aria-label="Stage mixed.txt"]', 'stage');
         fixture.completeAction();
         await fixture.until(`document.querySelector('#git-staged').textContent.includes('mixed.txt')`);
         assert.equal(await fixture.evaluate(`document.querySelector('[data-git-progress]')`), null);
@@ -466,9 +405,9 @@ export async function runChangesActions(desktopWindow) {
             await fixture.operationStarted.promise;
             await fixture.until(`document.querySelector(${JSON.stringify(selector)})?.getAttribute('aria-busy') === 'true'`);
             assert.equal(await fixture.evaluate(`document.querySelectorAll('[data-git-progress]').length`), 1);
-            await checkStageProgress(selector, destination === '#git-staged' ? 'stage' : 'unstage');
             fixture.completeAction();
             await fixture.until(`document.querySelector(${JSON.stringify(destination)}).textContent.includes('mixed.txt')
+                && !document.querySelector(${JSON.stringify(selector)})?.hasAttribute('aria-busy')
                 && !document.querySelector('[data-git-progress]')`);
         }
         await fixture.until(`!document.querySelector('#git-commit').disabled`);

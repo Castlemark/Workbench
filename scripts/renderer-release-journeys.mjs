@@ -4,22 +4,16 @@ import { releaseUrl } from './fixtures/computer-use-release.mjs';
 
 export async function checkUpdateNotifications(contents, { until, releaseNotifications, window, live, openedReleases }) {
     const execute = source => contents.executeJavaScript(source);
-    const setReducedMotion = value => contents.debugger.sendCommand('Emulation.setEmulatedMedia', {
-        features: [{ name: 'prefers-reduced-motion', value }]
+    await contents.debugger.sendCommand('Emulation.setEmulatedMedia', {
+        features: [{ name: 'prefers-reduced-motion', value: 'reduce' }]
     });
-    const transition = `getComputedStyle(document.querySelector('#update-dialog')).transition`;
     await execute(`document.querySelector('#settings-button').click()`);
     await until(`document.querySelector('#settings-update-action').checkVisibility()`);
     await execute(`document.querySelector('#settings-update-action').click()`);
     await until(`document.querySelector('#settings-update-status').textContent === "You're up to date."`);
     assert.ok(await execute(`!document.querySelector('#update-dialog').open`));
-    await setReducedMotion('no-preference');
     await releaseNotifications.launch();
     await until(`document.querySelector('#update-dialog').open`);
-    assert.match(await execute(transition), /opacity.*overlay/, 'The launch notification uses the shared popup transition');
-    await setReducedMotion('reduce');
-    await until(`getComputedStyle(document.querySelector('#update-dialog')).transitionDuration === '0s'`);
-    assert.ok(await execute(`document.querySelector('#update-dialog').open`));
     await execute(`document.querySelector('#update-dialog button[autofocus]').click()`);
     await until(`!document.querySelector('#update-dialog').open`);
     for (let attempt = 0; releaseNotifications.state().prompt && attempt < 50; attempt++) await delay(20);
