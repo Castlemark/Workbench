@@ -15,9 +15,19 @@ export async function runBranchManagement(desktopWindow) {
             { id: head, parents: [older], subject: 'Current' },
             { id: older, parents: [], subject: 'Older commit' }];
         const refs = [{ name: 'refs/heads/main', oid: head }, { name: untracked, oid: older },
-            { name: local, oid: older, upstream: remote, upstreamRemote: 'origin' }, { name: remote, oid: older }];
+            { name: local, oid: older, upstream: remote, upstreamRemote: 'origin' }, { name: remote, oid: older },
+            { name: 'refs/tags/release', oid: older }];
         fixture.response = { ...fixture.response, head: { kind: 'branch', branch: 'main', oid: head }, refs, stashes: [stash] };
         await fixture.openPanel();
+        await fixture.until(`document.querySelector('[data-git-ref="refs/tags/release"]')`);
+        await fixture.evaluate(`document.querySelector('[data-git-ref="refs/tags/release"]').dispatchEvent(
+            new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 200, clientY: 200 }))`);
+        assert.ok(await fixture.evaluate(`document.querySelector('#git-branch-menu [data-branch-action="archive"]')
+            && document.querySelector('#git-branch-menu [data-branch-action="delete-tag"]')`));
+        await fixture.evaluate(`document.querySelector('#git-branch-menu [data-branch-action="delete-tag"]').click()`);
+        assert.ok(await fixture.evaluate(`document.querySelector('#git-branch-dialog').open
+            && document.querySelector('#git-branch-target').textContent.includes('refs/tags/release')`));
+        await fixture.evaluate(`document.querySelector('#git-branch-cancel').click()`);
         assert.ok(await fixture.evaluate(`document.querySelector('#git-unstage-all')
             && !document.querySelector('[data-git-pending]:not([data-path])')`),
         'Changes keeps Unstage All without bulk reset or clean buttons');

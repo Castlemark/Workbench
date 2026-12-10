@@ -22,7 +22,7 @@ async function repositoryFixture(t, options = {}) {
     const board = createWorkbench(path.join(root, 'state.json'), assert.fail,
         { projectRoot: root, reportError: error => errors.push(error), ...options });
     const live = await serveWorkbench(board, error => errors.push(error), { busyCount: () => 0 },
-        undefined, { openPath: options.openPath });
+        undefined, { openPath: options.openPath, chooseArchive: options.chooseArchive });
     t.after(() => live.close());
     const token = (await (await fetch(live.url)).text()).match(/name="workbench-token" content="([^"]+)"/)[1];
     const request = async (route = 'repository', input) => {
@@ -72,6 +72,101 @@ async function branchResult(request, { id, confirmation }) {
     } while (Date.now() < deadline);
     assert.fail('Branch operation did not finish');
 }
+
+test('tag actions preserve annotations and require exact confirmation before deleting', async t => {
+    const { git, request, reject } = await repositoryFixture(t);
+    await git('config', 'tag.gpgSign', 'false');
+    await git('commit', '--allow-empty', '-qm', 'release');
+    const target = await git('rev-parse', 'HEAD');
+    const prepare = async (action, fields) => request('repository/prepare', {
+        action, version: (await request()).version, ...fields
+    });
+    for (const [name, message] of [['light', undefined], ['release', 'Release notes']]) {
+        const result = await branchResult(request, await prepare('create-tag', { target, name, message }));
+        assert.equal(result.operation.state, 'succeeded', result.operation.message);
+        assert.equal(await git('cat-file', '-t', `refs/tags/${name}`), message ? 'tag' : 'commit');
+        assert.equal(await git('rev-parse', `refs/tags/${name}^{commit}`), target);
+    }
+    assert.equal(await git('for-each-ref', '--format=%(contents:subject)', 'refs/tags/release'), 'Release notes');
+    const deletion = await prepare('delete-tag', { target: 'refs/tags/release' });
+    assert.match(deletion.confirmation, /refs\/tags\/release/);
+    await reject('repository/execute', { preparation: deletion.id }, /Confirm/);
+    assert.equal((await branchResult(request, deletion)).operation.state, 'succeeded');
+    assert.equal(await git('tag', '--list'), 'light');
+});
+
+test('tag pushes and remote deletion use the selected remote and reject a moved tag', async t => {
+    const { root, git, request, reject } = await repositoryFixture(t);
+    const bare = path.join(root, '.git', 'remote');
+    await git('init', '--bare', bare);
+    await git('remote', 'add', 'origin', bare);
+    await git('commit', '--allow-empty', '-qm', 'release');
+    await git('tag', 'release');
+    const target = 'refs/tags/release';
+    const prepare = async action => request('repository/prepare', {
+        action, target, remotes: ['origin'], version: (await request()).version
+    });
+    assert.equal((await branchResult(request, await prepare('push-tag'))).operation.state, 'succeeded');
+    assert.equal(await git(`--git-dir=${bare}`, 'rev-parse', target), await git('rev-parse', target));
+    const deletion = await prepare('delete-remote-tag');
+    assert.match(deletion.confirmation, /origin: refs\/tags\/release/);
+    await git('commit', '--allow-empty', '-qm', 'another release');
+    await git('push', 'origin', `+HEAD:${target}`);
+    await reject('repository/execute', { preparation: deletion.id, confirmation: deletion.confirmation }, /changed/i);
+    assert.equal(await git(`--git-dir=${bare}`, 'rev-parse', target), await git('rev-parse', 'HEAD'));
+    const force = await request('repository/prepare', {
+        action: 'push-tag', target, remotes: ['origin'], force: true, version: (await request()).version
+    });
+    assert.ok(force.confirmation.includes(await git('rev-parse', 'HEAD')));
+    assert.equal((await branchResult(request, force)).operation.state, 'succeeded');
+    assert.equal(await git(`--git-dir=${bare}`, 'rev-parse', target), await git('rev-parse', target));
+    assert.equal((await branchResult(request, await prepare('delete-remote-tag'))).operation.state, 'succeeded');
+    assert.equal(await git(`--git-dir=${bare}`, 'tag', '--list'), '');
+    assert.equal(await git('tag', '--list'), 'release');
+});
+
+test('annotated tag creation honors configured SSH signing', async t => {
+    const { root, git, request } = await repositoryFixture(t);
+    const key = path.join(root, '.git', 'test-signing-key');
+    try {
+        await promisify(execFile)('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', key]);
+    } catch (error) {
+        if (error.code !== 'ENOENT') throw error;
+        t.skip('ssh-keygen is unavailable');
+        return;
+    }
+    await git('config', 'gpg.format', 'ssh');
+    await git('config', 'user.signingKey', key);
+    await git('config', 'tag.gpgSign', 'true');
+    await git('commit', '--allow-empty', '-qm', 'release');
+    const target = await git('rev-parse', 'HEAD');
+    const result = await branchResult(request, await request('repository/prepare', {
+        action: 'create-tag', version: (await request()).version, target, name: 'signed', message: 'Signed release'
+    }));
+    assert.equal(result.operation.state, 'succeeded', result.operation.message);
+    assert.match(await git('cat-file', 'tag', 'refs/tags/signed'), /Signed release\r?\n-----BEGIN SSH SIGNATURE-----/);
+});
+
+test('archive saves the selected revision as a ZIP without overwriting a file', async t => {
+    const folder = await mkdtemp(path.join(os.tmpdir(), 'workbench-archive-'));
+    t.after(() => rm(folder, { recursive: true, force: true }));
+    const destination = path.join(folder, 'release.zip');
+    const { root, git, request, reject } = await repositoryFixture(t, { chooseArchive: async () => destination });
+    await writeFile(path.join(root, 'release.txt'), 'committed contents\n');
+    await git('add', 'release.txt');
+    await git('commit', '-qm', 'release');
+    await git('tag', 'release');
+    await writeFile(path.join(root, 'release.txt'), 'uncommitted contents\n');
+    const input = { target: 'refs/tags/release', version: (await request()).version };
+    assert.equal((await request('repository/archive', input)).saved, true);
+    const bytes = await readFile(destination);
+    assert.equal(bytes.readUInt32LE(0), 0x04034b50);
+    assert.ok(bytes.includes(Buffer.from('release.txt')));
+    const expected = await promisify(execFile)('git', ['archive', '--format=zip', 'refs/tags/release'], { cwd: root, encoding: 'buffer' });
+    assert.deepEqual(bytes, expected.stdout);
+    await reject('repository/archive', input, /already exists/i);
+    assert.deepEqual(await readFile(destination), bytes);
+});
 
 test('fetch into a local branch guards non-fast-forwards, confirmations and linked worktrees', async t => {
     const { root, git, request, reject } = await repositoryFixture(t);

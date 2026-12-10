@@ -58,6 +58,18 @@ async function observe(root, { alias, env }, ref) {
     return lines(output).map(line => line.split('\t')).find(([, name]) => name === ref)?.[0] ?? '';
 }
 
+export async function planTagPush(root, ref, remotes, checkLease, removing) {
+    const destinations = [];
+    for (const remote of remotes) {
+        const url = await pushUrl(root, remote);
+        const expected = checkLease ? await observe(root, await pinnedRemote(root, remote, url), ref)
+            .catch(() => requireValue(false, `Could not verify ${ref} on ${remote}. Check connectivity and Git credentials.`)) : undefined;
+        if (removing) requireValue(expected, `Tag ${ref} does not exist on ${remote}.`);
+        destinations.push({ remote, ref, destination: fingerprint(url), expected });
+    }
+    return destinations;
+}
+
 export async function planPush(input, snapshot) {
     const { checkout: root, pushOptions } = snapshot;
     const { target, force = false, setUpstream = false } = input;
@@ -93,11 +105,11 @@ export async function planPush(input, snapshot) {
     return { push: { target, oid: source.oid, setUpstream, withoutLease, destinations }, confirmation };
 }
 
-export async function executePush(root, { target, oid, setUpstream, withoutLease, destinations }, record) {
+export async function executePush(root, { target, oid, setUpstream, withoutLease, destinations, tag, removing }, record) {
     const results = [];
     for (const { remote, ref, destination, expected } of destinations) {
-        const name = `${remote}/${ref.slice(heads.length)}`;
-        record.message = [...results.map(result => result.message), `Pushing to ${name}…`].join('; ');
+        const name = tag ? `${remote}: ${ref}` : `${remote}/${ref.slice(heads.length)}`;
+        record.message = [...results.map(result => result.message), `${removing ? 'Deleting from' : 'Pushing to'} ${name}…`].join('; ');
         let started = false;
         let rejection;
         let route;
@@ -125,11 +137,11 @@ export async function executePush(root, { target, oid, setUpstream, withoutLease
                     continue;
                 }
             }
-            results.push({ state: 'succeeded', message: `${name}: pushed` });
+            results.push({ state: 'succeeded', message: `${name}: ${removing ? 'deleted' : 'pushed'}` });
         } catch (error) {
             if (!started) {
-                results.push({ state: 'failed', message: `${name}: local branch or push destination changed; refresh and review` });
-            } else if (!error.cause?.killed && !error.cause?.signal && rejection && /\[rejected\] \((non-fast-forward|fetch first|stale info)\)/.test(rejection)) {
+                results.push({ state: 'failed', message: `${name}: ${tag ? 'tag' : 'branch'} or push destination changed; refresh and review` });
+            } else if (!error.cause?.killed && !error.cause?.signal && rejection && /\[rejected\] \((non-fast-forward|fetch first|stale info|already exists)\)/.test(rejection)) {
                 results.push({ state: 'failed', message: `${name}: rejected; fetch and review remote changes before retrying` });
             } else {
                 const accessDenied = /authentication failed|permission denied|could not read username|terminal prompts disabled/i.test(error.message);

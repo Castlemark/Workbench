@@ -1,4 +1,4 @@
-import { lstat, mkdir, mkdtemp, open, readFile, readlink, realpath, rm, rmdir, stat } from 'node:fs/promises';
+import { link, lstat, mkdir, mkdtemp, open, readFile, readlink, realpath, rm, rmdir, stat } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
 import os from 'node:os';
@@ -12,6 +12,7 @@ import { integrationFields, planIntegration, recoveryFor } from './repository-in
 import { protectLocalFiles } from './repository-rewrite.mjs';
 import { readStashes, saveUnstagedStash, verifyStash } from './repository-stash.mjs';
 import { executePush, planPush, readPushOptions } from './repository-push.mjs';
+import { planTag, tagFields } from './repository-tags.mjs';
 import { branchNetworkFields, executeBranchNetwork, executeRemoteFetch, planBranchNetwork, planRemoteFetch, readRemoteVersion } from './repository-remotes.mjs';
 
 const operations = new Map();
@@ -509,8 +510,43 @@ export function createRepositoryControl(projectRoot, reportError) {
             await assertUnchanged(listing, 'Repository changed while preparing to open the file. Refresh and retry.');
             return requested;
         },
+        async archive(input, chooseDestination) {
+            requireValue(input && Object.keys(input).every(key => ['version', 'target'].includes(key)), 'Select a repository ref to archive.');
+            const current = await control.snapshot();
+            requireValue(current.state === 'available' && current.version === input.version, 'Repository changed. Refresh and retry.', 'STALE_REPOSITORY');
+            const ref = current.refs.find(ref => ref.name === input.target && !ref.symbolicTarget
+                && /^refs\/(heads|remotes|tags)\//.test(ref.name));
+            requireValue(ref, 'Select a branch or tag to archive.');
+            const oid = (await runGit(current.checkout, ['rev-parse', '--verify', `${ref.name}^{commit}`])).trim();
+            const name = ref.name.split('/').at(-1).replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 100);
+            const selected = await chooseDestination(`archive-${name}.zip`);
+            if (!selected) return { saved: false };
+            const parent = await realpath(path.dirname(selected));
+            const destination = path.join(parent, path.basename(selected));
+            requireValue(path.extname(destination).toLowerCase() === '.zip', 'Choose a ZIP archive filename.');
+            for (const root of [current.checkout, current.commonDirectory]) {
+                const relative = path.relative(root, destination);
+                requireValue(path.isAbsolute(relative) || relative.startsWith(`..${path.sep}`), 'Save the archive outside the checkout and Git directory.');
+            }
+            await assertUnchanged(current, 'Repository changed while choosing a destination. Refresh and retry.');
+            const temp = await mkdtemp(path.join(parent, '.workbench-archive-'));
+            try {
+                const output = path.join(temp, 'archive.zip');
+                await runGit(current.checkout, ['archive', '--format=zip', `--output=${output}`, oid], undefined, 120000,
+                    { env: { GIT_NO_LAZY_FETCH: '1' } }).catch(() => requireValue(false, 'Git could not create the ZIP archive. Check disk space and Git permissions.'));
+                await link(output, destination).catch(error => {
+                    requireValue(false, error.code === 'EEXIST' ? 'The archive destination already exists. Choose a different filename.'
+                        : 'Could not save the archive. Choose a writable destination that supports hard links.');
+                });
+                return { saved: true };
+            } finally {
+                await rm(path.join(temp, 'archive.zip'), { force: true });
+                await rmdir(temp);
+            }
+        },
         async prepare(input) {
             const push = input?.action === 'push';
+            const tagAction = typeof input?.action === 'string' && Object.hasOwn(tagFields, input.action);
             const remoteAction = input?.action === 'remote-fetch';
             const branchNetwork = typeof input?.action === 'string' && Object.hasOwn(branchNetworkFields, input.action);
             const branchAction = branchActions.has(input?.action);
@@ -518,6 +554,7 @@ export function createRepositoryControl(projectRoot, reportError) {
             const pendingAction = typeof input?.action === 'string' && Object.hasOwn(pendingEffects, input.action);
             requireValue(input && typeof input === 'object' && !Array.isArray(input)
                 && Object.keys(input).every(key => (integrationAction ? ['action', 'version', ...integrationFields[input.action]]
+                    : tagAction ? ['action', 'version', ...tagFields[input.action]]
                     : branchAction ? ['action', 'version', 'target', 'name', 'checkout', 'force']
                     : pendingAction ? ['action', 'version', 'paths', ...(input.action === 'clean-untracked' ? ['includeDirectories'] : [])]
                     : push ? ['action', 'version', 'target', 'destinations', 'force', 'setUpstream']
@@ -525,8 +562,8 @@ export function createRepositoryControl(projectRoot, reportError) {
                     : branchNetwork ? ['action', 'version', ...branchNetworkFields[input.action]]
                     : ['action', 'version', 'paths', 'message']).includes(key)),
             'Unsupported repository action fields.');
-            requireValue(push || remoteAction || branchNetwork || branchAction || integrationAction || pendingAction || ['stage', 'unstage', 'commit'].includes(input.action), 'Choose a supported repository action.');
-            requireValue(integrationAction || (input.action === 'commit' ? input.paths === undefined : input.message === undefined),
+            requireValue(push || tagAction || remoteAction || branchNetwork || branchAction || integrationAction || pendingAction || ['stage', 'unstage', 'commit'].includes(input.action), 'Choose a supported repository action.');
+            requireValue(tagAction || integrationAction || (input.action === 'commit' ? input.paths === undefined : input.message === undefined),
                 'Unsupported fields for this repository action.');
             requireValue(input.paths === undefined || Array.isArray(input.paths) && input.paths.length,
                 'Select changed files or omit paths for all eligible files.');
@@ -542,7 +579,7 @@ export function createRepositoryControl(projectRoot, reportError) {
                 : input.action === 'reset-pending' ? change => change.index !== '?'
                 : input.action === 'stage' ? unstaged : canUnstage;
             const paths = input.paths ?? current.changes.filter(eligible).map(change => change.path);
-            requireValue(push || remoteAction || branchNetwork || branchAction || integrationAction || input.action === 'commit' || Array.isArray(paths) && paths.length
+            requireValue(push || tagAction || remoteAction || branchNetwork || branchAction || integrationAction || input.action === 'commit' || Array.isArray(paths) && paths.length
                 && paths.every(file => typeof file === 'string' && !file.includes('\0')
                     && !file.split(/[\\/]/).some(part => part === '..' || part === '.')
                     && !path.isAbsolute(file) && current.changes.some(change => change.path === file
@@ -556,6 +593,7 @@ export function createRepositoryControl(projectRoot, reportError) {
                 requireValue(current.changes.some(staged), 'Stage changes before committing.');
             }
             const plan = integrationAction ? await planIntegration(input, current, revisionId)
+                : tagAction ? await planTag(input, current, revisionId)
                 : branchAction ? await planBranchAction(input, current, revisionId)
                 : pendingAction ? await planPending(input, current, paths) : push ? await planPush(input, current)
                 : remoteAction ? planRemoteFetch(current) : branchNetwork ? await planBranchNetwork(input, current) : undefined;
@@ -591,6 +629,7 @@ export function createRepositoryControl(projectRoot, reportError) {
                     'Repository changed. Refresh and retry.', 'STALE_REPOSITORY');
                 if (prepared.plan) {
                     const plan = Object.hasOwn(pendingEffects, prepared.action) ? await planPending(prepared.input, current, prepared.paths)
+                        : Object.hasOwn(tagFields, prepared.action) ? await planTag(prepared.input, current, revisionId)
                         : branchActions.has(prepared.action) ? await planBranchAction(prepared.input, current, revisionId)
                         : prepared.plan.push ? await planPush(prepared.input, current)
                         : prepared.plan.remoteFetch ? planRemoteFetch(current)

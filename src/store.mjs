@@ -1750,6 +1750,7 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
         workflowDelivery, workflowDeliveryMode: loadDeliveryMode, setWorkflowDeliveryMode, allowRetry, closeWork, getDocument,
         updateContext, updateOutcomeNotes, getGitActivity, getRepositorySnapshot: repository.snapshot,
         prepareRepositoryAction: repository.prepare, executeRepositoryAction: repository.execute,
+        saveRepositoryArchive: repository.archive,
         getRepositoryFileToOpen: repository.fileToOpen, getRepositoryHistory: repository.history,
         getRepositoryRevision: repository.revision, getRepositoryRevisionContent: repository.revisionContent,
         getRepositoryComparison: repository.comparison,

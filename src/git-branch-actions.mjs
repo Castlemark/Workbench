@@ -1,4 +1,4 @@
-export function installBranchActions({ runAction, previewRebase, canAct, hasCommit, commitParents, copyCommit }) {
+export function installBranchActions({ runAction, previewRebase, saveArchive, canAct, hasCommit, commitParents, copyCommit }) {
     const graph = document.querySelector('#git-history');
     const menu = document.querySelector('#git-branch-menu');
     const dialog = document.querySelector('#git-branch-dialog');
@@ -30,6 +30,7 @@ export function installBranchActions({ runAction, previewRebase, canAct, hasComm
         'reset-history': 'Reset Current Branch to This Target…', 'drop-commit': 'Drop Commit…' };
     const integrationAction = action => Object.hasOwn(verbs, action);
     const branchNetwork = action => action === 'fetch-branch' || action === 'pull';
+    const tagNetwork = action => action === 'push-tag' || action === 'delete-remote-tag';
     let snapshot, active, awaiting, menuRow;
     graph.setAttribute('data-branch-actions', '');
 
@@ -83,6 +84,7 @@ export function installBranchActions({ runAction, previewRebase, canAct, hasComm
         }
         if (!ref) return [
             { action: 'create-branch', label: 'Create Branch…', target: oid, oid, nameLabel: 'Name:' },
+            { action: 'create-tag', label: 'Create Tag…', target: oid, oid, nameLabel: 'Tag name' },
             { action: 'checkout-commit', label: 'Checkout…', target: oid, oid },
             ...Object.entries(verbs).filter(([action]) => (!Object.hasOwn(rewriteLabels, action)
                 || snapshot.head.kind === 'branch') && (action !== 'drop-commit' || commitParents(oid).length === 1))
@@ -93,9 +95,19 @@ export function installBranchActions({ runAction, previewRebase, canAct, hasComm
         const local = ref.startsWith('refs/heads/');
         const current = local && ref === `refs/heads/${snapshot.head.branch}`;
         const target = { target: ref, oid, ref: true };
+        const archive = { ...target, action: 'archive', label: 'Save ZIP Archive…' };
+        if (ref.startsWith('refs/tags/')) return [
+            { ...target, action: 'delete-tag', label: 'Delete Local Tag…' },
+            ...(snapshot.pushOptions?.remotes.length ? [
+                { ...target, action: 'push-tag', label: 'Push Tag…' },
+                { ...target, action: 'delete-remote-tag', label: 'Delete Remote Tag…' }
+            ] : []), archive
+        ];
+        if (!/^refs\/(heads|remotes)\//.test(ref)) return [];
         const tracked = !local && trackingDestination(ref);
         const fetch = { ...target, action: 'fetch-branch' };
         return [
+            archive,
             ...(!current ? [{ ...target, action: 'merge', label: 'Merge into Current Branch…' }] : []),
             ...(!current && snapshot.head.kind === 'branch' ? [{ ...target, action: 'rebase', label: rewriteLabels.rebase }] : []),
             ...(snapshot.head.kind === 'branch' ? [{ ...target, action: 'reset-history', label: rewriteLabels['reset-history'] }] : []),
@@ -149,7 +161,7 @@ export function installBranchActions({ runAction, previewRebase, canAct, hasComm
         if (!ref && keyboard) {
             for (const badge of row.querySelectorAll('[data-git-ref]')) {
                 const target = badge.dataset.gitRef;
-                if (findRef(target, row.dataset.commit)) menu.append(item(`${target.replace(/^refs\/(heads|remotes)\//, '')} ›`,
+                if (findRef(target, row.dataset.commit)) menu.append(item(`${target.replace(/^refs\/(heads|remotes|tags)\//, '')} ›`,
                     { menuRef: target }, () => showMenu(row, target, x, y, true)));
             }
         }
@@ -192,6 +204,13 @@ export function installBranchActions({ runAction, previewRebase, canAct, hasComm
             target.hidden = stashSave(action.action);
             target.textContent = target.hidden ? '' :
                 `${action.target} (${action.oid.slice(0, 8)}) in ${snapshot.checkout}. ${stashEffects[action.action]}`;
+            return;
+        }
+        if (action.action.includes('-tag') || action.action === 'archive') {
+            dialog.classList.add('git-action-popup');
+            heading.textContent = action.label.replace(/…$/, '');
+            target.hidden = false;
+            target.textContent = `${action.ref ? action.target : 'Commit'} (${action.oid.slice(0, 8)}) in ${snapshot.checkout}`;
             return;
         }
         if (integrationAction(action.action) || action.recovery) {
@@ -239,6 +258,11 @@ export function installBranchActions({ runAction, previewRebase, canAct, hasComm
     }
 
     function updatePushUpstream() {
+        if (tagNetwork(active.action)) {
+            field('push-upstream-field').hidden = true;
+            submit.disabled = !field('push-destinations').querySelector('input:checked');
+            return;
+        }
         const target = active.target;
         const hasUpstream = snapshot.pushOptions.upstreams.some(entry => entry.target === target)
             || snapshot.refs.some(ref => ref.name === target && ref.upstream);
@@ -258,10 +282,14 @@ export function installBranchActions({ runAction, previewRebase, canAct, hasComm
             const choice = document.createElement('input');
             choice.type = 'checkbox';
             choice.value = remote;
-            choice.checked = remote === upstream?.remote;
+            choice.checked = tagNetwork(active.action) ? snapshot.pushOptions.remotes.length === 1 : remote === upstream?.remote;
             const remoteName = document.createElement('span');
             remoteName.textContent = remote;
             label.append(choice, remoteName);
+            if (tagNetwork(active.action)) {
+                row.append(label);
+                return row;
+            }
             const branch = document.createElement('input');
             branch.type = 'text';
             branch.value = choice.checked ? upstream.branch : target.slice('refs/heads/'.length);
@@ -324,8 +352,11 @@ export function installBranchActions({ runAction, previewRebase, canAct, hasComm
             return;
         }
         renderHeading(action);
-        field('push').hidden = action.action !== 'push';
-        if (action.action === 'push') renderPushDestinations(action.target);
+        field('push').hidden = action.action !== 'push' && !tagNetwork(action.action);
+        field('push-force-field').hidden = action.action === 'delete-remote-tag';
+        if (!field('push').hidden) renderPushDestinations(action.target);
+        field('tag-message-field').hidden = action.action !== 'create-tag';
+        field('tag-message').value = '';
         field('network').hidden = !branchNetwork(action.action);
         if (branchNetwork(action.action)) renderBranchNetwork(action);
         field('controls').hidden = action.action === 'checkout-commit' || action.action === 'delete-branch' && !action.forceLabel;
@@ -382,6 +413,7 @@ export function installBranchActions({ runAction, previewRebase, canAct, hasComm
             : action.action === 'checkout-commit' ? 'Yes, checkout'
             : action.action === 'delete-branch' ? 'Review deletion' : action.label.replace(/…$/, '');
         updateName();
+        if (tagNetwork(action.action)) updatePushUpstream();
         updateBranchNetwork();
         dialog.showModal();
         (action.nameLabel ? name : saveStash ? field('stash-message') : field('cancel')).focus();
@@ -470,10 +502,35 @@ export function installBranchActions({ runAction, previewRebase, canAct, hasComm
     function execute(opened, withoutLease = false) {
         if (!valid(opened)) { closeDialog(); return; }
         const { action, nameLabel } = opened;
+        if (action === 'archive') {
+            submit.disabled = true;
+            message.hidden = false;
+            message.textContent = 'Choose where to save the ZIP archive…';
+            void saveArchive({ target: opened.target, version: snapshot.version }).then(({ saved }) => {
+                if (active !== opened) return;
+                if (saved) {
+                    submit.hidden = true;
+                    message.textContent = 'ZIP archive saved.';
+                } else {
+                    submit.disabled = false;
+                    message.hidden = true;
+                }
+            }, error => {
+                if (active !== opened) return;
+                submit.disabled = false;
+                message.textContent = error.message;
+            });
+            return;
+        }
         const target = branchNetwork(action) ? field('network-source').value : opened.target;
         let cancelled = false;
         const text = field('message').value.trim();
         const input = { action, ...(target !== undefined && { target }),
+            ...(tagNetwork(action) && {
+                remotes: [...field('push-destinations').querySelectorAll('input:checked')].map(choice => choice.value),
+                ...(action === 'push-tag' && { force: field('push-force').checked })
+            }),
+            ...(action === 'create-tag' && field('tag-message').value.trim() && { message: field('tag-message').value }),
             ...(action === 'push' && {
                 destinations: [...field('push-destinations').children].flatMap(row => {
                     const [choice, branch] = row.querySelectorAll('input');
@@ -516,8 +573,9 @@ export function installBranchActions({ runAction, previewRebase, canAct, hasComm
                 if (!valid(opened) || prepared.action !== action || prepared.target !== target) {
                     throw new Error('The prepared action does not match a current graph target.');
                 }
-                if ((withoutLease || input.action === 'fetch-branch' && input.force) && !prepared.confirmation) {
-                    throw new Error('This force action requires confirmation.');
+                if ((withoutLease || ['fetch-branch', 'push-tag'].includes(action) && input.force
+                    || ['delete-tag', 'delete-remote-tag'].includes(action)) && !prepared.confirmation) {
+                    throw new Error('This action requires confirmation.');
                 }
                 // Reset and stash dialogs show the consequences before the user submits.
                 if (action === 'reset-history' || action.startsWith('stash-') || prepared.confirmation === undefined) return true;
@@ -597,7 +655,7 @@ export function installBranchActions({ runAction, previewRebase, canAct, hasComm
     });
     name.addEventListener('input', updateName);
     field('push-destinations').addEventListener('change', event => {
-        if (active?.action === 'push' && event.target.matches('input[type="checkbox"]')) updatePushUpstream();
+        if ((active?.action === 'push' || tagNetwork(active?.action)) && event.target.matches('input[type="checkbox"]')) updatePushUpstream();
     });
     field('mode').addEventListener('change', updateIntegrationOptions);
     field('network').addEventListener('change', event => {

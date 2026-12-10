@@ -40,6 +40,7 @@ export function installGitPanel(request, { onError }) {
     const branches = installBranchActions({
         runAction: changes.runAction,
         previewRebase: input => request('repository/prepare', input),
+        saveArchive: input => request('repository/archive', input),
         hasCommit: history.hasCommit,
         copyCommit: history.copyCommit,
         commitParents: history.commitParents,

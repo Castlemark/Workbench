@@ -209,6 +209,11 @@ async function startServer() {
         updates,
         openExternal: dispatchBrowser,
         openPath: file => shell.openPath(file),
+        chooseArchive: async defaultPath => {
+            const options = { title: 'Save Git archive', defaultPath, filters: [{ name: 'ZIP archive', extensions: ['zip'] }] };
+            const result = await (window ? dialog.showSaveDialog(window, options) : dialog.showSaveDialog(options));
+            return result.canceled ? undefined : result.filePath;
+        },
         languageAdapters,
         motionPreference: {
             load: async () => (await readPrefs()).motion,

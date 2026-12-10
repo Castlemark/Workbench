@@ -1,6 +1,6 @@
 # 16: Manage tags and archives
 
-Status: ready-for-agent
+Status: claimed
 Blocked by: 04, 13
 
 **What to build:** A user manages tags and exports a selected branch or tag as an archive.

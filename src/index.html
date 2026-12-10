@@ -175,8 +175,11 @@
                     <legend class="visually-hidden">Push destinations</legend>
                     <div id="git-branch-push-destinations"></div>
                     <label id="git-branch-push-upstream-field" class="git-action-field" hidden><span>Set as upstream</span><input id="git-branch-push-upstream" type="checkbox"></label>
-                    <label class="git-action-field"><span>Force with lease</span><input id="git-branch-push-force" type="checkbox"></label>
+                    <label id="git-branch-push-force-field" class="git-action-field"><span>Force with lease</span><input id="git-branch-push-force" type="checkbox"></label>
                 </fieldset>
+                <label id="git-branch-tag-message-field" class="git-action-field" hidden><span>Annotation (optional)</span>
+                    <textarea id="git-branch-tag-message" maxlength="12000" rows="3"></textarea>
+                </label>
                 <fieldset id="git-branch-stash" hidden>
                     <legend class="visually-hidden">Stash options</legend>
                     <label id="git-branch-stash-message-field" class="git-action-field"><span>Message</span>

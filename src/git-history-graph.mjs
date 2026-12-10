@@ -236,7 +236,6 @@ export function mountGraph(container, { detail, onSelect = () => {}, onSelectWor
                     badge.append(icon);
                 } else if (ref.branch) {
                     badge.classList.add('git-history-ref-branch');
-                    if (ref.actionRef) badge.dataset.gitRef = ref.actionRef;
                     if (ref.current) badge.classList.add('git-history-ref-current');
                     const icon = document.createElement('span');
                     icon.className = 'git-history-ref-icon';
@@ -251,6 +250,7 @@ export function mountGraph(container, { detail, onSelect = () => {}, onSelectWor
                     icon.append(branch);
                     badge.append(icon);
                 }
+                if (ref.actionRef) badge.dataset.gitRef = ref.actionRef;
                 const text = document.createElement('span');
                 text.className = 'git-history-ref-name';
                 text.textContent = ref.display;
@@ -393,7 +393,8 @@ export function mountGraph(container, { detail, onSelect = () => {}, onSelectWor
             const remote = combined ? remoteName === `${ref.upstreamRemote}/${display}` ? ref.upstreamRemote : remoteName : undefined;
             const accessible = `${label}${combined ? `, remotes/${remoteName}` : ''}${current ? `, HEAD: ${head.branch}` : ''}`;
             add(ref.oid, { label: accessible, display, branch, current, remote,
-                actionRef: branch && !ref.symbolicTarget ? ref.name : undefined, remoteRef: combined ? ref.upstream : undefined });
+                actionRef: (branch || ref.name.startsWith('refs/tags/')) && !ref.symbolicTarget ? ref.name : undefined,
+                remoteRef: combined ? ref.upstream : undefined });
         }
         for (const stash of stashes) {
             add(stash.oid, { label: stash.name, display: stash.name, stash: stash.name });

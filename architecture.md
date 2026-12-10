@@ -104,6 +104,10 @@ disclosure behavior together. Column widths are session-only; only panel
 visibility is saved per project. Panel-local CSS tokens define geometry,
 and shared heading, surface, and action-group styles keep columns aligned.
 The outer frame never scrolls; each content region owns its scroll position.
+History tag actions use the shared operation flow. Remote tag deletion and
+replacement confirm an observed object ID and use an explicit lease. ZIP
+export saves a pinned commit through the host's save dialog, outside the
+checkout, and publishes the completed file without overwriting a destination.
 Enabled panel buttons share the Changes file-action highlight on hover and
 keyboard focus. Primary and selected buttons retain their base color under the
 highlight; Git dialogs keep their own button styles.
