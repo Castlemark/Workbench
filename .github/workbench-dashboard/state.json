@@ -1,7 +1,7 @@
 {
   "format": "workbench-dashboard",
   "version": 2,
-  "revision": 429,
+  "revision": 445,
   "items": [
     {
       "id": "6507286d-4dbe-4813-af45-c872ca1dee2e",
@@ -774,9 +774,9 @@
       "id": "50a1f0cb-1a0f-4a2b-9849-8dbb017b3682",
       "workflow": "feature",
       "title": "Add a Git control side panel",
-      "updatedAt": "2026-12-10T11:37:35.765Z",
+      "updatedAt": "2026-12-10T16:19:54.188Z",
       "context": "Show the repository tree and pending changes, and let users commit and push from the panel. Let users expand the panel to full screen. Show a git tree. The side panel should appear on the right when clicking on the branch on the header. I'd like the side panel to have the same UI/UX as https://github.com/mhutchie/vscode-git-graph, even though it's a vs code extension\n\n",
-      "currentStepId": "implement",
+      "currentStepId": null,
       "history": [
         {
           "stepId": "shape",
@@ -872,15 +872,40 @@
           "nextStepId": "implement",
           "confirmedAt": "2026-12-10T11:14:59.218Z",
           "notes": "Ticket: .scratch/git-side-panel/issues/14-manage-and-fetch-remotes.md\nBranch: git-side-panel\nLocal commits: 0f02736ffa03371e1909f5c160cf26f379852d08 (implementation), 8c327797d0da92ba4be308e71e511ec299e84bd4 (review fixes), a903911678a6b877f1746f44705a4f49123b289d (resolution).\n\nAgreed decision: Reuse the shared Git action flow. Tag pruning requires one selected remote, intentionally departing from Git Graph 1.30.0 because tags are shared. Fetch All can prune tracking branches. See story 35 in spec.md and the ticket for boundaries. Fetch respects tracking-branch mappings and exclusions, refuses mappings outside the selected remote's tracking namespace, and uses bounded Git calls. External credential-helper visibility was not certified.\n\nVerification: 541 Node tests passed, 4 skipped; Branches/actions renderer journey passed on desktop and side tab. The authenticated Git fixtures cover explicit fetch and prune, URL changes and redaction, partial outcomes, stale preparation, and ownership across linked worktrees. Evidence: ticket-14-node.log and ticket-14-renderer.log under C:\\Users\\Marc\\.copilot\\session-state\\7b1ad234-17d4-44b8-bcc0-ae6cfd9313af\\files.\n\nReady frontier: 15 Fetch branches and pull; 16 Manage tags and archives; 17 Find, navigate and customize the graph. No other ticket started. No temporary workflow worktrees or cleanup pending, no push or PR, and no dashboard advancement."
+        },
+        {
+          "stepId": "implement",
+          "nextStepId": "implement",
+          "confirmedAt": "2026-12-10T12:28:53.329Z",
+          "notes": "Ticket: .scratch/git-side-panel/issues/15-fetch-branches-and-pull.md\nBranch: git-side-panel. Status: resolved. Local commits: 90a747d (separately approved Fetch and Changes refinements), bf5522f (implementation), 9ba94d1 (review fixes), 2ff06fe0c2aef494683950e028c684565cb2b738 (resolution).\n\nAgreed: Reuse the shared repository action flow, dialogs, and merge recovery. Fetch into an existing local branch rejects destinations checked out in any worktree. Force requires confirmation of both tips and rejects a moved remote tip. Pull supports normal, no-fast-forward, and squash modes; switching branches first is opt-in. Pull requires no staged or unstaged tracked changes and never auto-stashes. Native merge conflicts support Continue and Abort, not Skip; squash conflicts have no native continuation. The Workbench lease does not exclude external Git writers. See the ticket and spec for details.\n\nVerification: Three authenticated real-Git tests and the Branches renderer journey passed after review in both runtimes. Full Node suite before the final review fixes: 543 passed, 4 skipped, zero failures. Syntax, JS configuration, and whitespace checks passed. Evidence: ticket-15-focused.log, ticket-15-renderer.log, and ticket-15-node.log under C:\\Users\\Marc\\.copilot\\session-state\\7b1ad234-17d4-44b8-bcc0-ae6cfd9313af\\files. Live remote authentication and credential-helper visibility were not verified.\n\nReady frontier: 16 (tags and archives), 17 (find and customize graph). No temporary workflow worktrees or pending cleanup. Dashboard and unrelated scratch files remain excluded; no push, PR, or dashboard advancement."
+        },
+        {
+          "stepId": "implement",
+          "nextStepId": "implement",
+          "confirmedAt": "2026-12-10T14:12:03.000Z",
+          "notes": "Follow-up on `git-side-panel`; no ticket status changed. History Git actions now use a shared non-dismissible progress dialog. It tracks the accepted operation through repository polling; ZIP export tracks the save request, including the native picker. Errors replace progress with the existing dismissible Git error dialog. Reduced-motion preferences suppress rotation. Read-only History interactions and Changes actions retain their existing UI.\nThe Branches renderer journey passed on desktop and side tab. The broader Git renderer run stalled in Changes and was stopped. Changes are local and uncommitted; no worktree was created. See `architecture.md` and `scripts/git-panel-branches-journey.mjs`.\nRemaining frontier: [17: Find, navigate and customize the graph](.scratch/git-side-panel/issues/17-find-and-customize-graph.md), not started."
+        },
+        {
+          "stepId": "implement",
+          "nextStepId": "review",
+          "confirmedAt": "2026-12-10T16:02:06.258Z",
+          "notes": "Ticket: .scratch/git-side-panel/issues/17-find-and-customize-graph.md\nStatus: resolved on `git-side-panel`. Implementation `a52c6d2`; review fixes `f3b1de64fc22eb9e0f5a2b68bb532a6d46e74fe2`; resolution `fea77d647dd8141a0bcd0dde801e3a32f1e8149c`.\n\nAgreed: Extend the shared History renderer and Workbench preferences without new dependencies or upstream code. Git determines branch ancestry; Find searches loaded pages and reports older, shallow, and oversized-message gaps. Display settings are keyed by the canonical common Git directory. Panel sizing and the exclusions in .scratch/git-side-panel/spec.md are unchanged.\n\nVerification: final desktop and side-tab History journeys, focused authenticated HTTP tests, 10,000-commit pagination, and JavaScript checks passed. Full Node suite before final review fixes: 550 passed, 4 skipped, zero failures. Forced colors and reduced motion were emulated; no live screen reader was tested. Evidence: ticket-17-node.log, ticket-17-renderer.log, and ticket-17-graph.log in C:\\Users\\Marc\\.copilot\\session-state\\7b1ad234-17d4-44b8-bcc0-ae6cfd9313af\\files.\n\nReview against `1730755`: Standards found 2 issues (preference restore race and redundant Find scans); Spec found 3 (older stash navigation, filtered HEAD navigation, and accessible metadata). All addressed.\n\nRemaining frontier: none. Ticket 07 remains `wontfix`. No temporary workflow worktrees, pending cleanup, push, PR, or dashboard advancement. Dashboard and unrelated scratch changes were excluded."
+        },
+        {
+          "stepId": "review",
+          "nextStepId": null,
+          "confirmedAt": "2026-12-10T16:19:04.316Z",
+          "notes": "Work item: Add a Git control side panel. Branch: git-side-panel.\nAcceptance review: fixed base d0868a196444942f962c5f9beb7d72f6e005ba0c (approved merge base with origin/main), reviewed HEAD 8497132006911ccbdb63685fef8881bd27d36679. Keep this base for context; start re-review with 8497132...HEAD.\n\nFix frontier:\n- Standards: use production upstream mappings for direct tracking-branch Fetch and Pull preselection; make the renderer fixture match the production response (src/git-branch-actions.mjs, src/repository-control.mjs, scripts/git-panel-branches-journey.mjs).\n- Standards: preserve completed, no-overwrite ZIP publication even on destinations without hard-link support (src/repository-control.mjs; architecture.md).\n- Spec: prevent implicit lazy fetch on read-only Git paths and report missing objects as unavailable (spec.md Network).\n- Spec: reconcile changed-file name clicks with the OS-default-open requirement and preserve a separate diff action (spec.md story 21).\n- Spec: render containing branches and HEAD ancestry, and add local/remote branch-name copy (issues/06-inspect-and-compare-revisions.md).\n\nAgreed exclusions and supersessions: ticket 07 stays wontfix; no remote-manager/pruning UI; the approved History progress dialog (1730755) supersedes icon-only Fetch progress; OS-default opening is not editor integration. Use existing authenticated real-Git and desktop/side-tab renderer seams. No suites rerun during acceptance review; live authentication, visible credential helpers, and real screen readers remain unverified.\n\nRead-only review: no edits, review commit, worktrees, push, PR, or dashboard advancement. Existing dashboard and unrelated scratch files remain untouched."
         }
       ],
-      "status": "awaiting-confirmation",
-      "messageId": "050e4e0b-4656-4257-aa95-37d47e3a5694",
+      "status": "ready",
+      "messageId": null,
       "error": null,
       "targetBranch": "main",
       "workflowBranch": "git-side-panel",
       "sessionId": "7b1ad234-17d4-44b8-bcc0-ae6cfd9313af",
-      "trackerFolder": ".scratch/git-side-panel"
+      "trackerFolder": ".scratch/git-side-panel",
+      "completionSummary": ".scratch/git-side-panel/issues/workflow-completion-summary.md"
     }
   ]
 }
