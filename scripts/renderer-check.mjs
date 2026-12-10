@@ -4496,8 +4496,9 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
     for (const [key, code, ratio] of [['End', 35, .9], ['Home', 36, .15]]) {
         await contents.debugger.sendCommand('Input.dispatchKeyEvent', { type: 'keyDown', key, code: key, windowsVirtualKeyCode: code });
         await contents.debugger.sendCommand('Input.dispatchKeyEvent', { type: 'keyUp', key, code: key, windowsVirtualKeyCode: code });
-        assert.ok(await contents.executeJavaScript(`Math.abs(${heightRatio} - ${ratio}) <= .003`),
-            `${key} sets the Tickets section to ${ratio * 100}% of the chat`);
+        assert.ok(await contents.executeJavaScript(key === 'End' ? `${heightRatio} <= ${ratio} + .003`
+            : `Math.abs(${heightRatio} - ${ratio}) <= .003`),
+        `${key} respects the ${ratio * 100}% height limit`);
     }
     await contents.executeJavaScript(`document.querySelector('#chat-tickets').style.removeProperty('--tickets-resized-height')`);
     const shortGraph = await contents.executeJavaScript(`(async () => {
@@ -6075,6 +6076,23 @@ async function checkWayfinderParallel(contents) {
     assert.equal(stepStarts[0].humanInputs, undefined);
     await contents.executeJavaScript(`document.querySelector('#refresh').click()`);
     await until(`document.querySelectorAll('.ticket-session-button:not([hidden])').length === 2`);
+    assert.ok(await contents.executeJavaScript(`(() => {
+        const panel = document.querySelector('#chat-tickets');
+        const handle = panel.querySelector('.ticket-graph-resize');
+        const frame = handle.parentElement;
+        const viewport = panel.querySelector('.ticket-graph-viewport');
+        handle.dispatchEvent(new KeyboardEvent('keydown', { key: 'End' }));
+        const fits = viewport.clientHeight === viewport.firstElementChild.offsetHeight
+            && frame.getBoundingClientRect().bottom - handle.getBoundingClientRect().bottom <= 1;
+        const dialog = panel.closest('dialog');
+        dialog.style.height = '120px';
+        panel.style.setProperty('--tickets-resized-height', '100cqb');
+        const capped = viewport.scrollHeight > viewport.clientHeight
+            && Math.abs(panel.offsetHeight - dialog.clientHeight * .9) <= 1;
+        dialog.style.removeProperty('height');
+        panel.style.removeProperty('--tickets-resized-height');
+        return fits && capped;
+    })()`), 'The graph stops at its content height or 90% of the chat, whichever is smaller');
     assert.ok(await contents.executeJavaScript(`document.querySelector('.ticket-graph-node').textContent.includes('Decision agent: running')`));
     assert.match(await contents.executeJavaScript(`document.querySelectorAll('.ticket-session-button')[1].getAttribute('aria-label')`), /Choose preference/);
     assert.ok(await contents.executeJavaScript(`(() => {

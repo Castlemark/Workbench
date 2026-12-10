@@ -360,8 +360,7 @@ dialog.completion-dialog:has(.completion-progress:not([hidden])) { height: min(5
 .chat-tickets > summary { display: flex; align-items: center; gap: 8px; width: fit-content; block-size: var(--tickets-summary-height); font-size: 12px; }
 .chat-tickets > .ticket-graph-frame {
     --tickets-frame-inset: calc(var(--tickets-border) + var(--tickets-summary-height) + var(--tickets-bottom-gap));
-    max-block-size: calc(var(--tickets-resized-height, 100cqb / 3) - var(--tickets-frame-inset));
-    block-size: calc(var(--tickets-resized-height) - var(--tickets-frame-inset));
+    max-block-size: calc(min(90cqb, var(--tickets-resized-height, 100cqb / 3)) - var(--tickets-frame-inset));
     margin: 0 0 var(--tickets-bottom-gap);
     display: flex;
     flex-direction: column;

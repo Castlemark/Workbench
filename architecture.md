@@ -853,7 +853,7 @@ reader's anchor separately.
   By default the expanded Tickets section uses at most one-third of the chat's
   height. Drag its lower edge or use the resize handle's arrow keys to change
   its height between 15% and 90% for this session. Home and End select the
-  limits. Short graphs fit their content by default; taller graphs scroll inside.
+  limits. The graph stops growing once all tickets fit; taller graphs scroll inside.
   Ticket links preview their source document. The status can preview a matching
   subagent using explicit ticket paths from dispatch events in that chat,
   not inferred matches against assignment prose.
