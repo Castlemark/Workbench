@@ -6093,6 +6093,7 @@ async function checkWayfinderParallel(contents) {
         const pendingWasOpen = pending.getAttribute('data-open');
         dialog.style.height = '800px';
         intent.hidden = false;
+        const intentBackground = getComputedStyle(intent).backgroundColor;
         const graph = rect('#chat-tickets .ticket-graph-frame');
         const radius = selector => parseFloat(getComputedStyle(document.querySelector(selector)).borderTopLeftRadius);
         const top = graph.bottom - rect('#chat-log').top;
@@ -6117,10 +6118,11 @@ async function checkWayfinderParallel(contents) {
         intent.hidden = wasHidden;
         subagents.hidden = subagentsWereHidden;
         dialog.style.removeProperty('height');
-        return { top, activity, bottom, request, coversGraphCorner, coversFinishCorner, coversRequestCorner };
+        return { top, activity, bottom, request, coversGraphCorner, coversFinishCorner, coversRequestCorner, intentBackground };
     })()`);
     assert.ok(transcriptEdges.coversGraphCorner, `The transcript reaches behind the graph corner: ${transcriptEdges.top}px`);
     assert.ok(transcriptEdges.activity > 0, 'The transcript extends behind the visible activity row');
+    assert.equal(transcriptEdges.intentBackground, 'rgba(0, 0, 0, 0)', 'Analyzing does not cover the transcript with a background');
     assert.ok(transcriptEdges.coversFinishCorner, `The transcript reaches behind the finish panel corner: ${transcriptEdges.bottom}px`);
     assert.ok(transcriptEdges.coversRequestCorner, `The transcript reaches behind the pending requests panel corner: ${transcriptEdges.request}px`);
     assert.ok(await contents.executeJavaScript(`(() => {

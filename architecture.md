@@ -860,7 +860,8 @@ reader's anchor separately.
   The transcript extends behind the ticket graph's lower corners and the
   upper corners of the composer, finish panel, or pending-request panel.
   Questions and permission prompts share the pending-request panel.
-  Analyzing and delegated tasks float above the transcript; trailing scroll
+  Analyzing floats above the transcript without a background. Delegated tasks
+  also float above the transcript; trailing scroll
   space keeps the latest message reachable when the delegated list is open.
   The transcript has no fade.
   Ticket links preview their source document. The status can preview a matching
