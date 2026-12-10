@@ -24,7 +24,8 @@ export async function runChangesActions(desktopWindow) {
         await fixture.until(`!document.querySelector('#git-branch-confirm').hidden`);
         assert.deepEqual(fixture.preparedAction.paths, ['new.txt']);
         await fixture.evaluate(`document.querySelector('#git-branch-confirm').click()`);
-        await fixture.until(`document.querySelector('#git-operation-status').textContent.includes('Repository changed')`);
+        await fixture.until(`document.querySelector('#git-error-dialog[open] #git-error-message')?.textContent.includes('Repository changed')`);
+        await fixture.evaluate(`document.querySelector('#git-error-close').click()`);
         assert.equal(fixture.executedAction.confirmation, fixture.preparedResponse.confirmation);
         fixture.executedAction = undefined;
         fixture.executeError = undefined;
@@ -57,7 +58,7 @@ export async function runChangesActions(desktopWindow) {
                     && Math.abs(box.top - previous.top) < 1 && Math.abs(box.bottom - previous.bottom) < 1;
                 previous = box;
                 return joined && button.type === 'button' && button.disabled
-                    && (action === 'push' ? button.title === 'Push branch' : button.title.includes('not yet available'))
+                    && (action === 'push' ? button.title === 'Push branch' : button.getAttribute('aria-label') === 'Pull')
                     && button.querySelector('svg')
                     && button.closest('#git-commit-form');
             });
@@ -390,7 +391,8 @@ export async function runChangesActions(desktopWindow) {
         })()`), 'Changed-file rows highlight during keyboard interaction as well as hover');
         fixture.openError = 'Fixture application unavailable';
         await fixture.evaluate(`document.querySelector('#git-unstaged .git-file-external').click()`);
-        await fixture.until(`document.querySelector('#git-operation-status').textContent.includes('Fixture application unavailable')`);
+        await fixture.until(`document.querySelector('#git-error-dialog[open] #git-error-message')?.textContent.includes('Fixture application unavailable')`);
+        await fixture.evaluate(`document.querySelector('#git-error-close').click()`);
         fixture.openError = undefined;
         assert.ok(await fixture.evaluate(`[
             '#git-unstage-all', '#git-stage-all',
@@ -482,12 +484,15 @@ export async function runChangesActions(desktopWindow) {
             && !document.querySelector('#git-panel').hasAttribute('aria-busy')`);
         assert.equal(await fixture.evaluate(`document.querySelector('#git-operation-status').textContent`), '');
         fixture.completeAction('Fixture hook rejected');
-        await fixture.until(`document.querySelector('#git-operation-status').textContent.includes('Fixture hook rejected')`);
+        await fixture.until(`document.querySelector('#git-error-dialog[open] #git-error-message')?.textContent.includes('Fixture hook rejected')`);
+        await fixture.evaluate(`document.querySelector('#git-error-close').click()`);
         assert.equal(await fixture.evaluate(`document.querySelector('#git-message').value`), 'Keep draft');
         await fixture.reload();
         await fixture.until(`document.querySelector('#project-branch')?.hidden === false`);
         await fixture.evaluate(`document.querySelector('#project-branch').click()`);
         await fixture.until(`document.querySelector('#git-message').value === 'Keep draft'`);
+        await fixture.evaluate(`if (document.querySelector('#git-error-dialog').open)
+            document.querySelector('#git-error-close').click()`);
         await fixture.until(`!document.querySelector('#git-commit').disabled`);
         const preparing = Promise.withResolvers();
         const preparation = Promise.withResolvers();

@@ -21,8 +21,10 @@ Fetch into Local Branch cannot update a branch checked out in any worktree.
 It fetches the selected source without applying configured ref mappings or
 pruning, then checks ancestry and updates the reviewed local ref only if its
 tip still matches. Force also requires the remote tip to match the reviewed tip.
-Pull selects the upstream when present, uses the configured remote transport,
-and requires no staged or unstaged tracked changes. An explicit checkout can
+Pull selects the upstream when present and uses the configured remote transport.
+The user superseded the blanket clean-index and clean-working-tree requirement:
+Git decides whether checkout and merge can preserve local edits, with no
+automatic stash. Unresolved conflicts still block Pull. An explicit checkout can
 succeed without a successful pull. Pull uses merge recovery (Continue and
 Abort, not Skip). Squash conflicts have no native resumable operation. The
 Workbench lease coordinates its own operations, not external Git writers.

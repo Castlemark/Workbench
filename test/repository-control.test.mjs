@@ -161,6 +161,48 @@ test('checkout then pull reports partial failure and supports native merge confl
     assert.equal(await git('show', '-s', '--format=%P', 'HEAD'), `${local} ${tip}`);
 });
 
+test('pull preserves unrelated local edits and lets Git reject overlapping edits', async t => {
+    const { root, git, request } = await repositoryFixture(t);
+    const bare = path.join(root, '.git', 'bare');
+    const write = (name, value) => writeFile(path.join(root, name), value);
+    await git('config', 'core.autocrlf', 'false');
+    await git('init', '--bare', bare);
+    for (const file of ['incoming.txt', 'staged.txt', 'unstaged.txt']) await write(file, 'base\n');
+    await git('add', '.');
+    await git('commit', '-qm', 'initial');
+    const initial = await git('rev-parse', 'HEAD');
+    await git('branch', 'other');
+    await write('incoming.txt', 'remote\n');
+    await git('commit', '-qam', 'remote change');
+    const tip = await git('rev-parse', 'HEAD');
+    await git('push', bare, 'HEAD:refs/heads/source');
+    await git('reset', '--keep', initial);
+    await git('remote', 'add', 'origin', bare);
+    await git('fetch', 'origin');
+    const pull = async (destination, checkout = false) => branchResult(request, await request('repository/prepare', {
+        action: 'pull', version: (await request()).version, target: 'refs/remotes/origin/source', destination, checkout
+    }));
+    await write('incoming.txt', 'my edit\n');
+    const refused = await pull('other', true);
+    assert.notEqual(refused.operation.state, 'succeeded');
+    assert.match(refused.operation.message, /checked out.*local edits/i);
+    assert.equal(refused.head.branch, 'other');
+    assert.equal(refused.head.oid, initial);
+    assert.equal(await readFile(path.join(root, 'incoming.txt'), 'utf8'), 'my edit\n');
+
+    await write('incoming.txt', 'base\n');
+    await write('staged.txt', 'staged edit\n');
+    await git('add', 'staged.txt');
+    await write('unstaged.txt', 'unstaged edit\n');
+    const succeeded = await pull('main', true);
+    assert.equal(succeeded.operation.state, 'succeeded', succeeded.operation.message);
+    assert.equal(succeeded.head.oid, tip);
+    assert.equal(await git('show', ':staged.txt'), 'staged edit');
+    assert.equal(await git('diff', '--cached', '--name-only'), 'staged.txt');
+    assert.equal(await git('diff', '--name-only'), 'unstaged.txt');
+    assert.equal(await readFile(path.join(root, 'unstaged.txt'), 'utf8'), 'unstaged edit\n');
+});
+
 test('pull modes distinguish fast-forward, merge commit and staged squash', async t => {
     const { root, git, request, reject } = await repositoryFixture(t);
     const bare = path.join(root, '.git', 'bare');

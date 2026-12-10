@@ -52,7 +52,7 @@ export async function planBranchNetwork(input, snapshot) {
         const switching = localRef(snapshot.head.branch) !== destination || snapshot.head.kind !== 'branch';
         requireValue(typeof checkout === 'boolean' && checkout === switching, 'Confirm checkout explicitly to pull into another branch.');
         requireValue(['normal', 'no-fast-forward', 'squash'].includes(mode), 'Select a pull mode.');
-        requireValue(!snapshot.changes.some(change => change.index !== '?'), 'Pull requires no staged or unstaged tracked changes.');
+        requireValue(!snapshot.changes.some(conflicted), 'Resolve and stage conflicting files before pulling.');
         if (checkout) {
             await assertNotCheckedOut(root, destination);
             await protectLocalFiles(root, [existing.oid]);
@@ -87,14 +87,14 @@ export async function executeBranchNetwork(root, plan, readSnapshot, record) {
         { env: { ...transport.env, GIT_EDITOR: 'false', GIT_SEQUENCE_EDITOR: 'false' } });
     const validPullCheckout = snapshot => snapshot.state === 'available' && snapshot.head.kind === 'branch'
         && localRef(snapshot.head.branch) === destination && snapshot.head.oid === destinationOid
-        && !snapshot.activeOperation && !snapshot.changes.some(change => change.index !== '?');
+        && !snapshot.activeOperation && !snapshot.changes.some(conflicted);
     if (plan.checkoutArgs) {
         try {
             await runLocal(plan.checkoutArgs);
         } catch {
             const after = await readSnapshot();
             return outcome(after.head?.branch === destination.slice('refs/heads/'.length) ? 'uncertain' : 'failed',
-                `Checkout of ${destination} did not complete cleanly. Pull was not attempted. Inspect the checkout before retrying.`);
+                `Checkout of ${destination} did not complete cleanly. Pull was not attempted. Check for local edits that would be overwritten and inspect the checkout before retrying.`);
         }
         progress = `Checked out ${destination}. `;
         if (!validPullCheckout(await readSnapshot())) {
@@ -130,7 +130,7 @@ export async function executeBranchNetwork(root, plan, readSnapshot, record) {
             if (afterMerge.changes?.some(conflicted)) {
                 return outcome('failed', 'Fetched the source, but the pull has conflicts. Resolve and stage the files in Changes.');
             }
-            return outcome('uncertain', 'Fetched the source, but merge did not complete cleanly. Inspect Changes and check Git hooks and signing before retrying.');
+            return outcome('uncertain', 'Fetched the source, but merge did not complete cleanly. Check Changes for local edits Git could not preserve, and check Git hooks and signing before retrying.');
         }
         return outcome('succeeded', plan.mode === 'squash' ? 'Pull finished in squash mode; review and commit any staged changes.'
             : `Pulled ${plan.remote} ${plan.ref} into ${destination}.`);

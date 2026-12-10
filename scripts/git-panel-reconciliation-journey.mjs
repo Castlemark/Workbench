@@ -34,7 +34,7 @@ export async function runChangesReconciliation(desktopWindow) {
 
         fixture.openError = 'Fixture application unavailable';
         await fixture.evaluate(`document.querySelector('#git-unstaged .git-file-external').click()`);
-        await fixture.until(`document.querySelector('#git-operation-status').textContent.includes('Fixture application unavailable')`);
+        await fixture.until(`document.querySelector('#git-error-dialog[open] #git-error-message')?.textContent.includes('Fixture application unavailable')`);
         fixture.openError = undefined;
 
         const pollStarted = Promise.withResolvers();
@@ -46,8 +46,9 @@ export async function runChangesReconciliation(desktopWindow) {
         poll.resolve(fixture.response);
         heldRead = undefined;
         await fixture.until(`window.repositoryResponses > ${priorResponses}`);
-        assert.ok(await fixture.evaluate(`document.querySelector('#git-operation-status').textContent
+        assert.ok(await fixture.evaluate(`document.querySelector('#git-error-dialog[open] #git-error-message')?.textContent
             .includes('Fixture application unavailable')`), 'An unchanged background poll preserves transient errors');
+        await fixture.evaluate(`document.querySelector('#git-error-close').click()`);
         await fixture.evaluate(`document.querySelector('#git-refresh').click()`);
         await fixture.until(`!document.querySelector('#git-panel').hasAttribute('aria-busy')
             && document.querySelector('#git-operation-status').textContent === ''`);

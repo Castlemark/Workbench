@@ -242,7 +242,7 @@ Select the **Fetch from Remotes** cloud-download icon beside **History** to fetc
 immediately. Fetch can update remote-tracking history if it was rewritten on
 the remote, but it never prunes branches or tags. The icon animates while fetching
 (or stays highlighted with reduced motion). Only failures or uncertain outcomes
-show a status message. To change remote configuration or prune refs, use Git outside
+open a dialog. To change remote configuration or prune refs, use Git outside
 Workbench.
 
 Right-click a remote branch badge in **History**. If exactly one local branch
@@ -258,7 +258,11 @@ to fetch and merge. The Changes dialog preselects the current branch's upstream
 when it's present in History. Choose normal, no-fast-forward, or squash mode.
 Pulling into another local branch requires explicitly choosing **Check out before
 pulling**. If checkout succeeds but pull fails, you stay on the selected branch.
-Pull requires no staged or unstaged tracked changes and never auto-stashes.
+Pull never auto-stashes. Staged or unstaged edits do not disable Pull, but Git
+can refuse checkout or merge if it cannot preserve them.
+
+Failed or uncertain Git actions and file-opening errors in **Changes** appear
+in dismissible dialogs. Progress and recovery controls stay in the panel.
 
 If Git stops with conflicts, **Changes** lists the affected files. Resolve them
 outside Workbench, stage the files, then choose **Continue**. **Abort** and,

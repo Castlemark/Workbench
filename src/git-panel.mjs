@@ -116,7 +116,7 @@ export function installGitPanel(request, { onError }) {
             const branch = head.branch ?? 'Detached HEAD';
             if (branchName.textContent !== branch) branchName.textContent = branch;
         }
-        changes.update(snapshot, { loading, resetStatus: !background });
+        changes.update(snapshot, { loading, resetStatus: !background, reportOutcome: true });
         history.refresh(snapshot);
         void fileBrowser.refresh(snapshot);
         layout.setAvailable(available);
@@ -134,6 +134,7 @@ export function installGitPanel(request, { onError }) {
         saveVisibility(false);
         session++;
         branches.close();
+        changes.closeError();
         reads.invalidate();
         history.close();
         fileBrowser.close();

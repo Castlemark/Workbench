@@ -38,6 +38,19 @@ export function installGitChanges(request, { onSelect, onComplete, onBusyChange,
     const message = document.querySelector('#git-message');
     const commit = document.querySelector('#git-commit');
     const status = document.querySelector('#git-operation-status');
+    const errorDialog = document.querySelector('#git-error-dialog');
+    const errorTitle = document.querySelector('#git-error-title');
+    const errorMessage = document.querySelector('#git-error-message');
+    const closeError = () => { if (errorDialog.open) errorDialog.close(); };
+    document.querySelector('#git-error-close').addEventListener('click', closeError);
+    document.addEventListener('workbench:navigate', closeError);
+    const shownErrors = new Map();
+    function showError(title, text) {
+        status.textContent = '';
+        errorTitle.textContent = title;
+        errorMessage.textContent = text;
+        if (!errorDialog.open) errorDialog.showModal();
+    }
     const stageAll = document.querySelector('#git-stage-all');
     const unstageAll = document.querySelector('#git-unstage-all');
     const recovery = document.querySelector('#git-recovery');
@@ -78,8 +91,7 @@ export function installGitChanges(request, { onSelect, onComplete, onBusyChange,
         document.querySelector('#git-push').disabled = !available || busy || !snapshot.head?.branch
             || !snapshot.head.oid || !snapshot.pushOptions?.remotes.length || Boolean(snapshot.activeOperation);
         document.querySelector('#git-pull').disabled = pendingBlocked || !snapshot.head?.oid
-            || !snapshot.pushOptions?.remotes.length || !snapshot.refs.some(ref => ref.name.startsWith('refs/remotes/') && !ref.symbolicTarget)
-            || files.some(file => file.index !== '?');
+            || !snapshot.pushOptions?.remotes.length || !snapshot.refs.some(ref => ref.name.startsWith('refs/remotes/') && !ref.symbolicTarget);
         for (const button of section.querySelectorAll('.git-stash-scope')) {
             const eligible = button.dataset.gitAction === 'stash-staged' ? staged : unstaged;
             button.disabled = !available || busy || !snapshot.head?.oid || !files.some(eligible)
@@ -133,9 +145,11 @@ export function installGitChanges(request, { onSelect, onComplete, onBusyChange,
                 external.dataset.path = change.path;
                 styleGitFileAction(external, `Open ${change.path} with the default application`, 'git-external-open-icon');
                 external.addEventListener('click', () => {
+                    const isCurrent = captureView();
+                    const checkout = snapshot.checkout;
                     void openGitFile(request, change.path, {
-                        isCurrent: captureView(),
-                        onError: text => { status.textContent = text; }
+                        isCurrent: () => isCurrent() && snapshot?.checkout === checkout,
+                        onError: text => showError('Could not open file', text)
                     });
                 });
                 const pending = side === 'staged' && canUnstage(change)
@@ -236,7 +250,7 @@ export function installGitChanges(request, { onSelect, onComplete, onBusyChange,
             if (isCurrent() && (executing || !onError || onError())) {
                 const result = snapshot?.operation;
                 if (!authorize || !executing || result?.action !== action || result.id === previousOperationId) {
-                    status.textContent = `${label} could not be confirmed: ${error.message} Refresh before retrying.`;
+                    showError(`${label} could not be confirmed`, `${error.message} Refresh before retrying.`);
                 }
             }
         } finally {
@@ -262,10 +276,12 @@ export function installGitChanges(request, { onSelect, onComplete, onBusyChange,
     return {
         get submitting() { return Boolean(submitting); },
         get fetching() { return submitting?.action === 'remote-fetch'; },
+        closeError,
         runAction,
-        update(next, { loading = false, resetStatus = false } = {}) {
+        update(next, { loading = false, resetStatus = false, reportOutcome = false } = {}) {
             const previous = snapshot;
             snapshot = next;
+            if (previous?.checkout !== next?.checkout) closeError();
             reading = loading;
             section.hidden = snapshot?.state !== 'available';
             if (!section.hidden) {
@@ -282,17 +298,21 @@ export function installGitChanges(request, { onSelect, onComplete, onBusyChange,
                     renderRows();
                 }
                 const operation = snapshot.operation;
+                const operationError = operation?.state === 'failed' || operation?.state === 'uncertain';
+                const branch = branchActions[operation?.action];
+                const actionLabel = branch ?? (operation?.action === 'commit' ? 'Commit' : operation?.action);
+                const target = operation?.target ? ` (${operation.target})` : '';
+                if (reportOutcome && operationError && shownErrors.get(snapshot.checkout) !== operation.id) {
+                    shownErrors.set(snapshot.checkout, operation.id);
+                    showError(`${actionLabel}${target}: ${operation.state === 'failed' ? 'failed' : 'outcome uncertain'}`,
+                        operation.message ?? 'Check Git status before retrying.');
+                }
                 if (resetStatus || previous?.checkout !== snapshot.checkout
                     || ['id', 'action', 'state', 'message'].some(key => previous?.operation?.[key] !== operation?.[key])) {
-                    const branch = branchActions[operation?.action];
-                    const quietOperation = ['push', 'remote-fetch'].includes(operation?.action)
-                        && ['running', 'succeeded'].includes(operation.state);
-                    status.textContent = quietOperation ? '' : branch
-                        ? `${branch}${operation.target ? ` (${operation.target})` : ''}: ${operation.state === 'running'
-                            ? operation.message ?? 'Running…'
-                            : `${operation.state}. ${operation.message ?? (operation.state === 'succeeded' ? 'Completed.' : 'Check Git status before retrying.')}`}`
-                        : operation && ['failed', 'uncertain'].includes(operation.state)
-                        ? `${operation.action}: ${operation.state}. ${operation.message ?? 'Check Git status before retrying.'}` : '';
+                    const quietOperation = ['push', 'remote-fetch'].includes(operation?.action);
+                    status.textContent = operationError || quietOperation || !branch ? ''
+                        : `${branch}${target}: ${operation.state === 'running' ? operation.message ?? 'Running…'
+                            : `${operation.state}. ${operation.message ?? 'Completed.'}`}`;
                 }
                 if (operation?.id === submittedCommit?.id && operation?.state === 'succeeded') {
                     if (message.value === submittedCommit.message) message.value = '';

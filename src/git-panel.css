@@ -178,6 +178,10 @@
 .git-changes-heading .symbol-icon::before, .git-changes-heading .symbol-icon:not(.symbol-minus)::after { width: 8px; }
 #git-operation-status { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; margin-block: .5em; }
 #git-operation-status:empty { display: none; }
+#git-error-dialog { --dialog-width: 480px; max-block-size: calc(100dvh - 24px); overflow: auto; }
+#git-error-title { margin: 0; font-size: 16px; font-weight: 400; text-align: center; }
+#git-error-message { white-space: pre-wrap; overflow-wrap: anywhere; }
+#git-error-dialog .dialog-actions { justify-content: center; }
 #git-branch-menu {
     position: fixed; inset: auto; margin: 0; padding: 4px;
     max-inline-size: calc(100vw - 8px); max-block-size: calc(100dvh - 8px); overflow: auto;

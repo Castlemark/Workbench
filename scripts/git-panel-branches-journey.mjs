@@ -22,6 +22,7 @@ export async function runBranchManagement(desktopWindow) {
             && !document.querySelector('[data-git-pending]:not([data-path])')`),
         'Changes keeps Unstage All without bulk reset or clean buttons');
         fixture.response = { ...fixture.response, version: 'push-ready',
+            changes: [{ path: 'local.txt', index: 'M', worktree: 'M' }],
             pushOptions: {
             remotes: ['origin', 'backup'], upstreams: [{ target: 'refs/heads/main', remote: 'origin', branch: 'main' }]
         } };
@@ -49,7 +50,11 @@ export async function runBranchManagement(desktopWindow) {
         assert.deepEqual(fixture.preparedAction, { action: 'pull', version: 'push-ready',
             target: remote, destination: 'topic', mode: 'squash', checkout: true });
         fixture.completeAction('Checked out topic. Could not verify the fetch.');
-        await fixture.until(`document.querySelector('#git-operation-status').textContent.includes('Checked out topic')`);
+        await fixture.until(`document.querySelector('#git-error-dialog[open] #git-error-message')?.textContent.includes('Checked out topic')`);
+        assert.equal(await fixture.evaluate(`document.querySelector('#git-operation-status').textContent`), '');
+        await fixture.evaluate(`document.querySelector('#git-error-close').click(); document.querySelector('#git-refresh').click()`);
+        await fixture.until(`!document.querySelector('#git-panel').hasAttribute('aria-busy')`);
+        assert.equal(await fixture.evaluate(`document.querySelector('#git-error-dialog').open`), false);
         await fixture.until(`!document.querySelector('#git-push').disabled`);
         fixture.executedAction = undefined;
         fixture.preparedAction = undefined;
@@ -183,8 +188,9 @@ export async function runBranchManagement(desktopWindow) {
         await fixture.until(`document.querySelector('#git-fetch-remotes').getAttribute('aria-busy') === 'true'
             && !document.querySelector('#git-refresh').disabled`);
         fixture.completeAction('origin: could not complete the fetch');
-        await fixture.until(`document.querySelector('#git-operation-status').textContent.includes('origin: could not complete the fetch')
+        await fixture.until(`document.querySelector('#git-error-dialog[open] #git-error-message')?.textContent.includes('origin: could not complete the fetch')
             && !document.querySelector('#git-fetch-remotes').disabled`);
+        await fixture.evaluate(`document.querySelector('#git-error-close').click()`);
         fixture.executedAction = undefined;
         fixture.preparedAction = undefined;
         fixture.preparedResponse = undefined;
@@ -272,7 +278,8 @@ export async function runBranchManagement(desktopWindow) {
         assert.equal(fixture.preparedAction.oid, stash.oid);
         assert.equal(fixture.preparedAction.restoreIndex, true);
         fixture.completeAction('Uncertain restore. The saved stash is still present.');
-        await fixture.until(`document.querySelector('#git-operation-status').textContent.includes('saved stash is still present')`);
+        await fixture.until(`document.querySelector('#git-error-dialog[open] #git-error-message')?.textContent.includes('saved stash is still present')`);
+        await fixture.evaluate(`document.querySelector('#git-error-close').click()`);
         assert.equal(await fixture.evaluate(`Boolean(document.querySelector('[data-git-stash]'))`), true);
         const afterStashVersion = fixture.response.version;
         fixture.executedAction = undefined;
