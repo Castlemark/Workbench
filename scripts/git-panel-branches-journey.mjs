@@ -34,6 +34,13 @@ export async function runBranchManagement(desktopWindow) {
             { remote: 'origin', branch: 'main' }, { remote: 'backup', branch: 'main' }
         ]);
         assert.equal(fixture.preparedAction.force, true);
+        await fixture.evaluate(`document.querySelector('#git-branch-cancel').click()`);
+        await fixture.until(`document.activeElement.id === 'git-push'`);
+        assert.equal(fixture.executedAction, undefined);
+        await fixture.evaluate(`document.querySelector('#git-push').click();
+            document.querySelector('#git-branch-push-force').click();
+            document.querySelector('#git-branch-submit').click();`);
+        await fixture.until(`!document.querySelector('#git-branch-confirm').hidden`);
         await fixture.evaluate(`document.querySelector('#git-branch-confirm').click()`);
         await fixture.until(`document.querySelector('#git-operation-status').textContent.includes('Running')`);
         assert.equal(fixture.executedAction.confirmation, fixture.preparedResponse.confirmation);

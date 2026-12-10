@@ -57,6 +57,7 @@ The panel has a fixed-width right-hand mode and a maximized mode occupying the d
 38. As a user, I want existing Git credentials, SSH, and visible OS helpers used, so that I do not need a separate Workbench account setup.
 39. As a user, I want confirmations identifying destructive targets and consequences, so that data loss and history rewriting are deliberate.
 40. As a user, I want force-with-lease rather than unrestricted force-push, so that remote changes receive additional protection.
+    For branch pushes, use only the first configured push URL per selected remote. The user approved a force warning without a separate pre-push remote-tip lookup; Git checks the explicit lease against that destination during the push.
 41. As a user, I want stale selections rejected and conflicting known operations blocked, so that actions do not apply to changed targets.
 42. As a user, I want conflicts and interrupted-operation state shown with Continue, Abort, and applicable Skip controls, so that I can recover after editing externally.
 43. As a user, I want explicit planning/input dialogs for interactive Git operations, so that Git never waits on an invisible editor.

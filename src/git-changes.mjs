@@ -269,7 +269,8 @@ export function installGitChanges(request, { onSelect, onComplete, onBusyChange,
                     || ['id', 'action', 'state', 'message'].some(key => previous?.operation?.[key] !== operation?.[key])) {
                     const branch = branchActions[operation?.action];
                     status.textContent = branch
-                        ? `${branch}${operation.target ? ` (${operation.target})` : ''}: ${operation.state === 'running' ? 'Running…'
+                        ? `${branch}${operation.target ? ` (${operation.target})` : ''}: ${operation.state === 'running'
+                            ? `Running…${operation.action === 'push' && operation.message ? ` ${operation.message}` : ''}`
                             : `${operation.state}. ${operation.message ?? (operation.state === 'succeeded' ? 'Completed.' : 'Check Git status before retrying.')}`}`
                         : operation && ['failed', 'uncertain'].includes(operation.state)
                         ? `${operation.action}: ${operation.state}. ${operation.message ?? 'Check Git status before retrying.'}` : '';

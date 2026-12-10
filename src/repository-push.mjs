@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { requireValue } from './errors.mjs';
 import { runGit } from './git.mjs';
 import { branchName } from './repository-branches.mjs';
@@ -23,19 +23,38 @@ export async function readPushOptions(root) {
 }
 
 async function pushUrl(root, remote) {
-    const urls = lines(await runGit(root, ['remote', 'get-url', '--push', '--all', remote]).catch(() => ''));
-    requireValue(urls.length === 1, `Remote ${remote} must have exactly one push URL. Configure a named remote per destination.`);
-    return urls[0];
+    const output = await runGit(root, ['remote', 'get-url', '--push', remote]).catch(() => {
+        requireValue(false, `Could not read the push URL for ${remote}. Check your Git remote configuration.`);
+    });
+    const url = output.replace(/\r?\n$/, '');
+    requireValue(url && !/[\r\n]/.test(url), `Remote ${remote} has an unsupported push URL.`);
+    return url;
 }
 
-async function observe(root, remote, ref, destination) {
-    const url = await pushUrl(root, remote);
-    requireValue(fingerprint(url) === destination, `The push URL for ${remote} changed. Refresh and review again.`);
-    const fetchUrl = (await runGit(root, ['remote', 'get-url', remote]).catch(() => '')).trimEnd();
-    requireValue(url === fetchUrl, `Cannot verify ${remote}: its fetch and push URLs differ. Inspect the push destination externally.`);
-    const output = await runGit(root, ['ls-remote', '--refs', '--', remote, ref], undefined, 15000, networkOptions).catch(() => {
-        requireValue(false, `Could not read ${remote}. Check connectivity, credentials and repository access.`);
-    });
+async function pinnedRemote(root, remote, url) {
+    const alias = `workbench-push-${randomUUID()}`;
+    const token = `${alias}://destination`;
+    // The URL is already resolved by Git. Rewrite a unique token once, without putting credentials in argv.
+    const settings = [[`remote.${alias}.url`, token], [`url.${url}.insteadOf`, token]];
+    for (const key of ['fetch', 'receivepack', 'proxy', 'proxyAuthMethod', 'pushOption', 'vcs']) {
+        const values = await runGit(root, ['config', '--null', '--get-all', `remote.${remote}.${key}`]).catch(error => {
+            if (error.cause?.code === 1) return '';
+            throw error;
+        });
+        for (const value of values.split('\0').slice(0, -1)) settings.push([`remote.${alias}.${key}`, value]);
+    }
+    const env = { ...networkOptions.env };
+    let index = Number(process.env.GIT_CONFIG_COUNT ?? 0);
+    for (const [key, value] of settings) {
+        env[`GIT_CONFIG_KEY_${index}`] = key;
+        env[`GIT_CONFIG_VALUE_${index++}`] = value;
+    }
+    env.GIT_CONFIG_COUNT = String(index);
+    return { alias, env };
+}
+
+async function observe(root, { alias, env }, ref) {
+    const output = await runGit(root, ['ls-remote', '--refs', '--', alias, ref], undefined, 15000, { env });
     return lines(output).map(line => line.split('\t')).find(([, name]) => name === ref)?.[0] ?? '';
 }
 
@@ -59,17 +78,13 @@ export async function planPush(input, snapshot) {
         remotes.add(choice.remote);
         const ref = heads + await branchName(root, choice.branch);
         const destination = fingerprint(await pushUrl(root, choice.remote));
-        const expected = force ? await observe(root, choice.remote, ref, destination) : undefined;
-        if (force) {
-            const tracking = pushOptions.upstreams.find(entry => entry.target === target && entry.remote === choice.remote
-                && entry.branch === choice.branch);
-            const lastSeen = tracking && snapshot.refs.find(entry => entry.name === tracking.localRef)?.oid;
-            requireValue(expected === (lastSeen ?? ''), `Remote ${choice.remote}/${choice.branch} differs from the last fetched upstream. Fetch and review it before forcing.`);
-        }
+        const tracking = pushOptions.upstreams.find(entry => entry.remote === choice.remote && entry.branch === choice.branch);
+        const expected = force ? snapshot.refs.find(entry =>
+            entry.name === (tracking?.localRef ?? `refs/remotes/${choice.remote}/${choice.branch}`))?.oid ?? '' : undefined;
         destinations.push({ remote: choice.remote, ref, destination, expected });
     }
-    const confirmation = force ? `${root}\nForce-push ${target} (${source.oid})?\nThis can replace remote history.\n`
-        + destinations.map(({ remote, ref, expected }) => `${remote}: ${ref} (expected ${expected || 'absent'})`).join('\n') : undefined;
+    const confirmation = force ? `${root}\nForce-push ${target} (${source.oid})?\nWarning: This can replace remote history and remove others’ commits from the branch. Git checks the lease during the push; Workbench does not verify the remote tip beforehand.\n`
+        + destinations.map(({ remote, ref, expected }) => `${remote}: ${ref} (lease: ${expected || 'branch must not exist'})`).join('\n') : undefined;
     return { push: { target, oid: source.oid, setUpstream, destinations }, confirmation };
 }
 
@@ -77,18 +92,21 @@ export async function executePush(root, { target, oid, setUpstream, destinations
     const results = [];
     for (const { remote, ref, destination, expected } of destinations) {
         const name = `${remote}/${ref.slice(heads.length)}`;
-        record.message = `Pushing to ${name}…`;
+        record.message = [...results.map(result => result.message), `Pushing to ${name}…`].join('; ');
         let started = false;
         let rejection;
+        let route;
         try {
-            requireValue(fingerprint(await pushUrl(root, remote)) === destination, 'Push URL changed.');
+            const url = await pushUrl(root, remote);
+            requireValue(fingerprint(url) === destination, 'Push URL changed.');
+            route = await pinnedRemote(root, remote, url);
             if (setUpstream) requireValue((await runGit(root, ['rev-parse', '--verify', target])).trim() === oid, 'Local branch moved.');
             started = true;
-            await runGit(root, ['-c', `remote.${remote}.mirror=false`, 'push', '--porcelain', '--no-follow-tags',
+            await runGit(root, ['push', '--porcelain', '--no-follow-tags',
                 '--recurse-submodules=no',
                 ...(expected !== undefined ? [`--force-with-lease=${ref}:${expected}`] : []),
-                '--', remote, `${oid}:${ref}`], undefined, 120000, {
-                ...networkOptions,
+                '--', route.alias, `${oid}:${ref}`], undefined, 120000, {
+                env: route.env,
                 onFailureOutput(output) {
                     rejection = lines(output).find(line => line.startsWith('!\t') && line.split('\t')[1]?.endsWith(`:${ref}`));
                 }
@@ -108,16 +126,15 @@ export async function executePush(root, { target, oid, setUpstream, destinations
                 results.push({ state: 'failed', message: `${name}: local branch or push destination changed; refresh and review` });
             } else if (!error.cause?.killed && !error.cause?.signal && rejection && /\[rejected\] \((non-fast-forward|fetch first|stale info)\)/.test(rejection)) {
                 results.push({ state: 'failed', message: `${name}: rejected; fetch and review remote changes before retrying` });
-            } else if (!error.cause?.killed && !error.cause?.signal
-                && /authentication failed|permission denied|could not read username|terminal prompts disabled/i.test(error.message)) {
-                results.push({ state: 'failed', message: `${name}: access denied; check your Git credentials and repository permissions` });
             } else {
+                const accessDenied = /authentication failed|permission denied|could not read username|terminal prompts disabled/i.test(error.message);
+                const hint = accessDenied ? '; check your Git credentials and repository permissions' : '';
                 try {
-                    const observed = await observe(root, remote, ref, destination);
+                    const observed = await observe(root, route, ref);
                     results.push({ state: observed === oid && !setUpstream ? 'succeeded' : 'uncertain',
-                        message: `${name}: ${observed === oid ? 'remote tip verified' : 'requested tip not confirmed'}${setUpstream ? '; verify upstream setup' : ''}` });
+                        message: `${name}: ${observed === oid ? 'remote tip verified' : `requested tip not confirmed${hint}`}${setUpstream ? '; verify upstream setup' : ''}` });
                 } catch {
-                    results.push({ state: 'uncertain', message: `${name}: could not verify the remote; inspect it before retrying` });
+                    results.push({ state: 'uncertain', message: `${name}: could not verify the remote; check connectivity, credentials and repository permissions, then inspect it before retrying` });
                 }
             }
         }

@@ -229,10 +229,12 @@ any of these actions.
 badge in History to push that branch instead. The dialog selects its upstream
 when configured, or lets you choose remotes and destination branch names.
 To set an upstream, select just one destination. Commit never pushes.
-Normal pushes refuse diverged history. **Force with lease** asks for
-confirmation and refuses to overwrite an existing tip you have not fetched
-as the branch's upstream. Workbench reports each remote separately; after an
-uncertain result, inspect those destinations before retrying.
+Workbench uses only the first configured push URL for each selected remote.
+Normal pushes refuse diverged history. **Force with lease** warns that it can
+replace remote history. Git checks the saved tracking tip during the push;
+Workbench does not query the remote tip beforehand. Workbench reports each
+remote separately; after an uncertain result, inspect those destinations
+before retrying.
 
 If Git stops with conflicts, **Changes** lists the affected files. Resolve them
 outside Workbench, stage the files, then choose **Continue**. **Abort** and,

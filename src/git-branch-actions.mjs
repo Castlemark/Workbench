@@ -430,7 +430,8 @@ export function installBranchActions({ runAction, previewRebase, canAct, hasComm
             },
             beforeExecute: closeDialog,
             onSettled() {
-                if (pendingAction(action) && cancelled && !dialog.open && opened.row.isConnected && !opened.row.disabled) {
+                if ((pendingAction(action) || action === 'push') && cancelled && !dialog.open
+                    && opened.row.isConnected && !opened.row.disabled) {
                     opened.row.focus({ preventScroll: true });
                 }
             },

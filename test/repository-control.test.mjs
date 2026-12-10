@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
+import { createServer } from 'node:http';
 import { mkdtemp, mkdir, readFile, realpath, rm, symlink, truncate, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -101,7 +102,9 @@ test('push reports partial success and rejects a force lease after the remote ad
     const second = path.join(root, '.git', 'second');
     await git('init', '--bare', first);
     await git('init', '--bare', second);
-    await git('remote', 'add', 'first', first);
+    await git('remote', 'add', 'first', second);
+    await git('config', '--add', 'remote.first.pushurl', first);
+    await git('config', '--add', 'remote.first.pushurl', second);
     await git('remote', 'add', 'broken', path.join(root, '.git', 'missing'));
     await git('commit', '--allow-empty', '-qm', 'initial');
     const target = 'refs/heads/main';
@@ -122,11 +125,41 @@ test('push reports partial success and rejects a force lease after the remote ad
     assert.match(rejected.operation.message, /rejected/);
     const force = await prepare({ force: true });
     await reject('repository/execute', { preparation: force.id }, /confirm/i);
+    assert.match(force.confirmation, /Warning:.*replace remote history/);
+    assert.equal((await branchResult(request, force)).operation.state, 'succeeded');
+    assert.equal(await git('--git-dir', first, 'rev-parse', target), await git('rev-parse', target));
+    const nextForce = await prepare({ force: true });
     // Change the configured remote's ref without updating this checkout's tracking ref.
     await git('--git-dir', first, 'update-ref', '-d', target);
-    await reject('repository/execute', { preparation: force.id, confirmation: force.confirmation }, /differs|changed/i);
+    const stale = await branchResult(request, nextForce);
+    assert.equal(stale.operation.state, 'failed');
+    assert.match(stale.operation.message, /rejected/);
     await assert.rejects(git('--git-dir', first, 'rev-parse', '--verify', target));
     assert.equal(await git('--git-dir', second, 'for-each-ref'), '');
+});
+
+test('push reports authentication failures without exposing the remote URL', async t => {
+    const { git, request } = await repositoryFixture(t);
+    let attempts = 0;
+    const endpoint = createServer((_request, response) => {
+        attempts++;
+        response.writeHead(401, { 'WWW-Authenticate': 'Basic realm="test"' }).end();
+    });
+    await new Promise(resolve => endpoint.listen(0, '127.0.0.1', resolve));
+    t.after(() => new Promise(resolve => endpoint.close(resolve)));
+    await git('config', 'credential.helper', '');
+    await git('remote', 'add', 'blocked', `http://127.0.0.1:${endpoint.address().port}/private-fixture`);
+    await git('commit', '--allow-empty', '-qm', 'initial');
+    const prepared = await request('repository/prepare', {
+        action: 'push', target: 'refs/heads/main', version: (await request()).version,
+        destinations: [{ remote: 'blocked', branch: 'main' }], force: true
+    });
+    assert.equal(attempts, 0, 'Force preparation does not contact the remote');
+    const { operation } = await branchResult(request, prepared);
+    assert.ok(attempts >= 2, 'Git attempted both the push and remote reconciliation');
+    assert.equal(operation.state, 'uncertain');
+    assert.match(operation.message, /blocked\/main:.*credentials.*inspect it before retrying/);
+    assert.doesNotMatch(JSON.stringify(operation), /private-fixture|127\.0\.0\.1/);
 });
 
 test('discard restores only selected working changes from the index and rejects stale approval', async t => {
