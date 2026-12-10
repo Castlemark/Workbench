@@ -1,6 +1,6 @@
 # 17: Find, navigate and customize the graph
 
-Status: ready-for-agent
+Status: claimed
 Blocked by: 04
 
 **What to build:** A user can focus a large graph, find history and navigate it efficiently with accessible controls.

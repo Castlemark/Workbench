@@ -37,6 +37,7 @@ const assets = {
     '/git-file-icons.mjs': ['git-file-icons.mjs', 'text/javascript; charset=utf-8'],
     '/git-history.mjs': ['git-history.mjs', 'text/javascript; charset=utf-8'],
     '/git-history-graph.mjs': ['git-history-graph.mjs', 'text/javascript; charset=utf-8'],
+    '/git-history-display.mjs': ['git-history-display.mjs', 'text/javascript; charset=utf-8'],
     '/git-panel.css': ['git-panel.css', 'text/css; charset=utf-8'],
     '/renderer-request.mjs': ['renderer-request.mjs', 'text/javascript; charset=utf-8'],
     '/settings.mjs': ['settings.mjs', 'text/javascript; charset=utf-8'],
@@ -459,7 +460,8 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
                     ...state,
                     ...(board.skillSetup ? { skillSetup: await board.skillSetup.status() } : {}),
                     ...(workflowSelection ? { lastOpenWorkflow: await workflowSelection.load() } : {}),
-                    ...(gitPanelVisibility ? { gitPanelOpen: await gitPanelVisibility.load() } : {})
+                    ...(gitPanelVisibility ? { gitPanelOpen: await gitPanelVisibility.load() } : {}),
+                    ...(gitPanelVisibility?.loadGraph && { gitHistoryDisplaySupported: true })
                 };
             }
             function parameter(name, message) {
@@ -510,8 +512,14 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
                     requireValue(!url.search, 'Repository file listings do not accept parameters.');
                     return board.getRepositoryFiles();
                 },
+                ...(gitPanelVisibility?.loadGraph ? {
+                    '/api/git-history-display': async () => {
+                        const snapshot = await board.getRepositorySnapshot();
+                        return snapshot.state === 'available' ? { display: await gitPanelVisibility.loadGraph(snapshot.commonDirectory) } : {};
+                    }
+                } : {}),
                 '/api/repository/history': () => {
-                    requireValue([...url.searchParams.keys()].every(key => ['offset', 'version'].includes(key)
+                    requireValue([...url.searchParams.keys()].every(key => ['offset', 'version', 'branch', 'pattern'].includes(key)
                         && url.searchParams.getAll(key).length === 1), 'Unsupported history parameters.');
                     return board.getRepositoryHistory(Object.fromEntries(url.searchParams));
                 },
@@ -585,6 +593,16 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
                         requireValue(typeof workId === 'string' && workId.trim(), 'Choose a workflow to remember.');
                         await workflowSelection.save(workId);
                         return { workId };
+                    })
+                } : {}),
+                ...(gitPanelVisibility?.saveGraph ? {
+                    '/api/git-history-display': jsonRoute(async input => {
+                        const { historyDisplay } = await import('./git-history-display.mjs');
+                        const snapshot = await board.getRepositorySnapshot();
+                        requireValue(snapshot.state === 'available', 'Graph preferences need an available repository.');
+                        assertActive();
+                        await gitPanelVisibility.saveGraph(snapshot.commonDirectory, historyDisplay(input));
+                        return {};
                     })
                 } : {}),
                 ...(gitPanelVisibility ? {

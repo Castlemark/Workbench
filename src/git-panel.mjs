@@ -237,6 +237,7 @@ export function installGitPanel(request, { onError }) {
     });
     refresh.addEventListener('click', () => { shineBranch(); void reads.refresh(); });
     return {
+        restoreHistoryDisplay: history.restoreDisplay,
         refreshBackground: () => { void reads.refresh({ background: true }); },
         restoreVisibility(opened, supported) {
             rememberVisibility = supported;

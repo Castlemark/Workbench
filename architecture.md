@@ -141,6 +141,10 @@ returns. Keep endpoint-specific symlink, encoding, size, and executable checks.
 Do not turn those checks into a permissive generic file reader.
 
 History applies metadata, commits, and retained selection in one graph update.
+Branch selection and glob filters scope the Git ancestry walk; continuation
+tokens are bound to that scope. Find searches the loaded messages and metadata
+and reports whether older pages remain. Graph and column settings live in
+Workbench preferences keyed by the canonical common Git directory.
 Imperative graph updates are synchronous; scroll and resize rendering is
 coalesced per animation frame and skipped when the visible row range is unchanged.
 Lane assignment and long edges remain independent of viewport rendering.

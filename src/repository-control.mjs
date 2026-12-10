@@ -452,29 +452,55 @@ export function createRepositoryControl(projectRoot, reportError) {
                 files: [...files.values()].sort((a, b) => a.path.localeCompare(b.path)) };
         },
         async history(input = {}) {
-            requireValue(Object.keys(input).every(key => ['offset', 'version'].includes(key))
+            const { branch, pattern } = input;
+            requireValue(Object.keys(input).every(key => ['offset', 'version', 'branch', 'pattern'].includes(key))
+                && (branch === undefined || typeof branch === 'string' && branch.length <= 4096
+                    && branch.split('\n').every(ref => /^refs\/(?:heads|remotes)\/[^\s]+$/.test(ref)))
+                && (pattern === undefined || typeof pattern === 'string' && pattern.length <= 256
+                    && !/[\x00-\x09\x0b-\x1f]/.test(pattern))
                 && (input.offset === undefined || /^(0|[1-9]\d*)$/.test(input.offset)
                     && Number.isSafeInteger(Number(input.offset)))
                 && (input.version === undefined || /^[a-f0-9]{64}$/.test(input.version))
                 && (!Number(input.offset) || input.version), 'Provide a valid history continuation.');
             const current = await availableSnapshot('Repository history is unavailable.');
             const before = await historyIdentity(current);
-            requireValue(!input.version || input.version === before.version,
+            const scoped = branch !== undefined || pattern !== undefined;
+            const version = scoped ? createHash('sha256').update(JSON.stringify([before.version, branch, pattern])).digest('hex')
+                : before.version;
+            requireValue(!input.version || input.version === version,
                 'History changed. Reload history before loading older commits.', 'STALE_REPOSITORY');
             const offset = Number(input.offset ?? 0);
-            const roots = [...new Set([current.head.oid, ...before.refs.filter(ref => ref.name !== 'refs/stash').map(ref => ref.oid),
-                ...before.stashes.map(stash => stash.base)].filter(Boolean))];
-            const output = roots.length ? await runGit(current.checkout, ['log', '--topo-order', '--no-decorate',
-                '--no-show-signature', '--encoding=UTF-8', '-z', '--format=%H%x00%P%x00%s%x00%an%x00%aI',
+            const selected = new Set(branch?.split('\n'));
+            const globs = pattern?.split('\n').filter(Boolean) ?? [];
+            const branchRefs = before.refs.filter(ref => !ref.symbolicTarget && /^refs\/(?:heads|remotes)\//.test(ref.name));
+            const scopedRoots = () => branchRefs.filter(({ name }) => selected.has(name) || globs.some(glob =>
+                path.posix.matchesGlob(glob.startsWith('refs/') ? name : name.replace(/^refs\/(?:heads|remotes)\//, ''), glob)))
+                .map(ref => ref.oid);
+            const allRoots = () => [current.head.oid, ...before.refs.filter(ref => ref.name !== 'refs/stash').map(ref => ref.oid),
+                ...before.stashes.map(stash => stash.base)];
+            const roots = [...new Set((scoped ? scopedRoots() : allRoots()).filter(Boolean))];
+            const log = messages => roots.length ? runGit(current.checkout, ['log', '--topo-order', '--no-decorate',
+                '--no-show-signature', '--encoding=UTF-8', '-z',
+                `--format=%H%x00%P%x00%s%x00%an%x00%aI%x00${messages ? '%B' : ''}`,
                 '--max-count=251', `--skip=${offset}`, '--stdin'], 8 * 1024 * 1024, 15000,
-            { input: `${roots.join('\n')}\n` }) : '';
+            { input: `${roots.join('\n')}\n`, env: { GIT_NO_LAZY_FETCH: '1' } }) : '';
+            let messagesOmitted = false;
+            let output;
+            try {
+                output = await log(true);
+            } catch (error) {
+                if (error.cause?.code !== 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') throw error;
+                output = await log(false);
+                messagesOmitted = true;
+            }
             const fields = output.split('\0');
             if (fields.at(-1) === '') fields.pop();
-            requireValue(fields.length % 5 === 0, 'Git returned incomplete history. Retry loading history.');
+            requireValue(fields.length % 6 === 0, 'Git returned incomplete history. Retry loading history.');
             const commits = [];
-            for (let index = 0; index < fields.length; index += 5) {
+            for (let index = 0; index < fields.length; index += 6) {
                 commits.push({ id: fields[index], parents: fields[index + 1].split(' ').filter(Boolean),
-                    subject: fields[index + 2], author: fields[index + 3], date: fields[index + 4] });
+                    subject: fields[index + 2], author: fields[index + 3], date: fields[index + 4],
+                    ...(messagesOmitted ? {} : { message: fields[index + 5] }) });
             }
             const after = await historyIdentity(await readSnapshot());
             requireValue(after.version === before.version,
@@ -494,9 +520,10 @@ export function createRepositoryControl(projectRoot, reportError) {
                 ...(stashesByBase.get(commit.id) ?? []),
                 ...(!stashRows.has(commit.id) ? [commit] : [])
             ]);
-            if (!offset) rows.unshift(...(stashesByBase.get('') ?? []));
-            return { ...before, checkout: current.checkout, head: current.head, commits: rows,
-                complete, next: complete ? null : { offset: offset + 250, version: before.version } };
+            if (!offset && !scoped) rows.unshift(...(stashesByBase.get('') ?? []));
+            return { ...before, version, checkout: current.checkout, head: current.head, commits: rows, messagesOmitted,
+                complete, next: complete ? null : { offset: offset + 250, version,
+                    ...(branch !== undefined && { branch }), ...(pattern !== undefined && { pattern }) } };
         },
         async fileToOpen(input) {
             requireValue(input && Object.keys(input).length === 1, 'Select a repository file path.');

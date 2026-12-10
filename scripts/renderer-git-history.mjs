@@ -13,6 +13,9 @@ import { serveWorkbench } from '../src/server.mjs';
 app.on('window-all-closed', () => {});
 
 async function queuedRetryProof() {
+    const markup = await readFile(new URL('../src/index.html', import.meta.url), 'utf8');
+    const history = markup.match(/<details id="git-history-group"[\s\S]*?<\/details>/)[0];
+    const options = markup.match(/<dialog id="git-history-options-dialog"[\s\S]*?<\/dialog>/)[0];
     const initial = {
         checkout: 'fixture', version: 'unchanged', head: { oid: 'one', branch: 'main' },
         refs: [{ name: 'refs/heads/main', oid: 'one' }], stashes: [], complete: false,
@@ -21,15 +24,13 @@ async function queuedRetryProof() {
     };
     const server = createServer(async (request, response) => {
         if (['/git-history.mjs', '/git-history-graph.mjs', '/link-target.mjs', '/git-open-file.mjs',
-            '/motion.mjs', '/git-file-icons.mjs', '/git-status.mjs'].includes(request.url)) {
+            '/motion.mjs', '/git-file-icons.mjs', '/git-status.mjs', '/git-history-display.mjs'].includes(request.url)) {
             response.setHeader('Content-Type', 'text/javascript');
             response.end(await readFile(new URL(`../src${request.url}`, import.meta.url)));
         } else if (request.url === '/') {
             response.setHeader('Content-Type', 'text/html');
             response.end(`<!doctype html><meta charset="utf-8">
-                <details id="git-history-group"><div id="git-history"></div></details>
-                <div id="git-history-status"></div><div id="git-history-selection"></div>
-                <button id="git-history-more"></button><button id="git-history-retry" hidden></button>
+                ${history}${options}
                 <details id="git-changes-group"></details><input id="git-message">
                 <script type="module">
                     import { installGitHistory } from '/git-history.mjs';
@@ -143,6 +144,13 @@ async function run(desktopWindow) {
             desktopWindow, motionPreference: { load: async () => 'reduce' },
             checkSetup: async () => ({ ready: true, authenticated: true, missingSkills: [] })
         });
+        const displays = new Map();
+        server.setProject(board, undefined, undefined, {
+            load: async () => false,
+            save: async () => {},
+            loadGraph: async key => displays.get(key),
+            saveGraph: async (key, display) => { displays.set(key, display); }
+        });
         window = new BrowserWindow({ show: false, width: 1400, height: 900,
             webPreferences: { backgroundThrottling: false } });
         window.webContents.on('console-message', event => {
@@ -199,9 +207,10 @@ async function run(desktopWindow) {
                 message: metadata.nextElementSibling.textContent.trim()
             };
         })()`);
-        assert.deepEqual(commitDetails.labels, ['Commit:', 'Parents:', 'Author:', 'Committer:', 'Date:']);
-        assert.deepEqual(commitDetails.values.slice(0, 4), [merge, `${main}, ${topic}`, 'Test <test@example.com>', 'Test <test@example.com>']);
-        assert.match(commitDetails.values[4], /GMT[+-]\d{4}/);
+        assert.deepEqual(commitDetails.labels, ['Commit:', 'Parents:', 'Children:', 'Author:', 'Committer:', 'Date:']);
+        assert.deepEqual(commitDetails.values.slice(0, 5), [merge, `${main}, ${topic}`, 'None in this view',
+            'Test <test@example.com>', 'Test <test@example.com>']);
+        assert.match(commitDetails.values[5], /GMT[+-]\d{4}/);
         assert.equal(commitDetails.message, 'Merge work');
         assert.equal(await evaluate(`document.querySelector('[aria-label="Commit details"]').textContent.includes('HEAD ancestry')
             || Boolean(document.querySelector('[aria-label="Commit details"] [data-copy="ref"]'))
@@ -506,7 +515,7 @@ async function run(desktopWindow) {
         assert.equal(headMarker.markerColor, headMarker.headColor);
         assert.equal(headMarker.hidden, 'true');
         assert.equal(await evaluate(`document.querySelectorAll('#git-history .git-history-head-marker').length`), 1);
-        assert.ok(await evaluate(`document.querySelector('#git-history [data-commit="${merge}"]').textContent.includes('tags/v1')`));
+        assert.equal(await evaluate(`document.querySelector('#git-history [data-commit="${merge}"] [data-git-ref="refs/tags/v1"]').textContent`), 'v1');
         assert.ok(!(await evaluate(`document.querySelector('#git-history').textContent.includes('refs/agents/')`)));
         assert.ok(await evaluate(`(() => {
             const graph = document.querySelector('#git-history');
@@ -587,6 +596,39 @@ async function run(desktopWindow) {
         await git('remote', 'remove', 'fork');
         await git('update-ref', 'refs/remotes/origin/main', merge);
         await until(`document.querySelector('#git-history [data-commit="${merge}"] .git-history-ref-current .git-history-ref-remote')?.textContent === 'origin'`);
+        await until(`document.querySelector('#git-history-find-toggle')`);
+        await evaluate(`document.querySelector('#git-history-find-toggle').click();
+            const find = document.querySelector('#git-history-find');
+            find.value = 'Commit 0'; find.dispatchEvent(new Event('input', { bubbles: true }));`);
+        await until(`document.querySelector('#git-history-find-status').textContent.includes('Older history not searched')`);
+        assert.match(await evaluate(`document.querySelector('#git-history-find-status').textContent`), /^0 matches/);
+        await evaluate(`document.querySelector('#git-history-find').dispatchEvent(new KeyboardEvent('keydown',
+            {key: 'Escape', bubbles: true, cancelable: true}))`);
+        assert.equal(await evaluate(`document.activeElement.id`), 'git-history-find-toggle');
+        await evaluate(`document.querySelector('#git-history-options').click();
+            const options = document.querySelector('#git-history-options-dialog');
+            options.querySelector('[name="author"]').click();
+            options.querySelector('[name="author-width"]').value = '150';
+            document.querySelector('#git-history-pattern').value = 'topic';
+            options.querySelector('[value="apply"]').click();`);
+        await until(`!document.querySelector('#git-history-group').hasAttribute('aria-busy')
+            && document.querySelector('#git-history [data-commit="${topic}"] .git-history-author')?.textContent === 'Test'`);
+        assert.equal(await evaluate(`Boolean(document.querySelector('#git-history [data-commit="${merge}"]'))`), false);
+        assert.equal(await evaluate(`document.querySelector('.git-history-author').getBoundingClientRect().width`), 150);
+        await evaluate(`document.querySelector('#git-history-options').click();
+            document.querySelector('#git-history-pattern').value = '';
+            document.querySelector('#git-history-options-dialog [value="apply"]').click();`);
+        await until(`document.querySelector('#git-history [data-commit="${merge}"]')`);
+        await evaluate(`document.querySelector('#git-history-next-stash').click()`);
+        await until(`document.activeElement.dataset.commit === '${stash}'`);
+        await evaluate(`document.querySelector('#git-history-head').click()`);
+        await until(`document.activeElement.dataset.commit === '${merge}'`);
+        await evaluate(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown',
+            {key: 'ArrowDown', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true}))`);
+        await until(`document.activeElement.dataset.commit === '${topic}'`);
+        await evaluate(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown',
+            {key: 'Escape', bubbles: true, cancelable: true}))`);
+        await until(`document.querySelector('#git-revision-detail').hidden`);
         await git('branch', 'new-badge');
         await evaluate(`document.querySelector('#git-history-more').click()`);
         await until(`document.querySelector('#git-history-status').textContent.includes('History incomplete')`);
@@ -605,6 +647,11 @@ async function run(desktopWindow) {
         await until(`document.querySelector('#git-history-status').textContent.includes('All history loaded')`);
         await until(`document.activeElement.dataset.commit === '${parent}'
             && document.querySelector('.git-revision-metadata dd')?.textContent === '${parent}'`);
+        await evaluate(`document.querySelector('#git-history-find-toggle').click()`);
+        await until(`document.querySelector('#git-history-find-status').textContent.includes('All history in this view searched')`);
+        assert.match(await evaluate(`document.querySelector('#git-history-find-status').textContent`), /^1 matches/);
+        await evaluate(`document.querySelector('#git-history-find-toggle').click()`);
+        await evaluate(`document.querySelector('#git-history [aria-selected="true"]').focus()`);
         const selected = parent;
         const position = await evaluate(`document.querySelector('#git-history').scrollTop`);
         assert.ok(await evaluate(`document.querySelectorAll('#git-history [role="option"]').length <= 80`));
@@ -643,6 +690,10 @@ async function run(desktopWindow) {
         await until(`document.querySelector('#git-history [data-commit]')?.getAttribute('aria-label').includes('HEAD (detached)')`);
         assert.ok(await evaluate(`document.querySelector('#git-history .git-history-working-marker') !== null`));
         assert.equal(await evaluate(`document.querySelectorAll('#git-history [data-commit] .git-history-head-marker').length`), 1);
+        await window.loadURL(server.url);
+        await until(`!document.querySelector('#project-branch').hidden`);
+        await evaluate(`document.querySelector('#project-branch').click()`);
+        await until(`document.querySelector('.git-history-author')?.getBoundingClientRect().width === 150`);
         const linked = path.join(root, '.git', 'history-linked');
         await git('worktree', 'add', '-q', '-b', 'linked-history', linked);
         server.setProject(createWorkbench(path.join(root, '.git', 'linked-state.json'), assert.fail, { projectRoot: linked }));

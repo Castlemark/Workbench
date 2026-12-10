@@ -4,6 +4,7 @@ import { openGitFile } from './git-open-file.mjs';
 import { restartSurfaceReveal } from './motion.mjs';
 import { addGitFileIcon, appendGitFileLabel, appendGitFileRow, styleGitFileAction } from './git-file-icons.mjs';
 import { gitFileStatus } from './git-status.mjs';
+import { historyColumns, historyDisplay } from './git-history-display.mjs';
 
 export function installGitHistory(request) {
     const section = document.querySelector('#git-history-group');
@@ -14,6 +15,28 @@ export function installGitHistory(request) {
     const detail = document.querySelector('#git-revision-detail');
     const more = document.querySelector('#git-history-more');
     const retry = document.querySelector('#git-history-retry');
+    const control = name => document.querySelector(`#git-history-${name}`);
+    const findToggle = control('find-toggle');
+    const findBar = control('find-bar');
+    const find = control('find');
+    const findStatus = control('find-status');
+    const options = control('options-dialog');
+    const branchChoice = control('branches');
+    const patternChoice = control('pattern');
+    const displayFields = control('display');
+    const nextMatch = control('find-next');
+    const previousMatch = control('find-previous');
+    const head = control('head');
+    const nextStash = control('next-stash');
+    const previousStash = control('previous-stash');
+    let scope = '';
+    let display = historyDisplay();
+    let preferencesSupported = false;
+    let displayEdited = false;
+    let saveDisplay = Promise.resolve();
+    let matches = [];
+    let matchIndex = -1;
+    let messagesOmitted = false;
     let page;
     let checkout;
     let generation = 0;
@@ -286,9 +309,12 @@ export function installGitHistory(request) {
             const parentStatus = document.createElement('span');
             parentStatus.className = 'git-parent-status';
             parentStatus.setAttribute('role', 'status');
+            const children = [...graph.commits()].filter(commit =>
+                !commit.stash && commit.parents.some(parent => parent.id === result.commit.id)).map(commit => commit.id);
             for (const [label, value] of [
                 ['Commit', result.commit.id],
                 ['Parents', parents.join(', ') || 'None (root commit)'],
+                ['Children', children.join(', ') || 'None in this view'],
                 ['Author', identity(author)],
                 ['Committer', identity(committer)],
                 ['Date', Number.isNaN(date.getTime()) ? author.date : date.toString()]
@@ -298,22 +324,22 @@ export function installGitHistory(request) {
                 term.textContent = `${label}:`;
                 const definition = document.createElement('dd');
                 definition.textContent = value;
-                if (label === 'Parents' && parents.length) {
+                const relatives = label === 'Parents' ? parents : label === 'Children' ? children : [];
+                if (relatives.length) {
                     definition.replaceChildren();
-                    for (const parent of parents) {
+                    for (const relative of relatives) {
                         if (definition.firstChild) definition.append(', ');
                         const link = document.createElement('a');
-                        link.href = `#${parent}`;
-                        link.textContent = parent;
+                        link.href = `#${relative}`;
+                        link.textContent = relative;
                         link.addEventListener('click', event => {
                             event.preventDefault();
-                            pendingParent = parent;
-                            followParent();
+                            navigateTo(relative);
                         });
                         definition.append(link);
                     }
-                    definition.append(parentStatus);
                 }
+                if (label === 'Parents') definition.append(parentStatus);
                 if (label === 'Committer') definition.title = committer.date;
                 row.append(term, ' ', definition);
                 metadata.append(row);
@@ -362,9 +388,192 @@ export function installGitHistory(request) {
         document.querySelector('#git-changes-group').open = true;
         document.querySelector('#git-message').focus();
     } });
+
+    function restoreDisplay(supported) {
+        if (!supported || preferencesSupported) return;
+        preferencesSupported = true;
+        void request('git-history-display').then(result => {
+            if (displayEdited) return;
+            display = historyDisplay(result.display);
+            graph.setDisplay(display);
+        }).catch(error => { control('tools-status').textContent = `Could not load graph preferences: ${error.message}`; });
+    }
+
+    function updateFind() {
+        if (findBar.hidden) return;
+        const query = find.value.trim().toLowerCase();
+        const matchedId = matches[matchIndex];
+        const refNames = new Map();
+        for (const ref of page?.refs ?? []) {
+            const oid = ref.peeled ?? ref.oid;
+            if (!refNames.has(oid)) refNames.set(oid, []);
+            refNames.get(oid).push(ref.name);
+        }
+        matches = query ? Array.from(graph.commits()).filter(commit =>
+            [commit.message ?? commit.subject, commit.author, commit.date, commit.id, ...(refNames.get(commit.id) ?? [])]
+                .some(value => value?.toLowerCase().includes(query))).map(commit => commit.id) : [];
+        matchIndex = matches.indexOf(matchedId);
+        nextMatch.disabled = previousMatch.disabled = !matches.length;
+        const count = matchIndex < 0 ? `${matches.length} matches` : `${matchIndex + 1} of ${matches.length} matches`;
+        const coverage = !page?.complete ? 'Older history not searched.'
+            : page.shallow ? 'All available history searched; this checkout is shallow.' : 'All history in this view searched.';
+        findStatus.textContent = query ? `${count}. ${coverage}${messagesOmitted ? ' Some message bodies were too large to search.' : ''}` : '';
+    }
+
+    function selectMatch(direction) {
+        if (!matches.length) return;
+        matchIndex = matchIndex < 0 ? (direction > 0 ? 0 : matches.length - 1)
+            : (matchIndex + direction + matches.length) % matches.length;
+        if (graph.select(matches[matchIndex], { notify: true })) graph.revealSelection();
+        updateFind();
+    }
+
+    function showFind(open) {
+        findBar.hidden = !open;
+        findToggle.setAttribute('aria-expanded', String(open));
+        if (open) {
+            updateFind();
+            find.focus();
+            find.select();
+        } else findToggle.focus();
+    }
+
+    findToggle.onclick = () => showFind(findBar.hidden);
+    nextMatch.onclick = () => selectMatch(1);
+    previousMatch.onclick = () => selectMatch(-1);
+    find.addEventListener('input', () => { matchIndex = -1; updateFind(); });
+    find.addEventListener('keydown', event => {
+        if (event.key !== 'Enter' || event.isComposing) return;
+        event.preventDefault();
+        selectMatch(event.shiftKey ? -1 : 1);
+    });
+    section.addEventListener('keydown', event => {
+        if (event.isComposing) return;
+        if (event.key === 'Escape' && findBar.contains(event.target)) {
+            event.preventDefault();
+            showFind(false);
+            return;
+        }
+        if (event.key === 'Escape' && expandedCommit && viewport.contains(event.target)) {
+            event.preventDefault();
+            resetDetail();
+            graph.focusSelection();
+            return;
+        }
+        if (!(event.ctrlKey || event.metaKey)) return;
+        const key = event.key.toLowerCase();
+        if (key === 'f') {
+            section.open = true;
+            showFind(true);
+        } else if (key === 'r') document.querySelector('#git-refresh')?.click();
+        else if (key === 'h') head.click();
+        else if (key === 's') (event.shiftKey ? previousStash : nextStash).click();
+        else if (viewport.contains(event.target) && ['arrowup', 'arrowdown'].includes(key)) {
+            const selected = graph.selectedId;
+            const targets = key === 'arrowdown' ? graph.commitParents(selected)
+                : [...graph.commits()].filter(commit => !commit.stash && commit.parents.some(parent => parent.id === selected))
+                    .map(commit => commit.id);
+            navigateTo(targets[event.shiftKey ? 1 : 0]);
+        } else return;
+        event.preventDefault();
+        event.stopPropagation();
+    }, { capture: true });
+
+    function showOptions() {
+        const params = new URLSearchParams(scope);
+        const selected = new Set(params.get('branch')?.split('\n'));
+        branchChoice.replaceChildren(...(page?.refs ?? []).filter(ref =>
+            !ref.symbolicTarget && /^refs\/(?:heads|remotes)\//.test(ref.name)).map(({ name }) => {
+            const option = new Option(name.replace(/^refs\/heads\//, '').replace(/^refs\/remotes\//, ''), name);
+            option.selected = selected.has(name);
+            return option;
+        }));
+        patternChoice.value = params.get('pattern') ?? '';
+        const showLines = document.createElement('input');
+        showLines.type = 'checkbox';
+        showLines.name = 'lines';
+        showLines.checked = display.lines;
+        const label = document.createElement('label');
+        label.append(showLines, ' Show graph lines and markers');
+        displayFields.replaceChildren(displayFields.firstElementChild, label);
+        for (const [key, { label: columnName }] of Object.entries(historyColumns)) {
+            const row = document.createElement('div');
+            const visible = document.createElement('input');
+            visible.type = 'checkbox';
+            visible.name = key;
+            visible.checked = display.columns[key].visible;
+            const name = document.createElement('label');
+            name.append(visible, ` Show ${columnName}`);
+            const width = document.createElement('input');
+            width.type = 'number';
+            width.required = true;
+            width.min = '48';
+            width.max = '480';
+            width.value = display.columns[key].width;
+            width.name = `${key}-width`;
+            width.setAttribute('aria-label', `${columnName} width in pixels`);
+            row.append(name, width);
+            displayFields.append(row);
+        }
+        options.showModal();
+    }
+
+    control('options').onclick = showOptions;
+    options.querySelector('form').addEventListener('submit', event => {
+        if (event.submitter?.value !== 'apply') return;
+        const form = new FormData(event.currentTarget);
+        displayEdited = true;
+        display = historyDisplay({ lines: form.has('lines'),
+            columns: Object.fromEntries(Object.keys(historyColumns).map(key => [key, {
+                visible: form.has(key), width: Number(form.get(`${key}-width`))
+            }])) });
+        graph.setDisplay(display);
+        if (preferencesSupported) {
+            const value = display;
+            saveDisplay = saveDisplay.then(() => request('git-history-display', value)).catch(error => {
+                control('tools-status').textContent = `Could not save graph preferences: ${error.message}`;
+            });
+        }
+        const params = new URLSearchParams();
+        const branches = Array.from(branchChoice.selectedOptions, option => option.value).join('\n');
+        if (branches) params.set('branch', branches);
+        const patterns = patternChoice.value.split('\n').map(value => value.trim()).filter(Boolean).join('\n');
+        if (patterns) params.set('pattern', patterns);
+        if (params.toString() === scope) return;
+        scope = params.toString();
+        resetDetail();
+        page = undefined;
+        messagesOmitted = false;
+        generation++;
+        loading = false;
+        refreshQueued = undefined;
+        hadSelection = false;
+        viewport.scrollTop = 0;
+        graph.reset();
+        updateFind();
+        void read();
+    });
+
+    function navigateTo(oid) {
+        if (!oid) return;
+        control('tools-status').textContent = '';
+        pendingParent = oid;
+        followParent();
+    }
+    function navigateStash(direction) {
+        const commits = [...graph.commits()];
+        const stashes = commits.filter(commit => commit.stash);
+        const selected = commits.find(commit => commit.id === graph.selectedId);
+        const target = direction < 0 ? stashes.findLast(stash => stash.index < (selected?.index ?? Infinity)) ?? stashes.at(-1)
+            : stashes.find(stash => stash.index > (selected?.index ?? -1)) ?? stashes[0];
+        navigateTo(target?.id);
+    }
+    head.onclick = () => navigateTo(page?.head?.oid);
+    nextStash.onclick = () => navigateStash(1);
+    previousStash.onclick = () => navigateStash(-1);
     function followParent() {
         if (!pendingParent || loading) return;
-        const parentStatus = detail.querySelector('.git-parent-status');
+        const parentStatus = detail.querySelector('.git-parent-status') ?? control('tools-status');
         if (graph.select(pendingParent, { notify: true })) {
             graph.focusSelection();
         } else if (!retry.hidden) {
@@ -379,11 +588,14 @@ export function installGitHistory(request) {
         }
     }
     function showPage() {
-        status.textContent = page.complete ? graph.size ? `${graph.size} commits. All history loaded.` : 'No commits yet.'
+        status.textContent = page.complete ? graph.size ? `${graph.size} commits. All history loaded.` : scope ? 'No commits match this branch filter.' : 'No commits yet.'
             : `${graph.size} commits loaded. Older history available.`;
         more.hidden = page.complete;
         more.disabled = false;
         retry.hidden = true;
+        head.disabled = !page.head?.oid || Boolean(scope) && !graph.hasCommit(page.head.oid);
+        nextStash.disabled = previousStash.disabled = !Array.from(graph.commits()).some(commit => commit.stash);
+        updateFind();
     }
     async function read({ older = false, force = false } = {}) {
         if (!checkout) return;
@@ -396,12 +608,13 @@ export function installGitHistory(request) {
         more.disabled = true;
         section.setAttribute('aria-busy', 'true');
         try {
-            const query = older ? `?${new URLSearchParams(page.next)}` : '';
+            const query = older ? `?${new URLSearchParams(page.next)}` : scope ? `?${scope}` : '';
             let next = await request(`repository/history${query}`);
             if (id !== generation) return;
             if (next.checkout !== checkout) throw new Error('Repository changed. Reopen the panel.');
             if (older) {
                 graph.update({ metadata: next, append: next.commits });
+                messagesOmitted ||= next.messagesOmitted === true;
             } else if (force || next.version !== page?.version) {
                 const previousSelection = graph.selectedId;
                 const workingSelected = graph.isWorkingSelected;
@@ -409,11 +622,13 @@ export function installGitHistory(request) {
                 const previousLeft = viewport.scrollLeft;
                 const previousSize = graph.size;
                 const commits = [...next.commits];
+                let omitted = next.messagesOmitted === true;
                 while (next.next && commits.length < previousSize) {
                     next = await request(`repository/history?${new URLSearchParams(next.next)}`);
                     if (id !== generation) return;
                     if (next.checkout !== checkout) throw new Error('Repository changed. Reopen the panel.');
                     commits.push(...next.commits);
+                    omitted ||= next.messagesOmitted === true;
                 }
                 const retained = previousSelection && commits.some(commit => commit.id === previousSelection);
                 if (hadSelection && !retained) resetDetail();
@@ -421,6 +636,7 @@ export function installGitHistory(request) {
                 viewport.scrollLeft = previousLeft;
                 graph.update({ reset: true, metadata: next, append: commits,
                     ...(retained ? { select: previousSelection } : workingSelected ? { selectWorking: true } : {}) });
+                messagesOmitted = omitted;
                 if (retained && expandedCommit && page && next.version !== page.version) {
                     void inspect({ id: previousSelection }, { preserve: true });
                 }
@@ -459,6 +675,7 @@ export function installGitHistory(request) {
     more.addEventListener('click', () => { if (page?.next) void read({ older: true }); });
     retry.addEventListener('click', () => { void read({ force: true }); });
     return {
+        restoreDisplay,
         hasCommit(id) { return graph.hasCommit(id); },
         copyCommit(id, field) {
             const expectedGeneration = generation;
@@ -500,7 +717,9 @@ export function installGitHistory(request) {
                 loading = false;
                 refreshQueued = undefined;
                 checkout = snapshot.checkout;
+                scope = '';
                 page = undefined;
+                messagesOmitted = false;
                 graph.update({ reset: true, workingChanges });
                 selection.textContent = '';
                 status.textContent = 'Loading history...';
@@ -514,6 +733,9 @@ export function installGitHistory(request) {
             void read();
         },
         close() {
+            if (options.open) options.close();
+            findBar.hidden = true;
+            findToggle.setAttribute('aria-expanded', 'false');
             resetDetail();
             snapshotVersion = undefined;
             generation++;

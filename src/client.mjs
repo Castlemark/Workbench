@@ -1127,6 +1127,7 @@ function applySnapshot(next, { background = false } = {}) {
         remembersSelection = Object.hasOwn(next, 'lastOpenWorkflow');
         selected = next.items.find(work => work.id === next.lastOpenWorkflow && !finished(work))?.id;
         gitPanel.restoreVisibility(next.gitPanelOpen, Object.hasOwn(next, 'gitPanelOpen'));
+        gitPanel.restoreHistoryDisplay(next.gitHistoryDisplaySupported === true);
     }
     state = next;
     chat.updateTickets(next.items);

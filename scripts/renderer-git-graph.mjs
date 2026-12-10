@@ -9,6 +9,9 @@ const server = createServer(async (request, response) => {
     if (request.url === '/proof.mjs') {
         response.setHeader('Content-Type', 'text/javascript');
         response.end(await readFile(new URL('../src/git-history-graph.mjs', import.meta.url)));
+    } else if (request.url === '/git-history-display.mjs') {
+        response.setHeader('Content-Type', 'text/javascript');
+        response.end(await readFile(new URL('../src/git-history-display.mjs', import.meta.url)));
     } else if (request.url === '/graph.css') {
         response.setHeader('Content-Type', 'text/css');
         response.end(await readFile(new URL('../src/git-panel.css', import.meta.url)));

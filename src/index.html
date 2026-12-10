@@ -132,10 +132,24 @@
                             <path d="M8 7.5v5m-2-2 2 2 2-2"/>
                         </svg>
                     </button>
+                    <div class="git-history-tools">
+                        <button id="git-history-find-toggle" type="button" class="quiet" aria-expanded="false" aria-controls="git-history-find-bar">Find</button>
+                        <button id="git-history-head" type="button" class="quiet">HEAD</button>
+                        <button id="git-history-previous-stash" type="button" class="quiet">Previous stash</button>
+                        <button id="git-history-next-stash" type="button" class="quiet">Next stash</button>
+                        <button id="git-history-options" type="button" class="quiet">Graph options</button>
+                    </div>
+                    <div id="git-history-find-bar" class="git-history-tools" hidden>
+                        <input id="git-history-find" type="search" aria-label="Find in history" placeholder="Message, author, date, hash, branch or tag">
+                        <button id="git-history-find-previous" type="button" class="quiet">Previous match</button>
+                        <button id="git-history-find-next" type="button" class="quiet">Next match</button>
+                        <span id="git-history-find-status" role="status"></span>
+                    </div>
                     <div id="git-history" class="scroll-gutters git-panel-surface"></div>
                     <section id="git-revision-detail" aria-label="Revision details" hidden></section>
                     <div class="git-history-pagination">
                         <p id="git-history-status" role="status"></p>
+                        <p id="git-history-tools-status" role="status"></p>
                         <p id="git-history-selection" class="hint" aria-live="polite"></p>
                         <button id="git-history-more" type="button" class="quiet" hidden>Load older commits</button>
                         <button id="git-history-retry" type="button" class="quiet" hidden>Reload history</button>
@@ -151,6 +165,23 @@
             </div>
         </section>
     </main>
+    <dialog id="git-history-options-dialog" class="neutral-dialog surface-reveal" closedby="any" aria-labelledby="git-history-options-title">
+        <form method="dialog">
+            <div class="dialog-header"><h2 id="git-history-options-title">Graph options</h2></div>
+            <fieldset>
+                <legend>Branch filter</legend>
+                <label for="git-history-branches">Branches (no selection means all unless a pattern is set)</label>
+                <select id="git-history-branches" multiple size="5"></select>
+                <label for="git-history-pattern">Branch globs (one per line)</label>
+                <textarea id="git-history-pattern" rows="2" maxlength="256" placeholder="feature/*"></textarea>
+            </fieldset>
+            <fieldset id="git-history-display"><legend>Graph display and column widths</legend></fieldset>
+            <div class="dialog-actions">
+                <button value="cancel" class="quiet" formnovalidate>Cancel</button>
+                <button value="apply" class="primary">Apply</button>
+            </div>
+        </form>
+    </dialog>
     <div id="git-branch-menu" popover="auto" role="group" aria-label="Git graph actions"></div>
     <dialog id="git-branch-dialog" class="neutral-dialog surface-reveal" closedby="any" aria-labelledby="git-branch-heading" aria-describedby="git-branch-target">
         <p id="git-branch-warning" class="eyebrow" hidden>

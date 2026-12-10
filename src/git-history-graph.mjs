@@ -1,3 +1,5 @@
+import { historyDisplay } from './git-history-display.mjs';
+
 const ROW_HEIGHT = 24;
 const ROW_CENTER = ROW_HEIGHT / 2;
 const LANE_WIDTH = 16;
@@ -23,6 +25,7 @@ export function mountGraph(container, { detail, onSelect = () => {}, onSelectWor
     let headOid;
     let headBranch;
     let detailId;
+    let display = historyDisplay();
     const namespace = 'http://www.w3.org/2000/svg';
     const svg = document.createElementNS(namespace, 'svg');
     const canvas = document.createElement('div');
@@ -111,7 +114,8 @@ export function mountGraph(container, { detail, onSelect = () => {}, onSelectWor
         canvas.style.setProperty('--git-graph-width', `${graphWidth}px`);
         canvas.style.setProperty('--git-history-label-inset', `${labelInset}px`);
         canvas.style.height = `${(rows.length + offset) * ROW_HEIGHT + gap}px`;
-        canvas.style.minWidth = `${graphWidth + ROW_LABEL_WIDTH}px`;
+        const extraWidth = Object.values(display.columns).reduce((total, column) => total + (column.visible ? column.width : 0), 0);
+        canvas.style.minWidth = `${graphWidth + ROW_LABEL_WIDTH - 72 + extraWidth}px`;
         svg.setAttribute('width', String(graphWidth));
         svg.setAttribute('height', String((rows.length + offset) * ROW_HEIGHT + gap));
         const rowHost = detail ? options : canvas;
@@ -263,10 +267,15 @@ export function mountGraph(container, { detail, onSelect = () => {}, onSelectWor
                 row.append(badge);
             }
             row.append(subject);
-            const hash = document.createElement('span');
-            hash.className = 'git-history-hash';
-            hash.textContent = commit.id.slice(0, 8);
-            row.append(hash);
+            for (const [key, value] of Object.entries({ date: commit.date?.slice(0, 10), author: commit.author, hash: commit.id.slice(0, 8) })) {
+                const { visible, width } = display.columns[key];
+                if (!visible) continue;
+                const column = document.createElement('span');
+                column.className = `git-history-column git-history-${key}`;
+                column.style.setProperty('--column-width', `${width}px`);
+                column.textContent = value ?? '';
+                row.append(column);
+            }
             row.setAttribute('role', 'option');
             const labels = badgeLabels.get(commit.id) ?? '';
             row.setAttribute('aria-label', `${commit.subject || '(no subject)'} (${commit.id})${labels ? `; ${labels}` : ''}`);
@@ -442,13 +451,19 @@ export function mountGraph(container, { detail, onSelect = () => {}, onSelectWor
 
     const graph = {
         update: applyUpdate,
+        setDisplay(value) {
+            display = value;
+            canvas.toggleAttribute('data-hide-lines', !display.lines);
+            render();
+        },
+        *commits() { yield* rows; },
         showDetail(id) {
             if (!detail || id === detailId) return;
             detailId = id;
             detail.hidden = !id;
             render();
         },
-        focusSelection({ revealDetail = false } = {}) {
+        revealSelection({ revealDetail = false } = {}) {
             if (!workingSelected && rows[selected]) {
                 const { offset, y } = geometry();
                 const top = y((selected + offset) * ROW_HEIGHT);
@@ -459,6 +474,9 @@ export function mountGraph(container, { detail, onSelect = () => {}, onSelectWor
                 }
                 render(true);
             }
+        },
+        focusSelection(optionsForReveal) {
+            graph.revealSelection(optionsForReveal);
             (options.querySelector('[aria-selected="true"]') ?? options).focus();
         },
         append(commits) {

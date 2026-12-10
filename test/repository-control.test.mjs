@@ -1708,6 +1708,39 @@ test('history excludes internal agent checkpoint refs and commits', async t => {
     assert.equal(history.version, before.version);
 });
 
+test('filtered history walks selected branch ancestry and binds continuations to their scope', async t => {
+    const { git, request, live, token } = await repositoryFixture(t);
+    await git('commit', '--allow-empty', '-qm', 'Common ancestor');
+    const base = await git('rev-parse', 'HEAD');
+    await git('branch', 'feature/topic');
+    await git('commit', '--allow-empty', '-qm', 'Main only');
+    await git('checkout', 'feature/topic');
+    await git('commit', '--allow-empty', '-qm', 'Feature subject', '-m', 'Find this in the body.');
+    const tip = await git('rev-parse', 'HEAD');
+    await git('checkout', 'main');
+    for (const filter of [{ branch: 'refs/heads/feature/topic' }, { pattern: 'missing*\nfeature/*' }]) {
+        const page = await request(`repository/history?${new URLSearchParams(filter)}`);
+        assert.deepEqual(page.commits.map(commit => commit.id), [tip, base]);
+        assert.match(page.commits[0].message, /Find this in the body/);
+        const response = await fetch(new URL(`api/repository/history?version=${page.version}`, live.url),
+            { headers: { 'X-Workbench-Token': token } });
+        assert.equal(response.ok, false);
+    }
+    const empty = await request('repository/history?pattern=missing*');
+    assert.deepEqual(empty.commits, []);
+});
+
+test('oversized commit messages do not block history pagination', async t => {
+    const { root, git, request } = await repositoryFixture(t);
+    const message = path.join(root, '.git', 'large-message');
+    await writeFile(message, `Large message\n\n${'a'.repeat(8 * 1024 * 1024)}\n`);
+    await git('commit', '--allow-empty', '-q', '-F', message);
+    const history = await request('repository/history');
+    assert.equal(history.commits[0].subject, 'Large message');
+    assert.equal(history.messagesOmitted, true);
+    assert.equal(history.commits[0].message, undefined);
+});
+
 test('history exposes configured upstreams and invalidates on tracking changes', async t => {
     const { git, request, live, token } = await repositoryFixture(t);
     await git('commit', '--allow-empty', '-qm', 'Commit');

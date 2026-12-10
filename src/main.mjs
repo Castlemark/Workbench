@@ -386,7 +386,16 @@ async function prepareProject(repository, server) {
         },
         save: open => updatePrefs(prefs => ({
             ...prefs, gitPanelOpen: { ...prefs.gitPanelOpen, [repositoryKey]: open }
-        }))
+        })),
+        async loadGraph(commonDirectory) {
+            await pendingPrefs;
+            const key = createHash('sha256').update(commonDirectory).digest('hex');
+            return (await readPrefs()).gitHistoryDisplay?.[key];
+        },
+        saveGraph(commonDirectory, display) {
+            const key = createHash('sha256').update(commonDirectory).digest('hex');
+            return updatePrefs(prefs => ({ ...prefs, gitHistoryDisplay: { ...prefs.gitHistoryDisplay, [key]: display } }));
+        }
     };
     return { board, hub, dispose, workflowSelection, gitPanelVisibility };
 }
