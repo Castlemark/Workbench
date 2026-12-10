@@ -65,7 +65,11 @@ export async function planTagPush(root, ref, remotes, checkLease, removing) {
         const expected = checkLease ? await observe(root, await pinnedRemote(root, remote, url), ref)
             .catch(() => requireValue(false, `Could not verify ${ref} on ${remote}. Check connectivity and Git credentials.`)) : undefined;
         if (removing) requireValue(expected, `Tag ${ref} does not exist on ${remote}.`);
-        destinations.push({ remote, ref, destination: fingerprint(url), expected });
+        // Do not echo credentials, query parameters, or custom transport commands.
+        const endpoint = /^[a-z][a-z\d+.-]*::/i.test(url) ? 'configured custom transport'
+            : url.replace(/^([a-z][a-z\d+.-]*:\/\/)[^/]*@/i, '$1')
+                .replace(/^[^/@:\\]+@(?=[^/]+:)/, '').split(/[?#]/, 1)[0];
+        destinations.push({ remote, ref, destination: fingerprint(url), expected, endpoint });
     }
     return destinations;
 }

@@ -21,11 +21,11 @@ export async function planTag(input, { checkout, refs, activeOperation, pushOpti
         requireValue(message === undefined || typeof message === 'string' && message.trim()
             && message.length <= 12000 && !message.includes('\0'), 'Enter a nonempty annotation of at most 12,000 characters.');
         requireValue((await runGit(checkout, ['cat-file', '-t', target])).trim() === 'commit', 'Select a commit.');
-        return { args: ['tag', ...(message === undefined ? [] : ['-a', '-m', message]), '--', name, target] };
+        return { args: ['tag', ...(message === undefined ? ['--no-sign'] : ['-a', '-m', message]), '--', name, target] };
     }
     const ref = refs.find(ref => ref.name === input.target && ref.name.startsWith(tags) && !ref.symbolicTarget);
     requireValue(ref, 'Select a current tag.');
-    const oid = (await runGit(checkout, ['rev-parse', '--verify', ref.name])).trim();
+    const oid = ref.oid;
     if (input.action !== 'delete-tag') {
         const removing = input.action === 'delete-remote-tag';
         const { remotes, force = false } = input;
@@ -34,7 +34,7 @@ export async function planTag(input, { checkout, refs, activeOperation, pushOpti
         'Select one to sixteen configured remotes without duplicates.');
         const destinations = await planTagPush(checkout, ref.name, remotes, removing || force, removing);
         const confirmation = removing || force ? `${checkout}\n${removing ? 'Delete remote tag' : 'Replace remote tag if different'} ${ref.name} (${oid})?\n`
-            + destinations.map(({ remote, expected }) => `${remote}: ${ref.name} (expected: ${expected || 'tag must not exist'})`).join('\n')
+            + destinations.map(({ remote, expected, endpoint }) => `${remote}: ${ref.name} at ${endpoint} (expected: ${expected || 'tag must not exist'})`).join('\n')
             + (removing ? '\nThe local tag is kept.' : '\nThis can change which revision a release tag names.') : undefined;
         return { push: { target: ref.name, oid: removing ? '' : oid, destinations, tag: true, removing }, confirmation };
     }

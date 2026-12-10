@@ -12,6 +12,7 @@ const branchActions = {
     'delete-tag': 'Delete local tag',
     'push-tag': 'Push tag',
     'delete-remote-tag': 'Delete remote tag',
+    archive: 'Save Git archive',
     merge: 'Merge',
     'cherry-pick': 'Cherry-pick',
     revert: 'Revert',

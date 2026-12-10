@@ -90,6 +90,10 @@ export async function createGitPanelFixture(desktopWindow, { width = 1400, heigh
             fixture.openedFiles.push(input.path);
             return path.join(root, input.path);
         },
+        saveRepositoryArchive: async (input, choose) => {
+            fixture.archiveInput = input;
+            return { saved: Boolean(await choose('fixture.zip')) };
+        },
         getState: async () => ({
             revision: 1,
             items: [],
@@ -166,6 +170,7 @@ export async function createGitPanelFixture(desktopWindow, { width = 1400, heigh
             {
                 desktopWindow,
                 openPath: async () => fixture.openError ?? '',
+                chooseArchive: async () => fixture.archiveDestination,
                 motionPreference: { load: async () => 'reduce' },
                 checkSetup: async () => ({ ready: true, authenticated: true, missingSkills: [] })
             }

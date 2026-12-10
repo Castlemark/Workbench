@@ -28,6 +28,32 @@ export async function runBranchManagement(desktopWindow) {
         assert.ok(await fixture.evaluate(`document.querySelector('#git-branch-dialog').open
             && document.querySelector('#git-branch-target').textContent.includes('refs/tags/release')`));
         await fixture.evaluate(`document.querySelector('#git-branch-cancel').click()`);
+        await fixture.evaluate(`document.querySelector('[data-git-ref="refs/tags/release"]').dispatchEvent(
+            new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 200, clientY: 200 }));
+            document.querySelector('#git-branch-menu [data-branch-action="archive"]').click();
+            document.querySelector('#git-branch-submit').click()`);
+        await fixture.until(`!document.querySelector('#git-branch-submit').disabled
+            && document.querySelector('#git-branch-confirmation').hidden`);
+        assert.equal(fixture.archiveInput.target, 'refs/tags/release');
+        fixture.archiveDestination = 'fixture.zip';
+        await fixture.evaluate(`document.querySelector('#git-branch-submit').click()`);
+        await fixture.until(`document.querySelector('#git-branch-confirmation').textContent === 'ZIP archive saved.'`);
+        await fixture.evaluate(`document.querySelector('#git-branch-cancel').click()`);
+        fixture.preparedResponse = { confirmation: 'Delete local refs/tags/release?' };
+        await fixture.evaluate(`document.querySelector('[data-git-ref="refs/tags/release"]').dispatchEvent(
+            new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 200, clientY: 200 }));
+            document.querySelector('#git-branch-menu [data-branch-action="delete-tag"]').click();
+            document.querySelector('#git-branch-submit').click()`);
+        await fixture.until(`!document.querySelector('#git-branch-confirm').hidden`);
+        assert.equal(fixture.executedAction, undefined);
+        await fixture.evaluate(`document.querySelector('#git-branch-confirm').click()`);
+        await fixture.until(`!document.querySelector('#git-branch-dialog').open
+            && document.querySelector('#git-operation-status').textContent.includes('Running')`);
+        assert.equal(fixture.preparedAction.target, 'refs/tags/release');
+        assert.equal(fixture.executedAction.confirmation, fixture.preparedResponse.confirmation);
+        fixture.completeAction();
+        await fixture.until(`document.querySelector('#git-operation-status').textContent.includes('succeeded')`);
+        fixture.preparedResponse = undefined;
         assert.ok(await fixture.evaluate(`document.querySelector('#git-unstage-all')
             && !document.querySelector('[data-git-pending]:not([data-path])')`),
         'Changes keeps Unstage All without bulk reset or clean buttons');

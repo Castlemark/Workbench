@@ -1,4 +1,4 @@
-import { link, lstat, mkdir, mkdtemp, open, readFile, readlink, realpath, rm, rmdir, stat } from 'node:fs/promises';
+import { copyFile, link, lstat, mkdir, mkdtemp, open, readFile, readlink, realpath, rm, rmdir, stat } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
 import os from 'node:os';
@@ -510,14 +510,15 @@ export function createRepositoryControl(projectRoot, reportError) {
             await assertUnchanged(listing, 'Repository changed while preparing to open the file. Refresh and retry.');
             return requested;
         },
-        async archive(input, chooseDestination) {
+        async archive(input, chooseDestination, assertActive) {
             requireValue(input && Object.keys(input).every(key => ['version', 'target'].includes(key)), 'Select a repository ref to archive.');
             const current = await control.snapshot();
             requireValue(current.state === 'available' && current.version === input.version, 'Repository changed. Refresh and retry.', 'STALE_REPOSITORY');
             const ref = current.refs.find(ref => ref.name === input.target && !ref.symbolicTarget
                 && /^refs\/(heads|remotes|tags)\//.test(ref.name));
             requireValue(ref, 'Select a branch or tag to archive.');
-            const oid = (await runGit(current.checkout, ['rev-parse', '--verify', `${ref.name}^{commit}`])).trim();
+            const oid = (await runGit(current.checkout, ['rev-parse', '--verify', `${ref.oid}^{commit}`])
+                .catch(() => requireValue(false, 'Select a branch or tag that points to a commit.'))).trim();
             const name = ref.name.split('/').at(-1).replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 100);
             const selected = await chooseDestination(`archive-${name}.zip`);
             if (!selected) return { saved: false };
@@ -528,20 +529,41 @@ export function createRepositoryControl(projectRoot, reportError) {
                 const relative = path.relative(root, destination);
                 requireValue(path.isAbsolute(relative) || relative.startsWith(`..${path.sep}`), 'Save the archive outside the checkout and Git directory.');
             }
-            await assertUnchanged(current, 'Repository changed while choosing a destination. Refresh and retry.');
-            const temp = await mkdtemp(path.join(parent, '.workbench-archive-'));
+            const lease = await acquireGitOperation(current.checkout);
+            let record, temp;
             try {
+                await assertUnchanged(current, 'Repository changed while choosing a destination. Refresh and retry.');
+                assertActive();
+                record = { id: randomUUID(), action: 'archive', target: ref.name, state: 'running', message: 'Creating ZIP archive…' };
+                operations.set(current.checkout, record);
+                temp = await mkdtemp(path.join(parent, '.workbench-archive-'));
                 const output = path.join(temp, 'archive.zip');
                 await runGit(current.checkout, ['archive', '--format=zip', `--output=${output}`, oid], undefined, 120000,
                     { env: { GIT_NO_LAZY_FETCH: '1' } }).catch(() => requireValue(false, 'Git could not create the ZIP archive. Check disk space and Git permissions.'));
-                await link(output, destination).catch(error => {
+                await assertUnchanged(current, 'Repository changed while generating the ZIP archive. Refresh and retry.');
+                await link(output, destination).catch(async error => {
+                    if (!['EPERM', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS', 'EXDEV'].includes(error.code)) throw error;
+                    await copyFile(output, destination, constants.COPYFILE_EXCL);
+                }).catch(error => {
                     requireValue(false, error.code === 'EEXIST' ? 'The archive destination already exists. Choose a different filename.'
-                        : 'Could not save the archive. Choose a writable destination that supports hard links.');
+                        : 'Could not save the archive. Check disk space and destination permissions.');
                 });
+                Object.assign(record, { state: 'succeeded', message: 'ZIP archive saved.' });
                 return { saved: true };
+            } catch (error) {
+                if (record) Object.assign(record, { state: 'failed', message: error.code === 'INVALID_INPUT' || error.code === 'STALE_REPOSITORY'
+                    ? error.message : 'Could not write the ZIP archive. Check the destination and try again.' });
+                throw error;
             } finally {
-                await rm(path.join(temp, 'archive.zip'), { force: true });
-                await rmdir(temp);
+                lease.release();
+                if (temp) {
+                    try {
+                        await rm(path.join(temp, 'archive.zip'), { force: true });
+                        await rmdir(temp);
+                    } catch (error) {
+                        reportError?.(new Error('Could not clean up the temporary Git archive.', { cause: error }));
+                    }
+                }
             }
         },
         async prepare(input) {
@@ -597,9 +619,8 @@ export function createRepositoryControl(projectRoot, reportError) {
                 : branchAction ? await planBranchAction(input, current, revisionId)
                 : pendingAction ? await planPending(input, current, paths) : push ? await planPush(input, current)
                 : remoteAction ? planRemoteFetch(current) : branchNetwork ? await planBranchNetwork(input, current) : undefined;
-            if (pendingAction || push || remoteAction || branchNetwork) await assertUnchanged(current, 'Repository changed while preparing the action. Refresh and retry.');
+            if (plan) await assertUnchanged(current, 'Repository changed while preparing the action. Refresh and retry.');
             if (input.action === 'rebase-preview') {
-                await assertUnchanged(current, 'Repository changed while reading the rebase plan. Refresh and retry.');
                 return { commits: plan.commits };
             }
             const id = randomUUID();

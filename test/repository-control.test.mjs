@@ -145,17 +145,23 @@ test('annotated tag creation honors configured SSH signing', async t => {
     }));
     assert.equal(result.operation.state, 'succeeded', result.operation.message);
     assert.match(await git('cat-file', 'tag', 'refs/tags/signed'), /Signed release\r?\n-----BEGIN SSH SIGNATURE-----/);
+    const lightweight = await branchResult(request, await request('repository/prepare', {
+        action: 'create-tag', version: (await request()).version, target, name: 'lightweight'
+    }));
+    assert.equal(lightweight.operation.state, 'succeeded', lightweight.operation.message);
+    assert.equal(await git('cat-file', '-t', 'refs/tags/lightweight'), 'commit');
 });
 
 test('archive saves the selected revision as a ZIP without overwriting a file', async t => {
     const folder = await mkdtemp(path.join(os.tmpdir(), 'workbench-archive-'));
     t.after(() => rm(folder, { recursive: true, force: true }));
-    const destination = path.join(folder, 'release.zip');
+    let destination = path.join(folder, 'release.zip');
     const { root, git, request, reject } = await repositoryFixture(t, { chooseArchive: async () => destination });
     await writeFile(path.join(root, 'release.txt'), 'committed contents\n');
     await git('add', 'release.txt');
     await git('commit', '-qm', 'release');
-    await git('tag', 'release');
+    await git('tag', '-a', '-m', 'Release notes', 'release');
+    await git('update-ref', 'refs/remotes/origin/release', 'HEAD');
     await writeFile(path.join(root, 'release.txt'), 'uncommitted contents\n');
     const input = { target: 'refs/tags/release', version: (await request()).version };
     assert.equal((await request('repository/archive', input)).saved, true);
@@ -166,6 +172,13 @@ test('archive saves the selected revision as a ZIP without overwriting a file', 
     assert.deepEqual(bytes, expected.stdout);
     await reject('repository/archive', input, /already exists/i);
     assert.deepEqual(await readFile(destination), bytes);
+    assert.equal((await request()).operation.state, 'failed');
+    assert.match((await request()).operation.message, /already exists/i);
+    for (const [target, file] of [['refs/heads/main', 'local.zip'], ['refs/remotes/origin/release', 'remote.zip']]) {
+        destination = path.join(folder, file);
+        assert.equal((await request('repository/archive', { ...input, target })).saved, true);
+        assert.deepEqual(await readFile(destination), bytes);
+    }
 });
 
 test('fetch into a local branch guards non-fast-forwards, confirmations and linked worktrees', async t => {

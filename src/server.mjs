@@ -567,7 +567,7 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
                         const destination = await chooseArchive(suggested);
                         assertActive();
                         return destination;
-                    });
+                    }, assertActive);
                 }),
                 '/api/repository/prepare': jsonRoute(async input => {
                     const prepared = await board.prepareRepositoryAction(input);
