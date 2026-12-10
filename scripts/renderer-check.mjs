@@ -4343,6 +4343,13 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
         return [tickets.open, graph.querySelectorAll('.ticket-graph-node').length, Boolean(edge),
             ${firstTicket}.dataset.state];
     })()`), [true, 10, true, 'ready'], 'Implementation opens the dependency graph with every ticket');
+    await contents.executeJavaScript(`(${firstTicket}).querySelector('a').dispatchEvent(
+        new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }))`);
+    await until(`document.querySelector('#document-preview:popover-open article')?.textContent.includes('Preview contents')`);
+    assert.equal(await contents.executeJavaScript(`Boolean(document.querySelector('#subagent-preview:popover-open'))`), false);
+    await contents.executeJavaScript(`(${firstTicket}).querySelector('a').dispatchEvent(
+        new PointerEvent('pointerout', { bubbles: true, pointerType: 'mouse' }))`);
+    await until(`!document.querySelector('#document-preview:popover-open')`);
     const arrowGeometry = await contents.executeJavaScript(`(async () => {
         const { createTicketGraph } = await import('/graph.mjs');
         const tickets = document.querySelector('#chat-tickets');
@@ -4354,8 +4361,9 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
         document.documentElement.dataset.motionPreference = 'reduce';
         try {
             const blockers = [[], [1], [1, 2], [2], [1], [2, 3, 4, 5]];
+            const titles = ['01: Ticket', '#2 Ticket', 'Ticket', '40: Not ticket four', '5-day plan', 'Ticket'];
             const fixtureTickets = blockers.map((blockedBy, index) => ({
-                source: String(index + 1), number: index + 1, title: 'Ticket', status: 'ready', blockedBy
+                source: String(index + 1), number: index + 1, title: titles[index], status: 'ready', blockedBy
             }));
             const paint = createTicketGraph(panel, () => {});
             paint(fixtureTickets);
@@ -4410,7 +4418,8 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
             const cleared = [graph.classList.contains('has-ticket-highlight'), highlighted()];
             node('3').dispatchEvent(new PointerEvent('pointerenter', { pointerType: 'touch' }));
             const touch = graph.classList.contains('has-ticket-highlight');
-            return { crossing: null, visibleCrossings: [...visibleCrossings], straight, shortShafts,
+            const labels = fixtureTickets.map(ticket => node(ticket.source).querySelector('a').textContent);
+            return { labels, crossing: null, visibleCrossings: [...visibleCrossings], straight, shortShafts,
                 focused, hovered, faded, reducedMotion, restored, updated, cleared, touch };
         } finally {
             if (previousMotion === undefined) delete document.documentElement.dataset.motionPreference;
@@ -4418,6 +4427,8 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
             panel.remove();
         }
     })()`);
+    assert.deepEqual(arrowGeometry.labels, ['#01 Ticket', '#02 Ticket', '#03 Ticket',
+        '#04 40: Not ticket four', '#05 5-day plan', '#06 Ticket']);
     assert.equal(arrowGeometry.crossing, null, 'Rendered ticket connectors do not pass behind unrelated cards');
     assert.deepEqual(arrowGeometry.visibleCrossings, [], 'Rendered ticket connectors do not cross in the Wayfinder graph');
     assert.deepEqual(arrowGeometry.straight, [true, true], 'Aligned ticket connectors use straight lanes');
@@ -4468,7 +4479,7 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
     })()`);
     assert.ok(graphSizes.compact.chat < graphSizes.normal.chat, 'The fixture measures two different chat heights');
     for (const { chat, section, sendReachable } of Object.values(graphSizes)) {
-        assert.ok(Math.abs(section * 2 - chat) <= 1, `The ${section}px Tickets section occupies half the ${chat}px chat`);
+        assert.ok(Math.abs(section - chat / 3) <= 1, `The ${section}px Tickets section occupies one-third of the ${chat}px chat`);
         assert.ok(sendReachable, `The send button is reachable in the ${chat}px chat`);
     }
     assert.ok(graphSizes.compact.scrolls, 'The graph still scrolls when the tickets do not fit');
@@ -4491,7 +4502,7 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
                 viewport: viewport.clientHeight,
                 content: graph.offsetHeight,
                 scrolls: viewport.scrollHeight > viewport.clientHeight,
-                belowCap: panel.offsetHeight * 2 < panel.closest('dialog').clientHeight,
+                belowCap: panel.offsetHeight < panel.closest('dialog').clientHeight / 3,
                 insets: [node.offsetTop, graph.offsetHeight - node.offsetTop - node.offsetHeight],
                 mask: getComputedStyle(viewport).maskImage,
                 frame: [parseFloat(frame.borderRightWidth) > 0, frame.maskImage, frame.overflow]

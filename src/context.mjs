@@ -1,6 +1,6 @@
 import { documentLink } from './graph.mjs';
 import { renderNotes } from './markdown.mjs';
-import { blockerText, evidenceFields, handoffPrompt, ticketGroups, ticketLabel, workTimeline, workflowProgress } from './insights.mjs';
+import { blockerText, evidenceFields, handoffPrompt, ticketGroups, ticketLabel, ticketNumberPrefix, workTimeline, workflowProgress } from './insights.mjs';
 import { hideTip, showTip } from './tooltip.mjs';
 
 const panelStates = new Map();
@@ -58,7 +58,7 @@ function progressSegment(status, tip) {
 
 function ticketTip(stage, { ticket, status, waitingOn }) {
     const title = ticket.title ?? 'Untitled ticket';
-    const numbered = !Number.isInteger(ticket.number) || new RegExp(`^#?0*${ticket.number}\\b`).test(title);
+    const numbered = !Number.isInteger(ticket.number) || ticketNumberPrefix(title, ticket.number);
     const label = numbered ? '' : `${ticketLabel(ticket.number)} `;
     const state = waitingOn.length ? `waiting on ${waitingOn.map(ticketLabel).join(', ')}` : segmentLabels[status];
     return `${stage.title} · ${label}${title}: ${state}`;

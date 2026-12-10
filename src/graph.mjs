@@ -1,5 +1,5 @@
 import { hasStepDelivery } from './step-state.mjs';
-import { blockerText, isDoneStatus, readyWayfinderTickets, ticketLabel, ticketStatuses, wayfinderFinishBlocker, workflowDisplayName } from './insights.mjs';
+import { blockerText, isDoneStatus, readyWayfinderTickets, ticketLabel, ticketNumberPrefix, ticketStatuses, wayfinderFinishBlocker, workflowDisplayName } from './insights.mjs';
 import { documentHref } from './markdown.mjs';
 import { createMotionVisibilityObserver, foldTiming, motionAllowed } from './motion.mjs';
 import { height, rowGap, arrowheadRefX, arrowheadTipX, route, routeAroundCards, routeIntersectsBox } from './graph-routing.mjs';
@@ -589,7 +589,6 @@ export function createTicketGraph(panel, attachPreview, openSession) {
                 node.dataset.ticketSource = source;
                 Object.assign(node.style, { left: `${point.x}px`, top: `${point.y}px`, width: `${point.width}px` });
                 const link = documentLink(ticket);
-                link.dataset.noDocumentPreview = '';
                 const status = document.createElement('small');
                 status.className = 'ticket-state';
                 const worktree = document.createElement('small');
@@ -620,7 +619,7 @@ export function createTicketGraph(panel, attachPreview, openSession) {
                     focused = undefined;
                     highlight(hovered);
                 });
-                attachPreview(source, node);
+                attachPreview(source, status);
                 nodes.set(source, { node, link, status, worktree, sessionButton });
             }
             frame = document.createElement('div');
@@ -647,7 +646,10 @@ export function createTicketGraph(panel, attachPreview, openSession) {
                     entry.stateAnimation = node.animate([{ opacity: .55 }, { opacity: 1 }], foldTiming(node));
                 }
             }
-            const title = `${Number.isInteger(ticket.number) ? `${ticketLabel(ticket.number)} ` : ''}${ticket.title}`;
+            const prefix = ticketNumberPrefix(ticket.title, ticket.number);
+            const title = Number.isInteger(ticket.number)
+                ? [ticketLabel(ticket.number), ticket.title.slice(prefix.length)].filter(Boolean).join(' ')
+                : ticket.title;
             if (link.title !== title) link.textContent = link.title = title;
             status.title = presentation.description;
             status.setAttribute('aria-label', presentation.label === presentation.description

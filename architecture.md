@@ -850,8 +850,11 @@ reader's anchor separately.
 - The chat ticket graph shares the dashboard graph's node styles, connectors,
   and viewport. Tracker dependencies determine its layout; dashboard
   refreshes update ticket status and worktree text without replacing nodes.
-  Subagent previews use explicit ticket paths from dispatch events in that
-  chat, not inferred matches against assignment prose.
+  The expanded Tickets section uses at most one-third of the chat's height.
+  Short graphs fit their content; taller graphs scroll inside the section.
+  Ticket links preview their source document. The status can preview a matching
+  subagent using explicit ticket paths from dispatch events in that chat,
+  not inferred matches against assignment prose.
 - Long folded titles and plain previews ellipsize. Tool preview tooltips show
   the full preview text, even when a group abbreviates it for display.
   File-edit headers can wrap across filenames while individual filenames

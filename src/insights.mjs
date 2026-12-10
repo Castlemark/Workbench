@@ -69,6 +69,10 @@ export function ticketLabel(number) {
     return `#${String(number).padStart(2, '0')}`;
 }
 
+export function ticketNumberPrefix(title, number) {
+    return Number.isInteger(number) ? title.match(new RegExp(`^#?0*${number}(?:\\s*:\\s*|\\s+|$)`))?.[0] ?? '' : '';
+}
+
 export function ticketStatuses(tickets) {
     const byNumber = new Map(tickets.filter(ticket => Number.isInteger(ticket.number)).map(ticket => [ticket.number, ticket]));
     return tickets.map(ticket => {
