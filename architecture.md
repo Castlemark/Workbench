@@ -105,8 +105,10 @@ visibility is saved per project. Panel-local CSS tokens define geometry,
 and shared heading, surface, and action-group styles keep columns aligned.
 The outer frame never scrolls; each content region owns its scroll position.
 History tags use the shared ref badge with a blue tag icon segment and the
-unprefixed tag name. Tag actions use the shared operation flow. Remote tag deletion and
-replacement confirm an observed object ID and use an explicit lease. ZIP
+unprefixed tag name. The menu matches annotated tags by their peeled commit,
+while tag mutations use the original tag object. The menu offers details, push,
+deletion, ZIP export, and copying the tag name. Remote deletion is opt-in,
+and remote deletion and replacement use leases against observed object IDs. ZIP
 export saves a pinned commit through the host's save dialog, outside the
 checkout, and publishes the completed file without overwriting a destination.
 Add Tag defaults to Annotated with an optional message. Push is off by

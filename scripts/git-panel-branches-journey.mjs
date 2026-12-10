@@ -20,7 +20,13 @@ export async function runBranchManagement(desktopWindow) {
         const refs = [{ name: 'refs/heads/main', oid: head }, { name: untracked, oid: older },
             { name: local, oid: older, upstream: remote, upstreamRemote: 'origin' }, { name: remote, oid: older },
             { name: 'refs/tags/release', oid: older }];
-        fixture.response = { ...fixture.response, head: { kind: 'branch', branch: 'main', oid: head }, refs, stashes: [stash] };
+        fixture.historyRefs = () => fixture.response.refs.map(ref => ref.peeled ? { ...ref, oid: ref.peeled } : ref);
+        fixture.response = { ...fixture.response, head: { kind: 'branch', branch: 'main', oid: head },
+            refs: refs.map(ref => ref.name === 'refs/tags/release' ? { ...ref, oid: 'd'.repeat(40), peeled: older } : ref),
+            pushOptions: { remotes: ['origin'], upstreams: [] },
+            stashes: [stash] };
+        fixture.revisionRefs = [{ name: 'refs/tags/release', tag: { tagger: 'Fixture Tagger',
+            email: 'fixture@example.test', date: '2026-01-01', message: 'Release notes', oid: 'd'.repeat(40) } }];
         await fixture.openPanel();
         await fixture.until(`document.querySelector('[data-git-ref="refs/tags/release"]')`);
         assert.ok(await fixture.evaluate(`(() => {
@@ -31,11 +37,36 @@ export async function runBranchManagement(desktopWindow) {
         })()`));
         await fixture.evaluate(`document.querySelector('[data-git-ref="refs/tags/release"]').dispatchEvent(
             new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 200, clientY: 200 }))`);
-        assert.ok(await fixture.evaluate(`document.querySelector('#git-branch-menu [data-branch-action="archive"]')
-            && document.querySelector('#git-branch-menu [data-branch-action="delete-tag"]')`));
+        assert.equal(await fixture.evaluate(`document.querySelector('#git-branch-menu').matches(':popover-open')`), true,
+            'Right-clicking an annotated tag opens its menu');
+        assert.deepEqual(await fixture.evaluate(`[...document.querySelectorAll('#git-branch-menu button')].map(button => button.textContent)`),
+            ['View Details', 'Delete Tag…', 'Push Tag…', 'Create Archive', 'Copy Tag Name to Clipboard']);
+        await fixture.evaluate(`document.querySelector('[data-branch-action="tag-details"]').click()`);
+        await fixture.until(`document.querySelector('#git-branch-confirmation').textContent.includes('Release notes')`);
+        assert.match(await fixture.evaluate(`document.querySelector('#git-branch-confirmation').textContent`), /Object: d{40}\nCommit: b{40}\nTagger: Fixture Tagger/);
+        await fixture.evaluate(`document.querySelector('#git-branch-cancel').click()`);
+        const openTagMenu = () => fixture.evaluate(`document.querySelector('[data-git-ref="refs/tags/release"] svg').dispatchEvent(
+            new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 200, clientY: 200 }))`);
+        await fixture.evaluate(`Object.defineProperty(navigator.clipboard, 'writeText', { configurable: true,
+            value: async text => { window.copiedTag = text; } })`);
+        await openTagMenu();
+        await fixture.evaluate(`document.querySelector('[data-branch-action="copy-tag"]').click()`);
+        assert.equal(await fixture.evaluate('window.copiedTag'), 'release');
+        await fixture.evaluate(`delete navigator.clipboard.writeText`);
+        await openTagMenu();
+        fixture.preparedResponse = { confirmation: 'Push tag release to origin?' };
+        await fixture.evaluate(`document.querySelector('[data-branch-action="push-tag"]').click();
+            document.querySelector('#git-branch-submit').click()`);
+        await fixture.until(`!document.querySelector('#git-branch-confirm').hidden`);
+        assert.equal(await fixture.evaluate(`document.querySelector('#git-branch-confirm').textContent`), 'Yes, push');
+        assert.deepEqual(fixture.preparedAction.remotes, ['origin']);
+        await fixture.evaluate(`document.querySelector('#git-branch-cancel').click()`);
+        await fixture.until(`!document.querySelector('#git-refresh').disabled`);
+        await openTagMenu();
         await fixture.evaluate(`document.querySelector('#git-branch-menu [data-branch-action="delete-tag"]').click()`);
-        assert.ok(await fixture.evaluate(`document.querySelector('#git-branch-dialog').open
-            && document.querySelector('#git-branch-target').textContent.includes('refs/tags/release')`));
+        assert.equal(await fixture.evaluate(`document.querySelector('#git-branch-heading').textContent`),
+            'Are you sure you want to delete the tag release?');
+        assert.equal(await fixture.evaluate(`document.querySelector('#git-branch-delete-tag-remote').checked`), false);
         await fixture.evaluate(`document.querySelector('#git-branch-cancel').click()`);
         await fixture.evaluate(`document.querySelector('[data-git-ref="refs/tags/release"]').dispatchEvent(
             new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 200, clientY: 200 }));
@@ -52,8 +83,11 @@ export async function runBranchManagement(desktopWindow) {
         await fixture.evaluate(`document.querySelector('[data-git-ref="refs/tags/release"]').dispatchEvent(
             new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 200, clientY: 200 }));
             document.querySelector('#git-branch-menu [data-branch-action="delete-tag"]').click();
+            document.querySelector('#git-branch-delete-tag-remote').click();
             document.querySelector('#git-branch-submit').click()`);
         await fixture.until(`!document.querySelector('#git-branch-confirm').hidden`);
+        assert.equal(await fixture.evaluate(`document.querySelector('#git-branch-confirm').textContent`), 'Yes, delete');
+        assert.deepEqual(fixture.preparedAction.remotes, ['origin']);
         assert.equal(fixture.executedAction, undefined);
         await fixture.evaluate(`document.querySelector('#git-branch-confirm').click()`);
         await fixture.until(`!document.querySelector('#git-branch-dialog').open

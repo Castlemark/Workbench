@@ -466,6 +466,11 @@ export function installGitHistory(request) {
             void copyText(field === 'hash' ? id : graph.commitSubject(id) ?? '', `commit ${field}`, copyStatus,
                 () => generation === expectedGeneration);
         },
+        copyTag(name) {
+            const expectedGeneration = generation;
+            copyStatus.textContent = '';
+            void copyText(name, 'tag name', copyStatus, () => generation === expectedGeneration);
+        },
         commitParents(id) { return graph.commitParents(id); },
         setIcons(value) {
             icons = value;

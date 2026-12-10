@@ -88,6 +88,9 @@ test('tag actions preserve annotations and require exact confirmation before del
         assert.equal(await git('rev-parse', `refs/tags/${name}^{commit}`), target);
     }
     assert.equal(await git('for-each-ref', '--format=%(contents:subject)', 'refs/tags/release'), 'Release notes');
+    const annotated = (await request()).refs.find(ref => ref.name === 'refs/tags/release');
+    assert.equal(annotated.oid, await git('rev-parse', annotated.name));
+    assert.equal(annotated.peeled, target);
     const deletion = await prepare('delete-tag', { target: 'refs/tags/release' });
     assert.match(deletion.confirmation, /refs\/tags\/release/);
     await reject('repository/execute', { preparation: deletion.id }, /Confirm/);
@@ -124,6 +127,15 @@ test('tag pushes and remote deletion use the selected remote and reject a moved 
     assert.equal((await branchResult(request, await prepare('delete-remote-tag'))).operation.state, 'succeeded');
     assert.equal(await git(`--git-dir=${bare}`, 'tag', '--list'), '');
     assert.equal(await git('tag', '--list'), 'release');
+    const push = await prepare('push-tag');
+    assert.match(push.confirmation, /Push tag.*\norigin:/);
+    await reject('repository/execute', { preparation: push.id }, /Confirm/);
+    assert.equal((await branchResult(request, push)).operation.state, 'succeeded');
+    const both = await prepare('delete-tag');
+    assert.match(both.confirmation, /Also delete from:\norigin:.*\(expected: [a-f0-9]+\)/);
+    assert.equal((await branchResult(request, both)).operation.state, 'succeeded');
+    assert.equal(await git('tag', '--list'), '');
+    assert.equal(await git(`--git-dir=${bare}`, 'tag', '--list'), '');
 });
 
 test('Add Tag creates locally by default and can push the annotated object without force', async t => {

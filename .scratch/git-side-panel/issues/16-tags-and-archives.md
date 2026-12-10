@@ -44,3 +44,9 @@ Remaining frontier: [17: Find, navigate and customize the graph](17-find-and-cus
 the message is blank. This supersedes the original blank-message and
 separate-push-only interaction above. Push to remote is optional, unchecked,
 and non-force; standalone Push Tag remains available.
+
+The tag context menu matches annotated tags by their peeled commit while
+retaining their object ID for Git operations. It offers View Details, Delete
+Tag, Push Tag, Create Archive, and Copy Tag Name to Clipboard. Delete Tag is
+local by default; selecting remote deletion adds leased deletes for the
+confirmed destinations.

@@ -5,7 +5,7 @@ import { planTagPush } from './repository-push.mjs';
 const tags = 'refs/tags/';
 export const tagFields = {
     'create-tag': ['target', 'name', 'type', 'message', 'remote'],
-    'delete-tag': ['target'],
+    'delete-tag': ['target', 'remotes'],
     'push-tag': ['target', 'remotes', 'force'],
     'delete-remote-tag': ['target', 'remotes']
 };
@@ -42,13 +42,21 @@ export async function planTag(input, { checkout, refs, activeOperation, pushOpti
             && new Set(remotes).size === remotes.length && remotes.every(remote => pushOptions.remotes.includes(remote)),
         'Select one to sixteen configured remotes without duplicates.');
         const destinations = await planTagPush(checkout, ref.name, remotes, removing || force, removing);
-        const confirmation = removing || force ? `${checkout}\n${removing ? 'Delete remote tag' : 'Replace remote tag if different'} ${ref.name} (${oid})?\n`
-            + destinations.map(({ remote, expected, endpoint }) => `${remote}: ${ref.name} at ${endpoint} (expected: ${expected || 'tag must not exist'})`).join('\n')
-            + (removing ? '\nThe local tag is kept.' : '\nThis can change which revision a release tag names.') : undefined;
+        const confirmation = `${checkout}\n${removing ? 'Delete remote tag' : force ? 'Replace remote tag if different' : 'Push tag'} ${ref.name} (${oid})?\n`
+            + destinations.map(({ remote, expected, endpoint }) => `${remote}: ${ref.name} at ${endpoint}`
+                + (removing || force ? ` (expected: ${expected || 'tag must not exist'})` : '')).join('\n')
+            + (removing ? '\nThe local tag is kept.' : force ? '\nThis can change which revision a release tag names.' : '');
         return { push: { target: ref.name, oid: removing ? '' : oid, destinations, tag: true, removing }, confirmation };
     }
+    const { remotes = [] } = input;
+    requireValue(Array.isArray(remotes) && remotes.length <= 16 && new Set(remotes).size === remotes.length
+        && remotes.every(remote => pushOptions.remotes.includes(remote)), 'Select configured remotes without duplicates.');
+    const destinations = remotes.length ? await planTagPush(checkout, ref.name, remotes, true, true) : [];
     return { args: ['update-ref', '--no-deref', '-d', ref.name, oid],
-        confirmation: `${checkout}\nDelete local tag ${ref.name} (${oid})? This does not delete remote tags.` };
+        ...(destinations.length && { deleteTagRemotely: { target: ref.name, oid: '', destinations, tag: true, removing: true } }),
+        confirmation: `${checkout}\nDelete local tag ${ref.name} (${oid})?`
+            + (destinations.length ? '\nAlso delete from:\n' + destinations.map(({ remote, endpoint, expected }) =>
+                `${remote}: ${endpoint} (expected: ${expected})`).join('\n') : ' This does not delete remote tags.') };
 }
 
 export async function readCreatedTag(checkout, { ref, commit, type }) {

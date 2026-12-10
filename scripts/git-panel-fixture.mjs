@@ -60,7 +60,7 @@ export async function createGitPanelFixture(desktopWindow, { width = 1400, heigh
             checkout: fixture.response.checkout,
             version: 'fixture-history',
             commits: fixture.historyCommits ?? [],
-            refs: fixture.response.refs,
+            refs: fixture.historyRefs?.() ?? fixture.response.refs,
             stashes: fixture.response.stashes ?? [],
             head: fixture.response.head,
             complete: true,
@@ -68,6 +68,8 @@ export async function createGitPanelFixture(desktopWindow, { width = 1400, heigh
         }),
         getRepositoryRevision: async ({ oid }) => ({
             checkout: fixture.response.checkout,
+            refs: fixture.revisionRefs ?? [],
+            stashes: [],
             commit: { id: oid, subject: 'Older commit', message: 'Older commit', parents: [],
                 author: { name: 'Fixture', email: 'fixture@example.test', date: '2026-01-01T00:00:00Z' },
                 committer: { name: 'Fixture', email: 'fixture@example.test', date: '2026-01-01T00:00:00Z' } },

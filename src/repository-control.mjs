@@ -164,7 +164,7 @@ export function createRepositoryControl(projectRoot, reportError) {
             const [details, refOutput, headAncestry] = await Promise.all([
                 annotationsOnly ? null : readRevisionDetails(current.checkout, id),
                 boundedGitText(current.checkout, ['for-each-ref', '--contains', id,
-                    '--format=%(refname)%00%(objecttype)%00%(tag)%00%(taggername)%00%(taggerdate:iso-strict)%00%(contents)%00',
+                    '--format=%(refname)%00%(objecttype)%00%(tag)%00%(taggername)%00%(taggerdate:iso-strict)%00%(contents)%00%(taggeremail:trim)%00%(objectname)%00',
                     ...(annotationsOnly ? ['refs/tags'] : ['refs/heads', 'refs/remotes', 'refs/tags'])],
                 8 * 1024 * 1024, 'Revision references'),
                 !annotationsOnly && (id === current.head.oid || (current.head.oid ? runGit(current.checkout, ['merge-base', '--is-ancestor', id, current.head.oid])
@@ -175,10 +175,10 @@ export function createRepositoryControl(projectRoot, reportError) {
             ]);
             const refFields = refOutput.split('\0');
             const refs = [];
-            for (let index = 0; index + 5 < refFields.length; index += 6) {
-                const [name, type, tagName, tagger, date, tagMessage] = refFields.slice(index, index + 6);
+            for (let index = 0; index + 7 < refFields.length; index += 8) {
+                const [name, type, tagName, tagger, date, tagMessage, email, oid] = refFields.slice(index, index + 8);
                 refs.push({ name: name.replace(/^\r?\n/, ''), ...(type === 'tag' ? {
-                    tag: { name: tagName, tagger, date, message: tagMessage }
+                    tag: { name: tagName, tagger, date, message: tagMessage, email, oid }
                 } : {}) });
             }
             const stashChanges = stashes.length ? await readStashChanges(current.checkout, id) : [];
@@ -712,6 +712,12 @@ export function createRepositoryControl(projectRoot, reportError) {
                     () => assertUnchanged(current, 'Repository changed before saving unstaged changes. Refresh and retry.'))
                 : run(args);
             void execution.then(async () => {
+                if (prepared.plan?.deleteTagRemotely) {
+                    const result = await executePush(current.checkout, prepared.plan.deleteTagRemotely, record)
+                        .catch(() => ({ state: 'uncertain', message: 'Remote deletion could not be verified.' }));
+                    Object.assign(record, { state: result.state, message: `Deleted the local tag. ${result.message}` });
+                    return;
+                }
                 if (prepared.plan?.pushCreatedTag) {
                     const { ref, destinations } = prepared.plan.pushCreatedTag;
                     let oid;
@@ -960,14 +966,14 @@ export function createRepositoryControl(projectRoot, reportError) {
             branch: branchName === '(detached)' ? null : branchName, oid: oid === '(initial)' ? null : oid };
         const [fileStatus, refStatus] = await Promise.all([
             runGit(checkout, ['status', '--porcelain=v1', '-z', '--no-renames', '--untracked-files=all']),
-            runGit(checkout, ['for-each-ref', '--format=%(objectname) %(refname) %(symref)'])
+            runGit(checkout, ['for-each-ref', '--format=%(objectname)%00%(refname)%00%(symref)%00%(*objectname)%00%(*objecttype)'])
         ]);
         const changes = fileStatus.split('\0').filter(record => record && !(record.startsWith('?? ') && record.endsWith('/'))).map(record => ({
             index: record[0], worktree: record[1], path: record.slice(3)
         }));
         const refs = refStatus.trimEnd().split(/\r?\n/).filter(Boolean).map(record => {
-            const [oid, name, symbolicTarget] = record.split(' ');
-            return { oid, name, ...(symbolicTarget && { symbolicTarget }) };
+            const [oid, name, symbolicTarget, peeled, peeledType] = record.split('\0');
+            return { oid, name, ...(symbolicTarget && { symbolicTarget }), ...(peeledType === 'commit' && { peeled }) };
         });
         const operations = [['rebase-merge', 'rebase'], ['rebase-apply/applying', 'am'], ['rebase-apply', 'rebase'],
             ['MERGE_HEAD', 'merge'], ['CHERRY_PICK_HEAD', 'cherry-pick'], ['REVERT_HEAD', 'revert']];

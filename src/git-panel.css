@@ -194,6 +194,8 @@
 }
 #git-branch-menu .picker-option { overflow-wrap: anywhere; }
 #git-branch-menu [data-copy="hash"] { border-block-start: 1px solid var(--line); }
+#git-branch-menu [data-branch-action="push-tag"] + [data-branch-action="archive"],
+#git-branch-menu [data-branch-action="delete-tag"] + [data-branch-action="archive"] { border-block-start: 1px solid var(--line); }
 #git-branch-dialog { inline-size: min(34rem, calc(100% - 2rem)); max-block-size: calc(100dvh - 2rem); overflow: auto; }
 #git-branch-dialog :is(p, label) { overflow-wrap: anywhere; }
 #git-branch-controls :is(label, input[type="text"]):not([hidden]) { display: block; margin-block: .3rem; max-inline-size: 100%; }
@@ -267,6 +269,7 @@
 }
 #git-history :is([data-git-ref], [data-git-stash]) { cursor: context-menu; }
 #git-branch-confirmation { white-space: pre-wrap; }
+#git-branch-dialog[data-action="tag-details"] #git-branch-confirmation { text-align: start; }
 #git-branch-dialog #git-branch-warning:not([hidden]) {
     display: flex; align-items: center; justify-content: center; gap: 8px;
     margin: 0 0 8px; color: var(--danger-text);
