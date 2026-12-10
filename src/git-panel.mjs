@@ -48,7 +48,9 @@ export function installGitPanel(request, { onError }) {
         saveArchive,
         hasCommit: history.hasCommit,
         copyCommit: history.copyCommit,
-        copyTag: history.copyTag,
+        copyRefName: history.copyRefName,
+        isBranchSelected: history.isBranchSelected,
+        toggleBranch: history.toggleBranch,
         readTagDetails: oid => request(`repository/revision?${new URLSearchParams({ oid, view: 'annotations' })}`),
         commitParents: history.commitParents,
         canAct: recovery => layout.isOpen && snapshot?.state === 'available' && !loading && !changes.submitting && !progress

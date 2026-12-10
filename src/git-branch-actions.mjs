@@ -1,4 +1,5 @@
-export function installBranchActions({ runAction, runHistoryAction, previewRebase, saveArchive, canAct, hasCommit, commitParents, copyCommit, copyTag, readTagDetails }) {
+export function installBranchActions({ runAction, runHistoryAction, previewRebase, saveArchive, canAct,
+    hasCommit, commitParents, copyCommit, copyRefName, isBranchSelected, toggleBranch, readTagDetails }) {
     const graph = document.querySelector('#git-history');
     const menu = document.querySelector('#git-branch-menu');
     const dialog = document.querySelector('#git-branch-dialog');
@@ -57,9 +58,10 @@ export function installBranchActions({ runAction, runHistoryAction, previewRebas
         ref.name !== `refs/heads/${snapshot.head.branch}`
         && ref.name.slice('refs/heads/'.length) !== excluded);
     const trackingDestination = target => {
-        const matches = localBranches().filter(ref => ref.upstream === target);
-        return matches.length === 1 && matches[0].name !== `refs/heads/${snapshot.head.branch}`
-            ? matches[0].name.slice('refs/heads/'.length) : undefined;
+        const matches = snapshot.pushOptions.upstreams.filter(upstream => upstream.localRef === target);
+        const branch = matches.length === 1 && localBranches().find(ref => ref.name === matches[0].target);
+        return branch && branch.name !== `refs/heads/${snapshot.head.branch}`
+            ? branch.name.slice('refs/heads/'.length) : undefined;
     };
     const destinationKey = () => JSON.stringify([snapshot?.checkout, snapshot?.head]);
     const valid = ({ action, target, oid, ref, recovery, destination, paths, tagObject }) => action === 'push'
@@ -85,27 +87,32 @@ export function installBranchActions({ runAction, runHistoryAction, previewRebas
             })));
         }
         if (!ref) return [
-            { action: 'create-branch', label: 'Create Branch…', target: oid, oid, nameLabel: 'Name:' },
             { action: 'create-tag', label: 'Add Tag…', target: oid, oid, nameLabel: 'Name:' },
-            { action: 'checkout-commit', label: 'Checkout…', target: oid, oid },
-            ...Object.entries(verbs).filter(([action]) => (!Object.hasOwn(rewriteLabels, action)
-                || snapshot.head.kind === 'branch') && (action !== 'drop-commit' || commitParents(oid).length === 1))
-                .map(([action, label]) => ({ action, target: oid, oid,
-                label: rewriteLabels[action] ?? (action === 'merge' ? 'Merge into Current Branch…' : `${label}…`) }))
+            { action: 'create-branch', label: 'Create Branch…', target: oid, oid, nameLabel: 'Name:' },
+            { action: 'checkout-commit', label: 'Checkout…', target: oid, oid, startsGroup: true },
+            { action: 'cherry-pick', label: 'Cherry Pick…', target: oid, oid },
+            { action: 'revert', label: 'Revert…', target: oid, oid },
+            ...(snapshot.head.kind === 'branch' && commitParents(oid).length === 1
+                ? [{ action: 'drop-commit', label: 'Drop…', target: oid, oid }] : []),
+            { action: 'merge', label: 'Merge into current branch…', target: oid, oid, startsGroup: true },
+            ...(snapshot.head.kind === 'branch' ? [
+                { action: 'rebase', label: 'Rebase current branch on this Commit…', target: oid, oid },
+                { action: 'reset-history', label: 'Reset current branch to this Commit…', target: oid, oid }
+            ] : [])
         ];
         const currentRef = findRef(ref, oid);
         if (!currentRef) return [];
         const local = ref.startsWith('refs/heads/');
         const current = local && ref === `refs/heads/${snapshot.head.branch}`;
         const target = { target: ref, oid, ref: true };
-        const archive = { ...target, action: 'archive', label: 'Save ZIP Archive…' };
+        const archive = { ...target, action: 'archive', label: 'Create Archive' };
         if (ref.startsWith('refs/tags/')) {
             const tag = { ...target, tagObject: currentRef.oid };
             return [
                 { ...tag, action: 'tag-details', label: 'View Details' },
                 { ...tag, action: 'delete-tag', label: 'Delete Tag…' },
                 { ...tag, action: 'push-tag', label: 'Push Tag…', disabled: !snapshot.pushOptions?.remotes.length },
-                { ...archive, ...tag, label: 'Create Archive' },
+                { ...archive, ...tag },
                 { ...tag, action: 'copy-tag', label: 'Copy Tag Name to Clipboard' }
             ];
         }
@@ -113,14 +120,11 @@ export function installBranchActions({ runAction, runHistoryAction, previewRebas
         const tracked = !local && trackingDestination(ref);
         const fetch = { ...target, action: 'fetch-branch' };
         return [
-            archive,
             ...(!current ? [{ ...target, action: 'merge', label: 'Merge into Current Branch…' }] : []),
             ...(!current && snapshot.head.kind === 'branch' ? [{ ...target, action: 'rebase', label: rewriteLabels.rebase }] : []),
             ...(snapshot.head.kind === 'branch' ? [{ ...target, action: 'reset-history', label: rewriteLabels['reset-history'] }] : []),
             ...(!current ? [{ ...target, action: 'checkout-branch', label: local ? 'Checkout Branch' : 'Checkout Branch…',
                 ...(local ? {} : { nameLabel: 'Local tracking branch name', initialName: ref.split('/').slice(3).join('/') }) }] : []),
-            ...(local ? [{ ...target, action: 'rename-branch', label: 'Rename Branch…', nameLabel: 'New branch name' }] : []),
-            ...(local && snapshot.pushOptions?.remotes.length ? [{ ...target, action: 'push', label: 'Push Branch…' }] : []),
             ...(!local && snapshot.pushOptions?.remotes.length ? [
                 ...(tracked ? [
                     { ...fetch, label: `Fetch into ${tracked}`, fetchDestination: tracked },
@@ -133,7 +137,12 @@ export function installBranchActions({ runAction, runHistoryAction, previewRebas
                 { ...target, action: 'pull', label: 'Pull Branch…' }
             ] : []),
             ...(!current ? [{ ...target, action: 'delete-branch', label: local ? 'Delete Branch…' : 'Delete Remote Branch…',
-                ...(local ? { forceLabel: 'Force delete an unmerged local branch' } : {}) }] : [])
+                ...(local ? { forceLabel: 'Force delete an unmerged local branch' } : {}) }] : []),
+            ...(local ? [{ ...target, action: 'rename-branch', label: 'Rename Branch…', nameLabel: 'New branch name' }] : []),
+            ...(local && snapshot.pushOptions?.remotes.length ? [{ ...target, action: 'push', label: 'Push Branch…' }] : []),
+            { ...archive, startsGroup: true },
+            { ...target, action: 'toggle-branch', label: `${isBranchSelected(ref) ? 'Unselect' : 'Select'} in Branches Dropdown` },
+            { ...target, action: 'copy-branch', label: 'Copy Branch Name to Clipboard', startsGroup: true }
         ];
     }
 
@@ -151,13 +160,14 @@ export function installBranchActions({ runAction, runHistoryAction, previewRebas
         const actions = actionsFor(row, ref);
         if (!actions.length) return;
         menuRow = row;
-        menu.replaceChildren(...actions.map(action => {
+        menu.replaceChildren(...actions.flatMap(action => {
             const button = item(action.label, { branchAction: action.forceFetch ? 'force-fetch-tracking-branch'
                 : action.fetchDestination ? 'fetch-tracking-branch' : action.action }, () => openAction(row, action));
             button.disabled = Boolean(action.disabled);
-            return button;
+            return action.startsGroup ? [document.createElement('hr'), button] : [button];
         }));
         if (!ref) {
+            menu.append(document.createElement('hr'));
             for (const [field, label] of [['hash', 'Hash'], ['subject', 'Subject']]) {
                 menu.append(item(`Copy Commit ${label} to Clipboard`, { copy: field }, () => {
                     const id = row.dataset.commit;
@@ -350,11 +360,11 @@ export function installBranchActions({ runAction, runHistoryAction, previewRebas
         const destination = field('network-destination');
         const local = localBranches();
         const remote = snapshot.refs.filter(ref => ref.name.startsWith('refs/remotes/') && !ref.symbolicTarget);
-        const current = local.find(ref => ref.name === `refs/heads/${snapshot.head.branch}`);
+        const current = `refs/heads/${snapshot.head.branch}`;
+        const sourceRef = action.target ?? snapshot.pushOptions.upstreams.find(upstream => upstream.target === current)?.localRef;
         source.replaceChildren(new Option('Select a remote branch', ''),
             ...remote.map(ref => new Option(ref.name.slice('refs/remotes/'.length), ref.name)));
-        source.value = remote.some(ref => ref.name === (action.target ?? current?.upstream))
-            ? action.target ?? current.upstream : '';
+        source.value = remote.some(ref => ref.name === sourceRef) ? sourceRef : '';
         source.disabled = Boolean(action.target);
         const choices = action.action === 'pull' ? local : fetchDestinations(action.excludedDestination);
         destination.replaceChildren(new Option('Select a local branch', ''),
@@ -377,9 +387,14 @@ export function installBranchActions({ runAction, runHistoryAction, previewRebas
     function openAction(row, action) {
         if (!canAct(action.recovery) || !valid(action)) { hideMenu(); return; }
         hideMenu();
-        if (action.action === 'copy-tag') {
+        if (action.action === 'copy-tag' || action.action === 'copy-branch') {
             row.focus({ preventScroll: true });
-            copyTag(tagName(action.target));
+            const kind = action.action === 'copy-tag' ? 'tag' : 'branch';
+            copyRefName(action.target, kind);
+            return;
+        }
+        if (action.action === 'toggle-branch') {
+            toggleBranch(action.target);
             return;
         }
         if (action.fetchDestination && !action.forceFetch) {

@@ -10,6 +10,10 @@ export async function runBranchManagement(desktopWindow) {
     const older = 'b'.repeat(40);
     const remote = 'refs/remotes/origin/topic';
     const local = 'refs/heads/topic';
+    const main = 'refs/heads/main';
+    const mainRemote = 'refs/remotes/origin/main';
+    const topicUpstream = { target: local, remote: 'origin', branch: 'topic', localRef: remote };
+    const mainUpstream = { target: main, remote: 'origin', branch: 'main', localRef: mainRemote };
     const untracked = 'refs/heads/no-upstream';
     const confirmation = 'Delete topic from origin?';
     try {
@@ -17,13 +21,13 @@ export async function runBranchManagement(desktopWindow) {
         fixture.historyCommits = [{ id: stash.oid, parents: [head], subject: stash.subject },
             { id: head, parents: [older], subject: 'Current' },
             { id: older, parents: [], subject: 'Older commit' }];
-        const refs = [{ name: 'refs/heads/main', oid: head }, { name: untracked, oid: older },
-            { name: local, oid: older, upstream: remote, upstreamRemote: 'origin' }, { name: remote, oid: older },
+        const refs = [{ name: main, oid: head }, { name: untracked, oid: older },
+            { name: local, oid: older }, { name: remote, oid: older }, { name: mainRemote, oid: head },
             { name: 'refs/tags/release', oid: older }];
         fixture.historyRefs = () => fixture.response.refs.map(ref => ref.peeled ? { ...ref, oid: ref.peeled } : ref);
         fixture.response = { ...fixture.response, head: { kind: 'branch', branch: 'main', oid: head },
             refs: refs.map(ref => ref.name === 'refs/tags/release' ? { ...ref, oid: 'd'.repeat(40), peeled: older } : ref),
-            pushOptions: { remotes: ['origin'], upstreams: [] },
+            pushOptions: { remotes: ['origin'], upstreams: [topicUpstream] },
             stashes: [stash] };
         fixture.revisionRefs = [{ name: 'refs/tags/release', tag: { tagger: 'Fixture Tagger',
             email: 'fixture@example.test', date: '2026-01-01', message: 'Release notes', oid: 'd'.repeat(40) } }];
@@ -127,8 +131,8 @@ export async function runBranchManagement(desktopWindow) {
         fixture.response = { ...fixture.response, version: 'push-ready',
             changes: [{ path: 'local.txt', index: 'M', worktree: 'M' }],
             pushOptions: {
-            remotes: ['origin', 'backup'], upstreams: [{ target: 'refs/heads/main', remote: 'origin', branch: 'main' }]
-        } };
+                remotes: ['origin', 'backup'], upstreams: [mainUpstream, topicUpstream]
+            } };
         await fixture.evaluate(`document.querySelector('#git-refresh').click()`);
         await fixture.until(`!document.querySelector('#git-push').disabled`);
         await fixture.evaluate(`document.querySelector('#git-history [data-commit="${head}"]').dispatchEvent(
@@ -165,6 +169,8 @@ export async function runBranchManagement(desktopWindow) {
         assert.ok(await fixture.evaluate(`document.querySelector('#git-branch-dialog').open
             && !document.querySelector('#git-branch-network').hidden
             && !document.querySelector('#git-branch-mode-field').hidden`));
+        assert.equal(await fixture.evaluate(`document.querySelector('#git-branch-network-source').value`), mainRemote,
+            'Pull in Changes preselects the current branch upstream from the repository snapshot');
         await fixture.evaluate(`(() => {
             const source = document.querySelector('#git-branch-network-source');
             source.value = 'refs/remotes/origin/topic';
@@ -341,6 +347,38 @@ export async function runBranchManagement(desktopWindow) {
         const menuOpen = `document.querySelector('#git-branch-menu')?.matches(':popover-open')`;
         const openContext = selector => fixture.evaluate(`document.querySelector(${JSON.stringify(selector)})
             .dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 240, clientY: 180 }))`);
+        const menuEntries = () => fixture.evaluate(`[...document.querySelector('#git-branch-menu').children]
+            .map(entry => entry.tagName === 'HR' && parseFloat(getComputedStyle(entry).borderBlockStartWidth) > 0
+                ? 'separator' : entry.textContent)`);
+        await openContext(`[data-commit="${head}"] .git-history-subject`);
+        assert.deepEqual(await menuEntries(), [
+            'Add Tag…', 'Create Branch…', 'separator',
+            'Checkout…', 'Cherry Pick…', 'Revert…', 'Drop…', 'separator',
+            'Merge into current branch…', 'Rebase current branch on this Commit…', 'Reset current branch to this Commit…', 'separator',
+            'Copy Commit Hash to Clipboard', 'Copy Commit Subject to Clipboard'
+        ]);
+        const mainBadge = `[data-git-ref="${main}"]`;
+        await openContext(mainBadge);
+        assert.deepEqual((await menuEntries()).slice(-7), [
+            'Rename Branch…', 'Push Branch…', 'separator', 'Create Archive',
+            'Select in Branches Dropdown', 'separator', 'Copy Branch Name to Clipboard'
+        ]);
+        await fixture.evaluate(`document.querySelector('[data-branch-action="toggle-branch"]').click()`);
+        await fixture.until(`document.querySelector('#git-history-branch-value').textContent === 'main'
+            && document.querySelector('${mainBadge}')`);
+        await openContext(mainBadge);
+        assert.ok((await menuEntries()).includes('Unselect in Branches Dropdown'));
+        await fixture.evaluate(`document.querySelector('[data-branch-action="toggle-branch"]').click()`);
+        await fixture.until(`document.querySelector('#git-history-branch-value').textContent === 'Show All'
+            && document.querySelector('[data-git-ref="${remote}"]')`);
+        await fixture.evaluate(`Object.defineProperty(navigator.clipboard, 'writeText', { configurable: true,
+            value: async text => { window.copiedBranch = text; } })`);
+        for (const [ref, name] of [[local, 'topic'], [remote, 'origin/topic']]) {
+            await openContext(`[data-git-ref="${ref}"]`);
+            await fixture.evaluate(`document.querySelector('[data-branch-action="copy-branch"]').click()`);
+            assert.equal(await fixture.evaluate('window.copiedBranch'), name);
+        }
+        await fixture.evaluate(`delete navigator.clipboard.writeText`);
         await openContext(`[data-git-ref="${remote}"]`);
         await fixture.evaluate(`document.querySelector('[data-branch-action="fetch-tracking-branch"]').click()`);
         await fixture.until(operationRunning);
@@ -371,7 +409,7 @@ export async function runBranchManagement(desktopWindow) {
         fixture.preparedResponse = undefined;
         const trackedResponse = fixture.response;
         fixture.response = { ...trackedResponse, version: 'no-tracking',
-            refs: refs.map(ref => ref.name === local ? { name: local, oid: older } : ref) };
+            pushOptions: { ...trackedResponse.pushOptions, upstreams: [mainUpstream] } };
         await fixture.evaluate(`document.querySelector('#git-refresh').click()`);
         await fixture.until(`!document.querySelector('#git-pull').disabled`);
         await openContext(`[data-git-ref="${remote}"]`);

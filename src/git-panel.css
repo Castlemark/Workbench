@@ -198,7 +198,7 @@
     border-radius: 10px; box-shadow: 0 12px 28px #0009; font-size: 13px;
 }
 #git-branch-menu .picker-option { overflow-wrap: anywhere; }
-#git-branch-menu [data-copy="hash"] { border-block-start: 1px solid var(--line); }
+#git-branch-menu hr { margin: 3px 4px; border: 0; border-block-start: 1px solid var(--line); }
 #git-branch-menu [data-branch-action="push-tag"] + [data-branch-action="archive"],
 #git-branch-menu [data-branch-action="delete-tag"] + [data-branch-action="archive"] { border-block-start: 1px solid var(--line); }
 #git-branch-dialog { inline-size: min(34rem, calc(100% - 2rem)); max-block-size: calc(100dvh - 2rem); overflow: auto; }

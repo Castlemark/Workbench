@@ -553,6 +553,19 @@ export function installGitHistory(request) {
     }, { capture: true });
 
     const branchName = name => name.replace(/^refs\/(?:heads|remotes)\//, '');
+    function toggleBranch(name) {
+        const params = new URLSearchParams(scope);
+        const selected = new Set(params.get('branch')?.split('\n'));
+        if (!name) {
+            selected.clear();
+            params.delete('pattern');
+        } else if (selected.has(name)) selected.delete(name);
+        else selected.add(name);
+        if (selected.size) params.set('branch', [...selected].join('\n'));
+        else params.delete('branch');
+        changeScope(params, name);
+    }
+
     const branchMeasure = document.createElement('canvas').getContext('2d');
     let measuredBranches;
     let measuredRemotes;
@@ -596,16 +609,7 @@ export function installGitHistory(request) {
             button.title = label;
             button.dataset.branch = name;
             button.setAttribute('aria-pressed', String(name ? selected.has(name) : !selected.size && !patterns.length));
-            button.onclick = () => {
-                if (!name) {
-                    selected.clear();
-                    params.delete('pattern');
-                } else if (selected.has(name)) selected.delete(name);
-                else selected.add(name);
-                if (selected.size) params.set('branch', [...selected].join('\n'));
-                else params.delete('branch');
-                changeScope(params, name);
-            };
+            button.onclick = () => toggleBranch(name);
             return button;
         });
         const scroll = branchList.scrollTop;
@@ -892,10 +896,18 @@ export function installGitHistory(request) {
             void copyText(field === 'hash' ? id : graph.commitSubject(id) ?? '', `commit ${field}`, copyStatus,
                 () => generation === expectedGeneration);
         },
-        copyTag(name) {
+        copyRefName(ref, kind) {
             const expectedGeneration = generation;
             copyStatus.textContent = '';
-            void copyText(name, 'tag name', copyStatus, () => generation === expectedGeneration);
+            const name = kind === 'tag' ? ref.slice('refs/tags/'.length) : branchName(ref);
+            void copyText(name, `${kind} name`, copyStatus, () => generation === expectedGeneration);
+        },
+        isBranchSelected(ref) {
+            return new URLSearchParams(scope).get('branch')?.split('\n').includes(ref) ?? false;
+        },
+        toggleBranch(ref) {
+            toggleBranch(ref);
+            branchChoice.focus({ preventScroll: true });
         },
         commitParents(id) { return graph.commitParents(id); },
         setIcons(value) {
