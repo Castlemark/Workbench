@@ -18,7 +18,7 @@
     "diff": "9.0.0",
     "material-icon-theme": "5.41.0",
     "sax": "1.6.1",
-    "typescript": "5.9.3",
+    "typescript": "7.0.2",
     "yauzl": "3.4.0"
   },
   "optionalDependencies": {
