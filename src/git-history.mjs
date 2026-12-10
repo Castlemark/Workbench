@@ -36,7 +36,6 @@ export function installGitHistory(request) {
     const head = control('head');
     const nextStash = control('next-stash');
     const previousStash = control('previous-stash');
-    let scope = '';
     let display = historyDisplay();
     let preferencesSupported = false;
     let displayLoading = false;
@@ -46,12 +45,61 @@ export function installGitHistory(request) {
     let matches = [];
     let matchIndex = -1;
     let messagesOmitted = false;
-    let page;
     let checkout;
     const historyLoading = {
         generation: 0,
         inFlight: false,
         queuedRefresh: undefined,
+        scope: '',
+        page: undefined,
+        hadSelection: false,
+        transitionScope(params) {
+            const nextScope = params.toString();
+            if (nextScope === this.scope) return false;
+            this.scope = nextScope;
+            this.page = undefined;
+            this.hadSelection = false;
+            this.invalidate();
+            return true;
+        },
+        transitionCheckout(scope) {
+            this.invalidate();
+            this.scope = scope;
+            this.page = undefined;
+            this.hadSelection = false;
+        },
+        query(older) {
+            return older ? `?${new URLSearchParams(this.page.next)}`
+                : this.scope ? `?${this.scope}` : '';
+        },
+        replacePage(next, older) {
+            const restarted = !older && this.page && next.version !== this.page.version;
+            this.page = next;
+            return restarted;
+        },
+        captureSelection() {
+            return {
+                selected: graph.selectedId,
+                working: graph.isWorkingSelected,
+                scrollTop: viewport.scrollTop,
+                scrollLeft: viewport.scrollLeft,
+                size: graph.size
+            };
+        },
+        reconcileSelection(commits, previous) {
+            const retained = previous.selected && commits.some(commit => commit.id === previous.selected);
+            const missing = this.hadSelection && !retained;
+            if (missing) this.hadSelection = false;
+            viewport.scrollTop = retained ? previous.scrollTop : 0;
+            viewport.scrollLeft = previous.scrollLeft;
+            return { ...previous, retained, missing };
+        },
+        markSelected() {
+            this.hadSelection = true;
+        },
+        clearSelection() {
+            this.hadSelection = false;
+        },
         invalidate() {
             this.generation++;
             this.inFlight = false;
@@ -72,7 +120,7 @@ export function installGitHistory(request) {
             if (!this.isCurrent(id)) return;
             this.inFlight = false;
             section.removeAttribute('aria-busy');
-            if (page && retry.hidden) more.disabled = false;
+            if (this.page && retry.hidden) more.disabled = false;
             if (this.queuedRefresh) {
                 const queued = this.queuedRefresh;
                 this.queuedRefresh = undefined;
@@ -84,7 +132,6 @@ export function installGitHistory(request) {
     let detailGeneration = 0;
     let comparisonGeneration = 0;
     let activeComparison;
-    let hadSelection = false;
     const shortcut = /Mac/i.test(navigator.platform) ? 'Cmd' : 'Ctrl';
     let snapshotVersion;
     let expandedCommit;
@@ -449,7 +496,7 @@ export function installGitHistory(request) {
             resetDetail({ animate: true });
             return;
         }
-        hadSelection = true;
+        historyLoading.markSelected();
         selection.textContent = `${shortcut}+click to compare commits`;
         void inspect(commit);
     }, onCompare(target) {
@@ -461,7 +508,7 @@ export function installGitHistory(request) {
         }
         return true;
     }, onSelectWorking() {
-        hadSelection = false;
+        historyLoading.clearSelection();
         resetDetail();
         document.querySelector('#git-changes-group').open = true;
         document.querySelector('#git-message').focus();
@@ -477,7 +524,7 @@ export function installGitHistory(request) {
             display = historyDisplay(result.display);
             graph.setDisplay(display);
             showRemotes.setAttribute('aria-pressed', String(display.remotes));
-            const params = new URLSearchParams(scope);
+            const params = new URLSearchParams(historyLoading.scope);
             if (!display.remotes) params.set('remotes', '0');
             changeScope(params);
         }).catch(error => { control('tools-status').textContent = `Could not load graph preferences: ${error.message}`; })
@@ -493,7 +540,7 @@ export function installGitHistory(request) {
         const query = find.value.trim().toLowerCase();
         const matchedId = matches[matchIndex];
         const refNames = new Map();
-        for (const ref of page?.refs ?? []) {
+        for (const ref of historyLoading.page?.refs ?? []) {
             const oid = ref.peeled ?? ref.oid;
             if (!refNames.has(oid)) refNames.set(oid, []);
             refNames.get(oid).push(ref.name);
@@ -508,8 +555,8 @@ export function installGitHistory(request) {
 
     function renderFindStatus(query = find.value.trim()) {
         const count = matchIndex < 0 ? `${matches.length} matches` : `${matchIndex + 1} of ${matches.length} matches`;
-        const coverage = !page?.complete ? 'Older history not searched.'
-            : page.shallow ? 'All available history searched; this checkout is shallow.' : 'All history in this view searched.';
+        const coverage = !historyLoading.page?.complete ? 'Older history not searched.'
+            : historyLoading.page.shallow ? 'All available history searched; this checkout is shallow.' : 'All history in this view searched.';
         findStatus.textContent = query ? `${count}. ${coverage}${messagesOmitted ? ' Some message bodies were too large to search.' : ''}` : '';
     }
 
@@ -584,7 +631,7 @@ export function installGitHistory(request) {
 
     const branchName = name => name.replace(/^refs\/(?:heads|remotes)\//, '');
     function toggleBranch(name) {
-        const params = new URLSearchParams(scope);
+        const params = new URLSearchParams(historyLoading.scope);
         const selected = new Set(params.get('branch')?.split('\n'));
         if (!name) {
             selected.clear();
@@ -601,7 +648,7 @@ export function installGitHistory(request) {
     let measuredRemotes;
     let measuredFont;
     function renderBranches({ focus, resetScroll = false } = {}) {
-        const params = new URLSearchParams(scope);
+        const params = new URLSearchParams(historyLoading.scope);
         const selected = new Set(params.get('branch')?.split('\n'));
         const patterns = params.get('pattern')?.split('\n') ?? [];
         branchValue.textContent = [...Array.from(selected, branchName), ...patterns.map(glob => `Glob: ${glob}`)].join(', ') || 'Show All';
@@ -672,7 +719,7 @@ export function installGitHistory(request) {
     });
 
     function showOptions() {
-        const params = new URLSearchParams(scope);
+        const params = new URLSearchParams(historyLoading.scope);
         patternChoice.value = params.get('pattern') ?? '';
         displayFormChanged = false;
         displayFields.disabled = displayLoading;
@@ -717,7 +764,7 @@ export function installGitHistory(request) {
         display = { ...display, remotes: !display.remotes };
         showRemotes.setAttribute('aria-pressed', String(display.remotes));
         persistDisplay();
-        const params = new URLSearchParams(scope);
+        const params = new URLSearchParams(historyLoading.scope);
         if (display.remotes) params.delete('remotes');
         else {
             params.set('remotes', '0');
@@ -746,7 +793,7 @@ export function installGitHistory(request) {
             graph.setDisplay(display);
             persistDisplay();
         }
-        const params = new URLSearchParams(scope);
+        const params = new URLSearchParams(historyLoading.scope);
         const patterns = patternChoice.value.split('\n').map(value => value.trim()).filter(Boolean).join('\n');
         if (patterns) params.set('pattern', patterns);
         else params.delete('pattern');
@@ -754,14 +801,10 @@ export function installGitHistory(request) {
     });
 
     function changeScope(params, focus) {
-        if (params.toString() === scope) return;
-        scope = params.toString();
+        if (!historyLoading.transitionScope(params)) return;
         renderBranches({ focus });
         resetDetail();
-        page = undefined;
         messagesOmitted = false;
-        historyLoading.invalidate();
-        hadSelection = false;
         viewport.scrollTop = 0;
         graph.reset();
         updateFind();
@@ -798,36 +841,36 @@ export function installGitHistory(request) {
     }
 
     function hasUnloadedStashes(loaded) {
-        return Boolean(page?.next && new Set(page.stashes?.map(stash => stash.oid)).size > loaded);
+        return Boolean(historyLoading.page?.next && new Set(historyLoading.page.stashes?.map(stash => stash.oid)).size > loaded);
     }
-    head.onclick = () => navigateTo(page?.head?.oid);
+    head.onclick = () => navigateTo(historyLoading.page?.head?.oid);
     nextStash.onclick = () => navigateStash(1);
     previousStash.onclick = () => navigateStash(-1);
     function followParent() {
         if (!pendingParent || historyLoading.inFlight) return;
-        const isHead = pendingParent === page?.head?.oid;
+        const isHead = pendingParent === historyLoading.page?.head?.oid;
         const parentStatus = (!isHead && detail.querySelector('.git-parent-status')) || control('tools-status');
         if (graph.select(pendingParent, { notify: true })) {
             graph.focusSelection();
         } else if (!retry.hidden) {
             pendingParent = undefined;
             parentStatus.textContent = 'Could not load the target. Reload history and try again.';
-        } else if (page?.next) {
+        } else if (historyLoading.page?.next) {
             parentStatus.textContent = 'Loading older history...';
             void read({ older: true });
         } else {
             pendingParent = undefined;
-            parentStatus.textContent = isHead && scope ? 'HEAD is outside this branch filter.' : 'Target is not available in this history.';
+            parentStatus.textContent = isHead && historyLoading.scope ? 'HEAD is outside this branch filter.' : 'Target is not available in this history.';
         }
     }
     function showPage() {
-        const filtered = new URLSearchParams(scope);
-        status.textContent = page.complete ? graph.size ? `${graph.size} commits. All history loaded.` : filtered.has('branch') || filtered.has('pattern') ? 'No commits match this branch filter.' : 'No commits yet.'
+        const filtered = new URLSearchParams(historyLoading.scope);
+        status.textContent = historyLoading.page.complete ? graph.size ? `${graph.size} commits. All history loaded.` : filtered.has('branch') || filtered.has('pattern') ? 'No commits match this branch filter.' : 'No commits yet.'
             : `${graph.size} commits loaded. Older history available.`;
-        more.hidden = page.complete;
+        more.hidden = historyLoading.page.complete;
         more.disabled = false;
         retry.hidden = true;
-        head.disabled = !page.head?.oid;
+        head.disabled = !historyLoading.page.head?.oid;
         const loadedStashes = [...graph.commits()].filter(commit => commit.stash).length;
         nextStash.disabled = previousStash.disabled = !loadedStashes && !hasUnloadedStashes(loadedStashes);
         updateFind();
@@ -842,50 +885,42 @@ export function installGitHistory(request) {
         more.disabled = true;
         section.setAttribute('aria-busy', 'true');
         try {
-            const query = older ? `?${new URLSearchParams(page.next)}` : scope ? `?${scope}` : '';
-            let next = await request(`repository/history${query}`);
+            let next = await request(`repository/history${historyLoading.query(older)}`);
             if (!historyLoading.isCurrent(id)) return;
             if (next.checkout !== checkout) throw new Error('Repository changed. Reopen the panel.');
             if (older) {
                 graph.update({ metadata: next, append: next.commits });
                 messagesOmitted ||= next.messagesOmitted === true;
-            } else if (force || next.version !== page?.version) {
-                const previousSelection = graph.selectedId;
-                const workingSelected = graph.isWorkingSelected;
-                const previousScroll = viewport.scrollTop;
-                const previousLeft = viewport.scrollLeft;
-                const previousSize = graph.size;
+            } else if (force || next.version !== historyLoading.page?.version) {
+                const previousSelection = historyLoading.captureSelection();
                 const commits = [...next.commits];
                 let omitted = next.messagesOmitted === true;
-                while (next.next && commits.length < previousSize) {
+                while (next.next && commits.length < previousSelection.size) {
                     next = await request(`repository/history?${new URLSearchParams(next.next)}`);
                     if (!historyLoading.isCurrent(id)) return;
                     if (next.checkout !== checkout) throw new Error('Repository changed. Reopen the panel.');
                     commits.push(...next.commits);
                     omitted ||= next.messagesOmitted === true;
                 }
-                const retained = previousSelection && commits.some(commit => commit.id === previousSelection);
-                if (hadSelection && !retained) resetDetail();
-                viewport.scrollTop = retained ? previousScroll : 0;
-                viewport.scrollLeft = previousLeft;
+                const selectionState = historyLoading.reconcileSelection(commits, previousSelection);
+                if (selectionState.missing) resetDetail();
                 graph.update({ reset: true, metadata: next, append: commits,
-                    ...(retained ? { select: previousSelection } : workingSelected ? { selectWorking: true } : {}) });
+                    ...(selectionState.retained ? { select: selectionState.selected }
+                        : selectionState.working ? { selectWorking: true } : {}) });
                 messagesOmitted = omitted;
-                if (retained && expandedCommit && page && next.version !== page.version) {
-                    void inspect({ id: previousSelection }, { preserve: true });
+                if (selectionState.retained && expandedCommit && historyLoading.page && next.version !== historyLoading.page.version) {
+                    void inspect({ id: selectionState.selected }, { preserve: true });
                 }
-                if (page) {
-                    if (hadSelection && !retained) {
+                if (historyLoading.page) {
+                    if (selectionState.missing) {
                         selection.textContent = 'Selected commit is no longer in the reloaded page. Load older history to find it, or select another commit.';
-                        hadSelection = false;
                     }
                     status.textContent = 'History changed. Pagination restarted.';
                 }
             } else {
                 return;
             }
-            const restarted = !older && page && next.version !== page.version;
-            page = next;
+            const restarted = historyLoading.replacePage(next, older);
             const refs = (next.refs ?? []).filter(ref => !ref.symbolicTarget && /^refs\/(?:heads|remotes)\//.test(ref.name));
             if (refs.map(ref => ref.name).join('\n') !== branchRefs.map(ref => ref.name).join('\n')) {
                 branchRefs = refs;
@@ -902,7 +937,7 @@ export function installGitHistory(request) {
             historyLoading.finish(id);
         }
     }
-    more.addEventListener('click', () => { if (page?.next) void read({ older: true }); });
+    more.addEventListener('click', () => { if (historyLoading.page?.next) void read({ older: true }); });
     retry.addEventListener('click', () => { void read({ force: true }); });
     return {
         restoreDisplay,
@@ -920,7 +955,7 @@ export function installGitHistory(request) {
             void copyText(name, `${kind} name`, copyStatus, () => historyLoading.generation === expectedGeneration);
         },
         isBranchSelected(ref) {
-            return new URLSearchParams(scope).get('branch')?.split('\n').includes(ref) ?? false;
+            return new URLSearchParams(historyLoading.scope).get('branch')?.split('\n').includes(ref) ?? false;
         },
         toggleBranch(ref) {
             toggleBranch(ref);
@@ -946,14 +981,11 @@ export function installGitHistory(request) {
             const workingChanges = snapshot.changes?.length ?? 0;
             if (checkout !== snapshot.checkout) {
                 resetDetail();
-                hadSelection = false;
                 snapshotVersion = undefined;
-                historyLoading.invalidate();
                 checkout = snapshot.checkout;
-                scope = display.remotes ? '' : 'remotes=0';
+                historyLoading.transitionCheckout(display.remotes ? '' : 'remotes=0');
                 branchRefs = [];
                 renderBranches();
-                page = undefined;
                 messagesOmitted = false;
                 graph.update({ reset: true, workingChanges });
                 selection.textContent = '';
