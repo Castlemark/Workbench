@@ -24,11 +24,26 @@ async function commit(git, root, message) {
     return (await git('rev-parse', '--short', 'HEAD')).stdout.trim();
 }
 
-async function generate(root) {
+async function generate(root, summary = '') {
     const script = path.join(process.cwd(), 'scripts', 'generate-release-notes.mjs');
-    const { stdout } = await execFileAsync(process.execPath, [script], { cwd: root });
+    const { stdout } = await execFileAsync(process.execPath, [script], {
+        cwd: root, env: { ...process.env, RELEASE_SUMMARY: summary }
+    });
     return stdout;
 }
+
+test('desktop release notes put the optional Markdown summary before the changelog', async () => {
+    const { root, git } = await createRepository();
+    try {
+        const hash = await commit(git, root, 'fix: preserve drafts');
+        const changelog = `## Changelog\n\n### Fixes\n- preserve drafts (\`${hash}\`)\n\n### Other changes\n`;
+        const notes = await generate(root, '\n**Highlights**\n\n- Drafts stay saved.\n');
+        assert.ok(notes.startsWith(`## Summary\n\n**Highlights**\n\n- Drafts stay saved.\n\n${changelog}`));
+        assert.equal(await generate(root, ' \n\t'), await generate(root));
+    } finally {
+        await rm(root, { recursive: true, force: true });
+    }
+});
 
 test('desktop release notes group conventional commits and preserve fallbacks', async () => {
     const { root, git } = await createRepository();

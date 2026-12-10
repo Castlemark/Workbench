@@ -78,7 +78,8 @@ for (const record of log.split('\x1e').filter(record => record.trim())) {
 }
 
 const entries = Object.values(sections).reduce((count, list) => count + list.length, 0);
-const lines = ['## Changelog'];
+const summary = process.env.RELEASE_SUMMARY?.trim();
+const lines = summary ? ['## Summary', '', summary, '', '## Changelog'] : ['## Changelog'];
 if (!entries) {
     lines.push('', 'No user-facing changes.');
 } else {

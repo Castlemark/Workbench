@@ -63,7 +63,9 @@ History retains its real-Git integration journey and the graph has a bounded
 In GitHub, go to **Actions > Release Workbench Desktop > Run workflow**.
 Select `main` and enter a higher stable version, such as `0.2.0` (without the `v`).
 The version and optional release name appear in the Actions run name and
-release title. When verification and all three builds pass, the
+release title. The optional `release_summary` field accepts Markdown and appears
+above the generated changelog in the GitHub release notes. When verification
+and all three builds pass, the
 [release workflow](.github/workflows/release-desktop.yml) tags a commit with
 the same version bump used to build the packages, then publishes a GitHub Release with:
 

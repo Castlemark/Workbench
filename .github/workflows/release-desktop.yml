@@ -11,6 +11,9 @@ on:
       release_name:
         description: Optional name for this release (for example, Spring Update)
         type: string
+      release_summary:
+        description: Optional Markdown summary shown above the changelog
+        type: string
 
 permissions:
   contents: read
@@ -124,8 +127,10 @@ jobs:
           merge-multiple: true
       - name: Verify all release assets before tagging
         run: node scripts/verify-release-assets.mjs "$VERSION" release-assets
-      - name: Write changelog from commit history
+      - name: Write release notes
         shell: bash
+        env:
+          RELEASE_SUMMARY: ${{ inputs.release_summary }}
         run: |
           node scripts/generate-release-notes.mjs > "$RUNNER_TEMP/workbench-release-notes.md"
       - name: Tag the release version
