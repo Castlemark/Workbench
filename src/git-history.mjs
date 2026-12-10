@@ -32,7 +32,9 @@ export function installGitHistory(request) {
     let scope = '';
     let display = historyDisplay();
     let preferencesSupported = false;
+    let displayLoading = false;
     let displayEdited = false;
+    let displayFormChanged = false;
     let saveDisplay = Promise.resolve();
     let matches = [];
     let matchIndex = -1;
@@ -51,10 +53,12 @@ export function installGitHistory(request) {
     let expandedCommit;
     let filePreview;
     let pendingParent;
+    let pendingStash;
     let icons;
 
     function resetDetail() {
         pendingParent = undefined;
+        pendingStash = undefined;
         detailGeneration++;
         activeComparison = undefined;
         closeFilePreview();
@@ -367,6 +371,7 @@ export function installGitHistory(request) {
     }
     const graph = mountGraph(viewport, { detail, onSelect(commit, { activate = false } = {}) {
         pendingParent = undefined;
+        pendingStash = undefined;
         if (activate && expandedCommit === commit.id) {
             resetDetail();
             return;
@@ -392,11 +397,16 @@ export function installGitHistory(request) {
     function restoreDisplay(supported) {
         if (!supported || preferencesSupported) return;
         preferencesSupported = true;
+        displayLoading = displayFields.disabled = true;
         void request('git-history-display').then(result => {
             if (displayEdited) return;
             display = historyDisplay(result.display);
             graph.setDisplay(display);
-        }).catch(error => { control('tools-status').textContent = `Could not load graph preferences: ${error.message}`; });
+        }).catch(error => { control('tools-status').textContent = `Could not load graph preferences: ${error.message}`; })
+            .finally(() => {
+                displayLoading = displayFields.disabled = false;
+                if (options.open) renderDisplayFields();
+            });
     }
 
     function updateFind() {
@@ -414,6 +424,10 @@ export function installGitHistory(request) {
                 .some(value => value?.toLowerCase().includes(query))).map(commit => commit.id) : [];
         matchIndex = matches.indexOf(matchedId);
         nextMatch.disabled = previousMatch.disabled = !matches.length;
+        renderFindStatus(query);
+    }
+
+    function renderFindStatus(query = find.value.trim()) {
         const count = matchIndex < 0 ? `${matches.length} matches` : `${matchIndex + 1} of ${matches.length} matches`;
         const coverage = !page?.complete ? 'Older history not searched.'
             : page.shallow ? 'All available history searched; this checkout is shallow.' : 'All history in this view searched.';
@@ -425,7 +439,7 @@ export function installGitHistory(request) {
         matchIndex = matchIndex < 0 ? (direction > 0 ? 0 : matches.length - 1)
             : (matchIndex + direction + matches.length) % matches.length;
         if (graph.select(matches[matchIndex], { notify: true })) graph.revealSelection();
-        updateFind();
+        renderFindStatus();
     }
 
     function showFind(open) {
@@ -489,6 +503,13 @@ export function installGitHistory(request) {
             return option;
         }));
         patternChoice.value = params.get('pattern') ?? '';
+        displayFormChanged = false;
+        displayFields.disabled = displayLoading;
+        renderDisplayFields();
+        options.showModal();
+    }
+
+    function renderDisplayFields() {
         const showLines = document.createElement('input');
         showLines.type = 'checkbox';
         showLines.name = 'lines';
@@ -515,24 +536,26 @@ export function installGitHistory(request) {
             row.append(name, width);
             displayFields.append(row);
         }
-        options.showModal();
     }
 
+    displayFields.addEventListener('input', () => { displayFormChanged = true; });
     control('options').onclick = showOptions;
     options.querySelector('form').addEventListener('submit', event => {
         if (event.submitter?.value !== 'apply') return;
-        const form = new FormData(event.currentTarget);
-        displayEdited = true;
-        display = historyDisplay({ lines: form.has('lines'),
-            columns: Object.fromEntries(Object.keys(historyColumns).map(key => [key, {
-                visible: form.has(key), width: Number(form.get(`${key}-width`))
-            }])) });
-        graph.setDisplay(display);
-        if (preferencesSupported) {
-            const value = display;
-            saveDisplay = saveDisplay.then(() => request('git-history-display', value)).catch(error => {
-                control('tools-status').textContent = `Could not save graph preferences: ${error.message}`;
-            });
+        if (displayFormChanged && !displayLoading) {
+            const form = new FormData(event.currentTarget);
+            displayEdited = true;
+            display = historyDisplay({ lines: form.has('lines'),
+                columns: Object.fromEntries(Object.keys(historyColumns).map(key => [key, {
+                    visible: form.has(key), width: Number(form.get(`${key}-width`))
+                }])) });
+            graph.setDisplay(display);
+            if (preferencesSupported) {
+                const value = display;
+                saveDisplay = saveDisplay.then(() => request('git-history-display', value)).catch(error => {
+                    control('tools-status').textContent = `Could not save graph preferences: ${error.message}`;
+                });
+            }
         }
         const params = new URLSearchParams();
         const branches = Array.from(branchChoice.selectedOptions, option => option.value).join('\n');
@@ -556,6 +579,7 @@ export function installGitHistory(request) {
 
     function navigateTo(oid) {
         if (!oid) return;
+        pendingStash = undefined;
         control('tools-status').textContent = '';
         pendingParent = oid;
         followParent();
@@ -564,27 +588,45 @@ export function installGitHistory(request) {
         const commits = [...graph.commits()];
         const stashes = commits.filter(commit => commit.stash);
         const selected = commits.find(commit => commit.id === graph.selectedId);
-        const target = direction < 0 ? stashes.findLast(stash => stash.index < (selected?.index ?? Infinity)) ?? stashes.at(-1)
-            : stashes.find(stash => stash.index > (selected?.index ?? -1)) ?? stashes[0];
-        navigateTo(target?.id);
+        const target = direction < 0 ? stashes.findLast(stash => stash.index < (selected?.index ?? Infinity))
+            : stashes.find(stash => stash.index > (selected?.index ?? -1));
+        if (target && !(direction < 0 && !selected && hasUnloadedStashes(stashes.length))) {
+            pendingStash = undefined;
+            navigateTo(target.id);
+        } else if (hasUnloadedStashes(stashes.length) && retry.hidden) {
+            pendingParent = undefined;
+            pendingStash = direction;
+            control('tools-status').textContent = 'Looking for stashes in older history...';
+            if (!loading) void read({ older: true });
+        } else {
+            pendingStash = undefined;
+            const wrap = direction < 0 ? stashes.at(-1) : stashes[0];
+            if (wrap) navigateTo(wrap.id);
+            else control('tools-status').textContent = 'No stashes are available in this view.';
+        }
+    }
+
+    function hasUnloadedStashes(loaded) {
+        return Boolean(page?.next && new Set(page.stashes?.map(stash => stash.oid)).size > loaded);
     }
     head.onclick = () => navigateTo(page?.head?.oid);
     nextStash.onclick = () => navigateStash(1);
     previousStash.onclick = () => navigateStash(-1);
     function followParent() {
         if (!pendingParent || loading) return;
-        const parentStatus = detail.querySelector('.git-parent-status') ?? control('tools-status');
+        const isHead = pendingParent === page?.head?.oid;
+        const parentStatus = (!isHead && detail.querySelector('.git-parent-status')) || control('tools-status');
         if (graph.select(pendingParent, { notify: true })) {
             graph.focusSelection();
         } else if (!retry.hidden) {
             pendingParent = undefined;
-            if (parentStatus) parentStatus.textContent = 'Could not load the parent. Reload history and try again.';
+            parentStatus.textContent = 'Could not load the target. Reload history and try again.';
         } else if (page?.next) {
-            if (parentStatus) parentStatus.textContent = 'Loading older history...';
+            parentStatus.textContent = 'Loading older history...';
             void read({ older: true });
         } else {
             pendingParent = undefined;
-            if (parentStatus) parentStatus.textContent = 'Parent is not available in this history.';
+            parentStatus.textContent = isHead && scope ? 'HEAD is outside this branch filter.' : 'Target is not available in this history.';
         }
     }
     function showPage() {
@@ -593,8 +635,9 @@ export function installGitHistory(request) {
         more.hidden = page.complete;
         more.disabled = false;
         retry.hidden = true;
-        head.disabled = !page.head?.oid || Boolean(scope) && !graph.hasCommit(page.head.oid);
-        nextStash.disabled = previousStash.disabled = !Array.from(graph.commits()).some(commit => commit.stash);
+        head.disabled = !page.head?.oid;
+        const loadedStashes = [...graph.commits()].filter(commit => commit.stash).length;
+        nextStash.disabled = previousStash.disabled = !loadedStashes && !hasUnloadedStashes(loadedStashes);
         updateFind();
     }
     async function read({ older = false, force = false } = {}) {
@@ -669,6 +712,7 @@ export function installGitHistory(request) {
                     refreshQueued = undefined;
                     void read(queued);
                 } else if (pendingParent) followParent();
+                else if (pendingStash) navigateStash(pendingStash);
             }
         }
     }

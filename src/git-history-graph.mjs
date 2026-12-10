@@ -279,6 +279,11 @@ export function mountGraph(container, { detail, onSelect = () => {}, onSelectWor
             row.setAttribute('role', 'option');
             const labels = badgeLabels.get(commit.id) ?? '';
             row.setAttribute('aria-label', `${commit.subject || '(no subject)'} (${commit.id})${labels ? `; ${labels}` : ''}`);
+            const description = [
+                display.columns.date.visible && commit.date && `Date: ${commit.date.slice(0, 10)}`,
+                display.columns.author.visible && commit.author && `Author: ${commit.author}`
+            ].filter(Boolean).join('; ');
+            if (description) row.setAttribute('aria-description', description);
             row.title = `${commit.subject}\n${commit.id}\n${commit.author ?? ''} ${commit.date ?? ''}\n${labels}`;
             row.setAttribute('aria-selected', String(!workingSelected && index === selected));
             if (detail) {

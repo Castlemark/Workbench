@@ -615,6 +615,19 @@ async function run(desktopWindow) {
             && document.querySelector('#git-history [data-commit="${topic}"] .git-history-author')?.textContent === 'Test'`);
         assert.equal(await evaluate(`Boolean(document.querySelector('#git-history [data-commit="${merge}"]'))`), false);
         assert.equal(await evaluate(`document.querySelector('.git-history-author').getBoundingClientRect().width`), 150);
+        assert.match(await evaluate(`document.querySelector('#git-history [data-commit="${topic}"]').getAttribute('aria-description')`), /Author: Test/);
+        window.webContents.debugger.attach();
+        try {
+            await window.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [
+                { name: 'forced-colors', value: 'active' }, { name: 'prefers-reduced-motion', value: 'reduce' }
+            ] });
+            assert.equal(await evaluate(`matchMedia('(forced-colors: active)').matches
+                && matchMedia('(prefers-reduced-motion: reduce)').matches
+                && document.querySelector('#git-history [data-commit="${topic}"] .git-history-author').checkVisibility()`), true);
+        } finally {
+            await window.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [] });
+            window.webContents.debugger.detach();
+        }
         await evaluate(`document.querySelector('#git-history-options').click();
             document.querySelector('#git-history-pattern').value = '';
             document.querySelector('#git-history-options-dialog [value="apply"]').click();`);
