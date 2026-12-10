@@ -220,6 +220,11 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
             delegation: { dialog, intent, disclosure: $('#chat-subagents'), count: $('#chat-delegated-count') },
             loadMedia: ({ sessionId, id }) => request(`agent/media?${new URLSearchParams({ sessionId, id })}`, undefined, { blob: true })
         });
+    new ResizeObserver(([entry]) => {
+        const stick = log.scrollHeight - log.scrollTop - log.clientHeight <= 1;
+        log.style.setProperty('--chat-activity-space', `${entry.borderBoxSize[0].blockSize}px`);
+        if (stick) scrollToBottom(log);
+    }).observe($('#chat-activity'), { box: 'border-box' });
     const ticketPanel = $('#chat-tickets');
     const renderTickets = createTicketGraph(ticketPanel, attachTicketPreview, sessionId => {
         const work = context?.latestWork;

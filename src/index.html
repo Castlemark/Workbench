@@ -349,14 +349,14 @@
                 <p id="chat-reopen-error" class="chat-error" aria-live="polite" hidden></p>
             </div>
             <div id="chat-log" class="chat-log" role="log" aria-live="polite" aria-label="Chat transcript" tabindex="-1"></div>
+            <section id="chat-activity" class="chat-activity" aria-label="Agent activity">
+                <span id="chat-intent" class="chat-intent" role="status" hidden><span>Analyzing</span></span>
+                <details id="chat-subagents" class="chat-subagents" hidden>
+                    <summary><span id="chat-delegated-count"></span></summary>
+                    <ul></ul>
+                </details>
+            </section>
         </div>
-        <section id="chat-activity" class="chat-activity" aria-label="Agent activity">
-            <span id="chat-intent" class="chat-intent" role="status" hidden><span>Analyzing</span></span>
-            <details id="chat-subagents" class="chat-subagents" hidden>
-                <summary><span id="chat-delegated-count"></span></summary>
-                <ul></ul>
-            </details>
-        </section>
         <div id="chat-finish-reveal" class="chat-finish-reveal foldable-reveal" inert>
             <div>
                 <section id="chat-finish" class="chat-finish" aria-label="Finish this step">

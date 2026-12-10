@@ -3347,9 +3347,9 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
     await contents.executeJavaScript(`document.querySelector('#chat-subagents').open = true`);
     await until(`document.querySelector('.chat-subagent-name').checkVisibility()`);
     const activityGap = `(() => {
-        const activity = document.querySelector('#chat-activity').getBoundingClientRect();
+        const activity = document.querySelector('#chat-activity');
         const composer = document.querySelector('#chat-composer').getBoundingClientRect();
-        return composer.top - activity.bottom;
+        return composer.top - activity.getBoundingClientRect().bottom + parseFloat(getComputedStyle(activity).paddingBottom);
     })()`;
     const delegatedActivityGap = await contents.executeJavaScript(activityGap);
     const runningTitles = `[
@@ -3829,6 +3829,12 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
     })()`);
     const turnPage = direction => contents.executeJavaScript(
         `document.querySelector('.chat-request-pager button[aria-label="${direction} request"]').click()`);
+    const assertRequestCorner = type => contents.executeJavaScript(`(() => {
+        const panel = document.querySelector('.chat-pending-frame');
+        const log = document.querySelector('#chat-log');
+        const radius = parseFloat(getComputedStyle(panel).borderTopLeftRadius);
+        return log.getBoundingClientRect().bottom - panel.getBoundingClientRect().top >= radius - 0.5;
+    })()`).then(coversCorner => assert.ok(coversCorner, `The transcript reaches behind the ${type} panel corner`));
     const requestSlide = () => contents.executeJavaScript(`(() => {
         const reveal = document.querySelector('#chat-pending-reveal');
         const slide = reveal.getAnimations().find(animation => animation.transitionProperty === 'grid-template-rows');
@@ -3856,6 +3862,7 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
     assert.ok(openingRequest.delta < -1, 'The first request slides up out of the composer');
     assert.ok(Math.abs(openingRequest.logDelta - openingRequest.delta) < 1, 'The transcript shrinks as the first request opens');
     assert.equal(openingRequest.scrollbarVisible, false, 'No scrollbar flashes as the permission panel opens');
+    await assertRequestCorner('permission');
     assert.ok(await contents.executeJavaScript(`(() => {
         const pager = document.querySelector('.chat-request-pager');
         const nav = pager.getBoundingClientRect();
@@ -3885,16 +3892,13 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
         log.scrollTop = log.scrollHeight;
         const bounds = panel.getBoundingClientRect();
         const box = composer.getBoundingClientRect();
-        return { pinned: log.scrollTop > 0 && !log.contains(panel) && bounds.top === top
-            && bounds.top >= log.getBoundingClientRect().bottom - 0.5,
+        return { pinned: log.scrollTop > 0 && !log.contains(panel) && bounds.top === top,
             attached: Math.abs(box.top - bounds.bottom) < 0.5
                 && Math.abs(box.left - bounds.left) < 0.5 && Math.abs(box.right - bounds.right) < 0.5 };
     })()`);
     assert.ok(requestLayout.pinned, 'The request stays pinned while the transcript scrolls');
     assert.ok(requestLayout.attached, 'The request panel touches the composer and matches its width');
-    const requestGap = await contents.executeJavaScript(`document.querySelector('.chat-pending-frame').getBoundingClientRect().top
-        - document.querySelector('#chat-log').getBoundingClientRect().bottom`);
-    assert.ok(Math.abs(requestGap) < 1, `The transcript meets the request panel (gap: ${requestGap}px)`);
+    await assertRequestCorner('question');
     const fieldGrowth = () => contents.executeJavaScript(`(() => {
         const panel = document.querySelector('#chat-pending-requests');
         const log = document.querySelector('#chat-log');
@@ -6076,23 +6080,49 @@ async function checkWayfinderParallel(contents) {
     assert.equal(stepStarts[0].humanInputs, undefined);
     await contents.executeJavaScript(`document.querySelector('#refresh').click()`);
     await until(`document.querySelectorAll('.ticket-session-button:not([hidden])').length === 2`);
-    const transcriptGaps = await contents.executeJavaScript(`(() => {
+    const transcriptEdges = await contents.executeJavaScript(`(() => {
         const rect = selector => document.querySelector(selector).getBoundingClientRect();
         const intent = document.querySelector('#chat-intent');
+        const subagents = document.querySelector('#chat-subagents');
         const dialog = document.querySelector('#chat-dialog');
+        const finish = document.querySelector('#chat-finish-reveal');
+        const pending = document.querySelector('#chat-pending-reveal');
         const wasHidden = intent.hidden;
+        const subagentsWereHidden = subagents.hidden;
+        const finishWasOpen = finish.getAttribute('data-open');
+        const pendingWasOpen = pending.getAttribute('data-open');
         dialog.style.height = '800px';
         intent.hidden = false;
-        const transcript = rect('#chat-log');
-        const gaps = [
-            transcript.top - rect('#chat-tickets .ticket-graph-frame').bottom,
-            rect('#chat-activity').top - transcript.bottom,
-        ];
+        const graph = rect('#chat-tickets .ticket-graph-frame');
+        const radius = selector => parseFloat(getComputedStyle(document.querySelector(selector)).borderTopLeftRadius);
+        const top = graph.bottom - rect('#chat-log').top;
+        const activity = rect('#chat-log').bottom - rect('#chat-activity').bottom;
+        intent.hidden = subagents.hidden = true;
+        finish.style.transition = 'none';
+        finish.dataset.open = 'true';
+        const bottom = rect('#chat-log').bottom - rect('#chat-finish').top;
+        const coversGraphCorner = top >= radius('#chat-tickets .ticket-graph-frame') - 0.5;
+        const coversFinishCorner = bottom >= radius('#chat-finish') - 0.5;
+        finish.dataset.open = 'false';
+        pending.style.transition = 'none';
+        pending.dataset.open = 'true';
+        const request = rect('#chat-log').bottom - rect('.chat-pending-frame').top;
+        const coversRequestCorner = request >= radius('.chat-pending-frame') - 0.5;
+        if (finishWasOpen === null) finish.removeAttribute('data-open');
+        else finish.setAttribute('data-open', finishWasOpen);
+        if (pendingWasOpen === null) pending.removeAttribute('data-open');
+        else pending.setAttribute('data-open', pendingWasOpen);
+        finish.style.removeProperty('transition');
+        pending.style.removeProperty('transition');
         intent.hidden = wasHidden;
+        subagents.hidden = subagentsWereHidden;
         dialog.style.removeProperty('height');
-        return gaps.map(gap => Math.round(gap));
+        return { top, activity, bottom, request, coversGraphCorner, coversFinishCorner, coversRequestCorner };
     })()`);
-    assert.deepEqual(transcriptGaps, [0, 0], 'The transcript meets the ticket graph and agent activity without gaps');
+    assert.ok(transcriptEdges.coversGraphCorner, `The transcript reaches behind the graph corner: ${transcriptEdges.top}px`);
+    assert.ok(transcriptEdges.activity > 0, 'The transcript extends behind the visible activity row');
+    assert.ok(transcriptEdges.coversFinishCorner, `The transcript reaches behind the finish panel corner: ${transcriptEdges.bottom}px`);
+    assert.ok(transcriptEdges.coversRequestCorner, `The transcript reaches behind the pending requests panel corner: ${transcriptEdges.request}px`);
     assert.ok(await contents.executeJavaScript(`(() => {
         const panel = document.querySelector('#chat-tickets');
         const handle = panel.querySelector('.ticket-graph-resize');

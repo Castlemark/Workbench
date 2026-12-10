@@ -857,8 +857,12 @@ reader's anchor separately.
   height. Drag its lower edge or use the resize handle's arrow keys to change
   its height between 15% and 90% for this session. Home and End select the
   limits. The graph stops growing once all tickets fit; taller graphs scroll inside.
-  The transcript meets the ticket graph above and agent activity below
-  without an outside gap or fade; transcript content keeps its own padding.
+  The transcript extends behind the ticket graph's lower corners and the
+  upper corners of the composer, finish panel, or pending-request panel.
+  Questions and permission prompts share the pending-request panel.
+  Analyzing and delegated tasks float above the transcript; trailing scroll
+  space keeps the latest message reachable when the delegated list is open.
+  The transcript has no fade.
   Ticket links preview their source document. The status can preview a matching
   subagent using explicit ticket paths from dispatch events in that chat,
   not inferred matches against assignment prose.

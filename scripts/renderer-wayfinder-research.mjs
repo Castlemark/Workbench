@@ -60,10 +60,22 @@ async function run(desktopWindow) {
         const researches = state.items.find(work => work.id === workId).wayfinderResearch;
         assert.equal(researches.length, 2);
         await until(`document.querySelector('#chat-subagents')?.textContent.includes('Research .scratch/route/issues/01-source.md')`);
+        const overlay = `(() => {
+            const log = document.querySelector('#chat-log');
+            const activity = document.querySelector('#chat-activity').getBoundingClientRect();
+            const panel = document.querySelector('#chat-pending-reveal[data-open="true"] .chat-pending-frame, #chat-composer');
+            const footer = panel.getBoundingClientRect();
+            const bottom = log.getBoundingClientRect().bottom;
+            return { overlaps: activity.height > 0 && bottom > activity.bottom && bottom > footer.top,
+                clearance: parseFloat(getComputedStyle(log).paddingBottom) };
+        })()`;
+        await until(`${overlay}.overlaps`);
+        const folded = await contents.executeJavaScript(overlay);
         const first = sessions.get(researches[0].sessionId);
         first.emit('assistant.message', { messageId: 'evidence', content: 'Verified research evidence from a primary source.' });
         await contents.executeJavaScript(`document.querySelector('#chat-subagents').open = true`);
         await until(`document.querySelector('.chat-subagent-name')?.checkVisibility()`);
+        await until(`${overlay}.overlaps && ${overlay}.clearance > ${folded.clearance}`);
         await contents.executeJavaScript(`document.querySelector('.chat-subagent-name').click()`);
         await until(`document.querySelector('#subagent-preview:popover-open')?.textContent.includes('Verified research evidence')`);
         const input = first.config.onUserInputRequest({ question: 'Which source may research access?',
