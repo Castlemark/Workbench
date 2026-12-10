@@ -86,6 +86,9 @@
 }
 .git-file-actions button:not(:last-child) { border-start-end-radius: 0; border-end-end-radius: 0; border-inline-end: 0; }
 .git-file-actions button:not(:first-child) { border-start-start-radius: 0; border-end-start-radius: 0; }
+.git-file-actions button:enabled:is(:hover, :focus-visible) {
+    background-color: color-mix(in srgb, currentColor 18%, transparent);
+}
 :is(.git-file-icon-action, #git-file-open) svg {
     inline-size: 16px; block-size: 16px; fill: none; stroke: currentColor;
     stroke-width: 1.2; stroke-linecap: round; stroke-linejoin: round;
@@ -182,6 +185,7 @@
     border-radius: 10px; box-shadow: 0 12px 28px #0009; font-size: 13px;
 }
 #git-branch-menu .picker-option { overflow-wrap: anywhere; }
+#git-branch-menu [data-copy="hash"] { border-block-start: 1px solid var(--line); }
 #git-branch-dialog { inline-size: min(34rem, calc(100% - 2rem)); max-block-size: calc(100dvh - 2rem); overflow: auto; }
 #git-branch-dialog :is(p, label) { overflow-wrap: anywhere; }
 #git-branch-controls :is(label, input[type="text"]):not([hidden]) { display: block; margin-block: .3rem; max-inline-size: 100%; }
@@ -271,8 +275,9 @@
 .git-history-pagination #git-history-selection { margin-block: 6px; }
 .git-history-pagination #git-history-status { flex: 1; margin-block: 6px; }
 .git-history-pagination button { flex: none; padding: 4px; }
-#git-history-status, #git-history-selection { font-size: 12px; overflow-wrap: anywhere; }
+#git-history-status, #git-history-selection, #git-history-copy-status { font-size: 12px; overflow-wrap: anywhere; }
 #git-history-selection:empty { display: none; }
+#git-history-copy-status:empty { margin: 0; }
 #git-revision-detail {
     position: absolute; inset-inline: 0; margin: 0; padding: 8px;
     padding-inline-start: calc(var(--git-graph-width) + 8px);

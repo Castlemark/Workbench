@@ -289,7 +289,7 @@ async function run(desktopWindow) {
             const right = files.getBoundingClientRect();
             return Math.abs(left.top - right.top) < 1 && right.left >= left.right - 1
                 && parseFloat(getComputedStyle(files).borderLeftWidth) > 0
-                && commit.textContent.includes('Author:') && commit.querySelector('[data-copy="hash"]')
+                && commit.textContent.includes('Author:') && !commit.querySelector('[data-copy="hash"], [data-copy="subject"]')
                 && files.querySelector('[data-revision-diff="pending.txt"]') && !files.querySelector('#git-comparison-base');
         })()`), 'Commit details and changed files occupy separate, side-by-side columns');
         await evaluate(`document.querySelector('#git-maximize').click()`);
@@ -321,9 +321,14 @@ async function run(desktopWindow) {
         assert.ok(await evaluate(`document.querySelector('#git-revision-detail a[href="https://example.com/details"]')`));
         assert.equal(await evaluate(`document.querySelectorAll('#git-revision-detail script, #git-revision-detail a[href*="user:pass"]').length`), 0);
         await evaluate(`Object.defineProperty(navigator, 'clipboard', { configurable: true,
-            value: { writeText: async text => { window.gitCopied = text; } } });
-            document.querySelector('#git-revision-detail [data-copy="hash"]').click()`);
+            value: { writeText: async text => { window.gitCopied = text; } } })`);
+        await evaluate(`document.querySelector('[data-commit="${pendingCommit}"] .git-history-subject')
+            .dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 240, clientY: 180 }))`);
+        await evaluate(`document.querySelector('#git-branch-menu [data-copy="hash"]').click()`);
         await until(`window.gitCopied === ${JSON.stringify(pendingCommit)}`);
+        await evaluate(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'F10', shiftKey: true }))`);
+        await evaluate(`document.querySelector('#git-branch-menu [data-copy="subject"]').click()`);
+        await until(`window.gitCopied === 'Commit pending file'`);
         await evaluate(`document.querySelector('#git-revision-detail [data-copy="absolute-path"]').click()`);
         await until(`window.gitCopied === ${JSON.stringify(path.join(root, 'pending.txt'))}`);
         await evaluate(`document.querySelector('#git-revision-detail [data-revision-diff="pending.txt"]').click()`);

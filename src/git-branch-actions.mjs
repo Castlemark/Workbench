@@ -1,4 +1,4 @@
-export function installBranchActions({ runAction, previewRebase, canAct, hasCommit, commitParents }) {
+export function installBranchActions({ runAction, previewRebase, canAct, hasCommit, commitParents, copyCommit }) {
     const graph = document.querySelector('#git-history');
     const menu = document.querySelector('#git-branch-menu');
     const dialog = document.querySelector('#git-branch-dialog');
@@ -107,6 +107,16 @@ export function installBranchActions({ runAction, previewRebase, canAct, hasComm
         menuRow = row;
         menu.replaceChildren(...actions.map(action =>
             item(action.label, { branchAction: action.action }, () => openAction(row, action))));
+        if (!ref) {
+            for (const [field, label] of [['hash', 'Hash'], ['subject', 'Subject']]) {
+                menu.append(item(`Copy Commit ${label} to Clipboard`, { copy: field }, () => {
+                    const id = row.dataset.commit;
+                    hideMenu();
+                    row.focus({ preventScroll: true });
+                    if (hasCommit(id)) copyCommit(id, field);
+                }));
+            }
+        }
         if (!ref && keyboard) {
             for (const badge of row.querySelectorAll('[data-git-ref]')) {
                 const target = badge.dataset.gitRef;

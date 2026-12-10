@@ -9,6 +9,7 @@ export function installGitHistory(request) {
     const section = document.querySelector('#git-history-group');
     const viewport = document.querySelector('#git-history');
     const status = document.querySelector('#git-history-status');
+    const copyStatus = document.querySelector('#git-history-copy-status');
     const selection = document.querySelector('#git-history-selection');
     const detail = document.querySelector('#git-revision-detail');
     const more = document.querySelector('#git-history-more');
@@ -38,6 +39,14 @@ export function installGitHistory(request) {
         selection.textContent = '';
         detail?.replaceChildren();
         graph.showDetail();
+    }
+    async function copyText(value, label, feedback, isCurrent) {
+        try {
+            await navigator.clipboard.writeText(value);
+            if (isCurrent()) feedback.textContent = `Copied ${label}.`;
+        } catch (error) {
+            if (isCurrent()) feedback.textContent = `Cannot copy: ${error.message}`;
+        }
     }
 
     function closeFilePreview() {
@@ -102,14 +111,9 @@ export function installGitHistory(request) {
         button.type = 'button';
         button.dataset.copy = key;
         button.textContent = label;
-        button.addEventListener('click', async () => {
+        button.addEventListener('click', () => {
             const id = detailGeneration;
-            try {
-                await navigator.clipboard.writeText(value);
-                if (id === detailGeneration) feedback.textContent = `Copied ${label.toLowerCase()}.`;
-            } catch (error) {
-                if (id === detailGeneration) feedback.textContent = `Cannot copy: ${error.message}`;
-            }
+            void copyText(value, label.toLowerCase(), feedback, () => id === detailGeneration);
         });
         return button;
     }
@@ -314,8 +318,7 @@ export function installGitHistory(request) {
                 row.append(term, ' ', definition);
                 metadata.append(row);
             }
-            commitDetails.append(metadata, message, copyButton(commit.id, 'Copy hash', 'hash', feedback),
-                copyButton(result.commit.subject, 'Copy subject', 'subject', feedback));
+            commitDetails.append(metadata, message);
             const annotations = document.createElement('div');
             annotations.setAttribute('aria-live', 'polite');
             commitDetails.append(annotations);
@@ -457,6 +460,12 @@ export function installGitHistory(request) {
     retry.addEventListener('click', () => { void read({ force: true }); });
     return {
         hasCommit(id) { return graph.hasCommit(id); },
+        copyCommit(id, field) {
+            const expectedGeneration = generation;
+            copyStatus.textContent = '';
+            void copyText(field === 'hash' ? id : graph.commitSubject(id) ?? '', `commit ${field}`, copyStatus,
+                () => generation === expectedGeneration);
+        },
         commitParents(id) { return graph.commitParents(id); },
         setIcons(value) {
             icons = value;
@@ -465,6 +474,7 @@ export function installGitHistory(request) {
             }
         },
         refresh(snapshot) {
+            if (copyStatus && snapshot?.checkout !== checkout) copyStatus.textContent = '';
             if (snapshot?.state !== 'available') {
                 resetDetail();
                 snapshotVersion = undefined;

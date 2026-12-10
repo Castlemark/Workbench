@@ -188,6 +188,35 @@ export async function runChangesActions(desktopWindow) {
                 && external.title === external.getAttribute('aria-label')
                 && external.title.includes('default application');
         })()`), 'External open and stage form an equal-sized segmented control with one divider');
+        const actionSegments = await fixture.evaluate(`[...document.querySelectorAll('#git-unstaged li:first-child .git-file-actions button')]
+            .map(button => {
+                const { x, y, width, height } = button.getBoundingClientRect();
+                return { x: x + width / 2, y: y + height / 2, disabled: button.disabled };
+            })`);
+        const segmentColors = () => fixture.evaluate(`(() => {
+            const row = document.querySelector('#git-unstaged li');
+            const painter = document.createElement('canvas').getContext('2d');
+            return [...row.querySelectorAll('.git-file-actions button')].map(button => {
+                painter.clearRect(0, 0, 1, 1);
+                for (const element of [row, button]) {
+                    painter.fillStyle = getComputedStyle(element).backgroundColor;
+                    painter.fillRect(0, 0, 1, 1);
+                }
+                return [...painter.getImageData(0, 0, 1, 1).data].slice(0, 3);
+            });
+        })()`);
+        const normalColors = await segmentColors();
+        for (const [index, { x, y, disabled }] of actionSegments.entries()) {
+            await fixture.contents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+            await fixture.until(`document.querySelectorAll('#git-unstaged li:first-child .git-file-actions button')[${index}].matches(':hover')`);
+            const colors = await segmentColors();
+            const difference = Math.max(...colors[index].map((channel, i) => Math.abs(channel - normalColors[index][i])));
+            if (disabled) assert.equal(difference, 0, 'Disabled actions do not highlight');
+            else assert.ok(difference >= 24, `The hovered action stands out: ${normalColors[index]} -> ${colors[index]}`);
+            assert.deepEqual(colors.filter((_, i) => i !== index), normalColors.filter((_, i) => i !== index),
+                'Hover only highlights the pointed-to segment');
+        }
+        await fixture.contents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: rowBox.x, y: rowBox.y });
         assert.ok(await fixture.evaluate(`[document.querySelector('#git-unstaged li')].every(row => {
                 const badge = row.querySelector('.git-tree-file-status').getBoundingClientRect();
                 const diff = row.querySelector('.git-file-external').getBoundingClientRect();

@@ -41,6 +41,7 @@ export function installGitPanel(request, { onError }) {
         runAction: changes.runAction,
         previewRebase: input => request('repository/prepare', input),
         hasCommit: history.hasCommit,
+        copyCommit: history.copyCommit,
         commitParents: history.commitParents,
         canAct: recovery => layout.isOpen && snapshot?.state === 'available' && !loading && !changes.submitting
             && snapshot.operation?.state !== 'running' && (recovery ? Boolean(snapshot.recovery) : !snapshot.activeOperation)

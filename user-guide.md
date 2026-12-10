@@ -316,6 +316,8 @@ Changed files use the same flat rows, file icons, status badges, and compact
 hover or keyboard-focus actions as Changes, without staging controls or line counts.
 Commit details show the full hash, parents, author, committer and date above the
 commit message.
+Right-click a commit row (or press **Shift+F10** on it) to copy its full hash
+or subject without opening its details.
 Select a parent hash to open that commit in the same graph. Workbench loads
 older history as needed.
 Click the same commit again (or press Enter or Space on its row) to collapse it.
