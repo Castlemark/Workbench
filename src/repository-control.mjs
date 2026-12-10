@@ -512,7 +512,7 @@ export function createRepositoryControl(projectRoot, reportError) {
         async prepare(input) {
             const push = input?.action === 'push';
             const remoteAction = input?.action === 'remote-fetch';
-            const branchNetwork = Object.hasOwn(branchNetworkFields, input?.action);
+            const branchNetwork = typeof input?.action === 'string' && Object.hasOwn(branchNetworkFields, input.action);
             const branchAction = branchActions.has(input?.action);
             const integrationAction = typeof input?.action === 'string' && Object.hasOwn(integrationFields, input.action);
             const pendingAction = typeof input?.action === 'string' && Object.hasOwn(pendingEffects, input.action);

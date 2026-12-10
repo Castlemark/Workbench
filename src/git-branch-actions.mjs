@@ -51,10 +51,10 @@ export function installBranchActions({ runAction, previewRebase, canAct, hasComm
     const findRef = (target, oid) => snapshot?.refs?.find(ref =>
         ref.name === target && ref.oid === oid && !ref.symbolicTarget);
     const destinationKey = () => JSON.stringify([snapshot?.checkout, snapshot?.head]);
-    const valid = ({ action, target, oid, ref, recovery, destination, paths, networkVersion }) => action === 'push'
+    const valid = ({ action, target, oid, ref, recovery, destination, paths }) => action === 'push'
         ? Boolean(snapshot?.pushOptions?.remotes.length && findRef(target, oid))
         : branchNetwork(action) ? Boolean(snapshot?.head?.oid && snapshot.pushOptions?.remotes.length
-            && (!target || findRef(target, oid)) && (!networkVersion || networkVersion === snapshot.version))
+            && (!target || findRef(target, oid)))
         : pendingAction(action)
         ? snapshot?.state === 'available' && (!paths || paths.every(path => snapshot.changes.some(change => change.path === path)))
         : stashSave(action)
@@ -288,8 +288,7 @@ export function installBranchActions({ runAction, previewRebase, canAct, hasComm
     function openAction(row, action) {
         if (!canAct(action.recovery) || !valid(action)) { hideMenu(); return; }
         hideMenu();
-        active = { ...action, row, ...(Object.hasOwn(rewriteLabels, action.action) && { destination: destinationKey() }),
-            ...(branchNetwork(action.action) && { networkVersion: snapshot.version }) };
+        active = { ...action, row, ...(Object.hasOwn(rewriteLabels, action.action) && { destination: destinationKey() }) };
         if (action.action === 'checkout-branch' && !action.nameLabel) {
             execute(active);
             return;
