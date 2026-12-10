@@ -196,14 +196,24 @@ export async function runBranchManagement(desktopWindow) {
         const openContext = selector => fixture.evaluate(`document.querySelector(${JSON.stringify(selector)})
             .dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 240, clientY: 180 }))`);
         await openContext(`[data-git-ref="${remote}"]`);
-        fixture.preparedResponse = { confirmation: 'Force fetch origin/topic into refs/heads/topic?' };
+        await fixture.evaluate(`document.querySelector('[data-branch-action="fetch-tracking-branch"]').click()`);
+        await fixture.until(`document.querySelector('#git-operation-status').textContent.includes('Running')`);
+        assert.equal(await fixture.evaluate(`document.querySelector('#git-branch-dialog').open`), false);
+        assert.equal(fixture.preparedAction.target, remote);
+        assert.equal(fixture.preparedAction.destination, 'topic');
+        assert.equal(fixture.preparedAction.force, false);
+        fixture.completeAction();
+        await fixture.until(`!document.querySelector('#git-pull').disabled`);
+        fixture.executedAction = undefined;
+        fixture.preparedAction = undefined;
+        await openContext(`[data-git-ref="${remote}"]`);
         await fixture.evaluate(`document.querySelector('[data-branch-action="fetch-branch"]').click();
             const destination = document.querySelector('#git-branch-network-destination');
-            if ([...destination.options].some(option => option.value === 'main')) throw new Error('Current branch is not a fetch destination');
-            destination.value = 'topic';
-            destination.dispatchEvent(new Event('change', { bubbles: true }));
-            document.querySelector('#git-branch-force').click();
-            document.querySelector('#git-branch-submit').click();`);
+            if ([...destination.options].some(option => ['main', 'topic'].includes(option.value))) throw new Error('Unexpected alternative destination');
+            document.querySelector('#git-branch-cancel').click();`);
+        await openContext(`[data-git-ref="${remote}"]`);
+        fixture.preparedResponse = { confirmation: 'Force fetch origin/topic into refs/heads/topic?' };
+        await fixture.evaluate(`document.querySelector('[data-branch-action="force-fetch-tracking-branch"]').click()`);
         await fixture.until(`!document.querySelector('#git-branch-confirm').hidden`);
         assert.equal(fixture.preparedAction.target, remote);
         assert.equal(fixture.preparedAction.destination, 'topic');
@@ -213,6 +223,19 @@ export async function runBranchManagement(desktopWindow) {
         await fixture.until(`!document.querySelector('#git-pull').disabled`);
         fixture.preparedAction = undefined;
         fixture.preparedResponse = undefined;
+        const trackedResponse = fixture.response;
+        fixture.response = { ...trackedResponse, version: 'no-tracking',
+            refs: refs.map(ref => ref.name === local ? { name: local, oid: older } : ref) };
+        await fixture.evaluate(`document.querySelector('#git-refresh').click()`);
+        await fixture.until(`!document.querySelector('#git-pull').disabled`);
+        await openContext(`[data-git-ref="${remote}"]`);
+        assert.equal(await fixture.evaluate(`Boolean(document.querySelector('[data-branch-action="fetch-tracking-branch"]'))`), false);
+        await fixture.evaluate(`document.querySelector('[data-branch-action="fetch-branch"]').click()`);
+        assert.equal(await fixture.evaluate(`document.querySelector('#git-branch-network-destination').value`), '');
+        await fixture.evaluate(`document.querySelector('#git-branch-cancel').click()`);
+        fixture.response = { ...trackedResponse, version: 'tracking-restored' };
+        await fixture.evaluate(`document.querySelector('#git-refresh').click()`);
+        await fixture.until(`!document.querySelector('#git-pull').disabled`);
         await fixture.until(`document.querySelector('[data-git-ref="${untracked}"]')`);
         await openContext(`[data-git-ref="${untracked}"]`);
         assert.deepEqual(await fixture.evaluate(`(() => {

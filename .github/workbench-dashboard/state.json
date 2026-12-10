@@ -1,7 +1,7 @@
 {
   "format": "workbench-dashboard",
   "version": 2,
-  "revision": 419,
+  "revision": 427,
   "items": [
     {
       "id": "6507286d-4dbe-4813-af45-c872ca1dee2e",
@@ -774,7 +774,7 @@
       "id": "50a1f0cb-1a0f-4a2b-9849-8dbb017b3682",
       "workflow": "feature",
       "title": "Add a Git control side panel",
-      "updatedAt": "2026-12-10T09:28:43.739Z",
+      "updatedAt": "2026-12-10T11:15:44.862Z",
       "context": "Show the repository tree and pending changes, and let users commit and push from the panel. Let users expand the panel to full screen. Show a git tree. The side panel should appear on the right when clicking on the branch on the header. I'd like the side panel to have the same UI/UX as https://github.com/mhutchie/vscode-git-graph, even though it's a vs code extension\n\n",
       "currentStepId": "implement",
       "history": [
@@ -860,10 +860,22 @@
           "nextStepId": "implement",
           "confirmedAt": "2026-12-10T09:28:30.629Z",
           "notes": "Ticket: .scratch/git-side-panel/issues/12-discard-and-clean-changes.md\nBranch: git-side-panel\nStatus: resolved. Implementation `2ea8ff6`, review fixes `7d24b38`, control layout fix `42fbbdd`, resolution `f5201bf71775629e32d242af0098e447dd41c00e`.\n\nReused the shared action flow. Standards review findings on freshness and cancellation focus were addressed. Spec review findings on per-path effects, directory cleanup, scoped resets, and renderer coverage were addressed. Cleanup removes reviewed untracked directories only if empty afterward; already-empty directories are not targets. The Workbench lease does not exclude external Git writers.\n\nFinal focused authenticated real-Git tests and Git panel/History renderer journeys passed on desktop and side tab. Type/configuration and scoped whitespace checks passed. The full Node suite before final review refinements had 534 passes, 4 skips, 0 failures. Evidence paths are in the ticket.\n\nReady frontier: 13 (Push branches), 17 (Find, navigate and customize the graph). Tickets 14–16 remain blocked by dependencies. No temporary worktrees, push, PR, or dashboard advancement. Existing dashboard and unrelated scratch changes remain untouched."
+        },
+        {
+          "stepId": "implement",
+          "nextStepId": "implement",
+          "confirmedAt": "2026-12-10T10:27:38.861Z",
+          "notes": "Ticket: .scratch/git-side-panel/issues/13-push-branches.md\nBranch: git-side-panel\nLocal commits: 85438479696e6369820d8df726e63719435fbaed (implementation), 206ef49995f0295d884a2c0bddf01a88daa59ea1 (final push behavior), cdf6c348d1a0308393c9ea37ef376596efcd7c3e (ticket resolution).\n\nAgreed decision in .scratch/git-side-panel/spec.md: Use only the first effective push URL per selected remote. The force warning replaces the separate pre-push remote-tip lookup, not the explicit lease Git enforces during push. No unrestricted force or automatic push on commit. Ambiguous outcomes are reconciled against the attempted endpoint and warn before retry; there is no retry lockout.\n\nVerification: Full Node suite 537 passed, 4 skipped, zero failures. Final Branches/actions journeys passed on desktop and side tab. The timing-sensitive reconciliation journey passed in isolation in both runtimes; no final all-green combined panel run was recorded. Dedicated push project-switch and external prompt-helper visibility checks were not run. Evidence: ticket-13-final-node.log and ticket-13-final-renderer.log under C:\\Users\\Marc\\.copilot\\session-state\\7b1ad234-17d4-44b8-bcc0-ae6cfd9313af\\files.\n\nReady frontier: 14 Manage and fetch remotes; 16 Manage tags and archives; 17 Find, navigate and customize the graph. Ticket 15 remains blocked by 14. No other ticket started. No temporary worktree, push, PR, or dashboard update."
+        },
+        {
+          "stepId": "implement",
+          "nextStepId": "implement",
+          "confirmedAt": "2026-12-10T11:14:59.218Z",
+          "notes": "Ticket: .scratch/git-side-panel/issues/14-manage-and-fetch-remotes.md\nBranch: git-side-panel\nLocal commits: 0f02736ffa03371e1909f5c160cf26f379852d08 (implementation), 8c327797d0da92ba4be308e71e511ec299e84bd4 (review fixes), a903911678a6b877f1746f44705a4f49123b289d (resolution).\n\nAgreed decision: Reuse the shared Git action flow. Tag pruning requires one selected remote, intentionally departing from Git Graph 1.30.0 because tags are shared. Fetch All can prune tracking branches. See story 35 in spec.md and the ticket for boundaries. Fetch respects tracking-branch mappings and exclusions, refuses mappings outside the selected remote's tracking namespace, and uses bounded Git calls. External credential-helper visibility was not certified.\n\nVerification: 541 Node tests passed, 4 skipped; Branches/actions renderer journey passed on desktop and side tab. The authenticated Git fixtures cover explicit fetch and prune, URL changes and redaction, partial outcomes, stale preparation, and ownership across linked worktrees. Evidence: ticket-14-node.log and ticket-14-renderer.log under C:\\Users\\Marc\\.copilot\\session-state\\7b1ad234-17d4-44b8-bcc0-ae6cfd9313af\\files.\n\nReady frontier: 15 Fetch branches and pull; 16 Manage tags and archives; 17 Find, navigate and customize the graph. No other ticket started. No temporary workflow worktrees or cleanup pending, no push or PR, and no dashboard advancement."
         }
       ],
       "status": "awaiting-confirmation",
-      "messageId": "69d3cb4c-84d4-4de4-b205-9563220b485c",
+      "messageId": "050e4e0b-4656-4257-aa95-37d47e3a5694",
       "error": null,
       "targetBranch": "main",
       "workflowBranch": "git-side-panel",

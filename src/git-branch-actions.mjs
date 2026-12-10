@@ -50,6 +50,15 @@ export function installBranchActions({ runAction, previewRebase, canAct, hasComm
     const close = () => { hideMenu(); closeDialog(); };
     const findRef = (target, oid) => snapshot?.refs?.find(ref =>
         ref.name === target && ref.oid === oid && !ref.symbolicTarget);
+    const localBranches = () => snapshot.refs.filter(ref => ref.name.startsWith('refs/heads/') && !ref.symbolicTarget);
+    const fetchDestinations = excluded => localBranches().filter(ref =>
+        ref.name !== `refs/heads/${snapshot.head.branch}`
+        && ref.name.slice('refs/heads/'.length) !== excluded);
+    const trackingDestination = target => {
+        const matches = localBranches().filter(ref => ref.upstream === target);
+        return matches.length === 1 && matches[0].name !== `refs/heads/${snapshot.head.branch}`
+            ? matches[0].name.slice('refs/heads/'.length) : undefined;
+    };
     const destinationKey = () => JSON.stringify([snapshot?.checkout, snapshot?.head]);
     const valid = ({ action, target, oid, ref, recovery, destination, paths }) => action === 'push'
         ? Boolean(snapshot?.pushOptions?.remotes.length && findRef(target, oid))
@@ -84,6 +93,8 @@ export function installBranchActions({ runAction, previewRebase, canAct, hasComm
         const local = ref.startsWith('refs/heads/');
         const current = local && ref === `refs/heads/${snapshot.head.branch}`;
         const target = { target: ref, oid, ref: true };
+        const tracked = !local && trackingDestination(ref);
+        const fetch = { ...target, action: 'fetch-branch' };
         return [
             ...(!current ? [{ ...target, action: 'merge', label: 'Merge into Current Branch…' }] : []),
             ...(!current && snapshot.head.kind === 'branch' ? [{ ...target, action: 'rebase', label: rewriteLabels.rebase }] : []),
@@ -93,7 +104,14 @@ export function installBranchActions({ runAction, previewRebase, canAct, hasComm
             ...(local ? [{ ...target, action: 'rename-branch', label: 'Rename Branch…', nameLabel: 'New branch name' }] : []),
             ...(local && snapshot.pushOptions?.remotes.length ? [{ ...target, action: 'push', label: 'Push Branch…' }] : []),
             ...(!local && snapshot.pushOptions?.remotes.length ? [
-                { ...target, action: 'fetch-branch', label: 'Fetch into Local Branch…', forceLabel: 'Allow a non-fast-forward update' },
+                ...(tracked ? [
+                    { ...fetch, label: `Fetch into ${tracked}`, fetchDestination: tracked },
+                    { ...fetch, label: `Force Fetch into ${tracked}…`, fetchDestination: tracked, forceFetch: true }
+                ] : []),
+                ...(fetchDestinations(tracked).length ? [
+                    { ...fetch, label: tracked ? 'Fetch into another branch…' : 'Fetch into Local Branch…',
+                        excludedDestination: tracked, forceLabel: 'Allow a non-fast-forward update' }
+                ] : []),
                 { ...target, action: 'pull', label: 'Pull Branch…' }
             ] : []),
             ...(!current ? [{ ...target, action: 'delete-branch', label: local ? 'Delete Branch…' : 'Delete Remote Branch…',
@@ -116,7 +134,8 @@ export function installBranchActions({ runAction, previewRebase, canAct, hasComm
         if (!actions.length) return;
         menuRow = row;
         menu.replaceChildren(...actions.map(action =>
-            item(action.label, { branchAction: action.action }, () => openAction(row, action))));
+            item(action.label, { branchAction: action.forceFetch ? 'force-fetch-tracking-branch'
+                : action.fetchDestination ? 'fetch-tracking-branch' : action.action }, () => openAction(row, action))));
         if (!ref) {
             for (const [field, label] of [['hash', 'Hash'], ['subject', 'Subject']]) {
                 menu.append(item(`Copy Commit ${label} to Clipboard`, { copy: field }, () => {
@@ -257,7 +276,7 @@ export function installBranchActions({ runAction, previewRebase, canAct, hasComm
     function renderBranchNetwork(action) {
         const source = field('network-source');
         const destination = field('network-destination');
-        const local = snapshot.refs.filter(ref => ref.name.startsWith('refs/heads/') && !ref.symbolicTarget);
+        const local = localBranches();
         const remote = snapshot.refs.filter(ref => ref.name.startsWith('refs/remotes/') && !ref.symbolicTarget);
         const current = local.find(ref => ref.name === `refs/heads/${snapshot.head.branch}`);
         source.replaceChildren(new Option('Select a remote branch', ''),
@@ -265,12 +284,10 @@ export function installBranchActions({ runAction, previewRebase, canAct, hasComm
         source.value = remote.some(ref => ref.name === (action.target ?? current?.upstream))
             ? action.target ?? current.upstream : '';
         source.disabled = Boolean(action.target);
-        const choices = local.filter(ref => action.action === 'pull' || ref !== current);
+        const choices = action.action === 'pull' ? local : fetchDestinations(action.excludedDestination);
         destination.replaceChildren(new Option('Select a local branch', ''),
             ...choices.map(ref => new Option(ref.name.slice('refs/heads/'.length), ref.name.slice('refs/heads/'.length))));
-        const sameName = action.target?.split('/').slice(3).join('/');
-        destination.value = action.action === 'pull' ? current ? snapshot.head.branch : ''
-            : choices.some(ref => ref.name === `refs/heads/${sameName}`) ? sameName : '';
+        destination.value = action.fetchDestination ?? (action.action === 'pull' && current ? snapshot.head.branch : '');
         field('network-checkout').checked = false;
     }
 
@@ -288,6 +305,19 @@ export function installBranchActions({ runAction, previewRebase, canAct, hasComm
     function openAction(row, action) {
         if (!canAct(action.recovery) || !valid(action)) { hideMenu(); return; }
         hideMenu();
+        if (action.fetchDestination && !action.forceFetch) {
+            row.focus({ preventScroll: true });
+            void runAction({ action: action.action, target: action.target, destination: action.fetchDestination, force: false }, {
+                authorize(prepared) {
+                    if (!valid(action) || trackingDestination(action.target) !== action.fetchDestination
+                        || prepared.action !== action.action || prepared.target !== action.target || prepared.confirmation !== undefined) {
+                        throw new Error('The prepared fetch does not match the selected tracking branch.');
+                    }
+                    return true;
+                }
+            });
+            return;
+        }
         active = { ...action, row, ...(Object.hasOwn(rewriteLabels, action.action) && { destination: destinationKey() }) };
         if (action.action === 'checkout-branch' && !action.nameLabel) {
             execute(active);
@@ -355,7 +385,7 @@ export function installBranchActions({ runAction, previewRebase, canAct, hasComm
         updateBranchNetwork();
         dialog.showModal();
         (action.nameLabel ? name : saveStash ? field('stash-message') : field('cancel')).focus();
-        if (action.action === 'delete-branch' && !action.forceLabel) execute(active);
+        if (action.forceFetch || action.action === 'delete-branch' && !action.forceLabel) execute(active);
     }
 
     function updateResetMode() {
@@ -474,7 +504,7 @@ export function installBranchActions({ runAction, previewRebase, canAct, hasComm
             ...(!field('integration').hidden && !field('message-field').hidden && text && { message: text }),
             ...(nameLabel && { name: name.value.trim() }),
             ...(action === 'create-branch' && checkout.checked && { checkout: true }),
-            ...((opened.forceLabel || action === 'create-branch') && force.checked && { force: true }) };
+            ...((opened.forceFetch || (opened.forceLabel || action === 'create-branch') && force.checked) && { force: true }) };
         field('controls').hidden = submit.hidden = true;
         field('push-without-lease').hidden = true;
         message.hidden = false;
@@ -486,8 +516,8 @@ export function installBranchActions({ runAction, previewRebase, canAct, hasComm
                 if (!valid(opened) || prepared.action !== action || prepared.target !== target) {
                     throw new Error('The prepared action does not match a current graph target.');
                 }
-                if (withoutLease && !prepared.confirmation) {
-                    throw new Error('Force push without a lease requires confirmation.');
+                if ((withoutLease || input.action === 'fetch-branch' && input.force) && !prepared.confirmation) {
+                    throw new Error('This force action requires confirmation.');
                 }
                 // Reset and stash dialogs show the consequences before the user submits.
                 if (action === 'reset-history' || action.startsWith('stash-') || prepared.confirmation === undefined) return true;
