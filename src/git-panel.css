@@ -195,7 +195,7 @@
 }
 #git-branch-push-destinations input[type="checkbox"] { flex: none; }
 #git-branch-push-destinations input[type="text"] { min-inline-size: 0; inline-size: 100%; margin: 0; }
-:is(#git-branch-integration, #git-branch-rewrite, #git-branch-stash, #git-branch-push) {
+:is(#git-branch-integration, #git-branch-rewrite, #git-branch-stash, #git-branch-push, #git-branch-network) {
     --git-action-label-width: min(9em, 40%);
     min-inline-size: 0; margin: var(--branch-dialog-spacing) 0 0; padding: 0; border: 0;
 }

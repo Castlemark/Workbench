@@ -1,6 +1,6 @@
 # 15: Fetch branches and pull
 
-Status: ready-for-agent
+Status: claimed
 Blocked by: 08, 09, 14
 
 **What to build:** A user fetches a remote branch into a local branch or explicitly pulls and recovers safely from conflicts.

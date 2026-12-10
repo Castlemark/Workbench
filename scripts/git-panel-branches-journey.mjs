@@ -27,6 +27,32 @@ export async function runBranchManagement(desktopWindow) {
         } };
         await fixture.evaluate(`document.querySelector('#git-refresh').click()`);
         await fixture.until(`!document.querySelector('#git-push').disabled`);
+        assert.equal(await fixture.evaluate(`document.querySelector('#git-pull').disabled`), false);
+        await fixture.evaluate(`document.querySelector('#git-pull').click()`);
+        assert.ok(await fixture.evaluate(`document.querySelector('#git-branch-dialog').open
+            && !document.querySelector('#git-branch-network').hidden
+            && !document.querySelector('#git-branch-mode-field').hidden`));
+        await fixture.evaluate(`(() => {
+            const source = document.querySelector('#git-branch-network-source');
+            source.value = 'refs/remotes/origin/topic';
+            source.dispatchEvent(new Event('change', { bubbles: true }));
+            const destination = document.querySelector('#git-branch-network-destination');
+            destination.value = 'topic';
+            destination.dispatchEvent(new Event('change', { bubbles: true }));
+        })()`);
+        assert.equal(await fixture.evaluate(`document.querySelector('#git-branch-submit').disabled`), true);
+        await fixture.evaluate(`document.querySelector('#git-branch-network-checkout').click();
+            document.querySelector('#git-branch-mode').value = 'squash';
+            document.querySelector('#git-branch-submit').click();`);
+        await fixture.until(`document.querySelector('#git-pull').getAttribute('aria-busy') === 'true'
+            && !document.querySelector('#git-branch-dialog').open`);
+        assert.deepEqual(fixture.preparedAction, { action: 'pull', version: 'push-ready',
+            target: remote, destination: 'topic', mode: 'squash', checkout: true });
+        fixture.completeAction('Checked out topic. Could not verify the fetch.');
+        await fixture.until(`document.querySelector('#git-operation-status').textContent.includes('Checked out topic')`);
+        await fixture.until(`!document.querySelector('#git-push').disabled`);
+        fixture.executedAction = undefined;
+        fixture.preparedAction = undefined;
         fixture.preparedResponse = { confirmation: 'Force-push main to origin and backup?' };
         await fixture.evaluate(`document.querySelector('#git-push').click()`);
         assert.ok(await fixture.evaluate(`(() => {
@@ -169,6 +195,24 @@ export async function runBranchManagement(desktopWindow) {
         const menuOpen = `document.querySelector('#git-branch-menu')?.matches(':popover-open')`;
         const openContext = selector => fixture.evaluate(`document.querySelector(${JSON.stringify(selector)})
             .dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 240, clientY: 180 }))`);
+        await openContext(`[data-git-ref="${remote}"]`);
+        fixture.preparedResponse = { confirmation: 'Force fetch origin/topic into refs/heads/topic?' };
+        await fixture.evaluate(`document.querySelector('[data-branch-action="fetch-branch"]').click();
+            const destination = document.querySelector('#git-branch-network-destination');
+            if ([...destination.options].some(option => option.value === 'main')) throw new Error('Current branch is not a fetch destination');
+            destination.value = 'topic';
+            destination.dispatchEvent(new Event('change', { bubbles: true }));
+            document.querySelector('#git-branch-force').click();
+            document.querySelector('#git-branch-submit').click();`);
+        await fixture.until(`!document.querySelector('#git-branch-confirm').hidden`);
+        assert.equal(fixture.preparedAction.target, remote);
+        assert.equal(fixture.preparedAction.destination, 'topic');
+        assert.equal(fixture.preparedAction.force, true);
+        assert.equal(fixture.executedAction, undefined);
+        await fixture.evaluate(`document.querySelector('#git-branch-cancel').click()`);
+        await fixture.until(`!document.querySelector('#git-pull').disabled`);
+        fixture.preparedAction = undefined;
+        fixture.preparedResponse = undefined;
         await fixture.until(`document.querySelector('[data-git-ref="${untracked}"]')`);
         await openContext(`[data-git-ref="${untracked}"]`);
         assert.deepEqual(await fixture.evaluate(`(() => {

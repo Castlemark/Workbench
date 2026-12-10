@@ -245,6 +245,19 @@ the remote, but it never prunes branches or tags. The icon animates while fetchi
 show a status message. To change remote configuration or prune refs, use Git outside
 Workbench.
 
+Right-click a remote branch badge in **History** and choose **Fetch into Local
+Branch…** to update an existing local branch without switching to it. The local
+branch cannot be checked out in any worktree. By default only fast-forward
+updates are allowed; allowing a non-fast-forward requires confirmation of both
+branch tips.
+
+Choose **Pull…** in **Changes**, or **Pull Branch…** on a remote branch badge,
+to fetch and merge. The Changes dialog preselects the current branch's upstream
+when it's present in History. Choose normal, no-fast-forward, or squash mode.
+Pulling into another local branch requires explicitly choosing **Check out before
+pulling**. If checkout succeeds but pull fails, you stay on the selected branch.
+Pull requires no staged or unstaged tracked changes and never auto-stashes.
+
 If Git stops with conflicts, **Changes** lists the affected files. Resolve them
 outside Workbench, stage the files, then choose **Continue**. **Abort** and,
 when Git supports it, **Skip** require confirmation. The controls reflect the

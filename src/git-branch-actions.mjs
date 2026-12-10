@@ -29,6 +29,7 @@ export function installBranchActions({ runAction, previewRebase, canAct, hasComm
     const rewriteLabels = { rebase: 'Rebase Current Branch onto This Target…',
         'reset-history': 'Reset Current Branch to This Target…', 'drop-commit': 'Drop Commit…' };
     const integrationAction = action => Object.hasOwn(verbs, action);
+    const branchNetwork = action => action === 'fetch-branch' || action === 'pull';
     let snapshot, active, awaiting, menuRow;
     graph.setAttribute('data-branch-actions', '');
 
@@ -50,8 +51,10 @@ export function installBranchActions({ runAction, previewRebase, canAct, hasComm
     const findRef = (target, oid) => snapshot?.refs?.find(ref =>
         ref.name === target && ref.oid === oid && !ref.symbolicTarget);
     const destinationKey = () => JSON.stringify([snapshot?.checkout, snapshot?.head]);
-    const valid = ({ action, target, oid, ref, recovery, destination, paths }) => action === 'push'
+    const valid = ({ action, target, oid, ref, recovery, destination, paths, networkVersion }) => action === 'push'
         ? Boolean(snapshot?.pushOptions?.remotes.length && findRef(target, oid))
+        : branchNetwork(action) ? Boolean(snapshot?.head?.oid && snapshot.pushOptions?.remotes.length
+            && (!target || findRef(target, oid)) && (!networkVersion || networkVersion === snapshot.version))
         : pendingAction(action)
         ? snapshot?.state === 'available' && (!paths || paths.every(path => snapshot.changes.some(change => change.path === path)))
         : stashSave(action)
@@ -89,6 +92,10 @@ export function installBranchActions({ runAction, previewRebase, canAct, hasComm
                 ...(local ? {} : { nameLabel: 'Local tracking branch name', initialName: ref.split('/').slice(3).join('/') }) }] : []),
             ...(local ? [{ ...target, action: 'rename-branch', label: 'Rename Branch…', nameLabel: 'New branch name' }] : []),
             ...(local && snapshot.pushOptions?.remotes.length ? [{ ...target, action: 'push', label: 'Push Branch…' }] : []),
+            ...(!local && snapshot.pushOptions?.remotes.length ? [
+                { ...target, action: 'fetch-branch', label: 'Fetch into Local Branch…', forceLabel: 'Allow a non-fast-forward update' },
+                { ...target, action: 'pull', label: 'Pull Branch…' }
+            ] : []),
             ...(!current ? [{ ...target, action: 'delete-branch', label: local ? 'Delete Branch…' : 'Delete Remote Branch…',
                 ...(local ? { forceLabel: 'Force delete an unmerged local branch' } : {}) }] : [])
         ];
@@ -139,9 +146,16 @@ export function installBranchActions({ runAction, previewRebase, canAct, hasComm
         const isCommit = !action.ref;
         dialog.dataset.action = action.action;
         dialog.classList.toggle('git-action-popup', ['create-branch', 'checkout-commit'].includes(action.action)
-            || integrationAction(action.action) || pendingAction(action.action) || action.action === 'push'
+            || integrationAction(action.action) || pendingAction(action.action) || action.action === 'push' || branchNetwork(action.action)
             || action.action.startsWith('stash-') || Boolean(action.recovery));
         field('name-field').classList.toggle('git-action-field', action.action === 'create-branch');
+        field('force-field').classList.toggle('git-action-field', action.action === 'fetch-branch');
+        if (branchNetwork(action.action)) {
+            heading.textContent = action.label.replace(/…$/, '');
+            target.hidden = false;
+            target.textContent = snapshot.checkout;
+            return;
+        }
         if (action.action === 'push') {
             heading.textContent = 'Push Branch';
             target.hidden = false;
@@ -240,10 +254,42 @@ export function installBranchActions({ runAction, previewRebase, canAct, hasComm
         updatePushUpstream();
     }
 
+    function renderBranchNetwork(action) {
+        const source = field('network-source');
+        const destination = field('network-destination');
+        const local = snapshot.refs.filter(ref => ref.name.startsWith('refs/heads/') && !ref.symbolicTarget);
+        const remote = snapshot.refs.filter(ref => ref.name.startsWith('refs/remotes/') && !ref.symbolicTarget);
+        const current = local.find(ref => ref.name === `refs/heads/${snapshot.head.branch}`);
+        source.replaceChildren(new Option('Select a remote branch', ''),
+            ...remote.map(ref => new Option(ref.name.slice('refs/remotes/'.length), ref.name)));
+        source.value = remote.some(ref => ref.name === (action.target ?? current?.upstream))
+            ? action.target ?? current.upstream : '';
+        source.disabled = Boolean(action.target);
+        const choices = local.filter(ref => action.action === 'pull' || ref !== current);
+        destination.replaceChildren(new Option('Select a local branch', ''),
+            ...choices.map(ref => new Option(ref.name.slice('refs/heads/'.length), ref.name.slice('refs/heads/'.length))));
+        const sameName = action.target?.split('/').slice(3).join('/');
+        destination.value = action.action === 'pull' ? current ? snapshot.head.branch : ''
+            : choices.some(ref => ref.name === `refs/heads/${sameName}`) ? sameName : '';
+        field('network-checkout').checked = false;
+    }
+
+    function updateBranchNetwork() {
+        if (!branchNetwork(active?.action)) return;
+        const destination = field('network-destination').value;
+        const switching = active.action === 'pull' && Boolean(destination) && destination !== snapshot.head.branch;
+        const checkout = field('network-checkout');
+        field('network-checkout-field').hidden = !switching;
+        if (!switching) checkout.checked = false;
+        submit.textContent = switching ? 'Checkout and Pull' : active.action === 'pull' ? 'Pull' : 'Fetch';
+        submit.disabled = !destination || !field('network-source').value || switching && !checkout.checked;
+    }
+
     function openAction(row, action) {
         if (!canAct(action.recovery) || !valid(action)) { hideMenu(); return; }
         hideMenu();
-        active = { ...action, row, ...(Object.hasOwn(rewriteLabels, action.action) && { destination: destinationKey() }) };
+        active = { ...action, row, ...(Object.hasOwn(rewriteLabels, action.action) && { destination: destinationKey() }),
+            ...(branchNetwork(action.action) && { networkVersion: snapshot.version }) };
         if (action.action === 'checkout-branch' && !action.nameLabel) {
             execute(active);
             return;
@@ -251,6 +297,8 @@ export function installBranchActions({ runAction, previewRebase, canAct, hasComm
         renderHeading(action);
         field('push').hidden = action.action !== 'push';
         if (action.action === 'push') renderPushDestinations(action.target);
+        field('network').hidden = !branchNetwork(action.action);
+        if (branchNetwork(action.action)) renderBranchNetwork(action);
         field('controls').hidden = action.action === 'checkout-commit' || action.action === 'delete-branch' && !action.forceLabel;
         field('name-field').hidden = !action.nameLabel;
         field('name-label').textContent = action.nameLabel ?? '';
@@ -264,9 +312,9 @@ export function installBranchActions({ runAction, previewRebase, canAct, hasComm
         field('force-label').textContent = forceLabel;
         const integrating = integrationAction(action.action);
         const parents = ['cherry-pick', 'revert'].includes(action.action) ? commitParents(action.oid) : [];
-        field('integration').hidden = !['merge', 'cherry-pick'].includes(action.action) && parents.length < 2
+        field('integration').hidden = !['merge', 'cherry-pick', 'pull'].includes(action.action) && parents.length < 2
             && !(action.recovery === 'continue' && snapshot.activeOperation === 'merge');
-        field('mode-field').hidden = action.action !== 'merge';
+        field('mode-field').hidden = !['merge', 'pull'].includes(action.action);
         field('mode').value = 'normal';
         field('origin-field').hidden = action.action !== 'cherry-pick';
         field('origin').checked = field('no-commit').checked = false;
@@ -305,6 +353,7 @@ export function installBranchActions({ runAction, previewRebase, canAct, hasComm
             : action.action === 'checkout-commit' ? 'Yes, checkout'
             : action.action === 'delete-branch' ? 'Review deletion' : action.label.replace(/…$/, '');
         updateName();
+        updateBranchNetwork();
         dialog.showModal();
         (action.nameLabel ? name : saveStash ? field('stash-message') : field('cancel')).focus();
         if (action.action === 'delete-branch' && !action.forceLabel) execute(active);
@@ -391,7 +440,8 @@ export function installBranchActions({ runAction, previewRebase, canAct, hasComm
 
     function execute(opened, withoutLease = false) {
         if (!valid(opened)) { closeDialog(); return; }
-        const { action, target, nameLabel } = opened;
+        const { action, nameLabel } = opened;
+        const target = branchNetwork(action) ? field('network-source').value : opened.target;
         let cancelled = false;
         const text = field('message').value.trim();
         const input = { action, ...(target !== undefined && { target }),
@@ -404,6 +454,8 @@ export function installBranchActions({ runAction, previewRebase, canAct, hasComm
                 force: withoutLease ? 'without-lease' : field('push-force').checked
             }),
             ...(opened.paths && { paths: opened.paths }),
+            ...(branchNetwork(action) && { destination: field('network-destination').value }),
+            ...(action === 'pull' && { mode: field('mode').value, checkout: field('network-checkout').checked }),
             ...((integrationAction(action) || Object.hasOwn(stashLabels, action)) && { oid: opened.oid }),
             ...(stashSave(action) && { message: field('stash-message').value }),
             ...(action === 'stash-unstaged' && { includeUntracked: field('stash-untracked').checked }),
@@ -441,12 +493,13 @@ export function installBranchActions({ runAction, previewRebase, canAct, hasComm
                 // Reset and stash dialogs show the consequences before the user submits.
                 if (action === 'reset-history' || action.startsWith('stash-') || prepared.confirmation === undefined) return true;
                 message.textContent = prepared.confirmation;
-                if (withoutLease) {
+                if (withoutLease || action === 'fetch-branch') {
                     field('warning').hidden = false;
-                    field('heading').textContent = 'Force Push Without Lease';
+                    const title = withoutLease ? 'Force Push Without Lease' : 'Force Fetch into Local Branch';
+                    field('heading').textContent = title;
                     field('target').hidden = true;
                     dialog.setAttribute('aria-describedby', 'git-branch-confirmation');
-                    confirm.textContent = 'Force Push Without Lease';
+                    confirm.textContent = title;
                 }
                 confirm.hidden = false;
                 const accepted = await new Promise(resolve => { awaiting = resolve; });
@@ -518,6 +571,10 @@ export function installBranchActions({ runAction, previewRebase, canAct, hasComm
         if (active?.action === 'push' && event.target.matches('input[type="checkbox"]')) updatePushUpstream();
     });
     field('mode').addEventListener('change', updateIntegrationOptions);
+    field('network').addEventListener('change', event => {
+        if (event.target === field('network-destination')) field('network-checkout').checked = false;
+        updateBranchNetwork();
+    });
     field('reset-mode').addEventListener('change', updateResetMode);
     field('interactive').addEventListener('change', () => { if (active?.action === 'rebase') void toggleInteractive(); });
     field('no-commit').addEventListener('change', updateIntegrationOptions);
@@ -533,6 +590,8 @@ export function installBranchActions({ runAction, previewRebase, canAct, hasComm
         const { branch, oid } = snapshot.head;
         openAction(pushButton, { action: 'push', target: `refs/heads/${branch}`, oid, label: 'Push' });
     };
+    const pullButton = document.querySelector('#git-pull');
+    pullButton.onclick = () => openAction(pullButton, { action: 'pull', label: 'Pull Branch…' });
     for (const button of stashButtons) {
         button.onclick = () => openAction(button, { action: button.dataset.gitAction, label: button.title.replace(/\.\.\.$/, '') });
     }

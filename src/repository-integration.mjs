@@ -4,6 +4,13 @@ import { conflicted } from './git-status.mjs';
 import { planRewrite, protectLocalFiles, rewriteFields } from './repository-rewrite.mjs';
 import { planStash, stashFields } from './repository-stash.mjs';
 
+export function mergeArgs(oid, mode, { noCommit = false, message } = {}) {
+    return ['-c', 'rerere.enabled=false', '-c', 'submodule.recurse=false',
+        'merge', '--no-edit', '--no-autostash', '--no-overwrite-ignore',
+        ...(mode === 'no-fast-forward' ? ['--no-ff'] : mode === 'squash' ? ['--squash', '--ff'] : []),
+        ...(noCommit ? ['--no-commit'] : []), ...(message === undefined ? [] : ['-m', message]), '--', oid];
+}
+
 export const integrationFields = {
     ...rewriteFields,
     ...stashFields,
@@ -64,9 +71,7 @@ export async function planIntegration(input, snapshot, commitId) {
     if (action === 'merge') {
         requireValue(['normal', 'no-fast-forward', 'squash'].includes(mode), 'Select a merge mode.');
         requireValue(mode !== 'squash' || !noCommit && message === undefined, 'Squash already stops without committing.');
-        return { args: [...safeGit, 'merge', '--no-edit', '--no-autostash', '--no-overwrite-ignore',
-            ...(mode === 'no-fast-forward' ? ['--no-ff'] : mode === 'squash' ? ['--squash', '--ff'] : []),
-            ...(noCommit ? ['--no-commit'] : []), ...(message === undefined ? [] : ['-m', message]), '--', oid] };
+        return { args: mergeArgs(oid, mode, { noCommit, message }) };
     }
     requireValue(parents.length > 1 ? Number.isInteger(mainline) && mainline >= 1 && mainline <= parents.length
         : mainline === undefined, 'Select a valid mainline parent for a merge commit.');

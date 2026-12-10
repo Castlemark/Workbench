@@ -27,6 +27,8 @@ const branchActions = {
     'abort-operation': 'Abort Git operation',
     'skip-operation': 'Skip current commit',
     push: 'Push branch',
+    pull: 'Pull branch',
+    'fetch-branch': 'Fetch into local branch',
     'remote-fetch': 'Fetch remotes'
 };
 
@@ -75,12 +77,15 @@ export function installGitChanges(request, { onSelect, onComplete, onBusyChange,
             || files.some(conflicted) || Boolean(snapshot?.activeOperation);
         document.querySelector('#git-push').disabled = !available || busy || !snapshot.head?.branch
             || !snapshot.head.oid || !snapshot.pushOptions?.remotes.length || Boolean(snapshot.activeOperation);
+        document.querySelector('#git-pull').disabled = pendingBlocked || !snapshot.head?.oid
+            || !snapshot.pushOptions?.remotes.length || !snapshot.refs.some(ref => ref.name.startsWith('refs/remotes/') && !ref.symbolicTarget)
+            || files.some(file => file.index !== '?');
         for (const button of section.querySelectorAll('.git-stash-scope')) {
             const eligible = button.dataset.gitAction === 'stash-staged' ? staged : unstaged;
             button.disabled = !available || busy || !snapshot.head?.oid || !files.some(eligible)
                 || files.some(conflicted) || Boolean(snapshot.activeOperation);
         }
-        const progress = submitting?.action === 'push' && !submitting.started ? undefined
+        const progress = ['push', 'pull'].includes(submitting?.action) && !submitting.started ? undefined
             : submitting ?? (snapshot?.operation?.state === 'running' ? snapshot.operation : undefined);
         for (const button of section.querySelectorAll('button')) {
             const action = button.dataset.gitAction;
@@ -214,6 +219,8 @@ export function installGitChanges(request, { onSelect, onComplete, onBusyChange,
                 updateActions();
             } else if (authorize) {
                 status.textContent = `${label}${input.target ? ` (${input.target})` : ''}: Starting…`;
+                submitting.started = true;
+                updateActions();
             } else if (action === 'remote-fetch') {
                 status.textContent = '';
             }
@@ -282,7 +289,7 @@ export function installGitChanges(request, { onSelect, onComplete, onBusyChange,
                         && ['running', 'succeeded'].includes(operation.state);
                     status.textContent = quietOperation ? '' : branch
                         ? `${branch}${operation.target ? ` (${operation.target})` : ''}: ${operation.state === 'running'
-                            ? 'Running…'
+                            ? operation.message ?? 'Running…'
                             : `${operation.state}. ${operation.message ?? (operation.state === 'succeeded' ? 'Completed.' : 'Check Git status before retrying.')}`}`
                         : operation && ['failed', 'uncertain'].includes(operation.state)
                         ? `${operation.action}: ${operation.state}. ${operation.message ?? 'Check Git status before retrying.'}` : '';

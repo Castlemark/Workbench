@@ -19,7 +19,7 @@ export async function branchName(root, name) {
     return name;
 }
 
-async function remoteBranch(root, target) {
+export async function remoteBranch(root, target) {
     const remotes = (await runGit(root, ['remote'])).trimEnd().split(/\r?\n/).filter(Boolean);
     const matches = [];
     for (const remote of remotes) {

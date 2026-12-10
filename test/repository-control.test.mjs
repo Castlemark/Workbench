@@ -73,6 +73,125 @@ async function branchResult(request, { id, confirmation }) {
     assert.fail('Branch operation did not finish');
 }
 
+test('fetch into a local branch guards non-fast-forwards, confirmations and linked worktrees', async t => {
+    const { root, git, request, reject } = await repositoryFixture(t);
+    const bare = path.join(root, '.git', 'bare');
+    await git('init', '--bare', bare);
+    await git('commit', '--allow-empty', '-qm', 'initial');
+    const initial = await git('rev-parse', 'HEAD');
+    await git('branch', 'destination');
+    await git('commit', '--allow-empty', '-qm', 'remote tip');
+    const tip = await git('rev-parse', 'HEAD');
+    await git('push', bare, 'HEAD:refs/heads/source');
+    await git('remote', 'add', 'origin', bare);
+    await git('fetch', 'origin');
+    const prepare = async (force = false, destination = 'destination') => ({
+        action: 'fetch-branch', version: (await request()).version, target: 'refs/remotes/origin/source',
+        destination, force
+    });
+    const send = async force => request('repository/prepare', await prepare(force));
+    await reject('repository/prepare', await prepare(false, 'main'), /checked out/i);
+    const stale = await send(false);
+    await git('worktree', 'add', path.join(root, '.git', 'linked'), 'destination');
+    await reject('repository/execute', { preparation: stale.id }, /checked out|changed/i);
+    await git('worktree', 'remove', path.join(root, '.git', 'linked'));
+    assert.equal((await branchResult(request, await send(false))).operation.state, 'succeeded');
+    assert.equal(await git('rev-parse', 'destination'), tip);
+    await git('push', '--force', bare, `${initial}:refs/heads/source`);
+    await git('fetch', 'origin');
+    const normal = await branchResult(request, await send(false));
+    assert.equal(normal.operation.state, 'failed');
+    assert.match(normal.operation.message, /fast-forward/i);
+    assert.equal(await git('rev-parse', 'destination'), tip);
+    const forced = await send(true);
+    assert.match(forced.confirmation, /source.*destination/);
+    await reject('repository/execute', { preparation: forced.id }, /confirm/i);
+    await git('--git-dir', bare, 'update-ref', 'refs/heads/source', tip);
+    const moved = await branchResult(request, forced);
+    assert.equal(moved.operation.state, 'failed');
+    assert.match(moved.operation.message, /remote branch moved/i);
+    await git('--git-dir', bare, 'update-ref', 'refs/heads/source', initial);
+    const reviewed = await send(true);
+    assert.equal((await branchResult(request, reviewed)).operation.state, 'succeeded');
+    assert.equal(await git('rev-parse', 'destination'), initial);
+    assert.equal(await git('rev-parse', 'HEAD'), tip);
+});
+
+test('checkout then pull reports partial failure and supports native merge conflict recovery', async t => {
+    const { root, git, request } = await repositoryFixture(t);
+    const bare = path.join(root, '.git', 'bare');
+    const file = path.join(root, 'shared.txt');
+    await git('init', '--bare', bare);
+    await writeFile(file, 'base\n');
+    await git('add', 'shared.txt');
+    await git('commit', '-qm', 'initial');
+    const initial = await git('rev-parse', 'HEAD');
+    await git('branch', 'destination');
+    await writeFile(file, 'remote\n');
+    await git('commit', '-qam', 'remote edit');
+    const tip = await git('rev-parse', 'HEAD');
+    await git('push', bare, 'HEAD:refs/heads/source');
+    await git('remote', 'add', 'origin', bare);
+    await git('fetch', 'origin');
+    const action = async (action, fields = {}) => branchResult(request, await request('repository/prepare',
+        { action, version: (await request()).version, ...fields }));
+    const target = 'refs/remotes/origin/source';
+    await git('--git-dir', bare, 'update-ref', '-d', 'refs/heads/source');
+    const partial = await action('pull', { target, destination: 'destination', mode: 'normal', checkout: true });
+    assert.equal(partial.head.branch, 'destination');
+    assert.equal(partial.head.oid, initial);
+    assert.equal(partial.operation.state, 'uncertain');
+    assert.match(partial.operation.message, /checked out.*destination.*could not verify/i);
+    await git('push', bare, `${tip}:refs/heads/source`);
+    await writeFile(file, 'local\n');
+    await git('commit', '-qam', 'local edit');
+    const local = await git('rev-parse', 'HEAD');
+    const conflict = await action('pull', { target, destination: 'destination', mode: 'no-fast-forward' });
+    assert.equal(conflict.operation.state, 'failed');
+    assert.equal(conflict.activeOperation, 'merge');
+    assert.deepEqual(conflict.recovery.actions, ['abort']);
+    const aborted = await action('abort-operation');
+    assert.equal(aborted.head.oid, local);
+    assert.equal((await readFile(file, 'utf8')).trimEnd(), 'local');
+    await action('pull', { target, destination: 'destination', mode: 'normal' });
+    await writeFile(file, 'resolved\n');
+    await git('add', 'shared.txt');
+    const continued = await action('continue-operation');
+    assert.equal(continued.operation.state, 'succeeded');
+    assert.equal(await git('show', '-s', '--format=%P', 'HEAD'), `${local} ${tip}`);
+});
+
+test('pull modes distinguish fast-forward, merge commit and staged squash', async t => {
+    const { root, git, request, reject } = await repositoryFixture(t);
+    const bare = path.join(root, '.git', 'bare');
+    await git('init', '--bare', bare);
+    await git('commit', '--allow-empty', '-qm', 'initial');
+    const initial = await git('rev-parse', 'HEAD');
+    await git('branch', 'merge-mode');
+    await git('branch', 'squash-mode');
+    await writeFile(path.join(root, 'added.txt'), 'remote addition\n');
+    await git('add', 'added.txt');
+    await git('commit', '-qm', 'remote edit');
+    const tip = await git('rev-parse', 'HEAD');
+    await git('push', bare, 'HEAD:refs/heads/source');
+    await git('reset', '--keep', initial);
+    await git('remote', 'add', 'origin', bare);
+    await git('fetch', 'origin');
+    const input = async (destination, mode, checkout = false) => ({
+        action: 'pull', version: (await request()).version, target: 'refs/remotes/origin/source', destination, mode, checkout
+    });
+    const pull = async (...args) => branchResult(request, await request('repository/prepare', await input(...args)));
+    await reject('repository/prepare', await input('merge-mode', 'normal'), /checkout explicitly/i);
+    assert.equal((await pull('main', 'normal')).head.oid, tip);
+    assert.equal((await pull('merge-mode', 'no-fast-forward', true)).operation.state, 'succeeded');
+    assert.equal(await git('show', '-s', '--format=%P', 'HEAD'), `${initial} ${tip}`);
+    const squash = await pull('squash-mode', 'squash', true);
+    assert.equal(squash.operation.state, 'succeeded');
+    assert.equal(squash.head.oid, initial);
+    assert.equal(squash.activeOperation, null);
+    assert.equal(await git('diff', '--cached', '--name-only'), 'added.txt');
+});
+
 test('explicit remote fetch respects mappings, never prunes, and rejects stale configuration', async t => {
     const { root, git, request, reject } = await repositoryFixture(t);
     const bare = path.join(root, '.git', 'bare');

@@ -65,7 +65,7 @@
                                 <div class="git-commit-actions" role="group" aria-label="Commit and synchronize">
                                     <button id="git-commit" type="submit" class="primary" disabled>Commit staged</button>
                                     <div class="git-network-actions">
-                                        <button id="git-pull" class="quiet symbol-button" type="button" disabled data-not-available aria-label="Pull (not yet available)" title="Pull is not yet available">
+                                        <button id="git-pull" class="quiet symbol-button" type="button" disabled aria-label="Pull" title="Pull…">
                                             <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v9M4.5 7.5 8 11l3.5-3.5M3 14h10"/></svg>
                                         </button>
                                         <button id="git-push" class="quiet symbol-button" type="button" disabled aria-label="Push branch" title="Push branch">
@@ -165,6 +165,12 @@
         <p id="git-branch-confirmation" role="status" hidden></p>
         <form id="git-branch-form">
             <div id="git-branch-controls">
+                <fieldset id="git-branch-network" hidden>
+                    <legend class="visually-hidden">Branch source and destination</legend>
+                    <label class="git-action-field"><span>Remote branch</span><select id="git-branch-network-source"></select></label>
+                    <label class="git-action-field"><span>Local branch</span><select id="git-branch-network-destination"></select></label>
+                    <label id="git-branch-network-checkout-field" class="git-action-field" hidden><span>Check out before pulling</span><input id="git-branch-network-checkout" type="checkbox"></label>
+                </fieldset>
                 <fieldset id="git-branch-push" hidden>
                     <legend class="visually-hidden">Push destinations</legend>
                     <div id="git-branch-push-destinations"></div>
