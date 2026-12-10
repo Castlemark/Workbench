@@ -5,6 +5,7 @@ import { installGitChanges } from './git-changes.mjs';
 import { installGitPanelLayout } from './git-panel-layout.mjs';
 import { createGitPanelRefresh } from './git-panel-refresh.mjs';
 import { installBranchActions } from './git-branch-actions.mjs';
+import { installGitRemotes } from './git-remotes.mjs';
 
 export function installGitPanel(request, { onError }) {
     const panel = document.querySelector('#git-panel');
@@ -46,6 +47,9 @@ export function installGitPanel(request, { onError }) {
         canAct: recovery => layout.isOpen && snapshot?.state === 'available' && !loading && !changes.submitting
             && snapshot.operation?.state !== 'running' && (recovery ? Boolean(snapshot.recovery) : !snapshot.activeOperation)
     });
+    const remotes = installGitRemotes({ runAction: changes.runAction,
+        canAct: () => layout.isOpen && snapshot?.state === 'available' && !loading && !changes.submitting
+            && !snapshot.activeOperation && snapshot.operation?.state !== 'running' });
     const fileBrowser = installGitFiles(request, {
         onSelect: () => layout.showPreview(),
         onClose: returnFocus => layout.hidePreview(returnFocus),
@@ -78,6 +82,7 @@ export function installGitPanel(request, { onError }) {
     });
 
     function updateActions() {
+        remotes.update(snapshot);
         refresh.disabled = loading || changes.submitting;
         browseToggle.disabled = snapshot?.state !== 'available';
     }
@@ -124,6 +129,7 @@ export function installGitPanel(request, { onError }) {
         saveVisibility(false);
         session++;
         branches.close();
+        remotes.close();
         reads.invalidate();
         history.close();
         fileBrowser.close();

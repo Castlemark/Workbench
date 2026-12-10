@@ -242,6 +242,12 @@ details; inspect those destinations before retrying.
 lists the destination branches and warns that the push can overwrite commits
 others pushed. Prefer **Force with lease** when rewriting branch history.
 
+Open **History → Remotes…** to view configured fetch and push URLs, add or
+edit a remote, or remove one after review. Fetch runs only when requested.
+You can fetch one remote or all remotes and optionally prune stale tracking
+branches. To prune tags, select one remote: Git tags are shared, so this can
+delete local tags created here or obtained from another remote.
+
 If Git stops with conflicts, **Changes** lists the affected files. Resolve them
 outside Workbench, stage the files, then choose **Continue**. **Abort** and,
 when Git supports it, **Skip** require confirmation. The controls reflect the

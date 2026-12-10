@@ -1,6 +1,6 @@
 # 14: Manage and fetch remotes
 
-Status: ready-for-agent
+Status: claimed
 Blocked by: 13
 
 **What to build:** A user manages configured remotes and explicitly fetches or prunes remote-tracking data.

@@ -18,7 +18,8 @@ export async function runBranchManagement(desktopWindow) {
             { name: local, oid: older, upstream: remote, upstreamRemote: 'origin' }, { name: remote, oid: older }];
         fixture.response = { ...fixture.response, head: { kind: 'branch', branch: 'main', oid: head }, refs, stashes: [stash] };
         await fixture.openPanel();
-        fixture.response = { ...fixture.response, version: 'push-ready', pushOptions: {
+        fixture.response = { ...fixture.response, version: 'push-ready',
+            remotes: [{ name: 'origin', fetchUrls: ['https://example.test/repo'], pushUrls: [] }], pushOptions: {
             remotes: ['origin', 'backup'], upstreams: [{ target: 'refs/heads/main', remote: 'origin', branch: 'main' }]
         } };
         await fixture.evaluate(`document.querySelector('#git-refresh').click()`);
@@ -104,6 +105,20 @@ export async function runBranchManagement(desktopWindow) {
         await fixture.until(`!document.querySelector('#git-push').disabled`);
         assert.equal(await fixture.evaluate(`document.querySelector('#git-operation-status').textContent`), '');
         fixture.executedAction = undefined;
+        fixture.preparedAction = undefined;
+        fixture.preparedResponse = undefined;
+        fixture.preparedResponse = { confirmation: 'Prune stale branches for origin?' };
+        await fixture.evaluate(`document.querySelector('#git-remotes-open').click()`);
+        await fixture.until(`document.querySelector('#git-remotes-dialog').open`);
+        await fixture.evaluate(`document.querySelector('#git-remote-select').value = 'origin';
+            document.querySelector('#git-remote-select').dispatchEvent(new Event('change'));
+            document.querySelector('#git-remote-prune').click();`);
+        await fixture.until(`!document.querySelector('#git-remote-confirm').hidden`);
+        assert.equal(fixture.preparedAction.action, 'remote-prune');
+        assert.equal(fixture.preparedAction.target, 'origin');
+        await fixture.evaluate(`document.querySelector('#git-remote-close').click()`);
+        await fixture.until(`!document.querySelector('#git-remotes-dialog').open`);
+        assert.equal(fixture.executedAction, undefined);
         fixture.preparedAction = undefined;
         fixture.preparedResponse = undefined;
         assert.ok(await fixture.evaluate(`['#git-refresh', '#git-browse-toggle', '#git-maximize'].every(selector => {

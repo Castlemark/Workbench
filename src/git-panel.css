@@ -178,6 +178,10 @@
 .git-changes-heading .symbol-icon::before, .git-changes-heading .symbol-icon:not(.symbol-minus)::after { width: 8px; }
 #git-operation-status { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; margin-block: .5em; }
 #git-operation-status:empty { display: none; }
+#git-remotes-dialog { inline-size: min(34rem, calc(100% - 2rem)); max-block-size: calc(100dvh - 2rem); overflow: auto; }
+#git-remote-controls label:not([hidden]) { display: block; margin-block: 8px; }
+#git-remote-controls :is(input[type="text"], select) { display: block; inline-size: 100%; }
+#git-remotes-dialog :is(p, label) { white-space: pre-wrap; overflow-wrap: anywhere; }
 #git-branch-menu {
     position: fixed; inset: auto; margin: 0; padding: 4px;
     max-inline-size: calc(100vw - 8px); max-block-size: calc(100dvh - 8px); overflow: auto;

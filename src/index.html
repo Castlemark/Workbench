@@ -132,6 +132,7 @@
                 </section>
                 <details id="git-history-group" hidden open>
                     <summary class="git-panel-heading">History</summary>
+                    <button id="git-remotes-open" type="button" class="quiet">Remotes…</button>
                     <div id="git-history" class="scroll-gutters git-panel-surface"></div>
                     <section id="git-revision-detail" aria-label="Revision details" hidden></section>
                     <div class="git-history-pagination">
@@ -152,6 +153,33 @@
         </section>
     </main>
     <div id="git-branch-menu" popover="auto" role="group" aria-label="Git graph actions"></div>
+    <dialog id="git-remotes-dialog" class="neutral-dialog surface-reveal" aria-labelledby="git-remotes-heading">
+        <div class="dialog-header"><h2 id="git-remotes-heading">Remotes</h2></div>
+        <form id="git-remote-form">
+            <div id="git-remote-controls">
+                <label>Remote <select id="git-remote-select"></select></label>
+                <p id="git-remote-urls"></p>
+                <label>Name <input id="git-remote-name" type="text" maxlength="128"></label>
+                <label>Fetch URL <input id="git-remote-url" type="text" maxlength="4096"></label>
+                <label>Separate push URL <input id="git-remote-push-url" type="text" maxlength="4096"></label>
+                <label id="git-remote-clear-field" hidden><input id="git-remote-clear" type="checkbox"> Remove separate push URLs</label>
+                <label id="git-remote-add-fetch-field"><input id="git-remote-add-fetch" type="checkbox"> Fetch after adding</label>
+                <label><input id="git-remote-prune-branches" type="checkbox"> Prune stale remote-tracking branches</label>
+                <label><input id="git-remote-prune-tags" type="checkbox"> Prune local tags missing on the remote</label>
+                <div class="dialog-actions">
+                    <button id="git-remote-save" type="submit" class="primary">Add remote</button>
+                    <button id="git-remote-fetch" type="button" class="quiet">Fetch all</button>
+                    <button id="git-remote-prune" type="button" class="quiet" hidden>Prune…</button>
+                    <button id="git-remote-delete" type="button" class="quiet" hidden>Delete…</button>
+                </div>
+            </div>
+            <p id="git-remote-review" role="status" hidden></p>
+            <div class="dialog-actions">
+                <button id="git-remote-confirm" type="button" class="danger" aria-describedby="git-remote-review" hidden>Confirm</button>
+                <button id="git-remote-close" type="button" class="quiet">Close</button>
+            </div>
+        </form>
+    </dialog>
     <dialog id="git-branch-dialog" class="neutral-dialog surface-reveal" closedby="any" aria-labelledby="git-branch-heading" aria-describedby="git-branch-target">
         <p id="git-branch-warning" class="eyebrow" hidden>
             <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">

@@ -27,7 +27,12 @@ const branchActions = {
     'continue-operation': 'Continue Git operation',
     'abort-operation': 'Abort Git operation',
     'skip-operation': 'Skip current commit',
-    push: 'Push branch'
+    push: 'Push branch',
+    'remote-add': 'Add remote',
+    'remote-edit': 'Edit remote',
+    'remote-delete': 'Delete remote',
+    'remote-fetch': 'Fetch remotes',
+    'remote-prune': 'Prune remote'
 };
 
 export function installGitChanges(request, { onSelect, onComplete, onBusyChange, captureView }) {
@@ -278,7 +283,7 @@ export function installGitChanges(request, { onSelect, onComplete, onBusyChange,
                     const quietPush = operation?.action === 'push' && ['running', 'succeeded'].includes(operation.state);
                     status.textContent = quietPush ? '' : branch
                         ? `${branch}${operation.target ? ` (${operation.target})` : ''}: ${operation.state === 'running'
-                            ? 'Running…'
+                            ? `Running…${operation.action.startsWith('remote-') && operation.message ? ` ${operation.message}` : ''}`
                             : `${operation.state}. ${operation.message ?? (operation.state === 'succeeded' ? 'Completed.' : 'Check Git status before retrying.')}`}`
                         : operation && ['failed', 'uncertain'].includes(operation.state)
                         ? `${operation.action}: ${operation.state}. ${operation.message ?? 'Check Git status before retrying.'}` : '';
