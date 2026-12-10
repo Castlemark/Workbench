@@ -12,7 +12,7 @@ export function installBranchActions({ runAction, previewRebase, canAct, hasComm
     const confirm = field('confirm');
     const recovery = document.querySelector('#git-recovery');
     const stashButtons = document.querySelectorAll('.git-stash-scope');
-    const pendingLabels = { 'discard-worktree': 'Discard Working Changes', 'reset-index': 'Mixed Reset (Index Only)',
+    const pendingLabels = { 'discard-worktree': 'Discard Working Changes',
         'reset-pending': 'Hard Reset (Index and Working Files)', 'clean-untracked': 'Clean Untracked Files' };
     const pendingAction = action => Object.hasOwn(pendingLabels, action);
     const stashSave = action => action === 'stash-staged' || action === 'stash-unstaged';
@@ -274,8 +274,6 @@ export function installBranchActions({ runAction, previewRebase, canAct, hasComm
         field('mainline').replaceChildren(...parents.map((oid, index) => new Option(`${index + 1}: ${oid.slice(0, 8)}`, index + 1)));
         field('message').value = '';
         const saveStash = stashSave(action.action);
-        field('clean-field').hidden = action.action !== 'clean-untracked' || Boolean(action.paths);
-        field('clean-directories').checked = false;
         const restoreStash = ['stash-apply', 'stash-pop'].includes(action.action);
         field('stash').hidden = !saveStash && !restoreStash;
         field('stash-message-field').hidden = !saveStash;
@@ -406,7 +404,6 @@ export function installBranchActions({ runAction, previewRebase, canAct, hasComm
                 force: withoutLease ? 'without-lease' : field('push-force').checked
             }),
             ...(opened.paths && { paths: opened.paths }),
-            ...(action === 'clean-untracked' && !opened.paths && { includeDirectories: field('clean-directories').checked }),
             ...((integrationAction(action) || Object.hasOwn(stashLabels, action)) && { oid: opened.oid }),
             ...(stashSave(action) && { message: field('stash-message').value }),
             ...(action === 'stash-unstaged' && { includeUntracked: field('stash-untracked').checked }),
@@ -543,7 +540,7 @@ export function installBranchActions({ runAction, previewRebase, canAct, hasComm
         const button = event.target.closest('[data-git-pending]');
         if (!button || button.disabled) return;
         const action = button.dataset.gitPending;
-        openAction(button, { action, label: pendingLabels[action], ...(button.dataset.path && { paths: [button.dataset.path] }) });
+        openAction(button, { action, label: pendingLabels[action], paths: [button.dataset.path] });
     });
     confirm.onclick = () => {
         awaiting?.(true);

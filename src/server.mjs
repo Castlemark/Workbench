@@ -27,7 +27,6 @@ const assets = {
     '/client.mjs': ['client.mjs', 'text/javascript; charset=utf-8'],
     '/git-panel.mjs': ['git-panel.mjs', 'text/javascript; charset=utf-8'],
     '/git-branch-actions.mjs': ['git-branch-actions.mjs', 'text/javascript; charset=utf-8'],
-    '/git-remotes.mjs': ['git-remotes.mjs', 'text/javascript; charset=utf-8'],
     '/git-panel-layout.mjs': ['git-panel-layout.mjs', 'text/javascript; charset=utf-8'],
     '/git-panel-refresh.mjs': ['git-panel-refresh.mjs', 'text/javascript; charset=utf-8'],
     '/git-changes.mjs': ['git-changes.mjs', 'text/javascript; charset=utf-8'],

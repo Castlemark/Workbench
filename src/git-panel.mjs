@@ -5,7 +5,6 @@ import { installGitChanges } from './git-changes.mjs';
 import { installGitPanelLayout } from './git-panel-layout.mjs';
 import { createGitPanelRefresh } from './git-panel-refresh.mjs';
 import { installBranchActions } from './git-branch-actions.mjs';
-import { installGitRemotes } from './git-remotes.mjs';
 
 export function installGitPanel(request, { onError }) {
     const panel = document.querySelector('#git-panel');
@@ -47,9 +46,10 @@ export function installGitPanel(request, { onError }) {
         canAct: recovery => layout.isOpen && snapshot?.state === 'available' && !loading && !changes.submitting
             && snapshot.operation?.state !== 'running' && (recovery ? Boolean(snapshot.recovery) : !snapshot.activeOperation)
     });
-    const remotes = installGitRemotes({ runAction: changes.runAction,
-        canAct: () => layout.isOpen && snapshot?.state === 'available' && !loading && !changes.submitting
-            && !snapshot.activeOperation && snapshot.operation?.state !== 'running' });
+    const fetchRemotes = document.querySelector('#git-fetch-remotes');
+    fetchRemotes.addEventListener('click', () => {
+        if (!fetchRemotes.disabled) void changes.runAction({ action: 'remote-fetch' });
+    });
     const fileBrowser = installGitFiles(request, {
         onSelect: () => layout.showPreview(),
         onClose: returnFocus => layout.hidePreview(returnFocus),
@@ -82,7 +82,12 @@ export function installGitPanel(request, { onError }) {
     });
 
     function updateActions() {
-        remotes.update(snapshot);
+        const fetching = changes.fetching || (snapshot?.operation?.action === 'remote-fetch' && snapshot.operation.state === 'running');
+        fetchRemotes.toggleAttribute('data-git-progress', fetching);
+        if (fetching) fetchRemotes.setAttribute('aria-busy', 'true');
+        else fetchRemotes.removeAttribute('aria-busy');
+        fetchRemotes.disabled = !layout.isOpen || snapshot?.state !== 'available' || loading || changes.submitting
+            || Boolean(snapshot.activeOperation) || snapshot.operation?.state === 'running' || !snapshot.pushOptions?.remotes.length;
         refresh.disabled = loading || changes.submitting;
         browseToggle.disabled = snapshot?.state !== 'available';
     }
@@ -129,7 +134,6 @@ export function installGitPanel(request, { onError }) {
         saveVisibility(false);
         session++;
         branches.close();
-        remotes.close();
         reads.invalidate();
         history.close();
         fileBrowser.close();

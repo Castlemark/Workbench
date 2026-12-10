@@ -18,8 +18,11 @@ export async function runBranchManagement(desktopWindow) {
             { name: local, oid: older, upstream: remote, upstreamRemote: 'origin' }, { name: remote, oid: older }];
         fixture.response = { ...fixture.response, head: { kind: 'branch', branch: 'main', oid: head }, refs, stashes: [stash] };
         await fixture.openPanel();
+        assert.ok(await fixture.evaluate(`document.querySelector('#git-unstage-all')
+            && !document.querySelector('[data-git-pending]:not([data-path])')`),
+        'Changes keeps Unstage All without bulk reset or clean buttons');
         fixture.response = { ...fixture.response, version: 'push-ready',
-            remotes: [{ name: 'origin', fetchUrls: ['https://example.test/repo'], pushUrls: [] }], pushOptions: {
+            pushOptions: {
             remotes: ['origin', 'backup'], upstreams: [{ target: 'refs/heads/main', remote: 'origin', branch: 'main' }]
         } };
         await fixture.evaluate(`document.querySelector('#git-refresh').click()`);
@@ -107,19 +110,56 @@ export async function runBranchManagement(desktopWindow) {
         fixture.executedAction = undefined;
         fixture.preparedAction = undefined;
         fixture.preparedResponse = undefined;
-        fixture.preparedResponse = { confirmation: 'Prune stale branches for origin?' };
-        await fixture.evaluate(`document.querySelector('#git-remotes-open').click()`);
-        await fixture.until(`document.querySelector('#git-remotes-dialog').open`);
-        await fixture.evaluate(`document.querySelector('#git-remote-select').value = 'origin';
-            document.querySelector('#git-remote-select').dispatchEvent(new Event('change'));
-            document.querySelector('#git-remote-prune').click();`);
-        await fixture.until(`!document.querySelector('#git-remote-confirm').hidden`);
-        assert.equal(fixture.preparedAction.action, 'remote-prune');
-        assert.equal(fixture.preparedAction.target, 'origin');
-        await fixture.evaluate(`document.querySelector('#git-remote-close').click()`);
-        await fixture.until(`!document.querySelector('#git-remotes-dialog').open`);
-        await fixture.until(`document.activeElement.id === 'git-remotes-open'`);
-        assert.equal(fixture.executedAction, undefined);
+        assert.ok(await fixture.evaluate(`(() => {
+            const button = document.querySelector('#git-fetch-remotes');
+            const heading = document.querySelector('#git-history-group > summary').getBoundingClientRect();
+            const bounds = button.getBoundingClientRect();
+            const icon = button.querySelector('svg');
+            const drawing = icon.getBBox();
+            return button.getAttribute('aria-label') === 'Fetch from Remotes'
+                && icon.getBoundingClientRect().width > 0
+                && Math.abs(drawing.x + drawing.width / 2 - 8) < .25
+                && Math.abs(drawing.y + drawing.height / 2 - 8) < .75
+                && bounds.height > 0 && Math.abs(bounds.right - heading.right) < 1
+                && Math.abs(bounds.top + bounds.height / 2 - heading.top - heading.height / 2) < 1;
+        })()`), 'Fetch icon is right-aligned on the History heading row');
+        await fixture.evaluate(`document.querySelector('#git-fetch-remotes').click()`);
+        await fixture.until(`document.querySelector('#git-fetch-remotes').getAttribute('aria-busy') === 'true'
+            && !document.querySelector('#git-refresh').disabled`);
+        assert.equal(fixture.preparedAction.action, 'remote-fetch');
+        assert.equal(fixture.executedAction.confirmation, undefined);
+        assert.equal(await fixture.evaluate(`document.querySelector('dialog[open]') === null
+            && document.querySelector('#git-history-group').open
+            && document.querySelector('#git-fetch-remotes').disabled`), true);
+        assert.deepEqual(await fixture.evaluate(`(() => {
+            const icon = document.querySelector('#git-fetch-remotes svg');
+            const arrow = icon.querySelector('.git-fetch-arrow');
+            const root = document.documentElement;
+            const preference = root.dataset.motionPreference;
+            const expected = matchMedia('(prefers-reduced-motion: reduce)').matches ? 'none' : 'git-pull-progress';
+            delete root.dataset.motionPreference;
+            const animated = getComputedStyle(arrow).animationName === expected
+                && getComputedStyle(icon).animationName === 'none';
+            root.dataset.motionPreference = 'reduce';
+            const reduced = getComputedStyle(arrow).animationName === 'none';
+            if (preference === undefined) delete root.dataset.motionPreference;
+            else root.dataset.motionPreference = preference;
+            return [animated, reduced, document.querySelector('#git-operation-status').textContent];
+        })()`), [true, true, '']);
+        fixture.completeAction();
+        await fixture.until(`!document.querySelector('#git-fetch-remotes').disabled`);
+        assert.deepEqual(await fixture.evaluate(`[
+            document.querySelector('#git-fetch-remotes').hasAttribute('aria-busy'),
+            getComputedStyle(document.querySelector('#git-fetch-remotes .git-fetch-arrow')).animationName,
+            document.querySelector('#git-operation-status').textContent
+        ]`), [false, 'none', '']);
+        await fixture.evaluate(`document.querySelector('#git-fetch-remotes').click()`);
+        await fixture.until(`document.querySelector('#git-fetch-remotes').getAttribute('aria-busy') === 'true'
+            && !document.querySelector('#git-refresh').disabled`);
+        fixture.completeAction('origin: could not complete the fetch');
+        await fixture.until(`document.querySelector('#git-operation-status').textContent.includes('origin: could not complete the fetch')
+            && !document.querySelector('#git-fetch-remotes').disabled`);
+        fixture.executedAction = undefined;
         fixture.preparedAction = undefined;
         fixture.preparedResponse = undefined;
         assert.ok(await fixture.evaluate(`['#git-refresh', '#git-browse-toggle', '#git-maximize'].every(selector => {

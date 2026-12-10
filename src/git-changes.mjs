@@ -19,7 +19,6 @@ const branchActions = {
     'stash-drop': 'Drop stash',
     'stash-branch': 'Create branch from stash',
     'discard-worktree': 'Discard working changes',
-    'reset-index': 'Reset staged changes',
     'reset-pending': 'Reset tracked changes',
     'clean-untracked': 'Clean untracked files',
     'drop-commit': 'Drop commit',
@@ -28,11 +27,7 @@ const branchActions = {
     'abort-operation': 'Abort Git operation',
     'skip-operation': 'Skip current commit',
     push: 'Push branch',
-    'remote-add': 'Add remote',
-    'remote-edit': 'Edit remote',
-    'remote-delete': 'Delete remote',
-    'remote-fetch': 'Fetch remotes',
-    'remote-prune': 'Prune remote'
+    'remote-fetch': 'Fetch remotes'
 };
 
 export function installGitChanges(request, { onSelect, onComplete, onBusyChange, captureView }) {
@@ -64,7 +59,7 @@ export function installGitChanges(request, { onSelect, onComplete, onBusyChange,
             const action = button.dataset.gitPending;
             button.disabled = pendingBlocked || (action === 'clean-untracked' ? !files.some(file => file.index === '?')
                 : action === 'discard-worktree' ? false
-                : !snapshot.head?.oid || !files.some(action === 'reset-index' ? staged : file => file.index !== '?'));
+                : !snapshot.head?.oid || !files.some(file => file.index !== '?'));
         }
         const actions = snapshot?.recovery?.actions ?? [];
         recovery.hidden = !snapshot?.activeOperation && !files.some(conflicted);
@@ -139,7 +134,7 @@ export function installGitChanges(request, { onSelect, onComplete, onBusyChange,
                     });
                 });
                 const pending = side === 'staged' && canUnstage(change)
-                    ? [['reset-index', 'Reset staged changes in', '\u21b6'], ['reset-pending', 'Reset all tracked changes in', '\u21ba']]
+                    ? [['reset-pending', 'Reset all tracked changes in', '\u21ba']]
                     : side === 'unstaged' && !conflicted(change)
                         ? [[change.index === '?' ? 'clean-untracked' : 'discard-worktree',
                             change.index === '?' ? 'Clean' : 'Discard changes in', '\u21b6']]
@@ -207,9 +202,9 @@ export function installGitChanges(request, { onSelect, onComplete, onBusyChange,
         let executing = false;
         try {
             const prepared = await request('repository/prepare', { ...input, version });
+            if (!isCurrent() || snapshot?.checkout !== checkout || snapshot.version !== version) return;
             if (authorize) {
-                if (!isCurrent() || snapshot?.checkout !== checkout || snapshot.version !== version
-                    || !await authorize(prepared)) return;
+                if (!await authorize(prepared)) return;
                 if (!isCurrent() || snapshot?.checkout !== checkout || snapshot.version !== version) return;
             }
             beforeExecute?.();
@@ -219,6 +214,8 @@ export function installGitChanges(request, { onSelect, onComplete, onBusyChange,
                 updateActions();
             } else if (authorize) {
                 status.textContent = `${label}${input.target ? ` (${input.target})` : ''}: Starting…`;
+            } else if (action === 'remote-fetch') {
+                status.textContent = '';
             }
             executing = true;
             const operation = await request('repository/execute', {
@@ -257,6 +254,7 @@ export function installGitChanges(request, { onSelect, onComplete, onBusyChange,
 
     return {
         get submitting() { return Boolean(submitting); },
+        get fetching() { return submitting?.action === 'remote-fetch'; },
         runAction,
         update(next, { loading = false, resetStatus = false } = {}) {
             const previous = snapshot;
@@ -280,10 +278,11 @@ export function installGitChanges(request, { onSelect, onComplete, onBusyChange,
                 if (resetStatus || previous?.checkout !== snapshot.checkout
                     || ['id', 'action', 'state', 'message'].some(key => previous?.operation?.[key] !== operation?.[key])) {
                     const branch = branchActions[operation?.action];
-                    const quietPush = operation?.action === 'push' && ['running', 'succeeded'].includes(operation.state);
-                    status.textContent = quietPush ? '' : branch
+                    const quietOperation = ['push', 'remote-fetch'].includes(operation?.action)
+                        && ['running', 'succeeded'].includes(operation.state);
+                    status.textContent = quietOperation ? '' : branch
                         ? `${branch}${operation.target ? ` (${operation.target})` : ''}: ${operation.state === 'running'
-                            ? `Running…${operation.action.startsWith('remote-') && operation.message ? ` ${operation.message}` : ''}`
+                            ? 'Running…'
                             : `${operation.state}. ${operation.message ?? (operation.state === 'succeeded' ? 'Completed.' : 'Check Git status before retrying.')}`}`
                         : operation && ['failed', 'uncertain'].includes(operation.state)
                         ? `${operation.action}: ${operation.state}. ${operation.message ?? 'Check Git status before retrying.'}` : '';

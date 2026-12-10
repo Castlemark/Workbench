@@ -12,13 +12,12 @@ import { integrationFields, planIntegration, recoveryFor } from './repository-in
 import { protectLocalFiles } from './repository-rewrite.mjs';
 import { readStashes, saveUnstagedStash, verifyStash } from './repository-stash.mjs';
 import { executePush, planPush, readPushOptions } from './repository-push.mjs';
-import { executeRemote, planRemote, readRemotes, remoteFields } from './repository-remotes.mjs';
+import { executeRemoteFetch, planRemoteFetch, readRemoteVersion } from './repository-remotes.mjs';
 
 const operations = new Map();
 const commitDrafts = new Map();
 const pendingEffects = {
     'discard-worktree': 'Restore working files from the index; keep staged changes.',
-    'reset-index': 'Reset the selected index entries to HEAD; keep working files.',
     'reset-pending': 'Reset the selected index entries and working files to HEAD; lose staged and unstaged changes.',
     'clean-untracked': 'Permanently remove the listed untracked files; keep ignored files.'
 };
@@ -27,9 +26,8 @@ async function planPending(input, current, paths) {
     requireValue(!current.activeOperation && !current.changes.some(conflicted),
         'Finish the active Git operation and resolve conflicts before discarding or cleaning.');
     const clean = input.action === 'clean-untracked';
-    const mixed = input.action === 'reset-index';
     const hard = input.action === 'reset-pending';
-    requireValue(!(mixed || hard) || current.head.oid, 'Resetting pending changes requires a commit.');
+    requireValue(!hard || current.head.oid, 'Resetting pending changes requires a commit.');
     const index = await runGit(current.checkout, ['ls-files', '--stage', '-z']);
     const gitlinks = new Set();
     const trackedFiles = new Set();
@@ -45,7 +43,7 @@ async function planPending(input, current, paths) {
         }
     }
     recordEntries(index);
-    if (hard || mixed) {
+    if (hard) {
         recordEntries(await runGit(current.checkout, ['ls-tree', '-r', '-z', current.head.oid]));
     }
     paths = clean && !input.paths && !input.includeDirectories
@@ -67,7 +65,6 @@ async function planPending(input, current, paths) {
             requireValue(!gitlinks.has(prefix), 'Submodule changes must be managed externally.');
             requireValue(i === parts.length || !trackedFiles.has(prefix),
                 'A tracked file obstructs a selected path. Use Git externally.');
-            if (mixed) continue;
             const info = await lstat(path.join(current.checkout, prefix)).catch(error => {
                 if (error.code !== 'ENOENT') throw error;
             });
@@ -85,8 +82,8 @@ async function planPending(input, current, paths) {
         paths,
         emptyDirectories,
         args: clean ? ['clean', '-f', '--', ...paths]
-            : ['restore', ...(mixed || hard ? ['--source=HEAD', '--staged'] : []),
-                ...(!mixed ? ['--worktree'] : []), '--pathspec-from-file=-', '--pathspec-file-nul'],
+            : ['restore', ...(hard ? ['--source=HEAD', '--staged'] : []),
+                '--worktree', '--pathspec-from-file=-', '--pathspec-file-nul'],
         confirmation: `${current.checkout}\n${pendingEffects[input.action]}\n${current.changes.flatMap(change => {
             if (!selected.has(change.path)) return [];
             const file = JSON.stringify(change.path);
@@ -514,7 +511,7 @@ export function createRepositoryControl(projectRoot, reportError) {
         },
         async prepare(input) {
             const push = input?.action === 'push';
-            const remoteAction = Object.hasOwn(remoteFields, input?.action);
+            const remoteAction = input?.action === 'remote-fetch';
             const branchAction = branchActions.has(input?.action);
             const integrationAction = typeof input?.action === 'string' && Object.hasOwn(integrationFields, input.action);
             const pendingAction = typeof input?.action === 'string' && Object.hasOwn(pendingEffects, input.action);
@@ -523,7 +520,7 @@ export function createRepositoryControl(projectRoot, reportError) {
                     : branchAction ? ['action', 'version', 'target', 'name', 'checkout', 'force']
                     : pendingAction ? ['action', 'version', 'paths', ...(input.action === 'clean-untracked' ? ['includeDirectories'] : [])]
                     : push ? ['action', 'version', 'target', 'destinations', 'force', 'setUpstream']
-                    : remoteAction ? ['action', 'version', ...remoteFields[input.action]]
+                    : remoteAction ? ['action', 'version']
                     : ['action', 'version', 'paths', 'message']).includes(key)),
             'Unsupported repository action fields.');
             requireValue(push || remoteAction || branchAction || integrationAction || pendingAction || ['stage', 'unstage', 'commit'].includes(input.action), 'Choose a supported repository action.');
@@ -559,7 +556,7 @@ export function createRepositoryControl(projectRoot, reportError) {
             const plan = integrationAction ? await planIntegration(input, current, revisionId)
                 : branchAction ? await planBranchAction(input, current, revisionId)
                 : pendingAction ? await planPending(input, current, paths) : push ? await planPush(input, current)
-                : remoteAction ? planRemote(input, current) : undefined;
+                : remoteAction ? planRemoteFetch(current) : undefined;
             if (pendingAction || push || remoteAction) await assertUnchanged(current, 'Repository changed while preparing the action. Refresh and retry.');
             if (input.action === 'rebase-preview') {
                 await assertUnchanged(current, 'Repository changed while reading the rebase plan. Refresh and retry.');
@@ -594,7 +591,7 @@ export function createRepositoryControl(projectRoot, reportError) {
                     const plan = Object.hasOwn(pendingEffects, prepared.action) ? await planPending(prepared.input, current, prepared.paths)
                         : branchActions.has(prepared.action) ? await planBranchAction(prepared.input, current, revisionId)
                         : prepared.plan.push ? await planPush(prepared.input, current)
-                        : prepared.plan.remote ? planRemote(prepared.input, current)
+                        : prepared.plan.remoteFetch ? planRemoteFetch(current)
                         : await planIntegration(prepared.input, current, revisionId);
                     requireValue(JSON.stringify(plan) === JSON.stringify(prepared.plan),
                         'Action target changed. Refresh and retry.', 'STALE_REPOSITORY');
@@ -610,8 +607,8 @@ export function createRepositoryControl(projectRoot, reportError) {
                 ...(prepared.plan && !pendingAction ? { target: prepared.input.target } : prepared.action !== 'commit'
                     && { scope: prepared.scope, paths: prepared.scope === 'files' ? prepared.paths : [] }) };
             operations.set(current.checkout, record);
-            if (prepared.plan?.remote) {
-                void executeRemote(current.checkout, prepared.plan.remote, record).then(result => Object.assign(record, result))
+            if (prepared.plan?.remoteFetch) {
+                void executeRemoteFetch(current.checkout, prepared.plan.remoteFetch).then(result => Object.assign(record, result))
                     .catch(() => Object.assign(record, { state: 'uncertain', message: 'Inspect remote configuration and local refs before retrying.' }))
                     .finally(() => lease.release());
                 return { ...record };
@@ -674,7 +671,7 @@ export function createRepositoryControl(projectRoot, reportError) {
                         && !after.changes.some(change => selected.has(change.path)
                             && (prepared.action === 'clean-untracked'
                                 || (prepared.action === 'discard-worktree' ? unstaged(change)
-                                    : prepared.action === 'reset-index' ? staged(change) : change.index !== '?'))),
+                                    : change.index !== '?'))),
                     'Git did not clear all selected changes. Refresh and inspect the remaining files.');
                 }
                 if (prepared.action === 'commit') commitDrafts.delete(current.checkout);
@@ -897,8 +894,8 @@ export function createRepositoryControl(projectRoot, reportError) {
                 if (error.code !== 'ENOENT') throw error;
             }
         }
-        const [stashes, pushOptions, remotes] = await Promise.all([readStashes(checkout), readPushOptions(checkout), readRemotes(checkout)]);
-        const snapshot = { state: 'available', checkout, commonDirectory, gitDirectory, head, changes, refs, stashes, activeOperation, pushOptions, ...remotes };
+        const [stashes, pushOptions, remoteVersion] = await Promise.all([readStashes(checkout), readPushOptions(checkout), readRemoteVersion(checkout)]);
+        const snapshot = { state: 'available', checkout, commonDirectory, gitDirectory, head, changes, refs, stashes, activeOperation, pushOptions, remoteVersion };
         snapshot.recovery = recoveryFor(snapshot);
         const digest = createHash('sha256').update(JSON.stringify(snapshot));
         if (snapshot.recovery) {

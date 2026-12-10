@@ -94,11 +94,6 @@
                                 </button>
                                 <button id="git-stage-all" class="quiet symbol-button" type="button" aria-label="Stage all" title="Stage all"><span class="symbol-icon" aria-hidden="true">+</span></button>
                             </div>
-                            <div class="git-pending-actions" role="group" aria-label="Manage pending changes">
-                                <button type="button" class="quiet" data-git-pending="reset-index">Reset staged...</button>
-                                <button type="button" class="quiet" data-git-pending="reset-pending">Reset tracked...</button>
-                                <button type="button" class="quiet" data-git-pending="clean-untracked">Clean untracked...</button>
-                            </div>
                         </details>
                     </div>
                 </section>
@@ -132,7 +127,12 @@
                 </section>
                 <details id="git-history-group" hidden open>
                     <summary class="git-panel-heading">History</summary>
-                    <button id="git-remotes-open" type="button" class="quiet">Remotes…</button>
+                    <button id="git-fetch-remotes" type="button" class="quiet symbol-button" aria-label="Fetch from Remotes" title="Fetch from Remotes" disabled>
+                        <svg viewBox="0 0 16 16" aria-hidden="true">
+                            <path d="M5 10.75H3.75a2.25 2.25 0 0 1 0-4.5h.5a3.8 3.8 0 0 1 7.5 0h.5a2.25 2.25 0 0 1 0 4.5H11"/>
+                            <path class="git-fetch-arrow" d="M8 7.5v5m-2-2 2 2 2-2"/>
+                        </svg>
+                    </button>
                     <div id="git-history" class="scroll-gutters git-panel-surface"></div>
                     <section id="git-revision-detail" aria-label="Revision details" hidden></section>
                     <div class="git-history-pagination">
@@ -153,33 +153,6 @@
         </section>
     </main>
     <div id="git-branch-menu" popover="auto" role="group" aria-label="Git graph actions"></div>
-    <dialog id="git-remotes-dialog" class="neutral-dialog surface-reveal" closedby="any" aria-labelledby="git-remotes-heading">
-        <div class="dialog-header"><h2 id="git-remotes-heading">Remotes</h2></div>
-        <form id="git-remote-form">
-            <div id="git-remote-controls">
-                <label>Remote <select id="git-remote-select"></select></label>
-                <p id="git-remote-urls"></p>
-                <label>Name <input id="git-remote-name" type="text" maxlength="128"></label>
-                <label>Fetch URL <input id="git-remote-url" type="text" maxlength="4096"></label>
-                <label>Separate push URL <input id="git-remote-push-url" type="text" maxlength="4096"></label>
-                <label id="git-remote-clear-field" hidden><input id="git-remote-clear" type="checkbox"> Remove separate push URLs</label>
-                <label id="git-remote-add-fetch-field"><input id="git-remote-add-fetch" type="checkbox"> Fetch after adding</label>
-                <label><input id="git-remote-prune-branches" type="checkbox"> Prune stale remote-tracking branches</label>
-                <label><input id="git-remote-prune-tags" type="checkbox"> Prune local tags missing on the remote</label>
-                <div class="dialog-actions">
-                    <button id="git-remote-save" type="submit" class="primary">Add remote</button>
-                    <button id="git-remote-fetch" type="button" class="quiet">Fetch all</button>
-                    <button id="git-remote-prune" type="button" class="quiet" hidden>Prune…</button>
-                    <button id="git-remote-delete" type="button" class="quiet" hidden>Delete…</button>
-                </div>
-            </div>
-            <p id="git-remote-review" role="status" hidden></p>
-            <div class="dialog-actions">
-                <button id="git-remote-confirm" type="button" class="danger" aria-describedby="git-remote-review" hidden>Confirm</button>
-                <button id="git-remote-close" type="button" class="quiet">Close</button>
-            </div>
-        </form>
-    </dialog>
     <dialog id="git-branch-dialog" class="neutral-dialog surface-reveal" closedby="any" aria-labelledby="git-branch-heading" aria-describedby="git-branch-target">
         <p id="git-branch-warning" class="eyebrow" hidden>
             <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
@@ -198,9 +171,6 @@
                     <label id="git-branch-push-upstream-field" class="git-action-field" hidden><span>Set as upstream</span><input id="git-branch-push-upstream" type="checkbox"></label>
                     <label class="git-action-field"><span>Force with lease</span><input id="git-branch-push-force" type="checkbox"></label>
                 </fieldset>
-                <label id="git-branch-clean-field" class="git-action-field" hidden><span>Include untracked directories</span>
-                    <input id="git-branch-clean-directories" type="checkbox">
-                </label>
                 <fieldset id="git-branch-stash" hidden>
                     <legend class="visually-hidden">Stash options</legend>
                     <label id="git-branch-stash-message-field" class="git-action-field"><span>Message</span>

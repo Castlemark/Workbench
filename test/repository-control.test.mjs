@@ -73,24 +73,7 @@ async function branchResult(request, { id, confirmation }) {
     assert.fail('Branch operation did not finish');
 }
 
-test('adding a remote does not fetch until explicitly requested', async t => {
-    const { root, git, request } = await repositoryFixture(t);
-    const remote = path.join(root, '.git', 'bare');
-    await git('init', '--bare', remote);
-    await git('commit', '--allow-empty', '-qm', 'initial');
-    await git('push', remote, 'HEAD:refs/heads/main');
-    const prepare = async (action, fields) => request('repository/prepare',
-        { action, version: (await request()).version, ...fields });
-    const added = await branchResult(request, await prepare('remote-add', { target: 'origin', fetchUrl: remote }));
-    assert.equal(added.operation.state, 'succeeded', added.operation.message);
-    assert.equal(added.remotes[0].name, 'origin');
-    assert.equal(await git('for-each-ref', 'refs/remotes'), '');
-    const fetched = await branchResult(request, await prepare('remote-add', { target: 'explicit', fetchUrl: remote, fetch: true }));
-    assert.equal(fetched.operation.state, 'succeeded', fetched.operation.message);
-    assert.equal(await git('rev-parse', 'refs/remotes/explicit/main'), await git('rev-parse', 'HEAD'));
-});
-
-test('remote edit makes earlier fetch preparation stale; prune and delete require review', async t => {
+test('explicit remote fetch respects mappings, never prunes, and rejects stale configuration', async t => {
     const { root, git, request, reject } = await repositoryFixture(t);
     const bare = path.join(root, '.git', 'bare');
     await git('init', '--bare', bare);
@@ -98,35 +81,25 @@ test('remote edit makes earlier fetch preparation stale; prune and delete requir
     await git('push', bare, 'HEAD:refs/heads/main', 'HEAD:refs/heads/stale');
     await git('remote', 'add', 'origin', bare);
     await git('config', '--add', 'remote.origin.fetch', '^refs/heads/main');
-    const prepare = async (action, fields) => request('repository/prepare',
-        { action, version: (await request()).version, target: 'origin', ...fields });
-    const stale = await prepare('remote-fetch');
-    const edited = await branchResult(request, await prepare('remote-edit', { pushUrl: 'https://example.test/push' }));
-    assert.equal(edited.operation.state, 'succeeded');
-    assert.deepEqual(edited.remotes[0].pushUrls, ['https://example.test/push']);
-    await reject('repository/execute', { preparation: stale.id, confirmation: stale.confirmation }, /changed/i);
-    assert.equal((await branchResult(request, await prepare('remote-fetch'))).operation.state, 'succeeded');
+    const prepare = async () => request('repository/prepare', { action: 'remote-fetch', version: (await request()).version });
+    const stale = await prepare();
+    await git('config', 'remote.origin.prune', 'true');
+    await reject('repository/execute', { preparation: stale.id }, /changed/i);
+    assert.equal(await git('for-each-ref', 'refs/remotes'), '');
+    const prepared = await prepare();
+    assert.equal(prepared.confirmation, undefined);
+    assert.equal((await branchResult(request, prepared)).operation.state, 'succeeded');
     assert.match(await git('for-each-ref', 'refs/remotes'), /origin\/stale/);
     assert.doesNotMatch(await git('for-each-ref', 'refs/remotes'), /origin\/main/);
     await git('--git-dir', bare, 'update-ref', '-d', 'refs/heads/stale');
     await git('tag', 'local-only');
-    const prune = await prepare('remote-prune');
-    await reject('repository/execute', { preparation: prune.id }, /confirm/i);
-    assert.equal((await branchResult(request, prune)).operation.state, 'succeeded');
-    assert.doesNotMatch(await git('for-each-ref', 'refs/remotes'), /origin\/stale/);
+    await git('config', 'fetch.pruneTags', 'true');
+    assert.equal((await branchResult(request, await prepare())).operation.state, 'succeeded');
+    assert.match(await git('for-each-ref', 'refs/remotes'), /origin\/stale/);
     assert.equal(await git('tag', '--list'), 'local-only');
-    const tagPrune = await prepare('remote-fetch', { pruneTags: true });
-    assert.match(tagPrune.confirmation, /locally created tags/);
-    assert.equal((await branchResult(request, tagPrune)).operation.state, 'succeeded');
-    assert.equal(await git('tag', '--list'), '');
-    const renamed = await branchResult(request, await prepare('remote-edit', { name: 'renamed', fetchUrl: root, pushUrl: '' }));
-    assert.equal(renamed.operation.state, 'succeeded');
-    assert.deepEqual(renamed.remotes, [{ name: 'renamed', fetchUrls: [root], pushUrls: [] }]);
-    const deletion = await prepare('remote-delete', { target: 'renamed' });
-    await reject('repository/execute', { preparation: deletion.id }, /confirm/i);
-    assert.equal((await branchResult(request, deletion)).operation.state, 'succeeded');
-    assert.equal(await git('remote'), '');
-    assert.equal(await git('for-each-ref', 'refs/remotes'), '');
+    const { version } = await request();
+    await reject('repository/prepare', { action: 'remote-fetch', version, prune: true }, /unsupported/i);
+    await reject('repository/prepare', { action: 'remote-delete', version }, /supported repository action/i);
 });
 
 test('fetch all reports each result without exposing credentials in remote URLs', async t => {
@@ -143,7 +116,7 @@ test('fetch all reports each result without exposing credentials in remote URLs'
     await git('remote', 'add', 'rejected', `http://user:secret@127.0.0.1:${endpoint.address().port}/repo?token=hidden`);
     await git('remote', 'add', 'working', bare);
     const snapshot = await request();
-    assert.doesNotMatch(JSON.stringify(snapshot.remotes), /secret|token=hidden/);
+    assert.doesNotMatch(JSON.stringify(snapshot), /secret|token=hidden/);
     const result = await branchResult(request, await request('repository/prepare',
         { action: 'remote-fetch', version: snapshot.version }));
     assert.equal(result.operation.state, 'uncertain');
@@ -170,7 +143,7 @@ test('remote fetch holds the shared repository lease across linked worktrees', {
     t.after(() => { release(); return new Promise(resolve => endpoint.close(resolve)); });
     await git('remote', 'add', 'blocked', `http://127.0.0.1:${endpoint.address().port}/repo`);
     const preparation = await request('repository/prepare',
-        { action: 'remote-fetch', target: 'blocked', version: (await request()).version });
+        { action: 'remote-fetch', version: (await request()).version });
     await request('repository/execute', { preparation: preparation.id, confirmation: preparation.confirmation });
     try {
         await started;
@@ -181,7 +154,7 @@ test('remote fetch holds the shared repository lease across linked worktrees', {
             ...(input && { method: 'POST', body: JSON.stringify(input) })
         });
         const { version } = await (await send('repository')).json();
-        const next = await (await send('repository/prepare', { action: 'remote-delete', target: 'blocked', version })).json();
+        const next = await (await send('repository/prepare', { action: 'remote-fetch', version })).json();
         const blocked = await send('repository/execute', { preparation: next.id, confirmation: next.confirmation });
         assert.match((await blocked.json()).error, /owns this repository/i);
     } finally {
@@ -321,7 +294,7 @@ test('discard restores only selected working changes from the index and rejects 
 });
 
 test('pending reset and clean preserve unrelated, ignored and unselected changes', async t => {
-    const { root, git, request } = await repositoryFixture(t);
+    const { root, git, request, reject, act } = await repositoryFixture(t);
     const write = (name, text) => writeFile(path.join(root, name), text);
     const read = name => readFile(path.join(root, name), 'utf8');
     await write('.gitignore', '*.ignore\n');
@@ -337,7 +310,8 @@ test('pending reset and clean preserve unrelated, ignored and unselected changes
     await write('tracked.txt', 'staged');
     await git('add', '--', 'tracked.txt');
     await write('tracked.txt', 'working');
-    await run('reset-index');
+    await reject('repository/prepare', { action: 'reset-index', version: (await request()).version }, /supported repository action/i);
+    await act('unstage');
     assert.equal(await git('show', ':tracked.txt'), 'original');
     assert.equal(await read('tracked.txt'), 'working');
     await write('new-staged.txt', 'added');

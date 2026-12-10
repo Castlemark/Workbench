@@ -215,15 +215,11 @@ stash only on success. Drop warns that it removes the stash without restoring
 anything. After you submit the action dialog, there is no second confirmation.
 
 In **Changes**, the discard button on an unstaged tracked file restores its
-working copy from the index without changing its staged content. **Reset
-staged** resets the index to HEAD (mixed); **Reset tracked** resets both the
-index and working copies to HEAD (hard). **Clean untracked** permanently
-deletes untracked files without touching ignored files. Enable **Include
-untracked directories** to review files inside wholly untracked directories and
-remove those directories if they become empty. Already-empty directories are
-left alone because Git doesn't list them as pending changes.
-Workbench lists the affected paths and asks for confirmation before applying
-any of these actions.
+working copy from the index without changing its staged content. **Unstage all**
+clears staged changes without altering working files. On a staged file,
+**Reset all tracked changes** restores that file's staged and working copies
+to HEAD. On an untracked file, **Clean** permanently deletes that file.
+Workbench asks for confirmation before discarding, resetting, or cleaning a file.
 
 **Push** in Changes publishes the current branch; right-click a local branch
 badge in History to push that branch instead. The dialog selects its upstream
@@ -242,12 +238,12 @@ details; inspect those destinations before retrying.
 lists the destination branches and warns that the push can overwrite commits
 others pushed. Prefer **Force with lease** when rewriting branch history.
 
-Open **History → Remotes…** to view configured fetch and push URLs, add or
-edit a remote, or remove one after review. Fetch runs only when confirmed and
-can update tracking history if the remote rewrote it.
-You can fetch one remote or all remotes and optionally prune stale tracking
-branches. To prune tags, select one remote: Git tags are shared, so this can
-delete local tags created here or obtained from another remote.
+Select the **Fetch from Remotes** cloud-download icon beside **History** to fetch from configured remotes
+immediately. Fetch can update remote-tracking history if it was rewritten on
+the remote, but it never prunes branches or tags. The icon animates while fetching
+(or stays highlighted with reduced motion). Only failures or uncertain outcomes
+show a status message. To change remote configuration or prune refs, use Git outside
+Workbench.
 
 If Git stops with conflicts, **Changes** lists the affected files. Resolve them
 outside Workbench, stage the files, then choose **Continue**. **Abort** and,
@@ -367,7 +363,7 @@ The open panel refreshes local state on the same visible-window three-second
 timer as the branch label. Loaded history, selection and scroll are retained
 when possible. Ref or shallow-history changes restart pagination, with an
 explanation if the selected commit is absent. Failed or incomplete reads stay
-explicit; use **Reload history** to retry. History does not fetch from remotes.
+explicit; use **Reload history** to retry. Reloading history does not fetch from remotes.
 
 The workflow and chat dropdowns support keyboard navigation. Foldable sections
 animate by default and switch instantly when reduced motion is enabled.
