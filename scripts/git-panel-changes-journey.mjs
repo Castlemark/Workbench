@@ -57,7 +57,8 @@ export async function runChangesActions(desktopWindow) {
                     && Math.abs(box.top - previous.top) < 1 && Math.abs(box.bottom - previous.bottom) < 1;
                 previous = box;
                 return joined && button.type === 'button' && button.disabled
-                    && button.title.includes('not yet available') && button.querySelector('svg')
+                    && (action === 'push' ? button.title === 'Push branch' : button.title.includes('not yet available'))
+                    && button.querySelector('svg')
                     && button.closest('#git-commit-form');
             });
         })()`), 'Commit, Pull and Push form a joined action group without submitting network actions');

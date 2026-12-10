@@ -225,6 +225,15 @@ left alone because Git doesn't list them as pending changes.
 Workbench lists the affected paths and asks for confirmation before applying
 any of these actions.
 
+**Push** in Changes publishes the current branch; right-click a local branch
+badge in History to push that branch instead. The dialog selects its upstream
+when configured, or lets you choose remotes and destination branch names.
+To set an upstream, select just one destination. Commit never pushes.
+Normal pushes refuse diverged history. **Force with lease** asks for
+confirmation and refuses to overwrite an existing tip you have not fetched
+as the branch's upstream. Workbench reports each remote separately; after an
+uncertain result, inspect those destinations before retrying.
+
 If Git stops with conflicts, **Changes** lists the affected files. Resolve them
 outside Workbench, stage the files, then choose **Continue**. **Abort** and,
 when Git supports it, **Skip** require confirmation. The controls reflect the

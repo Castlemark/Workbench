@@ -68,7 +68,7 @@
                                         <button id="git-pull" class="quiet symbol-button" type="button" disabled data-not-available aria-label="Pull (not yet available)" title="Pull is not yet available">
                                             <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v9M4.5 7.5 8 11l3.5-3.5M3 14h10"/></svg>
                                         </button>
-                                        <button id="git-push" class="quiet symbol-button" type="button" disabled data-not-available aria-label="Push (not yet available)" title="Push is not yet available">
+                                        <button id="git-push" class="quiet symbol-button" type="button" disabled aria-label="Push branch" title="Push branch">
                                             <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 11V2M4.5 5.5 8 2l3.5 3.5M3 14h10"/></svg>
                                         </button>
                                     </div>
@@ -158,6 +158,12 @@
         <p id="git-branch-confirmation" role="status" hidden></p>
         <form id="git-branch-form">
             <div id="git-branch-controls">
+                <fieldset id="git-branch-push" hidden>
+                    <legend>Push destinations</legend>
+                    <div id="git-branch-push-destinations"></div>
+                    <label><input id="git-branch-push-upstream" type="checkbox"> Set as upstream (one destination)</label>
+                    <label><input id="git-branch-push-force" type="checkbox"> Force with lease</label>
+                </fieldset>
                 <label id="git-branch-clean-field" class="git-action-field" hidden><span>Include untracked directories</span>
                     <input id="git-branch-clean-directories" type="checkbox">
                 </label>

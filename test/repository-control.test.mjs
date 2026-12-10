@@ -72,6 +72,63 @@ async function branchResult(request, { id, confirmation }) {
     assert.fail('Branch operation did not finish');
 }
 
+test('push publishes the selected branch and sets its upstream only when requested', async t => {
+    const { root, git, request } = await repositoryFixture(t);
+    const remote = path.join(root, '.git', 'bare');
+    await git('init', '--bare', remote);
+    await git('remote', 'add', 'origin', remote);
+    await git('commit', '--allow-empty', '-qm', 'initial');
+    const oid = await git('rev-parse', 'HEAD');
+    const publish = await request('repository/prepare', {
+        action: 'push', version: (await request()).version, target: 'refs/heads/main',
+        destinations: [{ remote: 'origin', branch: 'published' }], setUpstream: true
+    });
+    const outcome = await branchResult(request, publish);
+    assert.equal(outcome.operation.state, 'succeeded', outcome.operation.message);
+    assert.equal(await git('--git-dir', remote, 'rev-parse', 'refs/heads/published'), oid);
+    assert.equal(await git('rev-parse', '--symbolic-full-name', '@{upstream}'), 'refs/remotes/origin/published');
+    await git('commit', '--allow-empty', '-qm', 'next');
+    const push = await request('repository/prepare', {
+        action: 'push', version: (await request()).version, target: 'refs/heads/main'
+    });
+    assert.equal((await branchResult(request, push)).operation.state, 'succeeded');
+    assert.equal(await git('--git-dir', remote, 'rev-parse', 'refs/heads/published'), await git('rev-parse', 'HEAD'));
+});
+
+test('push reports partial success and rejects a force lease after the remote advances', async t => {
+    const { root, git, request, reject } = await repositoryFixture(t);
+    const first = path.join(root, '.git', 'first');
+    const second = path.join(root, '.git', 'second');
+    await git('init', '--bare', first);
+    await git('init', '--bare', second);
+    await git('remote', 'add', 'first', first);
+    await git('remote', 'add', 'broken', path.join(root, '.git', 'missing'));
+    await git('commit', '--allow-empty', '-qm', 'initial');
+    const target = 'refs/heads/main';
+    const prepare = async options => request('repository/prepare',
+        { action: 'push', target, version: (await request()).version, ...options });
+    const partial = await branchResult(request, await prepare({
+        destinations: [{ remote: 'first', branch: 'main' }, { remote: 'broken', branch: 'main' }]
+    }));
+    assert.equal(partial.operation.state, 'uncertain');
+    assert.match(partial.operation.message, /first\/main: pushed.*broken\/main: could not verify/);
+    assert.ok(!partial.operation.message.includes(root));
+    await git('branch', '--set-upstream-to=first/main');
+    await git('checkout', '--orphan', 'replacement');
+    await git('commit', '--allow-empty', '-qm', 'replacement');
+    await git('branch', '-f', 'main', 'replacement');
+    const rejected = await branchResult(request, await prepare({}));
+    assert.equal(rejected.operation.state, 'failed');
+    assert.match(rejected.operation.message, /rejected/);
+    const force = await prepare({ force: true });
+    await reject('repository/execute', { preparation: force.id }, /confirm/i);
+    // Change the configured remote's ref without updating this checkout's tracking ref.
+    await git('--git-dir', first, 'update-ref', '-d', target);
+    await reject('repository/execute', { preparation: force.id, confirmation: force.confirmation }, /differs|changed/i);
+    await assert.rejects(git('--git-dir', first, 'rev-parse', '--verify', target));
+    assert.equal(await git('--git-dir', second, 'for-each-ref'), '');
+});
+
 test('discard restores only selected working changes from the index and rejects stale approval', async t => {
     const { root, git, request, reject } = await repositoryFixture(t);
     const file = path.join(root, '[file].txt');

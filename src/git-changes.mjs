@@ -26,7 +26,8 @@ const branchActions = {
     'reset-history': 'Reset history',
     'continue-operation': 'Continue Git operation',
     'abort-operation': 'Abort Git operation',
-    'skip-operation': 'Skip current commit'
+    'skip-operation': 'Skip current commit',
+    push: 'Push branch'
 };
 
 export function installGitChanges(request, { onSelect, onComplete, onBusyChange, captureView }) {
@@ -72,6 +73,8 @@ export function installGitChanges(request, { onSelect, onComplete, onBusyChange,
         unstageAll.disabled = !available || busy || !files.some(canUnstage);
         commit.disabled = !available || busy || !message.value.trim() || !files.some(staged)
             || files.some(conflicted) || Boolean(snapshot?.activeOperation);
+        document.querySelector('#git-push').disabled = !available || busy || !snapshot.head?.branch
+            || !snapshot.head.oid || !snapshot.pushOptions?.remotes.length || Boolean(snapshot.activeOperation);
         for (const button of section.querySelectorAll('.git-stash-scope')) {
             const eligible = button.dataset.gitAction === 'stash-staged' ? staged : unstaged;
             button.disabled = !available || busy || !snapshot.head?.oid || !files.some(eligible)

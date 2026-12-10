@@ -1,6 +1,6 @@
 # 13: Push branches
 
-Status: ready-for-agent
+Status: claimed
 Blocked by: 03, 04
 
 **What to build:** A user explicitly pushes a branch using its upstream or chosen remote, with safe force behavior and clear outcomes.

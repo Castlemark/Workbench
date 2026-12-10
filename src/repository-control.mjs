@@ -11,6 +11,7 @@ import { branchActions, planBranchAction, reconcileRemoteDeletion } from './repo
 import { integrationFields, planIntegration, recoveryFor } from './repository-integration.mjs';
 import { protectLocalFiles } from './repository-rewrite.mjs';
 import { readStashes, saveUnstagedStash, verifyStash } from './repository-stash.mjs';
+import { executePush, planPush, readPushOptions } from './repository-push.mjs';
 
 const operations = new Map();
 const commitDrafts = new Map();
@@ -511,6 +512,7 @@ export function createRepositoryControl(projectRoot, reportError) {
             return requested;
         },
         async prepare(input) {
+            const push = input?.action === 'push';
             const branchAction = branchActions.has(input?.action);
             const integrationAction = typeof input?.action === 'string' && Object.hasOwn(integrationFields, input.action);
             const pendingAction = typeof input?.action === 'string' && Object.hasOwn(pendingEffects, input.action);
@@ -518,9 +520,10 @@ export function createRepositoryControl(projectRoot, reportError) {
                 && Object.keys(input).every(key => (integrationAction ? ['action', 'version', ...integrationFields[input.action]]
                     : branchAction ? ['action', 'version', 'target', 'name', 'checkout', 'force']
                     : pendingAction ? ['action', 'version', 'paths', ...(input.action === 'clean-untracked' ? ['includeDirectories'] : [])]
+                    : push ? ['action', 'version', 'target', 'destinations', 'force', 'setUpstream']
                     : ['action', 'version', 'paths', 'message']).includes(key)),
             'Unsupported repository action fields.');
-            requireValue(branchAction || integrationAction || pendingAction || ['stage', 'unstage', 'commit'].includes(input.action), 'Choose a supported repository action.');
+            requireValue(push || branchAction || integrationAction || pendingAction || ['stage', 'unstage', 'commit'].includes(input.action), 'Choose a supported repository action.');
             requireValue(integrationAction || (input.action === 'commit' ? input.paths === undefined : input.message === undefined),
                 'Unsupported fields for this repository action.');
             requireValue(input.paths === undefined || Array.isArray(input.paths) && input.paths.length,
@@ -537,7 +540,7 @@ export function createRepositoryControl(projectRoot, reportError) {
                 : input.action === 'reset-pending' ? change => change.index !== '?'
                 : input.action === 'stage' ? unstaged : canUnstage;
             const paths = input.paths ?? current.changes.filter(eligible).map(change => change.path);
-            requireValue(branchAction || integrationAction || input.action === 'commit' || Array.isArray(paths) && paths.length
+            requireValue(push || branchAction || integrationAction || input.action === 'commit' || Array.isArray(paths) && paths.length
                 && paths.every(file => typeof file === 'string' && !file.includes('\0')
                     && !file.split(/[\\/]/).some(part => part === '..' || part === '.')
                     && !path.isAbsolute(file) && current.changes.some(change => change.path === file
@@ -552,8 +555,8 @@ export function createRepositoryControl(projectRoot, reportError) {
             }
             const plan = integrationAction ? await planIntegration(input, current, revisionId)
                 : branchAction ? await planBranchAction(input, current, revisionId)
-                : pendingAction ? await planPending(input, current, paths) : undefined;
-            if (pendingAction) await assertUnchanged(current, 'Repository changed while preparing the action. Refresh and retry.');
+                : pendingAction ? await planPending(input, current, paths) : push ? await planPush(input, current) : undefined;
+            if (pendingAction || push) await assertUnchanged(current, 'Repository changed while preparing the action. Refresh and retry.');
             if (input.action === 'rebase-preview') {
                 await assertUnchanged(current, 'Repository changed while reading the rebase plan. Refresh and retry.');
                 return { commits: plan.commits };
@@ -586,6 +589,7 @@ export function createRepositoryControl(projectRoot, reportError) {
                 if (prepared.plan) {
                     const plan = Object.hasOwn(pendingEffects, prepared.action) ? await planPending(prepared.input, current, prepared.paths)
                         : branchActions.has(prepared.action) ? await planBranchAction(prepared.input, current, revisionId)
+                        : prepared.plan.push ? await planPush(prepared.input, current)
                         : await planIntegration(prepared.input, current, revisionId);
                     requireValue(JSON.stringify(plan) === JSON.stringify(prepared.plan),
                         'Action target changed. Refresh and retry.', 'STALE_REPOSITORY');
@@ -601,6 +605,12 @@ export function createRepositoryControl(projectRoot, reportError) {
                 ...(prepared.plan && !pendingAction ? { target: prepared.input.target } : prepared.action !== 'commit'
                     && { scope: prepared.scope, paths: prepared.scope === 'files' ? prepared.paths : [] }) };
             operations.set(current.checkout, record);
+            if (prepared.plan?.push) {
+                void executePush(current.checkout, prepared.plan.push, record).then(result => Object.assign(record, result))
+                    .catch(() => Object.assign(record, { state: 'uncertain', message: 'Push outcome could not be verified. Inspect the remote before retrying.' }))
+                    .finally(() => lease.release());
+                return { ...record };
+            }
             if (prepared.action === 'commit') commitDrafts.set(current.checkout, prepared.message);
             const args = prepared.plan?.args ?? (prepared.action === 'commit' ? ['commit', '-m', prepared.message]
                 : prepared.action === 'stage' ? ['add', '--all', '--pathspec-from-file=-', '--pathspec-file-nul']
@@ -876,8 +886,8 @@ export function createRepositoryControl(projectRoot, reportError) {
                 if (error.code !== 'ENOENT') throw error;
             }
         }
-        const stashes = await readStashes(checkout);
-        const snapshot = { state: 'available', checkout, commonDirectory, gitDirectory, head, changes, refs, stashes, activeOperation };
+        const [stashes, pushOptions] = await Promise.all([readStashes(checkout), readPushOptions(checkout)]);
+        const snapshot = { state: 'available', checkout, commonDirectory, gitDirectory, head, changes, refs, stashes, activeOperation, pushOptions };
         snapshot.recovery = recoveryFor(snapshot);
         const digest = createHash('sha256').update(JSON.stringify(snapshot));
         if (snapshot.recovery) {

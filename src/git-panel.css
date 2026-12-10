@@ -190,6 +190,10 @@
 #git-branch-dialog :is(p, label) { overflow-wrap: anywhere; }
 #git-branch-controls :is(label, input[type="text"]):not([hidden]) { display: block; margin-block: .3rem; max-inline-size: 100%; }
 #git-branch-controls [hidden] { display: none; }
+#git-branch-push-destinations > div {
+    display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); align-items: center; gap: 8px;
+}
+#git-branch-push-destinations input[type="text"] { min-inline-size: 0; inline-size: 100%; }
 :is(#git-branch-integration, #git-branch-rewrite, #git-branch-stash) {
     --git-action-label-width: min(9em, 40%);
     min-inline-size: 0; margin: var(--branch-dialog-spacing) 0 0; padding: 0; border: 0;

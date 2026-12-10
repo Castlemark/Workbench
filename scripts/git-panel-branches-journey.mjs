@@ -17,6 +17,33 @@ export async function runBranchManagement(desktopWindow) {
             { name: local, oid: older, upstream: remote, upstreamRemote: 'origin' }, { name: remote, oid: older }];
         fixture.response = { ...fixture.response, head: { kind: 'branch', branch: 'main', oid: head }, refs, stashes: [stash] };
         await fixture.openPanel();
+        fixture.response = { ...fixture.response, version: 'push-ready', pushOptions: {
+            remotes: ['origin', 'backup'], upstreams: [{ target: 'refs/heads/main', remote: 'origin', branch: 'main' }]
+        } };
+        await fixture.evaluate(`document.querySelector('#git-refresh').click()`);
+        await fixture.until(`!document.querySelector('#git-push').disabled`);
+        fixture.preparedResponse = { confirmation: 'Force-push main to origin and backup?' };
+        await fixture.evaluate(`document.querySelector('#git-push').click();
+            const choices = [...document.querySelectorAll('#git-branch-push-destinations input[type="checkbox"]')];
+            if (!choices[0].checked || choices[1].checked) throw new Error('Expected only the upstream selected');
+            choices[1].click();
+            document.querySelector('#git-branch-push-force').click();
+            document.querySelector('#git-branch-submit').click();`);
+        await fixture.until(`!document.querySelector('#git-branch-confirm').hidden`);
+        assert.deepEqual(fixture.preparedAction.destinations, [
+            { remote: 'origin', branch: 'main' }, { remote: 'backup', branch: 'main' }
+        ]);
+        assert.equal(fixture.preparedAction.force, true);
+        await fixture.evaluate(`document.querySelector('#git-branch-confirm').click()`);
+        await fixture.until(`document.querySelector('#git-operation-status').textContent.includes('Running')`);
+        assert.equal(fixture.executedAction.confirmation, fixture.preparedResponse.confirmation);
+        await fixture.evaluate(`document.querySelector('#git-close').click(); document.querySelector('#project-branch').click()`);
+        await fixture.until(`document.querySelector('#git-push').getAttribute('aria-busy') === 'true'`);
+        fixture.completeAction();
+        await fixture.until(`document.querySelector('#git-operation-status').textContent.includes('succeeded')`);
+        fixture.executedAction = undefined;
+        fixture.preparedAction = undefined;
+        fixture.preparedResponse = undefined;
         assert.ok(await fixture.evaluate(`['#git-refresh', '#git-browse-toggle', '#git-maximize'].every(selector => {
             const { width, height } = document.querySelector(selector).getBoundingClientRect();
             return width > 0 && width === height;

@@ -50,7 +50,9 @@ export function installBranchActions({ runAction, previewRebase, canAct, hasComm
     const findRef = (target, oid) => snapshot?.refs?.find(ref =>
         ref.name === target && ref.oid === oid && !ref.symbolicTarget);
     const destinationKey = () => JSON.stringify([snapshot?.checkout, snapshot?.head]);
-    const valid = ({ action, target, oid, ref, recovery, destination, paths }) => pendingAction(action)
+    const valid = ({ action, target, oid, ref, recovery, destination, paths }) => action === 'push'
+        ? Boolean(snapshot?.pushOptions?.remotes.length && findRef(target, oid))
+        : pendingAction(action)
         ? snapshot?.state === 'available' && (!paths || paths.every(path => snapshot.changes.some(change => change.path === path)))
         : stashSave(action)
         ? Boolean(snapshot?.head?.oid && snapshot.changes.length)
@@ -86,6 +88,7 @@ export function installBranchActions({ runAction, previewRebase, canAct, hasComm
             ...(!current ? [{ ...target, action: 'checkout-branch', label: local ? 'Checkout Branch' : 'Checkout Branch…',
                 ...(local ? {} : { nameLabel: 'Local tracking branch name', initialName: ref.split('/').slice(3).join('/') }) }] : []),
             ...(local ? [{ ...target, action: 'rename-branch', label: 'Rename Branch…', nameLabel: 'New branch name' }] : []),
+            ...(local && snapshot.pushOptions?.remotes.length ? [{ ...target, action: 'push', label: 'Push Branch…' }] : []),
             ...(!current ? [{ ...target, action: 'delete-branch', label: local ? 'Delete Branch…' : 'Delete Remote Branch…',
                 ...(local ? { forceLabel: 'Force delete an unmerged local branch' } : {}) }] : [])
         ];
@@ -136,8 +139,15 @@ export function installBranchActions({ runAction, previewRebase, canAct, hasComm
         const isCommit = !action.ref;
         dialog.dataset.action = action.action;
         dialog.classList.toggle('git-action-popup', ['create-branch', 'checkout-commit'].includes(action.action)
-            || integrationAction(action.action) || pendingAction(action.action) || action.action.startsWith('stash-') || Boolean(action.recovery));
+            || integrationAction(action.action) || pendingAction(action.action) || action.action === 'push'
+            || action.action.startsWith('stash-') || Boolean(action.recovery));
         field('name-field').classList.toggle('git-action-field', action.action === 'create-branch');
+        if (action.action === 'push') {
+            heading.textContent = 'Push Branch';
+            target.hidden = false;
+            target.textContent = `${action.target.slice('refs/heads/'.length)} (${action.oid.slice(0, 8)}) in ${snapshot.checkout}`;
+            return;
+        }
         if (pendingAction(action.action)) {
             heading.textContent = action.label;
             target.hidden = false;
@@ -195,6 +205,28 @@ export function installBranchActions({ runAction, previewRebase, canAct, hasComm
         field('force-field').hidden = !existing;
     }
 
+    function renderPushDestinations(target) {
+        const upstream = snapshot.pushOptions.upstreams.find(entry => entry.target === target);
+        field('push-upstream').checked = false;
+        field('push-force').checked = false;
+        field('push-destinations').replaceChildren(...snapshot.pushOptions.remotes.map(remote => {
+            const row = document.createElement('div');
+            const label = document.createElement('label');
+            const choice = document.createElement('input');
+            choice.type = 'checkbox';
+            choice.value = remote;
+            choice.checked = remote === upstream?.remote;
+            label.append(choice, ` ${remote}`);
+            const branch = document.createElement('input');
+            branch.type = 'text';
+            branch.value = choice.checked ? upstream.branch : target.slice('refs/heads/'.length);
+            branch.spellcheck = false;
+            branch.setAttribute('aria-label', `Destination branch on ${remote}`);
+            row.append(label, branch);
+            return row;
+        }));
+    }
+
     function openAction(row, action) {
         if (!canAct(action.recovery) || !valid(action)) { hideMenu(); return; }
         hideMenu();
@@ -204,6 +236,8 @@ export function installBranchActions({ runAction, previewRebase, canAct, hasComm
             return;
         }
         renderHeading(action);
+        field('push').hidden = action.action !== 'push';
+        if (action.action === 'push') renderPushDestinations(action.target);
         field('controls').hidden = action.action === 'checkout-commit' || action.action === 'delete-branch' && !action.forceLabel;
         field('name-field').hidden = !action.nameLabel;
         field('name-label').textContent = action.nameLabel ?? '';
@@ -346,6 +380,13 @@ export function installBranchActions({ runAction, previewRebase, canAct, hasComm
         let cancelled = false;
         const text = field('message').value.trim();
         const input = { action, ...(target !== undefined && { target }),
+            ...(action === 'push' && {
+                destinations: [...field('push-destinations').children].flatMap(row => {
+                    const [choice, branch] = row.querySelectorAll('input');
+                    return choice.checked ? [{ remote: choice.value, branch: branch.value.trim() }] : [];
+                }),
+                setUpstream: field('push-upstream').checked, force: field('push-force').checked
+            }),
             ...(opened.paths && { paths: opened.paths }),
             ...(action === 'clean-untracked' && !opened.paths && { includeDirectories: field('clean-directories').checked }),
             ...((integrationAction(action) || Object.hasOwn(stashLabels, action)) && { oid: opened.oid }),
@@ -454,6 +495,11 @@ export function installBranchActions({ runAction, previewRebase, canAct, hasComm
             label: `${button.textContent} ${snapshot.activeOperation}` });
     });
     field('cancel').onclick = closeDialog;
+    const pushButton = document.querySelector('#git-push');
+    pushButton.onclick = () => {
+        const { branch, oid } = snapshot.head;
+        openAction(pushButton, { action: 'push', target: `refs/heads/${branch}`, oid, label: 'Push' });
+    };
     for (const button of stashButtons) {
         button.onclick = () => openAction(button, { action: button.dataset.gitAction, label: button.title.replace(/\.\.\.$/, '') });
     }
