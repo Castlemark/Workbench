@@ -4483,6 +4483,23 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
         assert.ok(sendReachable, `The send button is reachable in the ${chat}px chat`);
     }
     assert.ok(graphSizes.compact.scrolls, 'The graph still scrolls when the tickets do not fit');
+    const resizeHandle = `document.querySelector('#chat-tickets .ticket-graph-resize')`;
+    const heightRatio = `document.querySelector('#chat-tickets').offsetHeight / document.querySelector('#chat-dialog').clientHeight`;
+    const [gripX, gripY] = await contents.executeJavaScript(`(() => {
+        const rect = (${resizeHandle}).getBoundingClientRect();
+        return [Math.round(rect.left + rect.width / 2), Math.round(rect.top + rect.height / 2)];
+    })()`);
+    await pointer('mousePressed', gripX, gripY, { button: 'left', clickCount: 1 });
+    await pointer('mouseMoved', gripX, gripY + 30, { buttons: 1 });
+    await pointer('mouseReleased', gripX, gripY + 30, { button: 'left', clickCount: 1 });
+    assert.ok(await contents.executeJavaScript(`${heightRatio} > 1 / 3`), 'Dragging the handle grows the graph');
+    for (const [key, code, ratio] of [['End', 35, .9], ['Home', 36, .15]]) {
+        await contents.debugger.sendCommand('Input.dispatchKeyEvent', { type: 'keyDown', key, code: key, windowsVirtualKeyCode: code });
+        await contents.debugger.sendCommand('Input.dispatchKeyEvent', { type: 'keyUp', key, code: key, windowsVirtualKeyCode: code });
+        assert.ok(await contents.executeJavaScript(`Math.abs(${heightRatio} - ${ratio}) <= .003`),
+            `${key} sets the Tickets section to ${ratio * 100}% of the chat`);
+    }
+    await contents.executeJavaScript(`document.querySelector('#chat-tickets').style.removeProperty('--tickets-resized-height')`);
     const shortGraph = await contents.executeJavaScript(`(async () => {
         const { createTicketGraph } = await import('/graph.mjs');
         const tickets = document.querySelector('#chat-tickets');

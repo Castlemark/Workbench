@@ -542,6 +542,52 @@ export function ticketLayout(tickets) {
     return { ...layout, edges };
 }
 
+function ticketGraphResizeHandle(panel, viewport) {
+    const handle = document.createElement('div');
+    handle.className = 'ticket-graph-resize';
+    handle.tabIndex = 0;
+    handle.setAttribute('role', 'separator');
+    handle.setAttribute('aria-label', 'Resize ticket graph');
+    handle.setAttribute('aria-orientation', 'horizontal');
+    if (panel.id) {
+        viewport.id = `${panel.id}-viewport`;
+        handle.setAttribute('aria-controls', viewport.id);
+    }
+    const min = 15, max = 90;
+    const dialogHeight = () => panel.closest('dialog').clientHeight;
+    const currentSize = () => 100 * panel.offsetHeight / dialogHeight();
+    const resize = size => {
+        const value = Math.max(min, Math.min(max, size));
+        panel.style.setProperty('--tickets-resized-height', `${value}cqb`);
+        handle.setAttribute('aria-valuenow', String(Math.round(value)));
+    };
+    handle.setAttribute('aria-valuemin', String(min));
+    handle.setAttribute('aria-valuemax', String(max));
+    handle.setAttribute('aria-valuenow', panel.style.getPropertyValue('--tickets-resized-height')
+        ? String(Math.round(parseFloat(panel.style.getPropertyValue('--tickets-resized-height')))) : '33');
+    let drag;
+    handle.addEventListener('pointerdown', event => {
+        if (event.button !== 0 || drag) return;
+        event.preventDefault();
+        handle.focus({ preventScroll: true });
+        drag = { y: event.clientY, size: currentSize() };
+        handle.setPointerCapture(event.pointerId);
+    });
+    handle.addEventListener('pointermove', event => {
+        if (drag && handle.hasPointerCapture(event.pointerId)) {
+            resize(drag.size + 100 * (event.clientY - drag.y) / dialogHeight());
+        }
+    });
+    handle.addEventListener('lostpointercapture', () => { drag = undefined; });
+    handle.addEventListener('keydown', event => {
+        if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;
+        event.preventDefault();
+        resize(event.key === 'Home' ? min : event.key === 'End' ? max
+            : currentSize() + (event.key === 'ArrowUp' ? -1 : 1) * (event.shiftKey ? 10 : 2));
+    });
+    return handle;
+}
+
 export function createTicketGraph(panel, attachPreview, openSession) {
     const count = panel.querySelector('summary span');
     let structure;
@@ -624,7 +670,7 @@ export function createTicketGraph(panel, attachPreview, openSession) {
             }
             frame = document.createElement('div');
             frame.className = 'ticket-graph-frame';
-            frame.append(viewport);
+            frame.append(viewport, ticketGraphResizeHandle(panel, viewport));
             panel.append(frame);
             stopMotion = observeWorkflowMotion(viewport);
             viewport.scrollTo(...scroll);

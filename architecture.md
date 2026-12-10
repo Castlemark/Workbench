@@ -850,8 +850,10 @@ reader's anchor separately.
 - The chat ticket graph shares the dashboard graph's node styles, connectors,
   and viewport. Tracker dependencies determine its layout; dashboard
   refreshes update ticket status and worktree text without replacing nodes.
-  The expanded Tickets section uses at most one-third of the chat's height.
-  Short graphs fit their content; taller graphs scroll inside the section.
+  By default the expanded Tickets section uses at most one-third of the chat's
+  height. Drag its lower edge or use the resize handle's arrow keys to change
+  its height between 15% and 90% for this session. Home and End select the
+  limits. Short graphs fit their content by default; taller graphs scroll inside.
   Ticket links preview their source document. The status can preview a matching
   subagent using explicit ticket paths from dispatch events in that chat,
   not inferred matches against assignment prose.

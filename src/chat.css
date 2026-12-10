@@ -359,13 +359,18 @@ dialog.completion-dialog:has(.completion-progress:not([hidden])) { height: min(5
 }
 .chat-tickets > summary { display: flex; align-items: center; gap: 8px; width: fit-content; block-size: var(--tickets-summary-height); font-size: 12px; }
 .chat-tickets > .ticket-graph-frame {
-    max-block-size: calc(100cqb / 3 - var(--tickets-border) - var(--tickets-summary-height) - var(--tickets-bottom-gap));
+    --tickets-frame-inset: calc(var(--tickets-border) + var(--tickets-summary-height) + var(--tickets-bottom-gap));
+    max-block-size: calc(var(--tickets-resized-height, 100cqb / 3) - var(--tickets-frame-inset));
+    block-size: calc(var(--tickets-resized-height) - var(--tickets-frame-inset));
     margin: 0 0 var(--tickets-bottom-gap);
     display: flex;
     flex-direction: column;
     overflow: clip;
 }
 .ticket-graph-frame > .ticket-graph-viewport { overflow: auto; margin: 0; border: 0; border-radius: 0; }
+.ticket-graph-resize { flex: none; display: grid; place-items: center; block-size: 12px; cursor: row-resize; touch-action: none; border-block-start: 1px solid var(--line); }
+.ticket-graph-resize::after { content: ''; inline-size: 32px; border-block-start: 2px solid var(--muted); }
+.ticket-graph-resize:hover::after, .ticket-graph-resize:active::after { border-color: var(--info); }
 .ticket-graph-node { display: grid; grid-template-columns: minmax(0, 1fr) max-content; align-content: center; align-items: center; }
 .ticket-graph-node > a { grid-column: 1 / -1; display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: inherit; font-size: 12px; font-weight: 650; }
 .ticket-graph-node > small { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
