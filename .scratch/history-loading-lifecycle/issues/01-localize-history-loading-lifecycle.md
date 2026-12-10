@@ -5,7 +5,7 @@ older commits, refresh, retry, and navigate across paginated history.
 
 **Blocked by:** None (can start immediately).
 
-**Status:** claimed
+**Status:** resolved
 
 - [ ] Keep existing scope filters and continuation behavior: changing scope
   shows only its results, and loading older pages appends to the current view.
