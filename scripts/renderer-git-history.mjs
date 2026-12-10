@@ -177,6 +177,14 @@ async function run(desktopWindow) {
         await until(`!document.querySelector('#project-branch').hidden`);
         await evaluate(`document.querySelector('#project-branch').click()`);
         await until(`document.querySelector('#git-history-status').textContent.includes('251 commits loaded')`);
+        assert.ok(await evaluate(`(() => {
+            const graph = document.querySelector('#git-history').getBoundingClientRect();
+            const controls = document.querySelector('.git-history-navigation').getBoundingClientRect();
+            const panel = document.querySelector('#git-panel').getBoundingClientRect();
+            const above = controls.top - graph.bottom;
+            const below = panel.bottom - controls.bottom;
+            return above > 0 && Math.abs(above - below) < 1;
+        })()`), 'History footer controls have equal space above and below');
         await evaluate(`(() => {
             const fetchOriginal = window.fetch;
             window.fetch = async (url, ...args) => {
@@ -865,6 +873,18 @@ async function run(desktopWindow) {
             document.querySelector('#git-history-pattern').value = '';
             document.querySelector('#git-history-options-dialog [value="apply"]').click();`);
         await until(`document.querySelector('#git-history [data-commit="${merge}"]')`);
+        const joinedNavigation = (hasMore) => `(() => {
+            const group = document.querySelector('[role="group"][aria-label="History navigation"]');
+            const buttons = group ? [...group.querySelectorAll('button')].filter(button => button.checkVisibility()) : [];
+            const labels = buttons.map(button => button.getAttribute('aria-label') ?? button.textContent);
+            const expected = ${JSON.stringify([...(hasMore ? ['Load older commits'] : []), 'HEAD', 'Previous stash', 'Next stash'])};
+            if (labels.join('|') !== expected.join('|')) return false;
+            const boxes = buttons.map(button => button.getBoundingClientRect());
+            return boxes.slice(1).every((box, index) => Math.abs(box.left - boxes[index].right) < 1
+                && Math.abs(box.top - boxes[0].top) < 1 && Math.abs(box.bottom - boxes[0].bottom) < 1)
+                && parseFloat(getComputedStyle(buttons[0]).borderStartStartRadius) > 0;
+        })()`;
+        await until(joinedNavigation(true));
         await evaluate(`document.querySelector('#git-history-next-stash').click()`);
         await until(`document.activeElement.dataset.commit === '${stash}'`);
         await evaluate(`document.querySelector('#git-history-head').click()`);
@@ -891,6 +911,7 @@ async function run(desktopWindow) {
         assert.equal(await evaluate(`document.querySelector('#git-history [data-commit="${parent}"]')`), null);
         await evaluate(`document.querySelector('#git-revision-detail a[href="#${parent}"]').click()`);
         await until(`document.querySelector('#git-history-status').textContent.includes('All history loaded')`);
+        await until(joinedNavigation(false));
         await until(`document.activeElement.dataset.commit === '${parent}'
             && document.querySelector('.git-revision-metadata dd')?.textContent === '${parent}'`);
         await evaluate(`document.querySelector('#git-history-find-toggle').click()`);

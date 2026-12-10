@@ -146,7 +146,10 @@ tokens are bound to that scope. Find searches the loaded messages and metadata
 and reports whether older pages remain. Graph and column settings live in
 Workbench preferences keyed by the canonical common Git directory.
 The History toolbar uses a searchable multi-select branch dropdown with selected
-branches first and a Show All reset. The picker is centered in wide, expanded
+branches first and a Show All reset. History's footer joins pagination, HEAD,
+and stash navigation into a segmented control with independently focusable buttons.
+The footer uses the panel's bottom inset as its gap above the controls.
+The picker is centered in wide, expanded
 History, with actions at the right edge. The picker and menu size to the widest
 available branch name in wide, expanded History, within the available space.
 In restored or narrow layouts, the picker and actions share one row, with the same gaps between action buttons
