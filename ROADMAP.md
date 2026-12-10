@@ -55,6 +55,11 @@ Let users browse, manage, and delete older sessions from a side panel.
 Use native OS notifications and an app icon status indicator to show when
 agent work finishes or needs attention, even when Workbench is not in focus.
 
+## Add a bugfixing workflow
+
+Add a guided workflow for reproducing a reported bug, diagnosing its cause,
+and verifying the fix with a regression test where practical.
+
 ## Custom workflows
 
 Let users define workflows alongside the built-in ones: choose the steps,
