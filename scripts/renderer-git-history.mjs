@@ -100,6 +100,115 @@ async function queuedRetryProof() {
     }
 }
 
+async function staleHistoryRepliesProof() {
+    const markup = await readFile(new URL('../src/index.html', import.meta.url), 'utf8');
+    const history = markup.match(/<details id="git-history-group"[\s\S]*?<\/details>/)[0];
+    const options = markup.match(/<dialog id="git-history-options-dialog"[\s\S]*?<\/dialog>/)[0];
+    const result = (checkout, version, ids, next) => ({
+        checkout, version, head: { oid: ids[0], branch: 'main' },
+        refs: [{ name: 'refs/heads/main', oid: ids[0] }, { name: 'refs/heads/extra', oid: ids[0] }],
+        stashes: [], complete: !next, next,
+        commits: ids.map(id => ({ id, parents: [], subject: id }))
+    });
+    const initial = result('first', 'initial', ['seed'], { offset: 1, version: 'initial' });
+    const server = createServer(async (request, response) => {
+        if (['/git-history.mjs', '/git-history-graph.mjs', '/link-target.mjs', '/git-open-file.mjs',
+            '/motion.mjs', '/git-file-icons.mjs', '/git-status.mjs', '/git-history-display.mjs', '/git-panel-layout.mjs'].includes(request.url)) {
+            response.setHeader('Content-Type', 'text/javascript');
+            response.end(await readFile(new URL(`../src${request.url}`, import.meta.url)));
+        } else if (request.url === '/') {
+            response.setHeader('Content-Type', 'text/html');
+            response.end(`<!doctype html><meta charset="utf-8">
+                ${history}${options}
+                <script type="module">
+                    import { installGitHistory } from '/git-history.mjs';
+                    window.historyRequests = [];
+                    window.pendingHistory = {};
+                    window.fixtureRequest = route => {
+                        const index = window.historyRequests.push(route) - 1;
+                        if (index === 0) return Promise.resolve(${JSON.stringify(initial)});
+                        return new Promise(resolve => { window.pendingHistory[index] = resolve; });
+                    };
+                    window.resolveHistory = (index, value) => window.pendingHistory[index](value);
+                    window.historyController = installGitHistory(window.fixtureRequest);
+                    window.beginHistory = checkout => window.historyController.refresh({
+                        state: 'available', checkout, changes: []
+                    });
+                    window.ready = true;
+                </script>`);
+        } else {
+            response.writeHead(404).end();
+        }
+    });
+    let window;
+    try {
+        server.listen(0, '127.0.0.1');
+        await once(server, 'listening');
+        window = new BrowserWindow({ show: false, width: 800, height: 600,
+            webPreferences: { backgroundThrottling: false } });
+        await window.loadURL(`http://127.0.0.1:${server.address().port}`);
+        const evaluate = source => window.webContents.executeJavaScript(source);
+        const until = expression => evaluate(`new Promise((resolve, reject) => {
+            const deadline = Date.now() + 5000;
+            const check = () => (${expression}) ? resolve() : Date.now() > deadline
+                ? reject(new Error('Stale History reply proof timed out: ' + ${JSON.stringify(expression)}))
+                : setTimeout(check, 10);
+            check();
+        })`);
+        const row = id => `document.querySelector('#git-history [data-commit="${id}"]')`;
+        await until('window.ready');
+        await evaluate(`window.beginHistory('first')`);
+        await until(row('seed'));
+
+        await evaluate(`window.historyController.toggleBranch('refs/heads/main')`);
+        await until('window.pendingHistory[1]');
+        await evaluate(`window.historyController.toggleBranch('refs/heads/main')`);
+        await until('window.pendingHistory[2]');
+        await evaluate(`window.resolveHistory(2, ${JSON.stringify(result(
+            'first', 'new-scope', ['new-scope'], { offset: 1, version: 'new-scope' }))})`);
+        await until(row('new-scope'));
+        await evaluate(`window.resolveHistory(1, ${JSON.stringify(result(
+            'first', 'stale-scope', ['stale-scope'], { offset: 1, version: 'stale-scope' }))})`);
+        await until(`!${row('stale-scope')}`);
+        assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('#git-history [data-commit]'), node => node.dataset.commit)`),
+            ['new-scope'], 'A late scope reply cannot replace the selected scope');
+
+        await evaluate(`document.querySelector('#git-history-more').click()`);
+        await until('window.pendingHistory[3]');
+        await evaluate(`window.resolveHistory(3, ${JSON.stringify(result(
+            'first', 'new-scope', ['older-scope'], { offset: 2, version: 'new-scope' }))})`);
+        await until(row('older-scope'));
+        assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('#git-history [data-commit]'), node => node.dataset.commit)`),
+            ['new-scope', 'older-scope'], 'Loading the current scope continuation appends older rows');
+
+        await evaluate(`document.querySelector('#git-history-more').click()`);
+        await until('window.pendingHistory[4]');
+        await evaluate(`window.beginHistory('second')`);
+        await until('window.pendingHistory[5]');
+        await evaluate(`window.resolveHistory(5, ${JSON.stringify(result(
+            'second', 'second-checkout', ['second-checkout'], { offset: 1, version: 'second-checkout' }))})`);
+        await until(row('second-checkout'));
+        await evaluate(`window.resolveHistory(4, ${JSON.stringify(result(
+            'first', 'stale-checkout', ['stale-checkout'], { offset: 3, version: 'stale-checkout' }))})`);
+        await until(`!${row('stale-checkout')}`);
+        assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('#git-history [data-commit]'), node => node.dataset.commit)`),
+            ['second-checkout'], 'A late reply from the previous checkout cannot overwrite the new view');
+
+        await evaluate(`document.querySelector('#git-history-more').click()`);
+        await until('window.pendingHistory[6]');
+        await evaluate(`window.historyController.close()`);
+        await evaluate(`window.resolveHistory(6, ${JSON.stringify(result(
+            'second', 'stale-close', ['stale-close'], { offset: 2, version: 'stale-close' }))})`);
+        await until(`!${row('stale-close')}`);
+        assert.equal(await evaluate(`Boolean(${row('second-checkout')})`), true);
+        assert.equal(await evaluate(row('stale-close')), null,
+            'A late reply after History closes cannot add rows to the inactive view');
+    } finally {
+        window?.destroy();
+        server.close();
+    }
+}
+
 async function run(desktopWindow) {
     const root = await mkdtemp(path.join(os.tmpdir(), 'workbench-history-renderer-'));
     let window, server;
@@ -1045,6 +1154,11 @@ async function run(desktopWindow) {
     }
 }
 
-app.whenReady().then(async () => { await queuedRetryProof(); await run(true); await run(false); })
+app.whenReady().then(async () => {
+    await queuedRetryProof();
+    await staleHistoryRepliesProof();
+    await run(true);
+    await run(false);
+})
     .catch(error => { console.error(error); process.exitCode = 1; })
     .finally(() => app.exit(process.exitCode ?? 0));
