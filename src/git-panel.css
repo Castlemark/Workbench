@@ -19,7 +19,13 @@
 .git-panel-toolbar #git-status { margin-inline-end: auto; min-inline-size: 0; color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 :is(.git-panel-toolbar .quiet, #git-fetch-remotes) { display: grid; place-items: center; flex: none; inline-size: 30px; block-size: 30px; padding: 0; }
 :is(.git-panel-toolbar .quiet, #git-fetch-remotes) svg { display: block; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.5; }
-#git-browse-toggle[aria-pressed="true"] { background: var(--surface-hover); }
+#git-panel button:enabled:is(:hover, :focus-visible) {
+    background-color: color-mix(in srgb, currentColor 18%, var(--git-button-background, transparent));
+}
+#git-browse-toggle[aria-pressed="true"] {
+    --git-button-background: var(--surface-hover);
+    background: var(--git-button-background);
+}
 #git-maximize { display: grid; place-items: center; }
 #git-maximize[hidden] { display: none; }
 #git-maximize svg { grid-area: 1 / 1; }
@@ -48,7 +54,7 @@
 #git-status { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
 #git-changes-group > summary { min-block-size: 30px; }
 .git-commit-actions { display: flex; }
-.git-commit-actions > .primary { flex: 1; min-inline-size: 0; }
+.git-commit-actions > .primary { --git-button-background: var(--pink); flex: 1; min-inline-size: 0; }
 .git-network-actions { display: flex; }
 .git-network-actions .symbol-button {
     inline-size: 32px; align-self: stretch; padding: 7px; border-radius: 0;
@@ -86,9 +92,6 @@
 }
 .git-file-actions button:not(:last-child) { border-start-end-radius: 0; border-end-end-radius: 0; border-inline-end: 0; }
 .git-file-actions button:not(:first-child) { border-start-start-radius: 0; border-end-start-radius: 0; }
-.git-file-actions button:enabled:is(:hover, :focus-visible) {
-    background-color: color-mix(in srgb, currentColor 18%, transparent);
-}
 :is(.git-file-icon-action, #git-file-open) svg {
     inline-size: 16px; block-size: 16px; fill: none; stroke: currentColor;
     stroke-width: 1.2; stroke-linecap: round; stroke-linejoin: round;
@@ -140,8 +143,11 @@
     max-inline-size: 100%; padding: 1px 4px 1px 19px; border: 0; background: transparent;
     color: inherit; text-align: start;
 }
-.git-tree :is(summary, button):hover { background: var(--surface-hover); }
-.git-tree button[aria-current="true"] { background: color-mix(in srgb, var(--info) 25%, var(--surface)); }
+.git-tree summary:hover { background: var(--surface-hover); }
+.git-tree button[aria-current="true"] {
+    --git-button-background: color-mix(in srgb, var(--info) 25%, var(--surface));
+    background: var(--git-button-background);
+}
 .git-tree-icon { flex: none; width: 18px; height: 18px; }
 .git-tree-name { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .git-tree-file-status, .git-tree-directory-status { flex: none; margin-inline-start: auto; color: var(--git-status-color, var(--gold)); }

@@ -6,6 +6,33 @@ export async function runLayoutMotionAccessibility(desktopWindow) {
     const fixture = await createGitPanelFixture(desktopWindow);
     try {
         await fixture.openPanel();
+        fixture.contents.debugger.attach();
+        const hoverStyles = [];
+        for (const selector of ['#git-refresh', '#git-close', '#git-commit']) {
+            const button = `document.querySelector('${selector}')`;
+            const before = await fixture.evaluate(`(() => {
+                const { x, y, width, height } = ${button}.getBoundingClientRect();
+                const { backgroundColor, borderColor, color } = getComputedStyle(${button});
+                return { point: { x: x + width / 2, y: y + height / 2 }, backgroundColor, borderColor, color };
+            })()`);
+            await fixture.contents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', ...before.point });
+            await fixture.until(`${button}.matches(':hover')`);
+            const after = await fixture.evaluate(`(() => {
+                const { backgroundColor, borderColor, color } = getComputedStyle(${button});
+                return { backgroundColor, borderColor, color, disabled: ${button}.disabled };
+            })()`);
+            assert.equal(after.borderColor, before.borderColor, `${selector} keeps its border color on hover`);
+            assert.equal(after.color, before.color, `${selector} keeps its foreground on hover`);
+            if (after.disabled) assert.equal(after.backgroundColor, before.backgroundColor);
+            else {
+                assert.notEqual(after.backgroundColor, before.backgroundColor, `${selector} highlights on hover`);
+                hoverStyles.push(after.backgroundColor);
+            }
+        }
+        assert.equal(hoverStyles.length, 2);
+        assert.equal(hoverStyles[0], hoverStyles[1], 'Refresh and Close use the same hover highlight');
+        await fixture.contents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 0, y: 0 });
+        fixture.contents.debugger.detach();
         const bounds = await fixture.evaluate(`(() => {
             const panel = document.querySelector('#git-panel').getBoundingClientRect();
             return { width: panel.width, top: panel.top, headerBottom: document.querySelector('header').getBoundingClientRect().bottom };

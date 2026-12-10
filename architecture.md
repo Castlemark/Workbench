@@ -104,6 +104,9 @@ disclosure behavior together. Column widths are session-only; only panel
 visibility is saved per project. Panel-local CSS tokens define geometry,
 and shared heading, surface, and action-group styles keep columns aligned.
 The outer frame never scrolls; each content region owns its scroll position.
+Enabled panel buttons share the Changes file-action highlight on hover and
+keyboard focus. Primary and selected buttons retain their base color under the
+highlight; Git dialogs keep their own button styles.
 
 The refresh module owns repository-read invalidation and operation polling.
 Changes owns submission and draft state separately: dismissing the panel

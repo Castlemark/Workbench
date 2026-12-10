@@ -348,7 +348,7 @@ aside details, .work-context, .git-activity, #chat-info-mcp li > details,
 aside > details + details, aside > .list-group + details { margin-top: 16px; }
 .list-group { position: relative; }
 .add-work { position: absolute; top: 13px; right: 0; display: grid; place-items: center; width: 26px; height: 26px; padding: 0; border: 1px solid var(--button-border); border-radius: 7px; background: transparent; font-size: 18px; line-height: 1; }
-.add-work:hover, .dialog-close:hover { border-color: var(--pink); color: var(--pink); }
+.add-work:hover, .dialog-close:where(:not(#git-panel *)):hover { border-color: var(--pink); color: var(--pink); }
 .dialog-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
 .dialog-header h2 { margin: 0; }
 .dialog-close { display: grid; place-items: center; flex: none; width: 30px; height: 30px; padding: 0; border: 1px solid var(--button-border); border-radius: 7px; background: transparent; font-size: 20px; line-height: 1; }
