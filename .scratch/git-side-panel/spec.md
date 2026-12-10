@@ -52,6 +52,7 @@ The panel has a fixed-width right-hand mode and a maximized mode occupying the d
 33. As a user, I want stash creation, inspection, apply, pop, drop, and branch-from-stash actions, so that I can set work aside.
 34. As a user, I want explicit reset, discard, and untracked-clean operations, so that I can intentionally remove unwanted changes.
 35. As a user, I want to view, add, edit, delete, fetch, and prune remotes, so that I can manage repository connections.
+    Tag pruning requires one selected remote because tags are shared across remotes. Fetch All can prune remote-tracking branches, but not tags. This is an intentional departure from Git Graph 1.30.0.
 36. As a user, I want archives from supported branch/tag targets, so that I can export a revision.
 37. As a user, I want Push to use the configured upstream or ask for a remote and branch, so that publication is predictable.
 38. As a user, I want existing Git credentials, SSH, and visible OS helpers used, so that I do not need a separate Workbench account setup.

@@ -57,6 +57,9 @@ export function installGitRemotes({ runAction, canAct }) {
                 return await new Promise(resolve => { awaiting = resolve; });
             },
             beforeExecute: close,
+            onSettled() {
+                if (!dialog.open && !opener.disabled) opener.focus({ preventScroll: true });
+            },
             onError() {
                 if (id !== generation) return false;
                 close();

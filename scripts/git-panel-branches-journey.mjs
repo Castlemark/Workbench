@@ -118,6 +118,7 @@ export async function runBranchManagement(desktopWindow) {
         assert.equal(fixture.preparedAction.target, 'origin');
         await fixture.evaluate(`document.querySelector('#git-remote-close').click()`);
         await fixture.until(`!document.querySelector('#git-remotes-dialog').open`);
+        await fixture.until(`document.activeElement.id === 'git-remotes-open'`);
         assert.equal(fixture.executedAction, undefined);
         fixture.preparedAction = undefined;
         fixture.preparedResponse = undefined;

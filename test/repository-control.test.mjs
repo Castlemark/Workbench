@@ -97,15 +97,17 @@ test('remote edit makes earlier fetch preparation stale; prune and delete requir
     await git('commit', '--allow-empty', '-qm', 'initial');
     await git('push', bare, 'HEAD:refs/heads/main', 'HEAD:refs/heads/stale');
     await git('remote', 'add', 'origin', bare);
+    await git('config', '--add', 'remote.origin.fetch', '^refs/heads/main');
     const prepare = async (action, fields) => request('repository/prepare',
         { action, version: (await request()).version, target: 'origin', ...fields });
     const stale = await prepare('remote-fetch');
     const edited = await branchResult(request, await prepare('remote-edit', { pushUrl: 'https://example.test/push' }));
     assert.equal(edited.operation.state, 'succeeded');
     assert.deepEqual(edited.remotes[0].pushUrls, ['https://example.test/push']);
-    await reject('repository/execute', { preparation: stale.id }, /changed/i);
+    await reject('repository/execute', { preparation: stale.id, confirmation: stale.confirmation }, /changed/i);
     assert.equal((await branchResult(request, await prepare('remote-fetch'))).operation.state, 'succeeded');
     assert.match(await git('for-each-ref', 'refs/remotes'), /origin\/stale/);
+    assert.doesNotMatch(await git('for-each-ref', 'refs/remotes'), /origin\/main/);
     await git('--git-dir', bare, 'update-ref', '-d', 'refs/heads/stale');
     await git('tag', 'local-only');
     const prune = await prepare('remote-prune');
@@ -117,7 +119,10 @@ test('remote edit makes earlier fetch preparation stale; prune and delete requir
     assert.match(tagPrune.confirmation, /locally created tags/);
     assert.equal((await branchResult(request, tagPrune)).operation.state, 'succeeded');
     assert.equal(await git('tag', '--list'), '');
-    const deletion = await prepare('remote-delete');
+    const renamed = await branchResult(request, await prepare('remote-edit', { name: 'renamed', fetchUrl: root, pushUrl: '' }));
+    assert.equal(renamed.operation.state, 'succeeded');
+    assert.deepEqual(renamed.remotes, [{ name: 'renamed', fetchUrls: [root], pushUrls: [] }]);
+    const deletion = await prepare('remote-delete', { target: 'renamed' });
     await reject('repository/execute', { preparation: deletion.id }, /confirm/i);
     assert.equal((await branchResult(request, deletion)).operation.state, 'succeeded');
     assert.equal(await git('remote'), '');
@@ -147,8 +152,8 @@ test('fetch all reports each result without exposing credentials in remote URLs'
     assert.equal(await git('rev-parse', 'refs/remotes/working/main'), await git('rev-parse', 'HEAD'));
 });
 
-test('remote fetch holds the shared repository lease across linked worktrees', async t => {
-    const { root, git, request, live } = await repositoryFixture(t);
+test('remote fetch holds the shared repository lease across linked worktrees', { timeout: 20000 }, async t => {
+    const { root, git, request, live, board } = await repositoryFixture(t);
     await git('commit', '--allow-empty', '-qm', 'initial');
     const linked = path.join(root, '.git', 'linked');
     await git('worktree', 'add', '-q', '-b', 'linked', linked);
@@ -166,19 +171,25 @@ test('remote fetch holds the shared repository lease across linked worktrees', a
     await git('remote', 'add', 'blocked', `http://127.0.0.1:${endpoint.address().port}/repo`);
     const preparation = await request('repository/prepare',
         { action: 'remote-fetch', target: 'blocked', version: (await request()).version });
-    await request('repository/execute', { preparation: preparation.id });
-    await started;
-    live.setProject(createWorkbench(path.join(root, '.git', 'linked-remotes.json'), assert.fail, { projectRoot: linked }));
-    const token = (await (await fetch(live.url)).text()).match(/name="workbench-token" content="([^"]+)"/)[1];
-    const send = (route, input) => fetch(new URL(`api/${route}`, live.url), {
-        headers: { 'X-Workbench-Token': token, 'Content-Type': 'application/json' },
-        ...(input && { method: 'POST', body: JSON.stringify(input) })
-    });
-    const { version } = await (await send('repository')).json();
-    const next = await (await send('repository/prepare', { action: 'remote-delete', target: 'blocked', version })).json();
-    const blocked = await send('repository/execute', { preparation: next.id, confirmation: next.confirmation });
-    assert.match((await blocked.json()).error, /owns this repository/i);
-    release();
+    await request('repository/execute', { preparation: preparation.id, confirmation: preparation.confirmation });
+    try {
+        await started;
+        live.setProject(createWorkbench(path.join(root, '.git', 'linked-remotes.json'), assert.fail, { projectRoot: linked }));
+        const token = (await (await fetch(live.url)).text()).match(/name="workbench-token" content="([^"]+)"/)[1];
+        const send = (route, input) => fetch(new URL(`api/${route}`, live.url), {
+            headers: { 'X-Workbench-Token': token, 'Content-Type': 'application/json' },
+            ...(input && { method: 'POST', body: JSON.stringify(input) })
+        });
+        const { version } = await (await send('repository')).json();
+        const next = await (await send('repository/prepare', { action: 'remote-delete', target: 'blocked', version })).json();
+        const blocked = await send('repository/execute', { preparation: next.id, confirmation: next.confirmation });
+        assert.match((await blocked.json()).error, /owns this repository/i);
+    } finally {
+        release();
+        while ((await board.getRepositorySnapshot()).operation?.state === 'running') {
+            await new Promise(resolve => setTimeout(resolve, 30));
+        }
+    }
 });
 
 test('push publishes the selected branch and sets its upstream only when requested', async t => {

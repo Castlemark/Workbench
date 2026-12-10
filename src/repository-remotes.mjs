@@ -77,7 +77,9 @@ export function planRemote(input, snapshot) {
     const pruneBranches = Boolean(prune || action === 'remote-prune');
     const effect = action === 'remote-delete' ? 'Remove the remote configuration and its local remote-tracking refs.'
         : action === 'remote-edit' && name && name !== target ? `Rename to ${name} and move its local remote-tracking refs.`
-        : network ? `${pruneBranches ? 'Prune stale remote-tracking branches. ' : ''}${pruneTags
+        : action === 'remote-prune' ? 'Delete stale local remote-tracking branches.'
+        : network || fetch ? `Fetch updates and replace local remote-tracking history if it was rewritten on the remote. ${pruneBranches
+            ? 'Delete stale local remote-tracking branches. ' : ''}${pruneTags
             ? 'Fetch tags and delete local tags missing from the selected remote, including locally created tags or tags from other remotes.' : ''}`.trim() : '';
     return { remote: { action, target, name, fetchUrl, pushUrl, fetch, remotes, pruneBranches, pruneTags,
         version: snapshot.remoteVersion },
@@ -87,20 +89,23 @@ export function planRemote(input, snapshot) {
 const transport = { env: { GIT_ALLOW_PROTOCOL: 'file:https:http:ssh:git', GIT_NO_LAZY_FETCH: '1' } };
 
 async function fetchRemote(root, name, prune, pruneTags, justPrune) {
-    // Explicit refspecs prevent configured mappings or prune defaults from rewriting local branches.
+    const raw = await config(root, '^remote\\..*\\.fetch$');
+    const prefix = `remote.${name}.fetch\n`;
+    const mappings = raw.split('\0').filter(entry => entry.startsWith(prefix)).map(entry => entry.slice(prefix.length));
+    requireValue(mappings.every(mapping => {
+        if (mapping.startsWith('^refs/heads/')) return !mapping.includes(':');
+        const [source, destination, extra] = mapping.replace(/^\+/, '').split(':');
+        return extra === undefined && source.startsWith('refs/heads/') && destination?.startsWith(`refs/remotes/${name}/`);
+    }), 'Only branch mappings into this remote’s tracking namespace are supported.');
     if (justPrune) {
-        const raw = await config(root, '^remote\\..*\\.fetch$');
-        const mappings = raw.split('\0').filter(entry => entry.startsWith(`remote.${name}.fetch\n`));
-        requireValue(mappings.length === 1 && mappings[0] === `remote.${name}.fetch\n+refs/heads/*:refs/remotes/${name}/*`,
-            'Prune requires a standard remote-tracking branch mapping.');
         await runGit(root, ['-c', 'fetch.pruneTags=false', '-c', `remote.${name}.pruneTags=false`,
             'remote', 'prune', '--', name], undefined, 60000, transport);
         return;
     }
     await runGit(root, ['fetch', '--no-all', '--atomic', '--no-recurse-submodules', ...(pruneTags ? ['--no-tags'] : []),
-        '--refmap=', prune || pruneTags ? '--prune' : '--no-prune', '--no-prune-tags', '--', name,
-        ...(!pruneTags || prune ? [`+refs/heads/*:refs/remotes/${name}/*`] : []),
-        ...(pruneTags ? ['refs/tags/*:refs/tags/*'] : [])], undefined, 60000, transport);
+        prune || pruneTags ? '--prune' : '--no-prune', '--no-prune-tags',
+        ...(pruneTags ? ['--refmap='] : []), '--', name,
+        ...(pruneTags ? [...(prune ? mappings : []), 'refs/tags/*:refs/tags/*'] : [])], undefined, 60000, transport);
     if (pruneTags && !prune) await fetchRemote(root, name, false, false, false);
 }
 
@@ -114,8 +119,14 @@ export async function executeRemote(root, plan, record) {
         const destination = name ?? remote;
         const network = action === 'remote-fetch' || action === 'remote-prune' || Boolean(fetch);
         record.message = [...results.map(result => result.message), `${remote}: working...`].join('; ');
+        const readRefs = () => runGit(root, ['for-each-ref', '--format=%(refname) %(objectname)',
+            `refs/remotes/${remote}/`, ...(pruneTags ? ['refs/tags/'] : [])]);
+        let beforeRefs;
         try {
-            if (action === 'remote-add') await runGit(root, ['remote', 'add', '--', remote, fetchUrl]);
+            if (network) beforeRefs = await readRefs();
+            if (action === 'remote-add') {
+                await runGit(root, ['remote', 'add', '--', remote, fetchUrl]);
+            }
             if (action === 'remote-edit' && destination !== remote) {
                 await runGit(root, ['remote', 'rename', '--', remote, destination]);
             }
@@ -133,9 +144,15 @@ export async function executeRemote(root, plan, record) {
                 'remote-delete': 'removed', 'remote-fetch': 'fetched', 'remote-prune': 'pruned'
             }[action]}` });
         } catch {
-            results.push({ ok: false, message: `${remote}: could not complete ${network
+            const [after, afterRefs] = await Promise.all([
+                action === 'remote-add' ? readRemotes(root).catch(() => undefined) : undefined,
+                beforeRefs !== undefined ? readRefs().catch(() => undefined) : undefined
+            ]);
+            const added = after?.remotes.some(entry => entry.name === remote);
+            const changes = afterRefs !== undefined && afterRefs !== beforeRefs ? ' Local refs changed.' : '';
+            results.push({ ok: false, message: `${remote}: ${added ? 'added, but ' : ''}could not complete ${network
                 ? 'the operation; check connectivity, Git credentials, and remote configuration'
-                : 'the configuration change; check Git configuration and permissions'}. Refresh and inspect local refs and configuration before retrying.` });
+                : 'the configuration change; check Git configuration and permissions'}.${changes} Refresh and inspect local refs and configuration before retrying.` });
         }
     }
     return { state: results.every(result => result.ok) ? 'succeeded' : 'uncertain',
