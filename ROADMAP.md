@@ -46,6 +46,16 @@ diagrams render correctly in the chat transcript.
 Let Workbench check for newer versions of its dependencies, including the
 Copilot SDK and Matt Pocock skills, and report available updates.
 
+## Migrate the language adapter to TypeScript 7+
+
+Replace the JavaScript language-service API integration with a supported
+TypeScript 7+ integration. Preserve saved-file diagnostics, definitions,
+references, symbol inspection, file symbols, and result pagination in both
+desktop and side-tab runtimes.
+
+Verify the adapter against real JavaScript and TypeScript projects before
+removing the Dependabot hold on TypeScript 7 and later.
+
 ## Add a session control side panel
 
 Let users browse, manage, and delete older sessions from a side panel.

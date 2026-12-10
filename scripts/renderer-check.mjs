@@ -5079,10 +5079,10 @@ async function checkCompletion(contents) {
     const completionDialog = '#complete-workflow-dialog';
     await until(`document.querySelector('${completionDialog}').open`);
     await until(`document.activeElement.id === 'finish-and-deliver'`);
-    assert.ok(await contents.executeJavaScript(`(() => {
+    await until(`(() => {
         const icon = document.querySelector('#finish-and-deliver .git-branch-icon');
         return icon.getBoundingClientRect().width === 16 && icon.querySelector('use').getBBox().width > 0;
-    })()`), 'Finish and deliver displays the shared Git branch icon');
+    })()`);
     await until(`document.querySelector('#workbench-tooltip:not([hidden])')?.textContent.includes('fast-forward main')`);
     await contents.executeJavaScript(`document.querySelector('#finish-workflow-only').focus()`);
     await until(`document.querySelector('#workbench-tooltip:not([hidden])')?.textContent.includes('stay on the workflow branch')`);
@@ -5107,9 +5107,12 @@ async function checkCompletion(contents) {
     `Completion confirmation fits its content: ${JSON.stringify(confirmationSize)}`);
     await escape();
     await until(`!document.querySelector('${completionDialog}').open`);
-    const setCompletionMotion = value => contents.debugger.sendCommand('Emulation.setEmulatedMedia', {
-        features: [{ name: 'prefers-reduced-motion', value }]
-    });
+    const setCompletionMotion = async value => {
+        await contents.debugger.sendCommand('Emulation.setEmulatedMedia', {
+            features: [{ name: 'prefers-reduced-motion', value }]
+        });
+        await contents.executeJavaScript(`new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))`);
+    };
     await setCompletionMotion('reduce');
     await contents.executeJavaScript(`document.querySelector('button.graph-end').click()`);
     assert.ok(await contents.executeJavaScript(`(() => {

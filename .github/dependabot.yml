@@ -4,6 +4,10 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    ignore:
+      # The language adapter requires the JavaScript language-service API removed in 7.
+      - dependency-name: typescript
+        versions: [">=7.0.0"]
     commit-message:
       prefix: "chore"
       include: "scope"

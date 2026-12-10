@@ -30,6 +30,10 @@ Developer Mode or an elevated test shell if permitted. The
 [pull request check](.github/workflows/verify.yml) runs Node tests on Windows
 and Linux, requires file symlinks on Linux, and runs Electron on Windows.
 
+The bundled TypeScript language adapter uses the JavaScript language-service
+API. Dependabot holds TypeScript 7 and later because their default export no
+longer provides that API; upgrading requires an adapter migration.
+
 Prefer reduced motion for renderer journeys that check behavior. Assert what
 users can observe (for example, Escape closes chat and reconnect preserves the
 transcript), not exact CSS values, animation event counts, or intermediate

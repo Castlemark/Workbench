@@ -155,19 +155,26 @@ export async function runFilesPreview(desktopWindow) {
         await fixture.until(`!document.querySelector('#git-files [data-git-file="folder/nested/leaf.txt"]')`);
         await fixture.evaluate(`document.querySelector('#git-message').focus()`);
         await fixture.contents.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: false });
-        fixture.contents.debugger.detach();
+        await fixture.contents.debugger.sendCommand('Emulation.setEmulatedMedia', {
+            features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }]
+        });
         assert.ok(await fixture.evaluate(`document.querySelector('#git-files [data-git-file=".github/dependabot.yml"] img').src.endsWith('/dependabot.svg')
             && document.querySelector('#git-files [data-git-file=".github/dependabot.yml"] .git-tree-file-status').textContent === 'M'
             && [...document.querySelectorAll('#git-files details')].find(item => item.querySelector('summary').title === '.github')
                 .querySelector('summary img').src.endsWith('/folder-github-open.svg')`),
         'Expanded folders and changed files show themed icons and status');
-        await fixture.evaluate(`document.documentElement.dataset.motionPreference = 'system'`);
-        await fixture.evaluate(`document.querySelector('#git-files [data-git-file="readme.md"]').click()`);
+        await fixture.evaluate(`document.documentElement.dataset.motionPreference = 'system';
+            new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))`);
+        assert.ok(await fixture.evaluate(`(() => {
+            document.querySelector('#git-files [data-git-file="readme.md"]').click();
+            return document.querySelector('#git-file-preview').getAnimations()
+                .some(animation => animation.animationName === 'surface-reveal');
+        })()`), 'Opening a file reveals its preview when motion is enabled');
+        fixture.contents.debugger.detach();
         assert.ok(await fixture.evaluate(`document.querySelector('#git-files [data-git-file="readme.md"]').getAttribute('aria-current') === 'true'
             && getComputedStyle(document.querySelector('#git-files [data-git-file="readme.md"]')).backgroundColor
                 !== getComputedStyle(document.querySelector('#git-files [data-git-file="constructor"]')).backgroundColor`),
         'The selected file is visibly highlighted');
-        await fixture.until(`document.querySelector('#git-file-preview').getAnimations().length > 0`);
         await fixture.until(`Math.abs(document.querySelector('#git-panel').getBoundingClientRect().width - innerWidth) < 1`);
         assert.ok(await fixture.evaluate(`document.querySelector('#dashboard').hasAttribute('data-git-expanded')
             && document.querySelector('#git-browse-view').checkVisibility()

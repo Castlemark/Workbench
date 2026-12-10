@@ -168,7 +168,7 @@ async function run(desktopWindow, mode) {
         window?.destroy();
         await server?.close();
         await hub?.stop();
-        await rm(root, { recursive: true, force: true });
+        await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     }
 }
 
@@ -255,7 +255,7 @@ async function runChartFallback(desktopWindow) {
         window?.destroy();
         await server?.close();
         await hub?.stop();
-        await rm(root, { recursive: true, force: true });
+        await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     }
 }
 
