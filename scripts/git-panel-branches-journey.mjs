@@ -73,10 +73,12 @@ export async function runBranchManagement(desktopWindow) {
         assert.equal(await fixture.evaluate(`document.querySelector('#git-branch-submit').textContent`), 'Push Tag');
         await fixture.evaluate(`document.querySelector('#git-branch-submit').click()`);
         await fixture.until(`!document.querySelector('#git-branch-dialog').open && ${operationRunning}`);
+        await fixture.until(`document.querySelector('#git-progress-dialog[open]')?.textContent.includes('Push tag')`);
         assert.deepEqual(fixture.preparedAction.remotes, ['origin']);
         assert.equal(fixture.executedAction.confirmation, undefined);
         fixture.completeAction();
         await fixture.until(operationSettled);
+        assert.equal(await fixture.evaluate(`Boolean(document.querySelector('#git-progress-dialog[open]'))`), false);
         fixture.executedAction = undefined;
         await openTagMenu();
         await fixture.evaluate(`document.querySelector('#git-branch-menu [data-branch-action="delete-tag"]').click()`);
@@ -87,35 +89,36 @@ export async function runBranchManagement(desktopWindow) {
         await fixture.evaluate(`document.querySelector('#git-branch-delete-tag-remote').click()`);
         await centeredTagOptions(2);
         await fixture.evaluate(`document.querySelector('#git-branch-cancel').click()`);
-        await fixture.evaluate(`document.querySelector('[data-git-ref="refs/tags/release"]').dispatchEvent(
+        const submitArchive = () => fixture.evaluate(`document.querySelector('[data-git-ref="refs/tags/release"]').dispatchEvent(
             new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 200, clientY: 200 }));
             document.querySelector('#git-branch-menu [data-branch-action="archive"]').click();
             document.querySelector('#git-branch-submit').click()`);
-        await fixture.until(`!document.querySelector('#git-branch-submit').disabled
-            && document.querySelector('#git-branch-confirmation').hidden`);
+        await submitArchive();
+        const noGitDialog = `document.querySelector('dialog[open]') === null`;
+        await fixture.until(noGitDialog);
         assert.equal(fixture.archiveInput.target, 'refs/tags/release');
         fixture.archiveDestination = 'fixture.zip';
-        await fixture.evaluate(`document.querySelector('#git-branch-submit').click()`);
-        await fixture.until(`document.querySelector('#git-branch-confirmation').textContent === 'ZIP archive saved.'`);
-        await fixture.evaluate(`document.querySelector('#git-branch-cancel').click()`);
+        const archiveWrite = Promise.withResolvers();
+        fixture.archiveWrite = archiveWrite.promise;
+        await submitArchive();
+        await fixture.until(`document.querySelector('#git-progress-dialog[open]')?.textContent.includes('Save Git archive')`);
+        archiveWrite.resolve();
+        await fixture.until(noGitDialog);
         fixture.preparedResponse = { confirmation: 'Delete local refs/tags/release?' };
-        await fixture.evaluate(`document.querySelector('[data-git-ref="refs/tags/release"]').dispatchEvent(
-            new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 200, clientY: 200 }));
-            document.querySelector('#git-branch-menu [data-branch-action="delete-tag"]').click();
-            document.querySelector('#git-branch-delete-tag-remote').click();
-            document.querySelector('#git-branch-submit').click()`);
-        await fixture.until(`!document.querySelector('#git-branch-confirm').hidden`);
-        assert.equal(await fixture.evaluate(`document.querySelector('#git-branch-confirm').textContent`), 'Yes, delete');
-        assert.deepEqual(fixture.preparedAction.remotes, ['origin']);
-        assert.equal(fixture.executedAction, undefined);
-        await fixture.evaluate(`document.querySelector('#git-branch-confirm').click()`);
-        await fixture.until(`!document.querySelector('#git-branch-dialog').open
-            && ${operationRunning}`);
-        assert.equal(await fixture.evaluate(`document.querySelector('#git-operation-status')`), null);
-        assert.equal(fixture.preparedAction.target, 'refs/tags/release');
-        assert.equal(fixture.executedAction.confirmation, fixture.preparedResponse.confirmation);
-        fixture.completeAction();
-        await fixture.until(operationSettled);
+        for (const alsoRemote of [false, true]) {
+            await openTagMenu();
+            await fixture.evaluate(`document.querySelector('#git-branch-menu [data-branch-action="delete-tag"]').click()`);
+            if (alsoRemote) await fixture.evaluate(`document.querySelector('#git-branch-delete-tag-remote').click()`);
+            assert.equal(await fixture.evaluate(`document.querySelector('#git-branch-submit').textContent`), 'Delete Tag');
+            await fixture.evaluate(`document.querySelector('#git-branch-submit').click()`);
+            await fixture.until(`!document.querySelector('#git-branch-dialog').open
+                && document.querySelector('#git-progress-dialog[open]') && ${operationRunning}`);
+            assert.deepEqual(fixture.preparedAction.remotes, alsoRemote ? ['origin'] : undefined);
+            assert.equal(fixture.preparedAction.target, 'refs/tags/release');
+            assert.equal(fixture.executedAction.confirmation, fixture.preparedResponse.confirmation);
+            fixture.completeAction();
+            await fixture.until(operationSettled);
+        }
         assert.equal(await fixture.evaluate(`document.querySelector('#git-operation-status')`), null);
         fixture.preparedResponse = undefined;
         assert.ok(await fixture.evaluate(`document.querySelector('#git-unstage-all')
@@ -285,37 +288,47 @@ export async function runBranchManagement(desktopWindow) {
             && !document.querySelector('#git-refresh').disabled`);
         assert.equal(fixture.preparedAction.action, 'remote-fetch');
         assert.equal(fixture.executedAction.confirmation, undefined);
-        assert.equal(await fixture.evaluate(`document.querySelector('dialog[open]') === null
+        assert.equal(await fixture.evaluate(`document.querySelector('dialog[open]')?.id === 'git-progress-dialog'
             && document.querySelector('#git-history-group').open
             && document.querySelector('#git-fetch-remotes').disabled`), true);
+        assert.equal(await fixture.evaluate(`(() => {
+            const popup = document.querySelector('#git-progress-dialog');
+            popup.requestClose();
+            return popup.open && popup.matches(':modal') && !popup.querySelector('button')
+                && popup.textContent.includes('Fetch remotes');
+        })()`), true);
         assert.deepEqual(await fixture.evaluate(`(() => {
-            const icon = document.querySelector('#git-fetch-remotes svg');
-            const arrow = icon.querySelector('.git-fetch-arrow');
+            const icon = document.querySelector('#git-progress-dialog svg');
             const root = document.documentElement;
             const preference = root.dataset.motionPreference;
-            const expected = matchMedia('(prefers-reduced-motion: reduce)').matches ? 'none' : 'git-pull-progress';
+            const expected = matchMedia('(prefers-reduced-motion: reduce)').matches ? 'none' : 'spin';
             delete root.dataset.motionPreference;
-            const animated = getComputedStyle(arrow).animationName === expected
-                && getComputedStyle(icon).animationName === 'none';
+            const animated = getComputedStyle(icon).animationName === expected;
             root.dataset.motionPreference = 'reduce';
-            const reduced = getComputedStyle(arrow).animationName === 'none';
+            const reduced = getComputedStyle(icon).animationName === 'none';
             if (preference === undefined) delete root.dataset.motionPreference;
             else root.dataset.motionPreference = preference;
             return [animated, reduced];
         })()`), [true, true]);
         fixture.completeAction();
         await fixture.until(`!document.querySelector('#git-fetch-remotes').disabled`);
-        assert.deepEqual(await fixture.evaluate(`[
-            document.querySelector('#git-fetch-remotes').hasAttribute('aria-busy'),
-            getComputedStyle(document.querySelector('#git-fetch-remotes .git-fetch-arrow')).animationName
-        ]`), [false, 'none']);
+        assert.equal(await fixture.evaluate(`document.querySelector('dialog[open]') === null
+            && !document.querySelector('#git-fetch-remotes').hasAttribute('aria-busy')`), true);
         await fixture.evaluate(`document.querySelector('#git-fetch-remotes').click()`);
         await fixture.until(`document.querySelector('#git-fetch-remotes').getAttribute('aria-busy') === 'true'
             && !document.querySelector('#git-refresh').disabled`);
         fixture.completeAction('origin: could not complete the fetch');
         await fixture.until(`document.querySelector('#git-error-dialog[open] #git-error-message')?.textContent.includes('origin: could not complete the fetch')
+            && !document.querySelector('#git-progress-dialog[open]')
             && !document.querySelector('#git-fetch-remotes').disabled`);
         await fixture.evaluate(`document.querySelector('#git-error-close').click()`);
+        fixture.executeError = new Error('Remote fetch timed out before it could be confirmed.');
+        await fixture.evaluate(`document.querySelector('#git-fetch-remotes').click()`);
+        await fixture.until(`!document.querySelector('#git-progress-dialog[open]')
+            && document.querySelector('#git-error-dialog[open] #git-error-message')?.textContent.includes('timed out')`);
+        await fixture.evaluate(`document.querySelector('#git-error-close').click()`);
+        await fixture.until(`!document.querySelector('#git-fetch-remotes').disabled`);
+        fixture.executeError = undefined;
         fixture.executedAction = undefined;
         fixture.preparedAction = undefined;
         fixture.preparedResponse = undefined;

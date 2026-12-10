@@ -94,7 +94,9 @@ export async function createGitPanelFixture(desktopWindow, { width = 1400, heigh
         },
         saveRepositoryArchive: async (input, choose) => {
             fixture.archiveInput = input;
-            return { saved: Boolean(await choose('fixture.zip')) };
+            const saved = Boolean(await choose('fixture.zip'));
+            if (saved) await fixture.archiveWrite;
+            return { saved };
         },
         getState: async () => ({
             revision: 1,

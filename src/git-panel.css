@@ -186,6 +186,9 @@
 #git-error-title { margin: 0; font-size: 16px; font-weight: 400; text-align: center; }
 #git-error-message { white-space: pre-wrap; overflow-wrap: anywhere; }
 #git-error-dialog .dialog-actions { justify-content: center; }
+#git-progress-dialog { inline-size: fit-content; max-inline-size: calc(100% - 24px); padding: 16px 24px; }
+.git-progress-content { display: flex; align-items: center; gap: 10px; }
+.git-progress-content svg { flex: none; width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 #git-branch-menu {
     position: fixed; inset: auto; margin: 0; padding: 4px;
     max-inline-size: calc(100vw - 8px); max-block-size: calc(100dvh - 8px); overflow: auto;
@@ -446,8 +449,8 @@
     #git-changes [data-git-progress] > .symbol-icon { animation: git-stage-progress .8s ease-in-out infinite; }
     #git-changes [data-git-progress] > .symbol-minus { animation-name: git-unstage-progress; }
     #git-push[data-git-progress] svg { animation: git-push-progress .8s ease-in-out infinite; }
-    :is(#git-pull, .git-stash-scope)[data-git-progress] svg,
-    #git-fetch-remotes[data-git-progress] .git-fetch-arrow { animation: git-pull-progress .8s ease-in-out infinite; }
+    :is(#git-pull, .git-stash-scope)[data-git-progress] svg { animation: git-pull-progress .8s ease-in-out infinite; }
+    #git-progress-dialog[open] svg { animation: spin .9s linear infinite; }
 }
 @keyframes git-push-progress { 50% { transform: translateY(-3px); } }
 @keyframes git-pull-progress { 50% { transform: translateY(3px); } }

@@ -2,7 +2,7 @@ import { appendGitFileLabel, appendGitFileRow, styleGitFileAction } from './git-
 import { gitFileStatus, conflicted, staged, canUnstage, unstaged } from './git-status.mjs';
 import { openGitFile } from './git-open-file.mjs';
 
-const branchActions = {
+export const gitActionLabels = {
     'create-branch': 'Create branch',
     'checkout-branch': 'Checkout branch',
     'checkout-commit': 'Checkout commit',
@@ -210,13 +210,13 @@ export function installGitChanges(request, { onSelect, onComplete, onBusyChange,
             { accepted(operation) { if (action === 'commit') submittedCommit = { id: operation.id, message: submittedMessage }; } });
     }
 
-    async function runAction(input, { authorize, beforeExecute, accepted, onError, onSettled } = {}) {
+    async function runAction(input, { authorize, beforeExecute, accepted, onError, onExecuteError, onSettled } = {}) {
         if (submitting || reading || snapshot?.state !== 'available' || snapshot.operation?.state === 'running') return;
         const isCurrent = captureView();
         const { checkout, version } = snapshot;
         const previousOperationId = snapshot.operation?.id;
         const { action, paths } = input;
-        const label = branchActions[action] ?? action;
+        const label = gitActionLabels[action] ?? action;
         submitting = { action, scope: paths ? 'files' : 'all', paths };
         if (section.contains(document.activeElement)) heading.focus({ preventScroll: true });
         updateActions();
@@ -242,11 +242,15 @@ export function installGitChanges(request, { onSelect, onComplete, onBusyChange,
             if (checkout === snapshot?.checkout) accepted?.(operation);
             await onComplete(checkout);
         } catch (error) {
-            if (authorize && executing) await onComplete(checkout);
-            if (isCurrent() && (executing || !onError || onError())) {
+            const title = `${label} could not be confirmed`;
+            const text = `${error.message} Refresh before retrying.`;
+            const reportImmediately = executing && onExecuteError;
+            if (reportImmediately && isCurrent()) onExecuteError(title, text);
+            if (executing && (authorize || onExecuteError)) await onComplete(checkout);
+            if (!reportImmediately && isCurrent() && (executing || !onError || onError())) {
                 const result = snapshot?.operation;
                 if (!authorize || !executing || result?.action !== action || result.id === previousOperationId) {
-                    showError(`${label} could not be confirmed`, `${error.message} Refresh before retrying.`);
+                    showError(title, text);
                 }
             }
         } finally {
@@ -273,6 +277,7 @@ export function installGitChanges(request, { onSelect, onComplete, onBusyChange,
         get submitting() { return Boolean(submitting); },
         get fetching() { return submitting?.action === 'remote-fetch'; },
         closeError,
+        showError,
         runAction,
         update(next, { loading = false, reportOutcome = false } = {}) {
             const previous = snapshot;
@@ -296,7 +301,7 @@ export function installGitChanges(request, { onSelect, onComplete, onBusyChange,
                 const operation = snapshot.operation;
                 if (reportOutcome && (operation?.state === 'failed' || operation?.state === 'uncertain')
                     && shownErrors.get(snapshot.checkout) !== operation.id) {
-                    const actionLabel = branchActions[operation.action] ?? (operation.action === 'commit' ? 'Commit' : operation.action);
+                    const actionLabel = gitActionLabels[operation.action] ?? (operation.action === 'commit' ? 'Commit' : operation.action);
                     const target = operation.target ? ` (${operation.target})` : '';
                     shownErrors.set(snapshot.checkout, operation.id);
                     showError(`${actionLabel}${target}: ${operation.state === 'failed' ? 'failed' : 'outcome uncertain'}`,

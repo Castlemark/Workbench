@@ -110,6 +110,7 @@ while tag mutations use the original tag object. The menu offers details, push,
 deletion, ZIP export, and copying the tag name. The push and delete dialogs
 center each checkbox together with its label. Remote deletion is opt-in,
 and remote deletion and replacement use leases against observed object IDs.
+Delete Tag starts from the initial dialog without a second confirmation.
 A normal tag push starts from the destination picker without a second
 confirmation; force pushes still require confirmation. ZIP
 export saves a pinned commit through the host's save dialog, outside the
@@ -124,8 +125,11 @@ highlight; Git dialogs keep their own button styles.
 The refresh module owns repository-read invalidation and operation polling.
 Changes owns submission and draft state separately: dismissing the panel
 invalidates reads and feedback, not an already prepared/accepted mutation.
-The panel does not show an inline operation status message. Action-specific
-progress indicators and error dialogs remain.
+The panel does not show an inline operation status message. History actions
+show a shared, non-dismissible progress dialog after confirmation, through the
+matching repository operation's terminal state (or until the archive request
+returns). Failures close progress and open the dismissible Git error dialog.
+Changes actions retain their own progress indicators.
 Files and preview retain their own generation checks for independent reads.
 Shared status predicates describe Git semantics in both the renderer and
 repository control; they do not replace server input validation.

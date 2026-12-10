@@ -129,7 +129,7 @@
                     <button id="git-fetch-remotes" type="button" class="quiet symbol-button" aria-label="Fetch from Remotes" title="Fetch from Remotes" disabled>
                         <svg viewBox="0 0 16 16" aria-hidden="true">
                             <path d="M5 10.75H3.75a2.25 2.25 0 0 1 0-4.5h.5a3.8 3.8 0 0 1 7.5 0h.5a2.25 2.25 0 0 1 0 4.5H11"/>
-                            <path class="git-fetch-arrow" d="M8 7.5v5m-2-2 2 2 2-2"/>
+                            <path d="M8 7.5v5m-2-2 2 2 2-2"/>
                         </svg>
                     </button>
                     <div id="git-history" class="scroll-gutters git-panel-surface"></div>
@@ -244,6 +244,14 @@
         </form>
     </dialog>
     <dialog id="document-overlay" aria-labelledby="ticket-title"></dialog>
+    <dialog id="git-progress-dialog" class="neutral-dialog surface-reveal" closedby="none" aria-labelledby="git-progress-label">
+        <div class="git-progress-content" role="status">
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+                <path d="M2.5 7a5.5 5.5 0 0 1 9.4-2.9L14 6m0-4v4h-4M13.5 9a5.5 5.5 0 0 1-9.4 2.9L2 10m0 4v-4h4"/>
+            </svg>
+            <span id="git-progress-label"></span>
+        </div>
+    </dialog>
     <dialog id="git-error-dialog" class="neutral-dialog surface-reveal" closedby="any" aria-labelledby="git-error-title" aria-describedby="git-error-message">
         <div class="dialog-header"><h2 id="git-error-title"></h2></div>
         <p id="git-error-message"></p>

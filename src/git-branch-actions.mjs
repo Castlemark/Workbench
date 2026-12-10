@@ -1,4 +1,4 @@
-export function installBranchActions({ runAction, previewRebase, saveArchive, canAct, hasCommit, commitParents, copyCommit, copyTag, readTagDetails }) {
+export function installBranchActions({ runAction, runHistoryAction, previewRebase, saveArchive, canAct, hasCommit, commitParents, copyCommit, copyTag, readTagDetails }) {
     const graph = document.querySelector('#git-history');
     const menu = document.querySelector('#git-branch-menu');
     const dialog = document.querySelector('#git-branch-dialog');
@@ -384,7 +384,7 @@ export function installBranchActions({ runAction, previewRebase, saveArchive, ca
         }
         if (action.fetchDestination && !action.forceFetch) {
             row.focus({ preventScroll: true });
-            void runAction({ action: action.action, target: action.target, destination: action.fetchDestination, force: false }, {
+            void runHistoryAction({ action: action.action, target: action.target, destination: action.fetchDestination, force: false }, {
                 authorize(prepared) {
                     if (!valid(action) || trackingDestination(action.target) !== action.fetchDestination
                         || prepared.action !== action.action || prepared.target !== action.target || prepared.confirmation !== undefined) {
@@ -472,7 +472,7 @@ export function installBranchActions({ runAction, previewRebase, saveArchive, ca
         submit.hidden = false;
         submit.disabled = false;
         submit.textContent = pendingAction(action.action) ? 'Review changes'
-            : action.action === 'delete-tag' ? 'Review deletion'
+            : action.action === 'delete-tag' ? 'Delete Tag'
             : action.action === 'reset-history' ? 'Reset'
             : rewriteLabels[action.action] ? `Review ${verbs[action.action].toLowerCase()}`
             : integrating ? `Yes, ${verbs[action.action].toLowerCase()}`
@@ -597,23 +597,8 @@ export function installBranchActions({ runAction, previewRebase, saveArchive, ca
         if (!valid(opened)) { closeDialog(); return; }
         const { action, nameLabel } = opened;
         if (action === 'archive') {
-            submit.disabled = true;
-            message.hidden = false;
-            message.textContent = 'Choose where to save the ZIP archive…';
-            void saveArchive({ target: opened.target, version: snapshot.version }).then(({ saved }) => {
-                if (active !== opened) return;
-                if (saved) {
-                    submit.hidden = true;
-                    message.textContent = 'ZIP archive saved.';
-                } else {
-                    submit.disabled = false;
-                    message.hidden = true;
-                }
-            }, error => {
-                if (active !== opened) return;
-                submit.disabled = false;
-                message.textContent = error.message;
-            });
+            closeDialog();
+            void saveArchive({ target: opened.target, version: snapshot.version });
             return;
         }
         const target = branchNetwork(action) ? field('network-source').value : opened.target;
@@ -665,7 +650,8 @@ export function installBranchActions({ runAction, previewRebase, saveArchive, ca
         message.hidden = false;
         message.textContent = 'Preparing Git action…';
         if (dialog.open) field('cancel').focus();
-        void runAction(input, {
+        const run = graph.contains(opened.row) ? runHistoryAction : runAction;
+        void run(input, {
             async authorize(prepared) {
                 if (active !== opened) return false;
                 if (!valid(opened) || prepared.action !== action || prepared.target !== target) {
@@ -675,10 +661,10 @@ export function installBranchActions({ runAction, previewRebase, saveArchive, ca
                     || ['delete-tag', 'delete-remote-tag'].includes(action)) && !prepared.confirmation) {
                     throw new Error('This action requires confirmation.');
                 }
-                // Reset and stash dialogs show the consequences before the user submits.
-                if (action === 'reset-history' || action.startsWith('stash-') || prepared.confirmation === undefined) return true;
+                // These dialogs show the consequences before the user submits.
+                if (action === 'delete-tag' || action === 'reset-history' || action.startsWith('stash-')
+                    || prepared.confirmation === undefined) return true;
                 message.textContent = prepared.confirmation;
-                if (action === 'delete-tag') confirm.textContent = 'Yes, delete';
                 if (action === 'push-tag') confirm.textContent = 'Yes, push';
                 if (withoutLease || action === 'fetch-branch') {
                     field('warning').hidden = false;
