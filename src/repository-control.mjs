@@ -452,8 +452,9 @@ export function createRepositoryControl(projectRoot, reportError) {
                 files: [...files.values()].sort((a, b) => a.path.localeCompare(b.path)) };
         },
         async history(input = {}) {
-            const { branch, pattern } = input;
-            requireValue(Object.keys(input).every(key => ['offset', 'version', 'branch', 'pattern'].includes(key))
+            const { branch, pattern, remotes } = input;
+            requireValue(Object.keys(input).every(key => ['offset', 'version', 'branch', 'pattern', 'remotes'].includes(key))
+                && (remotes === undefined || remotes === '0')
                 && (branch === undefined || typeof branch === 'string' && branch.length <= 4096
                     && branch.split('\n').every(ref => /^refs\/(?:heads|remotes)\/[^\s]+$/.test(ref)))
                 && (pattern === undefined || typeof pattern === 'string' && pattern.length <= 256
@@ -465,18 +466,20 @@ export function createRepositoryControl(projectRoot, reportError) {
             const current = await availableSnapshot('Repository history is unavailable.');
             const before = await historyIdentity(current);
             const scoped = branch !== undefined || pattern !== undefined;
-            const version = scoped ? createHash('sha256').update(JSON.stringify([before.version, branch, pattern])).digest('hex')
+            const version = scoped || remotes === '0'
+                ? createHash('sha256').update(JSON.stringify([before.version, branch, pattern, remotes])).digest('hex')
                 : before.version;
             requireValue(!input.version || input.version === version,
                 'History changed. Reload history before loading older commits.', 'STALE_REPOSITORY');
             const offset = Number(input.offset ?? 0);
             const selected = new Set(branch?.split('\n'));
             const globs = pattern?.split('\n').filter(Boolean) ?? [];
-            const branchRefs = before.refs.filter(ref => !ref.symbolicTarget && /^refs\/(?:heads|remotes)\//.test(ref.name));
+            const refs = remotes === '0' ? before.refs.filter(ref => !ref.name.startsWith('refs/remotes/')) : before.refs;
+            const branchRefs = refs.filter(ref => !ref.symbolicTarget && /^refs\/(?:heads|remotes)\//.test(ref.name));
             const scopedRoots = () => branchRefs.filter(({ name }) => selected.has(name) || globs.some(glob =>
                 path.posix.matchesGlob(glob.startsWith('refs/') ? name : name.replace(/^refs\/(?:heads|remotes)\//, ''), glob)))
                 .map(ref => ref.oid);
-            const allRoots = () => [current.head.oid, ...before.refs.filter(ref => ref.name !== 'refs/stash').map(ref => ref.oid),
+            const allRoots = () => [current.head.oid, ...refs.filter(ref => ref.name !== 'refs/stash').map(ref => ref.oid),
                 ...before.stashes.map(stash => stash.base)];
             const roots = [...new Set((scoped ? scopedRoots() : allRoots()).filter(Boolean))];
             const log = messages => roots.length ? runGit(current.checkout, ['log', '--topo-order', '--no-decorate',
@@ -521,9 +524,9 @@ export function createRepositoryControl(projectRoot, reportError) {
                 ...(!stashRows.has(commit.id) ? [commit] : [])
             ]);
             if (!offset && !scoped) rows.unshift(...(stashesByBase.get('') ?? []));
-            return { ...before, version, checkout: current.checkout, head: current.head, commits: rows, messagesOmitted,
+            return { ...before, refs, version, checkout: current.checkout, head: current.head, commits: rows, messagesOmitted,
                 complete, next: complete ? null : { offset: offset + 250, version,
-                    ...(branch !== undefined && { branch }), ...(pattern !== undefined && { pattern }) } };
+                    ...(branch !== undefined && { branch }), ...(pattern !== undefined && { pattern }), ...(remotes && { remotes }) } };
         },
         async fileToOpen(input) {
             requireValue(input && Object.keys(input).length === 1, 'Select a repository file path.');

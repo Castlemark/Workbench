@@ -272,7 +272,8 @@ export async function runBranchManagement(desktopWindow) {
         fixture.preparedResponse = undefined;
         assert.ok(await fixture.evaluate(`(() => {
             const button = document.querySelector('#git-fetch-remotes');
-            const heading = document.querySelector('#git-history-group > summary').getBoundingClientRect();
+            const toolbar = document.querySelector('.git-history-toolbar').getBoundingClientRect();
+            const refresh = document.querySelector('#git-history-refresh').getBoundingClientRect();
             const bounds = button.getBoundingClientRect();
             const icon = button.querySelector('svg');
             const drawing = icon.getBBox();
@@ -280,9 +281,10 @@ export async function runBranchManagement(desktopWindow) {
                 && icon.getBoundingClientRect().width > 0
                 && Math.abs(drawing.x + drawing.width / 2 - 8) < .25
                 && Math.abs(drawing.y + drawing.height / 2 - 8) < .75
-                && bounds.height > 0 && Math.abs(bounds.right - heading.right) < 1
-                && Math.abs(bounds.top + bounds.height / 2 - heading.top - heading.height / 2) < 1;
-        })()`), 'Fetch icon is right-aligned on the History heading row');
+                && bounds.height > 0 && bounds.right <= refresh.left
+                && bounds.top >= toolbar.top && bounds.bottom <= toolbar.bottom
+                && Math.abs(bounds.top - refresh.top) < 1;
+        })()`), 'Fetch icon is in the History toolbar before Refresh');
         await fixture.evaluate(`document.querySelector('#git-fetch-remotes').click()`);
         await fixture.until(`document.querySelector('#git-fetch-remotes').getAttribute('aria-busy') === 'true'
             && !document.querySelector('#git-refresh').disabled`);

@@ -99,28 +99,7 @@ export function installGitPanelLayout({ onRestore }) {
         applyWidths();
     }
 
-    for (const { name, element } of separators) {
-        let lastX;
-        element.addEventListener('pointerdown', event => {
-            if (!wide || event.button !== 0) return;
-            event.preventDefault();
-            element.focus({ preventScroll: true });
-            lastX = event.clientX;
-            element.setPointerCapture(event.pointerId);
-        });
-        element.addEventListener('pointermove', event => {
-            if (lastX === undefined || !element.hasPointerCapture(event.pointerId)) return;
-            resize(name, event.clientX - lastX);
-            lastX = event.clientX;
-        });
-        element.addEventListener('lostpointercapture', () => { lastX = undefined; });
-        element.addEventListener('keydown', event => {
-            if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
-            event.preventDefault();
-            resize(name, event.key === 'Home' ? -Infinity : event.key === 'End' ? Infinity
-                : (event.key === 'ArrowLeft' ? -1 : 1) * (event.shiftKey ? 50 : 10));
-        });
-    }
+    for (const { name, element } of separators) bindColumnResize(element, delta => resize(name, delta), () => wide);
     groups.forEach(group => group.querySelector(':scope > summary').addEventListener('click', event => {
         if (wide) event.preventDefault();
     }));
@@ -179,4 +158,30 @@ export function installGitPanelLayout({ onRestore }) {
             previewReturnFocus = undefined;
         }
     };
+}
+
+export function bindColumnResize(element, resize, enabled) {
+    let startX;
+    let applied = 0;
+    element.addEventListener('pointerdown', event => {
+        if (!enabled() || event.button !== 0) return;
+        event.preventDefault();
+        element.focus({ preventScroll: true });
+        startX = event.clientX;
+        applied = 0;
+        element.setPointerCapture(event.pointerId);
+    });
+    element.addEventListener('pointermove', event => {
+        if (startX === undefined || !enabled() || !element.hasPointerCapture(event.pointerId)) return;
+        const delta = event.clientX - startX - applied;
+        applied += resize(delta) ?? delta;
+    });
+    element.addEventListener('lostpointercapture', () => { startX = undefined; });
+    element.addEventListener('keydown', event => {
+        if (!enabled() || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        resize(event.key === 'Home' ? -Infinity : event.key === 'End' ? Infinity
+            : (event.key === 'ArrowLeft' ? -1 : 1) * (event.shiftKey ? 50 : 10));
+    });
 }

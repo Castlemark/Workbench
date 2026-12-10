@@ -1728,6 +1728,14 @@ test('filtered history walks selected branch ancestry and binds continuations to
     }
     const empty = await request('repository/history?pattern=missing*');
     assert.deepEqual(empty.commits, []);
+
+    await git('update-ref', 'refs/remotes/origin/topic', tip);
+    await git('branch', '-D', 'feature/topic');
+    const withRemotes = await request('repository/history');
+    assert.ok(withRemotes.commits.some(commit => commit.id === tip));
+    const withoutRemotes = await request('repository/history?remotes=0');
+    assert.ok(!withoutRemotes.commits.some(commit => commit.id === tip));
+    assert.ok(!withoutRemotes.refs.some(ref => ref.name.startsWith('refs/remotes/')));
 });
 
 test('oversized commit messages do not block history pagination', async t => {

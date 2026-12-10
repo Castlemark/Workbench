@@ -145,6 +145,22 @@ Branch selection and glob filters scope the Git ancestry walk; continuation
 tokens are bound to that scope. Find searches the loaded messages and metadata
 and reports whether older pages remain. Graph and column settings live in
 Workbench preferences keyed by the canonical common Git directory.
+The History toolbar uses a searchable multi-select branch dropdown with selected
+branches first and a Show All reset. The picker is centered in wide, expanded
+History, with actions at the right edge. The picker and menu size to the widest
+available branch name in wide, expanded History, within the available space.
+In restored or narrow layouts, the picker and actions share one row, with the same gaps between action buttons
+as in maximized History. Only the results scroll.
+The Show Remote Branches toolbar toggle hides remote-tracking tips and badges from
+the view without fetching or changing refs, and its setting is saved per
+repository. The sticky headings and selected-row background extend to the
+graph's inner edge and scroll horizontally with the graph. While expanded, drag
+a heading divider or use its arrow keys to resize
+the column. Restoring the side panel resets the widths without changing which
+columns are shown.
+The History Find bar expands and collapses using shared fold timing. Inline
+revision details and file previews fade as they collapse; reduced motion
+applies each visibility change immediately.
 Imperative graph updates are synchronous; scroll and resize rendering is
 coalesced per animation frame and skipped when the visible row range is unchanged.
 Lane assignment and long edges remain independent of viewport rendering.
@@ -282,7 +298,8 @@ closed and open directions, and transition:
 - **Leading disclosure** (chat transcript rows): before the label, points right
   when collapsed and down when expanded.
 - **Trailing disclosure** (workflow summary and subagent list): after the label,
-  points down when collapsed and up when expanded.
+  points down when collapsed and up when expanded. History's Branches dropdown
+  keeps this direction and uses the same motion-aware transition.
 - **Picker trigger** (project picker): in the trailing slot, points up when
   closed and flips down while the popover is open. The project and chat settings
   popovers share a short fade and slide toward or away from their trigger.

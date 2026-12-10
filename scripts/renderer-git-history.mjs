@@ -24,7 +24,7 @@ async function queuedRetryProof() {
     };
     const server = createServer(async (request, response) => {
         if (['/git-history.mjs', '/git-history-graph.mjs', '/link-target.mjs', '/git-open-file.mjs',
-            '/motion.mjs', '/git-file-icons.mjs', '/git-status.mjs', '/git-history-display.mjs'].includes(request.url)) {
+            '/motion.mjs', '/git-file-icons.mjs', '/git-status.mjs', '/git-history-display.mjs', '/git-panel-layout.mjs'].includes(request.url)) {
             response.setHeader('Content-Type', 'text/javascript');
             response.end(await readFile(new URL(`../src${request.url}`, import.meta.url)));
         } else if (request.url === '/') {
@@ -346,7 +346,16 @@ async function run(desktopWindow) {
             .closest('[aria-label="Changed files and comparisons"]')`));
         assert.ok(await evaluate(`document.querySelector('#git-file-preview').hidden`));
         assert.equal(await evaluate(`document.querySelector('#git-revision-preview-close')`), null);
-        await evaluate(`document.querySelector('#git-revision-detail [data-revision-diff="pending.txt"]').click()`);
+        assert.ok(await evaluate(`(() => {
+            document.documentElement.dataset.motionPreference = 'full';
+            const preview = document.querySelector('.git-revision-preview');
+            document.querySelector('#git-revision-detail [data-revision-diff="pending.txt"]').click();
+            const collapse = preview.getAnimations().find(animation => animation.effect.getKeyframes().at(-1).blockSize === '0px');
+            if (!collapse || !preview.inert) return false;
+            collapse.finish();
+            document.documentElement.dataset.motionPreference = 'reduce';
+            return true;
+        })()`), 'Closing the inline diff fades and collapses it');
         await until(`!document.querySelector('#git-revision-preview-content')
             && document.querySelector('[data-revision-diff="pending.txt"]').getAttribute('aria-expanded') === 'false'`);
         assert.ok(await evaluate(`document.querySelector('[data-revision-diff="pending.txt"]').closest('li').offsetHeight <= 24`));
@@ -356,7 +365,9 @@ async function run(desktopWindow) {
         await until(`document.querySelector('#git-revision-preview-content')?.textContent.includes('pending')`);
         await evaluate(`document.querySelector('#git-revision-preview-close').click()`);
         await evaluate(`document.querySelector('#git-history [data-commit="${merge}"]').click();
-            document.querySelector('#git-history [data-commit="${pendingCommit}"]').dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }))`);
+            document.querySelector('#git-history').scrollTop = 0;`);
+        await until(`document.querySelector('#git-history [data-commit="${pendingCommit}"]')`);
+        await evaluate(`document.querySelector('#git-history [data-commit="${pendingCommit}"]').dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }))`);
         await until(`document.querySelector('#git-revision-detail [data-comparison-diff="pending.txt"]')`);
         assert.equal(await evaluate(`document.querySelector('#git-history [aria-selected="true"]').dataset.commit`), merge);
         await evaluate(`document.querySelector('#git-revision-detail [data-comparison-diff="pending.txt"]').click()`);
@@ -402,7 +413,16 @@ async function run(desktopWindow) {
         await evaluate(`document.activeElement.click()`);
         await until(`!document.querySelector('#git-revision-detail').hidden
             && document.querySelector('#git-revision-detail').textContent.includes('Merge work')`);
-        await evaluate(`document.activeElement.click()`);
+        assert.ok(await evaluate(`(() => {
+            document.documentElement.dataset.motionPreference = 'full';
+            const detail = document.querySelector('#git-revision-detail');
+            document.activeElement.click();
+            const collapse = detail.getAnimations().find(animation => animation.effect.getKeyframes().at(-1).blockSize === '0px');
+            if (!collapse || !detail.inert || detail.hidden) return false;
+            collapse.finish();
+            document.documentElement.dataset.motionPreference = 'reduce';
+            return true;
+        })()`), 'Closing revision details collapses them inline before removing them');
         await until(`document.querySelector('#git-revision-detail').hidden`);
         await evaluate(`document.querySelector('#git-history').scrollTop = 0`);
         await evaluate(`document.querySelector('#git-changes-group > summary').click()`);
@@ -421,6 +441,44 @@ async function run(desktopWindow) {
             JSON.stringify(expandedLayout));
         assert.ok(expandedLayout.changesHeight > expandedLayout.availableHeight * 0.8
             && expandedLayout.graphHeight > expandedLayout.availableHeight * 0.65, JSON.stringify(expandedLayout));
+        assert.ok(await evaluate(`(() => {
+            const toolbar = document.querySelector('.git-history-toolbar').getBoundingClientRect();
+            const branches = document.querySelector('.git-history-branch-control').getBoundingClientRect();
+            const actions = document.querySelector('.git-history-toolbar-actions').getBoundingClientRect();
+            return Math.abs(branches.left + branches.right - toolbar.left - toolbar.right) < 2
+                && Math.abs(actions.right - toolbar.right) < 1
+                && actions.left >= branches.right && actions.top < branches.bottom;
+        })()`), 'Maximized History centers the branch picker and keeps actions at the right edge');
+        const longBranch = 'feature/branch-picker-fits-the-widest-branch-without-wrapping';
+        const initialPickerWidth = await evaluate(`document.querySelector('#git-history-branches').getBoundingClientRect().width`);
+        await git('branch', longBranch, merge);
+        await evaluate(`document.querySelector('#git-history-branches').click()`);
+        await until(`(() => {
+            const label = document.querySelector('[data-branch="refs/heads/${longBranch}"] span');
+            if (!label) return false;
+            const trigger = document.querySelector('#git-history-branches');
+            const range = document.createRange();
+            range.selectNodeContents(label);
+            return trigger.getBoundingClientRect().width > ${initialPickerWidth}
+                && label.scrollWidth <= label.clientWidth
+                && range.getClientRects().length === 1
+                && trigger.clientWidth - 32 >= range.getBoundingClientRect().width - 1;
+        })()`);
+        assert.ok(await evaluate(`(() => {
+            const search = document.querySelector('#git-history-branch-search');
+            const picker = document.querySelector('#git-history-branch-picker');
+            const width = picker.getBoundingClientRect().width;
+            search.value = 'no such branch';
+            search.dispatchEvent(new Event('input', { bubbles: true }));
+            return picker.getBoundingClientRect().width === width;
+        })()`), 'Filtering does not resize the dropdown');
+        await evaluate(`document.querySelector('#git-history-branch-picker').hidePopover()`);
+        await git('branch', '-D', longBranch);
+        await until(`!document.querySelector('[data-git-ref="refs/heads/${longBranch}"]')
+            && document.querySelector('#git-history-branches').getBoundingClientRect().width <= ${initialPickerWidth}`);
+        const historyActionGaps = `buttons => buttons.slice(1).map((button, index) => button.left - buttons[index].right)`;
+        const maximizedActionGaps = await evaluate(`(${historyActionGaps})(
+            [...document.querySelectorAll('.git-history-toolbar-actions button')].map(button => button.getBoundingClientRect()))`);
         await evaluate(`document.querySelector('#git-history-group > summary').click();
             document.querySelector('#git-changes-group > summary').click()`);
         assert.ok(await evaluate(`document.querySelector('#git-history-group').open
@@ -486,6 +544,20 @@ async function run(desktopWindow) {
             'Closing a preview preserves an independently maximized panel');
         await evaluate(`document.querySelector('#git-maximize').click();
             document.querySelector('#git-history').scrollTop = 0`);
+        const compactToolbar = `(() => {
+            const toolbar = document.querySelector('.git-history-toolbar');
+            const bounds = toolbar.getBoundingClientRect();
+            const [first, ...buttons] = [...toolbar.querySelectorAll('.git-history-branch-control, .git-history-toolbar-actions button')]
+                .map(item => item.getBoundingClientRect());
+            const center = rect => (rect.top + rect.bottom) / 2;
+            const gaps = (${historyActionGaps})(buttons);
+            return first.width > 0 && buttons.length > 0
+                && buttons.every(button => button.width > 0 && Math.abs(center(button) - center(first)) < 1)
+                && gaps.every((gap, index) => Math.abs(gap - ${JSON.stringify(maximizedActionGaps)}[index]) < 1)
+                && buttons[0].left > first.right
+                && first.left >= bounds.left && buttons.at(-1).right <= bounds.right;
+        })()`;
+        await until(compactToolbar);
         await until(`document.querySelector('#git-history [data-commit="${merge}"]')`);
         const top = await evaluate(`document.querySelector('#git-history [data-commit="${merge}"]').getAttribute('aria-label')`);
         assert.ok(top.includes('Merge work') && top.includes('HEAD: main') && top.includes('tags/v1') && top.includes('remotes/origin/main'), top);
@@ -597,6 +669,23 @@ async function run(desktopWindow) {
         await git('update-ref', 'refs/remotes/origin/main', merge);
         await until(`document.querySelector('#git-history [data-commit="${merge}"] .git-history-ref-current .git-history-ref-remote')?.textContent === 'origin'`);
         await until(`document.querySelector('#git-history-find-toggle')`);
+        assert.deepEqual(await evaluate(`(() => {
+            document.documentElement.dataset.motionPreference = 'full';
+            const toggle = document.querySelector('#git-history-find-toggle');
+            const bar = document.querySelector('#git-history-find-bar');
+            const fold = () => bar.getAnimations().find(animation => animation.effect.getKeyframes()[0].blockSize);
+            toggle.click();
+            const opening = fold();
+            opening?.finish();
+            toggle.click();
+            const closing = fold();
+            const inert = bar.inert && document.activeElement === toggle;
+            toggle.click();
+            const reopened = !bar.hidden && !bar.inert && document.activeElement.id === 'git-history-find';
+            document.documentElement.dataset.motionPreference = 'reduce';
+            toggle.click();
+            return [Boolean(opening), Boolean(closing), inert, reopened, bar.hidden];
+        })()`), [true, true, true, true, true], 'Find folds in both directions, can reopen mid-close, and closes instantly with reduced motion');
         await evaluate(`document.querySelector('#git-history-find-toggle').click();
             const find = document.querySelector('#git-history-find');
             find.value = 'Commit 0'; find.dispatchEvent(new Event('input', { bubbles: true }));`);
@@ -605,10 +694,120 @@ async function run(desktopWindow) {
         await evaluate(`document.querySelector('#git-history-find').dispatchEvent(new KeyboardEvent('keydown',
             {key: 'Escape', bubbles: true, cancelable: true}))`);
         assert.equal(await evaluate(`document.activeElement.id`), 'git-history-find-toggle');
-        await evaluate(`document.querySelector('#git-history-options').click();
+        assert.deepEqual(await evaluate(`(async () => {
+            const root = document.documentElement;
+            const preference = root.dataset.motionPreference;
+            const trigger = document.querySelector('#git-history-branches');
+            const picker = document.querySelector('#git-history-branch-picker');
+            const indicator = trigger.querySelector('.picker-section-chevron');
+            const turn = async (open) => {
+                const chevron = () => getComputedStyle(indicator).transform;
+                const before = chevron();
+                const toggled = new Promise(resolve => picker.addEventListener('toggle', resolve, { once: true }));
+                if (open) trigger.click();
+                else picker.hidePopover();
+                await toggled;
+                chevron();
+                const transitions = trigger.getAnimations({ subtree: true }).filter(animation => animation.transitionProperty === 'transform');
+                for (const animation of transitions) animation.finish();
+                return [transitions.length > 0, chevron() !== before];
+            };
+            try {
+                root.dataset.motionPreference = 'full';
+                const opening = await turn(true);
+                const closing = await turn(false);
+                root.dataset.motionPreference = 'reduce';
+                const reduced = await turn(true);
+                await turn(false);
+                return [opening, closing, reduced];
+            } finally {
+                if (preference === undefined) delete root.dataset.motionPreference;
+                else root.dataset.motionPreference = preference;
+            }
+        })()`), [[true, true], [true, true], [false, true]], 'Branches chevron animates both ways unless motion is reduced');
+        await evaluate(`document.querySelector('#git-history-branches').click()`);
+        await until(`document.activeElement.id === 'git-history-branch-search'`);
+        assert.ok(await evaluate(`(() => {
+            const trigger = document.querySelector('#git-history-branches');
+            const picker = document.querySelector('#git-history-branch-picker');
+            trigger.style.flex = '0 0 100px';
+            try {
+                const width = picker.getBoundingClientRect().width;
+                return width >= 122 && width <= 124;
+            } finally {
+                trigger.style.removeProperty('flex');
+            }
+        })()`), 'The dropdown uses its narrower minimum when the trigger is smaller');
+        await evaluate(`{ const search = document.querySelector('#git-history-branch-search');
+            search.value = 'TOPIC'; search.dispatchEvent(new Event('input', { bubbles: true }));
+            document.querySelector('[data-branch="refs/heads/topic"]').click(); }`);
+        await until(`document.querySelector('#git-history-branch-picker').matches(':popover-open')
+            && document.querySelector('#git-history-branch-value').textContent === 'topic'
+            && document.querySelector('#git-history [data-commit="${topic}"]')
+            && !document.querySelector('#git-history [data-commit="${merge}"]')`);
+        await evaluate(`{ const search = document.querySelector('#git-history-branch-search');
+            search.value = ''; search.dispatchEvent(new Event('input', { bubbles: true }));
+            document.querySelector('[data-branch="refs/heads/main"]').click(); }`);
+        assert.ok(await evaluate(`(() => {
+            const picker = document.querySelector('#git-history-branch-picker');
+            const search = document.querySelector('#git-history-branch-search');
+            const list = document.querySelector('#git-history-branch-list');
+            const rows = [...list.querySelectorAll('button')];
+            if (rows.slice(0, 2).map(row => row.textContent).sort().join(',') !== 'main,topic'
+                || !rows.slice(0, 2).every(row => row.getAttribute('aria-pressed') === 'true')
+                || rows[2]?.textContent !== 'Show All'
+                || getComputedStyle(rows[0]).borderTopWidth !== '0px') return false;
+            picker.style.maxBlockSize = '110px';
+            try {
+                const { top, left, width } = search.getBoundingClientRect();
+                list.scrollTop = list.scrollHeight;
+                return list.scrollTop > 0 && search.getBoundingClientRect().top === top
+                    && !document.elementFromPoint(left + width / 2, top - 2)?.closest('[data-branch]');
+            } finally {
+                picker.style.removeProperty('max-block-size');
+            }
+        })()`), 'Selected branches precede Show All, rows have no borders, and only results scroll');
+        assert.ok(await evaluate(`(() => {
+            const toggle = document.querySelector('#git-history-show-remotes');
+            return toggle.title === 'Show Remote Branches'
+                && toggle.getAttribute('aria-label') === toggle.title
+                && toggle.getAttribute('aria-pressed') === 'true'
+                && toggle.querySelector('svg').checkVisibility() && !toggle.textContent.trim();
+        })()`), 'The remote toggle is a labeled icon with hover text and a visible pressed state');
+        await evaluate(`{ const search = document.querySelector('#git-history-branch-search');
+            document.querySelector('[data-branch=""]').click();
+            search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+            document.querySelector('#git-history-show-remotes').click(); }`);
+        await until(`document.querySelector('#git-history [data-commit="${merge}"]')
+            && !document.querySelector('#git-history [data-git-ref^="refs/remotes/"]')`);
+        assert.equal(await evaluate(`document.querySelector('#git-history-show-remotes').getAttribute('aria-pressed')`), 'false');
+        assert.match(await evaluate(`document.querySelector('#git-history-columns').textContent`), /GraphDescriptionDateAuthorCommit/);
+        assert.ok(await evaluate(`(() => {
+            const label = document.querySelector('#git-history-branches-label');
+            const headings = document.querySelector('#git-history-columns .git-history-column-labels');
+            const picker = document.querySelector('#git-history-branches');
+            return getComputedStyle(label).fontSize === getComputedStyle(headings).fontSize
+                && picker.getBoundingClientRect().width <= 384;
+        })()`));
+        await evaluate(`document.querySelector('#git-history-show-remotes').click()`);
+        await until(`document.querySelector('#git-history [data-git-ref="refs/remotes/origin/main"]')`);
+        assert.equal(await evaluate(`document.querySelector('#git-history-show-remotes').getAttribute('aria-pressed')`), 'true');
+        await evaluate(`document.querySelector('#git-history-options').click()`);
+        assert.ok(await evaluate(`(() => {
             const options = document.querySelector('#git-history-options-dialog');
-            options.querySelector('[name="author"]').click();
-            options.querySelector('[name="author-width"]').value = '150';
+            const checkbox = options.querySelector('[name="author"]');
+            const label = checkbox.closest('label').getBoundingClientRect();
+            const box = checkbox.getBoundingClientRect();
+            const width = options.querySelector('[name="author-width"]').getBoundingClientRect();
+            const center = rect => rect.top + rect.height / 2;
+            return box.width < label.width / 2 && Math.abs(center(box) - center(label)) < 1
+                && Math.abs(center(box) - center(width)) < 1;
+        })()`), 'Graph options places the checkbox, label and width input on one line');
+        await evaluate(`
+            const options = document.querySelector('#git-history-options-dialog');
+            options.querySelector('[name="hash"]').click();
+            const width = options.querySelector('[name="author-width"]');
+            width.value = '150'; width.dispatchEvent(new Event('input', { bubbles: true }));
             document.querySelector('#git-history-pattern').value = 'topic';
             options.querySelector('[value="apply"]').click();`);
         await until(`!document.querySelector('#git-history-group').hasAttribute('aria-busy')
@@ -616,8 +815,31 @@ async function run(desktopWindow) {
         assert.equal(await evaluate(`Boolean(document.querySelector('#git-history [data-commit="${merge}"]'))`), false);
         assert.equal(await evaluate(`document.querySelector('.git-history-author').getBoundingClientRect().width`), 150);
         assert.match(await evaluate(`document.querySelector('#git-history [data-commit="${topic}"]').getAttribute('aria-description')`), /Author: Test/);
+        await evaluate(`document.querySelector('#git-maximize').click()`);
+        await until(`document.querySelector('[aria-label="Resize Author column"]').checkVisibility()`);
+        assert.ok(await evaluate(`(() => {
+            const view = document.querySelector('#git-history');
+            const handle = view.querySelector('[aria-label="Resize Author column"]');
+            handle.focus({ preventScroll: true });
+            handle.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
+            return document.activeElement === handle && view.querySelector('.git-history-author').getBoundingClientRect().width === 160;
+        })()`), 'A focused divider inside the graph resizes its column without losing focus');
+        const divider = await evaluate(`(() => {
+            const view = document.querySelector('#git-history');
+            view.scrollLeft = 0;
+            const box = view.querySelector('[aria-label="Resize Graph column"]').getBoundingClientRect();
+            return { x: Math.round(box.left + box.width / 2), y: Math.round(box.top + box.height / 2),
+                width: box.right - view.querySelector('[data-column="graph"]').getBoundingClientRect().left };
+        })()`);
         window.webContents.debugger.attach();
         try {
+            const mouse = (type, x, button, buttons) => window.webContents.debugger.sendCommand('Input.dispatchMouseEvent',
+                { type, x, y: divider.y, button, buttons, clickCount: 1 });
+            await mouse('mousePressed', divider.x, 'left', 1);
+            await mouse('mouseMoved', divider.x + 30, 'left', 1);
+            await mouse('mouseReleased', divider.x + 30, 'left', 0);
+            const dragged = await evaluate(`document.querySelector('#git-history-columns [data-column="graph"]').getBoundingClientRect().width`);
+            assert.ok(Math.abs(dragged - divider.width - 30) < 1, `Expected a 30px drag, got ${dragged - divider.width}px`);
             await window.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [
                 { name: 'forced-colors', value: 'active' }, { name: 'prefers-reduced-motion', value: 'reduce' }
             ] });
@@ -628,6 +850,17 @@ async function run(desktopWindow) {
             await window.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [] });
             window.webContents.debugger.detach();
         }
+        await evaluate(`document.querySelector('#git-maximize').click()`);
+        await until(`document.querySelector('.git-history-author')?.getBoundingClientRect().width === 120`);
+        assert.ok(await evaluate(`(() => {
+            const view = document.querySelector('#git-history');
+            view.scrollLeft = 50;
+            const header = view.querySelector('[data-column="author"]').getBoundingClientRect();
+            const body = view.querySelector('.git-history-author').getBoundingClientRect();
+            return view.scrollLeft > 0 && Math.abs(header.left - body.left) < 1
+                && !view.querySelector('[data-column="hash"], .git-history-hash');
+        })()`), 'Restoring resets widths, keeps hidden columns hidden, and keeps headings aligned while scrolling');
+        await evaluate(`document.querySelector('#git-history').scrollLeft = 0`);
         await evaluate(`document.querySelector('#git-history-options').click();
             document.querySelector('#git-history-pattern').value = '';
             document.querySelector('#git-history-options-dialog [value="apply"]').click();`);
@@ -664,12 +897,17 @@ async function run(desktopWindow) {
         await until(`document.querySelector('#git-history-find-status').textContent.includes('All history in this view searched')`);
         assert.match(await evaluate(`document.querySelector('#git-history-find-status').textContent`), /^1 matches/);
         await evaluate(`document.querySelector('#git-history-find-toggle').click()`);
-        await evaluate(`document.querySelector('#git-history [aria-selected="true"]').focus()`);
+        await evaluate(`document.querySelector('#git-history [aria-selected="true"]').focus({ preventScroll: true })`);
         const selected = parent;
-        const position = await evaluate(`document.querySelector('#git-history').scrollTop`);
         assert.ok(await evaluate(`document.querySelectorAll('#git-history [role="option"]').length <= 80`));
         await evaluate(`document.querySelector('#git-maximize').click(); document.querySelector('#git-maximize').click()`);
-        assert.equal(await evaluate(`document.querySelector('#git-history').scrollTop`), position);
+        await until(`(() => {
+            const view = document.querySelector('#git-history');
+            const row = view.querySelector('[aria-selected="true"][data-commit="${selected}"]')?.getBoundingClientRect();
+            const bounds = view.getBoundingClientRect();
+            return row && row.bottom > bounds.top && row.top < bounds.bottom;
+        })()`);
+        const position = await evaluate(`document.querySelector('#git-history').scrollTop`);
         await git('commit', '--allow-empty', '-qm', 'External refresh commit');
         await until(`document.querySelector('#git-history-status').textContent.includes('pagination restarted')`);
         await until(`document.querySelector('#git-history [aria-selected="true"]')?.dataset.commit === '${selected}'`);
@@ -682,6 +920,24 @@ async function run(desktopWindow) {
         await evaluate(`document.querySelector('#git-history [aria-selected="true"]').dispatchEvent(
             new KeyboardEvent('keydown', { key: 'End', bubbles: true, cancelable: true }))`);
         await until(`document.querySelector('.git-revision-message')?.textContent.includes('Commit 0')`);
+        await until(`(() => {
+            const view = document.querySelector('#git-history');
+            const header = view.querySelector('#git-history-columns').getBoundingClientRect();
+            const row = view.querySelector('[aria-selected="true"]').getBoundingClientRect();
+            return view.scrollTop > 0 && Math.abs(header.top - view.getBoundingClientRect().top) <= 2
+                && row.top >= header.bottom && row.top < view.getBoundingClientRect().bottom;
+        })()`);
+        assert.ok(await evaluate(`(() => {
+            const view = document.querySelector('#git-history');
+            const selected = view.querySelector('[aria-selected="true"]');
+            const header = view.querySelector('#git-history-columns').getBoundingClientRect();
+            const row = selected.getBoundingClientRect();
+            const edge = view.getBoundingClientRect().left + parseFloat(getComputedStyle(view).borderLeftWidth);
+            const style = getComputedStyle(selected);
+            return Math.abs(header.left + view.scrollLeft - edge) < 1
+                && Math.abs(row.left - header.left) < 1 && Math.abs(row.right - header.right) < 1
+                && style.boxShadow === 'none' && style.borderTopLeftRadius === '0px';
+        })()`), 'The sticky header and neutral row highlight reach the graph edge');
         await evaluate(`document.querySelector('#git-history [aria-selected="true"]').previousElementSibling
             .dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }))`);
         await until(`document.querySelector('#git-revision-detail').textContent.includes('0 changed files')`);
@@ -699,6 +955,7 @@ async function run(desktopWindow) {
         assert.equal(await evaluate(`document.querySelector('#git-history-status').textContent.includes('1 commits')`), true);
         window.setSize(600, 900);
         await until(`document.querySelector('#git-panel').getBoundingClientRect().width === document.documentElement.clientWidth`);
+        await until(compactToolbar);
         await git('checkout', '--detach', '-q');
         await until(`document.querySelector('#git-history [data-commit]')?.getAttribute('aria-label').includes('HEAD (detached)')`);
         assert.ok(await evaluate(`document.querySelector('#git-history .git-history-working-marker') !== null`));

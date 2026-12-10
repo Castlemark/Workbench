@@ -59,6 +59,20 @@ export function animateBlockSize(node, from, { reveal = false } = {}) {
     return prepareBlockSizeAnimation(node, from, { reveal })?.();
 }
 
+export function animateBlockCollapse(node) {
+    const height = measureBlockSize(node);
+    if (!height) return;
+    const style = getComputedStyle(node);
+    const start = { blockSize: `${height}px`, opacity: style.opacity, overflow: 'clip' };
+    const end = { blockSize: '0px', opacity: '0', overflow: 'clip' };
+    for (const property of ['marginBlockStart', 'marginBlockEnd', 'paddingBlockStart', 'paddingBlockEnd',
+        'borderBlockStartWidth', 'borderBlockEndWidth']) {
+        start[property] = style[property];
+        end[property] = '0px';
+    }
+    return node.animate([start, end], foldTiming(node));
+}
+
 export function prepareBlockSizeAnimation(node, from, { reveal = false } = {}) {
     if ((!from && !reveal) || !motionAllowed()) return;
     const to = node.getBoundingClientRect().height;

@@ -519,7 +519,7 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
                     }
                 } : {}),
                 '/api/repository/history': () => {
-                    requireValue([...url.searchParams.keys()].every(key => ['offset', 'version', 'branch', 'pattern'].includes(key)
+                    requireValue([...url.searchParams.keys()].every(key => ['offset', 'version', 'branch', 'pattern', 'remotes'].includes(key)
                         && url.searchParams.getAll(key).length === 1), 'Unsupported history parameters.');
                     return board.getRepositoryHistory(Object.fromEntries(url.searchParams));
                 },

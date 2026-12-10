@@ -1,10 +1,11 @@
 import { mountGraph } from './git-history-graph.mjs';
 import { webUrl } from './link-target.mjs';
 import { openGitFile } from './git-open-file.mjs';
-import { restartSurfaceReveal } from './motion.mjs';
+import { animateBlockCollapse, animateBlockSize, restartSurfaceReveal } from './motion.mjs';
 import { addGitFileIcon, appendGitFileLabel, appendGitFileRow, styleGitFileAction } from './git-file-icons.mjs';
 import { gitFileStatus } from './git-status.mjs';
 import { historyColumns, historyDisplay } from './git-history-display.mjs';
+import { bindColumnResize } from './git-panel-layout.mjs';
 
 export function installGitHistory(request) {
     const section = document.querySelector('#git-history-group');
@@ -22,6 +23,12 @@ export function installGitHistory(request) {
     const findStatus = control('find-status');
     const options = control('options-dialog');
     const branchChoice = control('branches');
+    const branchPicker = control('branch-picker');
+    const branchList = control('branch-list');
+    const branchSearch = control('branch-search');
+    const branchValue = control('branch-value');
+    const showRemotes = control('show-remotes');
+    let branchRefs = [];
     const patternChoice = control('pattern');
     const displayFields = control('display');
     const nextMatch = control('find-next');
@@ -55,17 +62,46 @@ export function installGitHistory(request) {
     let pendingParent;
     let pendingStash;
     let icons;
+    let closingDetail;
+    let closingPreview;
+    let findMotion;
 
-    function resetDetail() {
+    function collapseSurface(node, remove) {
+        const animation = animateBlockCollapse(node);
+        if (!animation) {
+            remove();
+            return;
+        }
+        node.inert = true;
+        let finished = false;
+        const finish = () => {
+            if (finished) return;
+            finished = true;
+            animation.cancel();
+            node.inert = false;
+            remove();
+        };
+        void animation.finished.then(finish, finish);
+        return finish;
+    }
+
+    function resetDetail({ animate = false } = {}) {
         pendingParent = undefined;
         pendingStash = undefined;
         detailGeneration++;
         activeComparison = undefined;
-        closeFilePreview();
+        closingDetail?.();
         expandedCommit = undefined;
         selection.textContent = '';
-        detail?.replaceChildren();
-        graph.showDetail();
+        if (animate) filePreview = undefined;
+        const clear = () => {
+            closingDetail = undefined;
+            closeFilePreview();
+            detail?.replaceChildren();
+            graph.showDetail();
+        };
+        closingDetail = animate && detail ? collapseSurface(detail, clear) : undefined;
+        if (!animate || !detail) clear();
     }
     async function copyText(value, label, feedback, isCurrent) {
         try {
@@ -76,18 +112,24 @@ export function installGitHistory(request) {
         }
     }
 
-    function closeFilePreview() {
+    function closeFilePreview({ animate = false } = {}) {
+        closingPreview?.();
         if (!filePreview) return;
         const { block, trigger } = filePreview;
         filePreview = undefined;
         if (trigger.hasAttribute('aria-expanded')) trigger.setAttribute('aria-expanded', 'false');
-        block.remove();
+        const remove = () => {
+            closingPreview = undefined;
+            block.remove();
+        };
+        if (animate) closingPreview = collapseSurface(block, remove);
+        else remove();
     }
 
     async function previewFile(trigger, path, side, revision) {
         const isDiff = side === 'comparison';
         const collapse = isDiff && filePreview?.trigger === trigger;
-        closeFilePreview();
+        closeFilePreview({ animate: collapse });
         if (collapse) {
             trigger.focus({ preventScroll: true });
             return;
@@ -107,8 +149,8 @@ export function installGitHistory(request) {
             close.id = 'git-revision-preview-close';
             styleGitFileAction(close, 'Close file preview', 'git-close-preview-icon');
             close.addEventListener('click', () => {
-                closeFilePreview();
-                trigger.focus();
+                trigger.focus({ preventScroll: true });
+                closeFilePreview({ animate: true });
             });
             block.append(close);
         }
@@ -280,6 +322,7 @@ export function installGitHistory(request) {
 
     async function inspect(commit, { preserve = false } = {}) {
         if (!detail) return;
+        closingDetail?.();
         closeFilePreview();
         if (!preserve) activeComparison = undefined;
         const id = ++detailGeneration;
@@ -369,11 +412,11 @@ export function installGitHistory(request) {
             if (id === detailGeneration && checkout === expectedCheckout) detail.textContent = `Cannot inspect revision: ${error.message}`;
         }
     }
-    const graph = mountGraph(viewport, { detail, onSelect(commit, { activate = false } = {}) {
+    const graph = mountGraph(viewport, { detail, headings: control('columns'), bindColumnResize, onSelect(commit, { activate = false } = {}) {
         pendingParent = undefined;
         pendingStash = undefined;
         if (activate && expandedCommit === commit.id) {
-            resetDetail();
+            resetDetail({ animate: true });
             return;
         }
         hadSelection = true;
@@ -398,19 +441,25 @@ export function installGitHistory(request) {
         if (!supported || preferencesSupported) return;
         preferencesSupported = true;
         displayLoading = displayFields.disabled = true;
+        showRemotes.disabled = true;
         void request('git-history-display').then(result => {
             if (displayEdited) return;
             display = historyDisplay(result.display);
             graph.setDisplay(display);
+            showRemotes.setAttribute('aria-pressed', String(display.remotes));
+            const params = new URLSearchParams(scope);
+            if (!display.remotes) params.set('remotes', '0');
+            changeScope(params);
         }).catch(error => { control('tools-status').textContent = `Could not load graph preferences: ${error.message}`; })
             .finally(() => {
                 displayLoading = displayFields.disabled = false;
+                showRemotes.disabled = false;
                 if (options.open) renderDisplayFields();
             });
     }
 
     function updateFind() {
-        if (findBar.hidden) return;
+        if (findBar.hidden || findBar.inert) return;
         const query = find.value.trim().toLowerCase();
         const matchedId = matches[matchIndex];
         const refNames = new Map();
@@ -443,16 +492,26 @@ export function installGitHistory(request) {
     }
 
     function showFind(open) {
-        findBar.hidden = !open;
+        const from = findBar.getBoundingClientRect().height;
+        findMotion?.();
         findToggle.setAttribute('aria-expanded', String(open));
         if (open) {
+            findBar.hidden = false;
             updateFind();
-            find.focus();
+            const animation = animateBlockSize(findBar, from, { reveal: true });
+            findMotion = animation ? () => animation.cancel() : undefined;
+            find.focus({ preventScroll: true });
             find.select();
-        } else findToggle.focus();
+        } else {
+            findToggle.focus({ preventScroll: true });
+            findMotion = collapseSurface(findBar, () => {
+                findMotion = undefined;
+                findBar.hidden = true;
+            });
+        }
     }
 
-    findToggle.onclick = () => showFind(findBar.hidden);
+    findToggle.onclick = () => showFind(findToggle.getAttribute('aria-expanded') !== 'true');
     nextMatch.onclick = () => selectMatch(1);
     previousMatch.onclick = () => selectMatch(-1);
     find.addEventListener('input', () => { matchIndex = -1; updateFind(); });
@@ -470,7 +529,7 @@ export function installGitHistory(request) {
         }
         if (event.key === 'Escape' && expandedCommit && viewport.contains(event.target)) {
             event.preventDefault();
-            resetDetail();
+            resetDetail({ animate: true });
             graph.focusSelection();
             return;
         }
@@ -493,15 +552,93 @@ export function installGitHistory(request) {
         event.stopPropagation();
     }, { capture: true });
 
-    function showOptions() {
+    const branchName = name => name.replace(/^refs\/(?:heads|remotes)\//, '');
+    const branchMeasure = document.createElement('canvas').getContext('2d');
+    let measuredBranches;
+    let measuredRemotes;
+    let measuredFont;
+    function renderBranches({ focus, resetScroll = false } = {}) {
         const params = new URLSearchParams(scope);
         const selected = new Set(params.get('branch')?.split('\n'));
-        branchChoice.replaceChildren(...(page?.refs ?? []).filter(ref =>
-            !ref.symbolicTarget && /^refs\/(?:heads|remotes)\//.test(ref.name)).map(({ name }) => {
-            const option = new Option(name.replace(/^refs\/heads\//, '').replace(/^refs\/remotes\//, ''), name);
-            option.selected = selected.has(name);
-            return option;
-        }));
+        const patterns = params.get('pattern')?.split('\n') ?? [];
+        branchValue.textContent = [...Array.from(selected, branchName), ...patterns.map(glob => `Glob: ${glob}`)].join(', ') || 'Show All';
+        branchChoice.title = branchValue.textContent;
+        const font = getComputedStyle(branchChoice).font;
+        if (measuredBranches !== branchRefs || measuredRemotes !== display.remotes || measuredFont !== font) {
+            measuredBranches = branchRefs;
+            measuredRemotes = display.remotes;
+            measuredFont = font;
+            branchMeasure.font = font;
+            let width = branchMeasure.measureText('Show All').width;
+            for (const { name } of branchRefs) {
+                if (display.remotes || !name.startsWith('refs/remotes/')) {
+                    width = Math.max(width, branchMeasure.measureText(branchName(name)).width);
+                }
+            }
+            branchChoice.parentElement.style.setProperty('--git-branch-name-width', `${Math.ceil(width)}px`);
+        }
+        if (!branchPicker.matches(':popover-open')) return;
+        const query = branchSearch.value.trim().toLowerCase();
+        const pinned = [];
+        const available = [['', 'Show All']];
+        for (const { name } of branchRefs) {
+            if (!display.remotes && name.startsWith('refs/remotes/')) continue;
+            (selected.has(name) ? pinned : available).push([name, branchName(name)]);
+        }
+        const entries = [...pinned, ...available];
+        const buttons = entries.filter(([, label]) => label.toLowerCase().includes(query)).map(([name, label]) => {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'quiet';
+            const text = document.createElement('span');
+            text.textContent = label;
+            button.append(text);
+            button.title = label;
+            button.dataset.branch = name;
+            button.setAttribute('aria-pressed', String(name ? selected.has(name) : !selected.size && !patterns.length));
+            button.onclick = () => {
+                if (!name) {
+                    selected.clear();
+                    params.delete('pattern');
+                } else if (selected.has(name)) selected.delete(name);
+                else selected.add(name);
+                if (selected.size) params.set('branch', [...selected].join('\n'));
+                else params.delete('branch');
+                changeScope(params, name);
+            };
+            return button;
+        });
+        const scroll = branchList.scrollTop;
+        branchList.replaceChildren(...(buttons.length ? buttons : ['No results found.']));
+        branchList.scrollTop = resetScroll ? 0 : scroll;
+        if (focus !== undefined) buttons.find(button => button.dataset.branch === focus)?.focus();
+    }
+
+    branchPicker.addEventListener('toggle', event => {
+        const open = event.newState === 'open';
+        branchChoice.setAttribute('aria-expanded', String(open));
+        if (open) {
+            branchSearch.value = '';
+            renderBranches({ resetScroll: true });
+            branchSearch.focus();
+        }
+    });
+    branchSearch.addEventListener('input', () => renderBranches({ resetScroll: true }));
+    branchPicker.addEventListener('keydown', event => {
+        if (event.key === 'Escape') {
+            event.preventDefault();
+            branchPicker.hidePopover();
+            branchChoice.focus();
+        } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+            const items = [branchSearch, ...branchList.querySelectorAll('button')];
+            const index = items.indexOf(document.activeElement);
+            items[(index + items.length + (event.key === 'ArrowDown' ? 1 : -1)) % items.length].focus();
+            event.preventDefault();
+        }
+    });
+
+    function showOptions() {
+        const params = new URLSearchParams(scope);
         patternChoice.value = params.get('pattern') ?? '';
         displayFormChanged = false;
         displayFields.disabled = displayLoading;
@@ -540,30 +677,52 @@ export function installGitHistory(request) {
 
     displayFields.addEventListener('input', () => { displayFormChanged = true; });
     control('options').onclick = showOptions;
+    control('refresh').onclick = () => document.querySelector('#git-refresh')?.click();
+    showRemotes.onclick = () => {
+        displayEdited = true;
+        display = { ...display, remotes: !display.remotes };
+        showRemotes.setAttribute('aria-pressed', String(display.remotes));
+        persistDisplay();
+        const params = new URLSearchParams(scope);
+        if (display.remotes) params.delete('remotes');
+        else {
+            params.set('remotes', '0');
+            const local = params.get('branch')?.split('\n').filter(name => !name.startsWith('refs/remotes/'));
+            if (local?.length) params.set('branch', local.join('\n'));
+            else params.delete('branch');
+        }
+        changeScope(params);
+    };
+    function persistDisplay() {
+        if (!preferencesSupported) return;
+        const value = display;
+        saveDisplay = saveDisplay.then(() => request('git-history-display', value)).catch(error => {
+            control('tools-status').textContent = `Could not save graph preferences: ${error.message}`;
+        });
+    }
     options.querySelector('form').addEventListener('submit', event => {
         if (event.submitter?.value !== 'apply') return;
         if (displayFormChanged && !displayLoading) {
             const form = new FormData(event.currentTarget);
             displayEdited = true;
-            display = historyDisplay({ lines: form.has('lines'),
+            display = historyDisplay({ lines: form.has('lines'), remotes: display.remotes,
                 columns: Object.fromEntries(Object.keys(historyColumns).map(key => [key, {
                     visible: form.has(key), width: Number(form.get(`${key}-width`))
                 }])) });
             graph.setDisplay(display);
-            if (preferencesSupported) {
-                const value = display;
-                saveDisplay = saveDisplay.then(() => request('git-history-display', value)).catch(error => {
-                    control('tools-status').textContent = `Could not save graph preferences: ${error.message}`;
-                });
-            }
+            persistDisplay();
         }
-        const params = new URLSearchParams();
-        const branches = Array.from(branchChoice.selectedOptions, option => option.value).join('\n');
-        if (branches) params.set('branch', branches);
+        const params = new URLSearchParams(scope);
         const patterns = patternChoice.value.split('\n').map(value => value.trim()).filter(Boolean).join('\n');
         if (patterns) params.set('pattern', patterns);
+        else params.delete('pattern');
+        changeScope(params);
+    });
+
+    function changeScope(params, focus) {
         if (params.toString() === scope) return;
         scope = params.toString();
+        renderBranches({ focus });
         resetDetail();
         page = undefined;
         messagesOmitted = false;
@@ -575,7 +734,7 @@ export function installGitHistory(request) {
         graph.reset();
         updateFind();
         void read();
-    });
+    }
 
     function navigateTo(oid) {
         if (!oid) return;
@@ -630,7 +789,8 @@ export function installGitHistory(request) {
         }
     }
     function showPage() {
-        status.textContent = page.complete ? graph.size ? `${graph.size} commits. All history loaded.` : scope ? 'No commits match this branch filter.' : 'No commits yet.'
+        const filtered = new URLSearchParams(scope);
+        status.textContent = page.complete ? graph.size ? `${graph.size} commits. All history loaded.` : filtered.has('branch') || filtered.has('pattern') ? 'No commits match this branch filter.' : 'No commits yet.'
             : `${graph.size} commits loaded. Older history available.`;
         more.hidden = page.complete;
         more.disabled = false;
@@ -695,6 +855,11 @@ export function installGitHistory(request) {
             }
             const restarted = !older && page && next.version !== page.version;
             page = next;
+            const refs = (next.refs ?? []).filter(ref => !ref.symbolicTarget && /^refs\/(?:heads|remotes)\//.test(ref.name));
+            if (refs.map(ref => ref.name).join('\n') !== branchRefs.map(ref => ref.name).join('\n')) {
+                branchRefs = refs;
+                renderBranches({ focus: branchList.contains(document.activeElement) ? document.activeElement.dataset.branch : undefined });
+            }
             showPage();
             if (restarted) status.textContent += ' History changed; pagination restarted.';
         } catch (error) {
@@ -761,7 +926,9 @@ export function installGitHistory(request) {
                 loading = false;
                 refreshQueued = undefined;
                 checkout = snapshot.checkout;
-                scope = '';
+                scope = display.remotes ? '' : 'remotes=0';
+                branchRefs = [];
+                renderBranches();
                 page = undefined;
                 messagesOmitted = false;
                 graph.update({ reset: true, workingChanges });
@@ -777,7 +944,10 @@ export function installGitHistory(request) {
             void read();
         },
         close() {
+            if (branchPicker.matches(':popover-open')) branchPicker.hidePopover();
             if (options.open) options.close();
+            findMotion?.();
+            findMotion = undefined;
             findBar.hidden = true;
             findToggle.setAttribute('aria-expanded', 'false');
             resetDetail();
