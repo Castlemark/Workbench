@@ -135,6 +135,19 @@ test('push reports partial success and rejects a force lease after the remote ad
     assert.equal(stale.operation.state, 'failed');
     assert.match(stale.operation.message, /rejected/);
     await assert.rejects(git('--git-dir', first, 'rev-parse', '--verify', target));
+
+    // Restore a competing tip while leaving the local tracking tip unchanged.
+    const competingTip = await git('commit-tree', 'HEAD^{tree}', '-m', 'competing tip');
+    await git('--git-dir', first, 'fetch', '--no-tags', root, competingTip);
+    await git('--git-dir', first, 'update-ref', target, competingTip);
+    const unchecked = await prepare({ force: 'without-lease' });
+    assert.match(unchecked.confirmation, /without a lease.*overwrite/s);
+    assert.match(unchecked.confirmation, /first: refs\/heads\/main/);
+    await reject('repository/execute', { preparation: unchecked.id }, /confirm/i);
+    assert.equal(await git('--git-dir', first, 'rev-parse', target), competingTip);
+    const overwritten = await branchResult(request, unchecked);
+    assert.equal(overwritten.operation.state, 'succeeded', overwritten.operation.message);
+    assert.equal(await git('--git-dir', first, 'rev-parse', target), await git('rev-parse', target));
     assert.equal(await git('--git-dir', second, 'for-each-ref'), '');
 });
 

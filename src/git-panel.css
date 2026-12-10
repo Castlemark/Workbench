@@ -190,14 +190,16 @@
 #git-branch-dialog :is(p, label) { overflow-wrap: anywhere; }
 #git-branch-controls :is(label, input[type="text"]):not([hidden]) { display: block; margin-block: .3rem; max-inline-size: 100%; }
 #git-branch-controls [hidden] { display: none; }
-#git-branch-push-destinations > div {
-    display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); align-items: center; gap: 8px;
+#git-branch-dialog #git-branch-push-destinations label {
+    display: flex; align-items: center; gap: 8px; margin: 0; min-inline-size: 0;
 }
-#git-branch-push-destinations input[type="text"] { min-inline-size: 0; inline-size: 100%; }
-:is(#git-branch-integration, #git-branch-rewrite, #git-branch-stash) {
+#git-branch-push-destinations input[type="checkbox"] { flex: none; }
+#git-branch-push-destinations input[type="text"] { min-inline-size: 0; inline-size: 100%; margin: 0; }
+:is(#git-branch-integration, #git-branch-rewrite, #git-branch-stash, #git-branch-push) {
     --git-action-label-width: min(9em, 40%);
     min-inline-size: 0; margin: var(--branch-dialog-spacing) 0 0; padding: 0; border: 0;
 }
+#git-branch-push { --git-action-label-width: minmax(0, 1fr); }
 #git-branch-plan { padding-inline-start: 1.5em; }
 #git-branch-plan li + li { margin-block-start: 12px; }
 #git-branch-plan li > div { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 4px; align-items: center; }
@@ -251,6 +253,11 @@
 }
 #git-history :is([data-git-ref], [data-git-stash]) { cursor: context-menu; }
 #git-branch-confirmation { white-space: pre-wrap; }
+#git-branch-dialog #git-branch-warning:not([hidden]) {
+    display: flex; align-items: center; justify-content: center; gap: 8px;
+    margin: 0 0 8px; color: var(--danger-text);
+}
+#git-branch-warning:not([hidden]) ~ #git-branch-confirmation { color: var(--danger-text); font-size: 12px; }
 #git-branch-dialog:is([data-action="discard-worktree"], [data-action="reset-index"],
     [data-action="reset-pending"], [data-action="clean-untracked"]) #git-branch-confirmation {
     max-block-size: 45vh; overflow: auto; overflow-wrap: anywhere;
@@ -262,6 +269,7 @@
 #git-commit-form .primary { margin-block-start: 0; padding-block: 6px; border-start-start-radius: 0; border-start-end-radius: 0; border-end-end-radius: 0; }
 #git-changes .symbol-button > .symbol-icon { position: absolute; inset: 0; }
 #git-changes [data-git-progress] > .symbol-icon { color: var(--pink); }
+#git-push[data-git-progress] svg { color: var(--pink); }
 #git-commit[data-git-progress]::before {
     content: ''; display: inline-block; box-sizing: border-box; inline-size: 12px; block-size: 12px;
     border: 2px solid var(--line); border-top-color: currentColor; border-radius: 50%;

@@ -1,7 +1,7 @@
 {
   "format": "workbench-dashboard",
   "version": 2,
-  "revision": 407,
+  "revision": 419,
   "items": [
     {
       "id": "6507286d-4dbe-4813-af45-c872ca1dee2e",
@@ -774,7 +774,7 @@
       "id": "50a1f0cb-1a0f-4a2b-9849-8dbb017b3682",
       "workflow": "feature",
       "title": "Add a Git control side panel",
-      "updatedAt": "2026-12-09T21:50:54.196Z",
+      "updatedAt": "2026-12-10T09:28:43.739Z",
       "context": "Show the repository tree and pending changes, and let users commit and push from the panel. Let users expand the panel to full screen. Show a git tree. The side panel should appear on the right when clicking on the branch on the header. I'd like the side panel to have the same UI/UX as https://github.com/mhutchie/vscode-git-graph, even though it's a vs code extension\n\n",
       "currentStepId": "implement",
       "history": [
@@ -842,10 +842,28 @@
           "nextStepId": "implement",
           "confirmedAt": "2026-12-09T21:50:27.823Z",
           "notes": "Ticket: .scratch/git-side-panel/issues/09-merge-and-recover-conflicts.md\nSpec: .scratch/git-side-panel/spec.md\nBranch: git-side-panel\nCommits: 294107a (implementation), e1f0834 (recovery confirmation and docs), 1dc0934d980baa35a27eb060601aa86eff83d275 (resolution).\nStatus: resolved. No other ticket started. Ready frontier: 10, 11, 12, 13, 17.\n\nAgreed: Extend the shared repository action flow and use pinned Git Graph as an interaction reference, not an implementation dependency. Recovery appears in Changes and reflects native Git state. Abort and Skip require target-specific confirmation. Rebase recovery remains out of scope for this ticket.\nGit constraints: No commit cannot stop a plain fast-forward. Squash stages changes for a separate commit. Squash and no-commit cherry-pick can conflict without native continuation markers; Workbench then shows the conflicted files without offering unsupported recovery commands.\n\nVerification: Three focused real-Git HTTP tests passed after review refinements. Git panel and History renderer suites passed on desktop and side tab. Full Node suite: 521 passed, 4 skipped. Evidence: ticket-09-git-graph-ux.md, ticket-09-node.log, and ticket-09-renderer.log under C:\\Users\\Marc\\.copilot\\session-state\\7b1ad234-17d4-44b8-bcc0-ae6cfd9313af\\files\\.\n\nNo temporary worktrees or cleanup pending. Dashboard and unrelated files were excluded; no push, PR, or dashboard advancement."
+        },
+        {
+          "stepId": "implement",
+          "nextStepId": "implement",
+          "confirmedAt": "2026-12-09T22:15:03.667Z",
+          "notes": "Ticket: .scratch/git-side-panel/issues/10-rebase-drop-and-reset.md\nStatus: resolved on git-side-panel. Implemented exactly ticket 10.\nLocal commits: d431b118c5a208ce404000b6f4426bda51f75e92 (implementation), 2bf57e81798655dcd5bfa771155838479dd72187 (review fixes), f35831b592a2eb16118be570652b9cfbe1e3b589 (resolution).\n\nAgreed: Follow pinned Git Graph 1.30.0’s merge-free Drop boundary. Validate against actual repository history rather than the filtered graph. Use the shared native History popup and Changes recovery; no embedded terminal, automatic stash, or clean. Interactive plans accept up to 100 linear commits and collect messages before execution. Standalone Drop has no 100-commit cap. The Workbench lease does not exclude external Git writers.\n\nVerification: Six authenticated real-Git regression tests and final desktop/side-tab action journeys passed. Full Node suite: 527 passed, 4 skipped. Type/configuration and whitespace checks passed. Reopen verification used a fresh server instance in the same process; signing configuration was not exercised. Review baseline: 2b131d7. See the ticket for upstream references, review findings, and evidence paths.\n\nReady frontier: 11, 12, 13, 17. No temporary worktrees or cleanup pending. Dashboard state and unrelated untracked files were left untouched. No push, PR, or dashboard advancement."
+        },
+        {
+          "stepId": "implement",
+          "nextStepId": "implement",
+          "confirmedAt": "2026-12-09T23:11:35.226Z",
+          "notes": "Ticket: .scratch/git-side-panel/issues/11-manage-stashes.md\nStatus: resolved on git-side-panel. Implemented exactly ticket 11.\nCommits: 501ac76c48b7ffe714834b424413caccf6b231ba (implementation), ca4f79a62c9f83b0f1c66b3d2c72020abbbbb41f (review fixes), b667e90c8b260e453231665fa0c1ddf278e48f4a (resolution).\n\nAgreed: Reuse the Git panel action flow and compact dialogs. Stash creation is in Changes; actions and inspection are in History. Pop and branch-from-stash apply the confirmed object ID and recheck the stash list before deletion. Conflicts appear in Changes without unsupported Continue or Abort controls. The Workbench lease does not exclude external Git writers; ordinal deletion has no atomic expected-entry check.\n\nVerification: Four authenticated real-Git cases and both Electron action journeys passed. Full Node suite: 531 passed, 4 skipped; type/configuration and whitespace checks passed. Renderer coverage verifies cancellation and failure feedback, not a full restart. Review baseline: 0f323d1. See the ticket for evidence paths and pinned Git Graph references.\n\nReady frontier: 12, 13, 17. No temporary Git worktrees created. Dashboard state and unrelated local files were excluded. No push, PR, or dashboard advancement."
+        },
+        {
+          "stepId": "implement",
+          "nextStepId": "implement",
+          "confirmedAt": "2026-12-10T09:28:30.629Z",
+          "notes": "Ticket: .scratch/git-side-panel/issues/12-discard-and-clean-changes.md\nBranch: git-side-panel\nStatus: resolved. Implementation `2ea8ff6`, review fixes `7d24b38`, control layout fix `42fbbdd`, resolution `f5201bf71775629e32d242af0098e447dd41c00e`.\n\nReused the shared action flow. Standards review findings on freshness and cancellation focus were addressed. Spec review findings on per-path effects, directory cleanup, scoped resets, and renderer coverage were addressed. Cleanup removes reviewed untracked directories only if empty afterward; already-empty directories are not targets. The Workbench lease does not exclude external Git writers.\n\nFinal focused authenticated real-Git tests and Git panel/History renderer journeys passed on desktop and side tab. Type/configuration and scoped whitespace checks passed. The full Node suite before final review refinements had 534 passes, 4 skips, 0 failures. Evidence paths are in the ticket.\n\nReady frontier: 13 (Push branches), 17 (Find, navigate and customize the graph). Tickets 14–16 remain blocked by dependencies. No temporary worktrees, push, PR, or dashboard advancement. Existing dashboard and unrelated scratch changes remain untouched."
         }
       ],
       "status": "awaiting-confirmation",
-      "messageId": "430de3b1-8fad-42c4-9841-ca83abbafd62",
+      "messageId": "69d3cb4c-84d4-4de4-b205-9563220b485c",
       "error": null,
       "targetBranch": "main",
       "workflowBranch": "git-side-panel",

@@ -61,8 +61,9 @@ async function observe(root, { alias, env }, ref) {
 export async function planPush(input, snapshot) {
     const { checkout: root, pushOptions } = snapshot;
     const { target, force = false, setUpstream = false } = input;
+    const withoutLease = force === 'without-lease';
     const source = snapshot.refs.find(ref => ref.name === target && !ref.symbolicTarget);
-    requireValue(source?.name.startsWith(heads) && !snapshot.activeOperation && typeof force === 'boolean'
+    requireValue(source?.name.startsWith(heads) && !snapshot.activeOperation && (typeof force === 'boolean' || withoutLease)
         && typeof setUpstream === 'boolean', 'Select a local branch and finish any active Git operation before pushing.');
     const upstream = pushOptions.upstreams.find(entry => entry.target === target);
     const choices = input.destinations === undefined
@@ -79,16 +80,20 @@ export async function planPush(input, snapshot) {
         const ref = heads + await branchName(root, choice.branch);
         const destination = fingerprint(await pushUrl(root, choice.remote));
         const tracking = pushOptions.upstreams.find(entry => entry.remote === choice.remote && entry.branch === choice.branch);
-        const expected = force ? snapshot.refs.find(entry =>
+        const expected = force === true ? snapshot.refs.find(entry =>
             entry.name === (tracking?.localRef ?? `refs/remotes/${choice.remote}/${choice.branch}`))?.oid ?? '' : undefined;
         destinations.push({ remote: choice.remote, ref, destination, expected });
     }
-    const confirmation = force ? `${root}\nForce-push ${target} (${source.oid})?\nWarning: This can replace remote history and remove others’ commits from the branch. Git checks the lease during the push; Workbench does not verify the remote tip beforehand.\n`
-        + destinations.map(({ remote, ref, expected }) => `${remote}: ${ref} (lease: ${expected || 'branch must not exist'})`).join('\n') : undefined;
-    return { push: { target, oid: source.oid, setUpstream, destinations }, confirmation };
+    const warning = withoutLease
+        ? 'Warning: This push runs without a lease. It can overwrite remote history and remove commits others pushed, even if the remote changed since your last fetch.'
+        : 'Warning: This can replace remote history and remove others’ commits from the branch. Git checks the lease during the push; Workbench does not verify the remote tip beforehand.';
+    const confirmation = force ? `${root}\nForce-push ${target} (${source.oid})?\n${warning}\n`
+        + destinations.map(({ remote, ref, expected }) => `${remote}: ${ref}`
+            + (withoutLease ? '' : ` (lease: ${expected || 'branch must not exist'})`)).join('\n') : undefined;
+    return { push: { target, oid: source.oid, setUpstream, withoutLease, destinations }, confirmation };
 }
 
-export async function executePush(root, { target, oid, setUpstream, destinations }, record) {
+export async function executePush(root, { target, oid, setUpstream, withoutLease, destinations }, record) {
     const results = [];
     for (const { remote, ref, destination, expected } of destinations) {
         const name = `${remote}/${ref.slice(heads.length)}`;
@@ -104,7 +109,7 @@ export async function executePush(root, { target, oid, setUpstream, destinations
             started = true;
             await runGit(root, ['push', '--porcelain', '--no-follow-tags',
                 '--recurse-submodules=no',
-                ...(expected !== undefined ? [`--force-with-lease=${ref}:${expected}`] : []),
+                ...(withoutLease ? ['--force'] : expected !== undefined ? [`--force-with-lease=${ref}:${expected}`] : []),
                 '--', route.alias, `${oid}:${ref}`], undefined, 120000, {
                 env: route.env,
                 onFailureOutput(output) {

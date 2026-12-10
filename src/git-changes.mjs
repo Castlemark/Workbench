@@ -80,7 +80,8 @@ export function installGitChanges(request, { onSelect, onComplete, onBusyChange,
             button.disabled = !available || busy || !snapshot.head?.oid || !files.some(eligible)
                 || files.some(conflicted) || Boolean(snapshot.activeOperation);
         }
-        const progress = submitting ?? (snapshot?.operation?.state === 'running' ? snapshot.operation : undefined);
+        const progress = submitting?.action === 'push' && !submitting.started ? undefined
+            : submitting ?? (snapshot?.operation?.state === 'running' ? snapshot.operation : undefined);
         for (const button of section.querySelectorAll('button')) {
             const action = button.dataset.gitAction;
             const active = Boolean(progress && action === progress.action && (
@@ -207,7 +208,13 @@ export function installGitChanges(request, { onSelect, onComplete, onBusyChange,
                 if (!isCurrent() || snapshot?.checkout !== checkout || snapshot.version !== version) return;
             }
             beforeExecute?.();
-            if (authorize) status.textContent = `${label}${input.target ? ` (${input.target})` : ''}: Starting…`;
+            if (action === 'push') {
+                status.textContent = '';
+                submitting.started = true;
+                updateActions();
+            } else if (authorize) {
+                status.textContent = `${label}${input.target ? ` (${input.target})` : ''}: Starting…`;
+            }
             executing = true;
             const operation = await request('repository/execute', {
                 preparation: prepared.id,
@@ -268,9 +275,10 @@ export function installGitChanges(request, { onSelect, onComplete, onBusyChange,
                 if (resetStatus || previous?.checkout !== snapshot.checkout
                     || ['id', 'action', 'state', 'message'].some(key => previous?.operation?.[key] !== operation?.[key])) {
                     const branch = branchActions[operation?.action];
-                    status.textContent = branch
+                    const quietPush = operation?.action === 'push' && ['running', 'succeeded'].includes(operation.state);
+                    status.textContent = quietPush ? '' : branch
                         ? `${branch}${operation.target ? ` (${operation.target})` : ''}: ${operation.state === 'running'
-                            ? `Running…${operation.action === 'push' && operation.message ? ` ${operation.message}` : ''}`
+                            ? 'Running…'
                             : `${operation.state}. ${operation.message ?? (operation.state === 'succeeded' ? 'Completed.' : 'Check Git status before retrying.')}`}`
                         : operation && ['failed', 'uncertain'].includes(operation.state)
                         ? `${operation.action}: ${operation.state}. ${operation.message ?? 'Check Git status before retrying.'}` : '';

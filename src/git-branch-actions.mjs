@@ -205,18 +205,30 @@ export function installBranchActions({ runAction, previewRebase, canAct, hasComm
         field('force-field').hidden = !existing;
     }
 
+    function updatePushUpstream() {
+        const target = active.target;
+        const hasUpstream = snapshot.pushOptions.upstreams.some(entry => entry.target === target)
+            || snapshot.refs.some(ref => ref.name === target && ref.upstream);
+        const hidden = hasUpstream || field('push-destinations').querySelectorAll('input[type="checkbox"]:checked').length !== 1;
+        field('push-upstream-field').hidden = hidden;
+        if (hidden) field('push-upstream').checked = false;
+    }
+
     function renderPushDestinations(target) {
         const upstream = snapshot.pushOptions.upstreams.find(entry => entry.target === target);
         field('push-upstream').checked = false;
         field('push-force').checked = false;
         field('push-destinations').replaceChildren(...snapshot.pushOptions.remotes.map(remote => {
             const row = document.createElement('div');
+            row.className = 'git-action-field';
             const label = document.createElement('label');
             const choice = document.createElement('input');
             choice.type = 'checkbox';
             choice.value = remote;
             choice.checked = remote === upstream?.remote;
-            label.append(choice, ` ${remote}`);
+            const remoteName = document.createElement('span');
+            remoteName.textContent = remote;
+            label.append(choice, remoteName);
             const branch = document.createElement('input');
             branch.type = 'text';
             branch.value = choice.checked ? upstream.branch : target.slice('refs/heads/'.length);
@@ -225,6 +237,7 @@ export function installBranchActions({ runAction, previewRebase, canAct, hasComm
             row.append(label, branch);
             return row;
         }));
+        updatePushUpstream();
     }
 
     function openAction(row, action) {
@@ -281,6 +294,10 @@ export function installBranchActions({ runAction, previewRebase, canAct, hasComm
         field('plan').replaceChildren();
         updateIntegrationOptions();
         message.hidden = confirm.hidden = true;
+        field('warning').hidden = true;
+        dialog.setAttribute('aria-describedby', 'git-branch-target');
+        field('push-without-lease').hidden = action.action !== 'push';
+        confirm.textContent = 'Confirm';
         submit.hidden = false;
         submit.disabled = false;
         submit.textContent = pendingAction(action.action) ? 'Review changes'
@@ -374,7 +391,7 @@ export function installBranchActions({ runAction, previewRebase, canAct, hasComm
             || active?.recovery === 'continue' && snapshot.activeOperation === 'merge');
     }
 
-    function execute(opened) {
+    function execute(opened, withoutLease = false) {
         if (!valid(opened)) { closeDialog(); return; }
         const { action, target, nameLabel } = opened;
         let cancelled = false;
@@ -385,7 +402,8 @@ export function installBranchActions({ runAction, previewRebase, canAct, hasComm
                     const [choice, branch] = row.querySelectorAll('input');
                     return choice.checked ? [{ remote: choice.value, branch: branch.value.trim() }] : [];
                 }),
-                setUpstream: field('push-upstream').checked, force: field('push-force').checked
+                setUpstream: !field('push-upstream-field').hidden && field('push-upstream').checked,
+                force: withoutLease ? 'without-lease' : field('push-force').checked
             }),
             ...(opened.paths && { paths: opened.paths }),
             ...(action === 'clean-untracked' && !opened.paths && { includeDirectories: field('clean-directories').checked }),
@@ -410,6 +428,7 @@ export function installBranchActions({ runAction, previewRebase, canAct, hasComm
             ...(action === 'create-branch' && checkout.checked && { checkout: true }),
             ...((opened.forceLabel || action === 'create-branch') && force.checked && { force: true }) };
         field('controls').hidden = submit.hidden = true;
+        field('push-without-lease').hidden = true;
         message.hidden = false;
         message.textContent = 'Preparing Git action…';
         if (dialog.open) field('cancel').focus();
@@ -419,9 +438,19 @@ export function installBranchActions({ runAction, previewRebase, canAct, hasComm
                 if (!valid(opened) || prepared.action !== action || prepared.target !== target) {
                     throw new Error('The prepared action does not match a current graph target.');
                 }
+                if (withoutLease && !prepared.confirmation) {
+                    throw new Error('Force push without a lease requires confirmation.');
+                }
                 // Reset and stash dialogs show the consequences before the user submits.
                 if (action === 'reset-history' || action.startsWith('stash-') || prepared.confirmation === undefined) return true;
                 message.textContent = prepared.confirmation;
+                if (withoutLease) {
+                    field('warning').hidden = false;
+                    field('heading').textContent = 'Force Push Without Lease';
+                    field('target').hidden = true;
+                    dialog.setAttribute('aria-describedby', 'git-branch-confirmation');
+                    confirm.textContent = 'Force Push Without Lease';
+                }
                 confirm.hidden = false;
                 const accepted = await new Promise(resolve => { awaiting = resolve; });
                 cancelled = !accepted;
@@ -484,7 +513,13 @@ export function installBranchActions({ runAction, previewRebase, canAct, hasComm
         event.preventDefault();
         if (active && !submit.hidden && !submit.disabled && canAct(active.recovery)) execute(active);
     });
+    field('push-without-lease').addEventListener('click', () => {
+        if (active?.action === 'push' && !field('push-without-lease').hidden && canAct()) execute(active, true);
+    });
     name.addEventListener('input', updateName);
+    field('push-destinations').addEventListener('change', event => {
+        if (active?.action === 'push' && event.target.matches('input[type="checkbox"]')) updatePushUpstream();
+    });
     field('mode').addEventListener('change', updateIntegrationOptions);
     field('reset-mode').addEventListener('change', updateResetMode);
     field('interactive').addEventListener('change', () => { if (active?.action === 'rebase') void toggleInteractive(); });

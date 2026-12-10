@@ -7,13 +7,14 @@ export async function runBranchManagement(desktopWindow) {
     const older = 'b'.repeat(40);
     const remote = 'refs/remotes/origin/topic';
     const local = 'refs/heads/topic';
+    const untracked = 'refs/heads/no-upstream';
     const confirmation = 'Delete topic from origin?';
     try {
         const stash = { name: 'stash@{0}', oid: 'c'.repeat(40), subject: 'Saved changes' };
         fixture.historyCommits = [{ id: stash.oid, parents: [head], subject: stash.subject },
             { id: head, parents: [older], subject: 'Current' },
             { id: older, parents: [], subject: 'Older commit' }];
-        const refs = [{ name: 'refs/heads/main', oid: head },
+        const refs = [{ name: 'refs/heads/main', oid: head }, { name: untracked, oid: older },
             { name: local, oid: older, upstream: remote, upstreamRemote: 'origin' }, { name: remote, oid: older }];
         fixture.response = { ...fixture.response, head: { kind: 'branch', branch: 'main', oid: head }, refs, stashes: [stash] };
         await fixture.openPanel();
@@ -23,7 +24,22 @@ export async function runBranchManagement(desktopWindow) {
         await fixture.evaluate(`document.querySelector('#git-refresh').click()`);
         await fixture.until(`!document.querySelector('#git-push').disabled`);
         fixture.preparedResponse = { confirmation: 'Force-push main to origin and backup?' };
-        await fixture.evaluate(`document.querySelector('#git-push').click();
+        await fixture.evaluate(`document.querySelector('#git-push').click()`);
+        assert.ok(await fixture.evaluate(`(() => {
+            const group = document.querySelector('#git-branch-push');
+            const row = group.querySelector('#git-branch-push-destinations > div');
+            const remote = row.querySelector('input[type="checkbox"]').getBoundingClientRect();
+            const branch = row.querySelector('input[type="text"]').getBoundingClientRect();
+            const option = group.querySelector('#git-branch-push-force');
+            const bounds = option.getBoundingClientRect();
+            return getComputedStyle(group).borderTopWidth === '0px'
+                && getComputedStyle(option).appearance === 'none'
+                && Math.abs(remote.top + remote.height / 2 - branch.top - branch.height / 2) < 1
+                && Math.abs(bounds.left - branch.left) < 1;
+        })()`), 'Push uses borderless, aligned fields and shared Git action checkboxes');
+        assert.equal(await fixture.evaluate(`document.querySelector('#git-branch-push-upstream').closest('label').getClientRects().length`), 0,
+            'An existing upstream cannot be replaced from the Push dialog');
+        await fixture.evaluate(`
             const choices = [...document.querySelectorAll('#git-branch-push-destinations input[type="checkbox"]')];
             if (!choices[0].checked || choices[1].checked) throw new Error('Expected only the upstream selected');
             choices[1].click();
@@ -37,17 +53,56 @@ export async function runBranchManagement(desktopWindow) {
         await fixture.evaluate(`document.querySelector('#git-branch-cancel').click()`);
         await fixture.until(`document.activeElement.id === 'git-push'`);
         assert.equal(fixture.executedAction, undefined);
+        fixture.preparedResponse = { confirmation: 'Force push without a lease can overwrite remote history on origin/main.' };
+        await fixture.evaluate(`document.querySelector('#git-push').click();
+            document.querySelector('#git-branch-push-without-lease').click();`);
+        await fixture.until(`!document.querySelector('#git-branch-confirm').hidden`);
+        assert.equal(fixture.preparedAction.force, 'without-lease');
+        assert.equal(fixture.executedAction, undefined);
+        assert.match(await fixture.evaluate(`document.querySelector('#git-branch-confirmation').textContent`), /overwrite remote history/);
+        assert.equal(await fixture.evaluate(`document.querySelector('#git-branch-confirm').textContent`), 'Force Push Without Lease');
+        assert.ok(await fixture.evaluate(`(() => {
+            const warning = document.querySelector('#git-branch-warning');
+            const icon = warning.querySelector('svg');
+            return warning.textContent.includes('DESTRUCTIVE ACTION') && icon.getBoundingClientRect().width > 0;
+        })()`), 'Unrestricted force confirmation shows a destructive warning with an icon');
+        assert.ok(await fixture.evaluate(`(() => {
+            const size = selector => getComputedStyle(document.querySelector(selector)).fontSize;
+            const details = size('#git-branch-confirmation');
+            return details === size('#git-branch-confirm') && details === size('#git-branch-cancel');
+        })()`), 'Force push warning details match both button label sizes');
+        await fixture.evaluate(`document.querySelector('#git-branch-cancel').click()`);
+        await fixture.until(`document.activeElement.id === 'git-push'`);
+        assert.equal(fixture.executedAction, undefined);
+        fixture.preparedResponse = { confirmation: 'Force-push main to origin with a lease?' };
         await fixture.evaluate(`document.querySelector('#git-push').click();
             document.querySelector('#git-branch-push-force').click();
             document.querySelector('#git-branch-submit').click();`);
         await fixture.until(`!document.querySelector('#git-branch-confirm').hidden`);
+        assert.equal(await fixture.evaluate(`document.querySelector('#git-branch-warning').getClientRects().length`), 0);
+        assert.equal(await fixture.evaluate(`document.querySelector('#git-push').hasAttribute('aria-busy')`), false);
         await fixture.evaluate(`document.querySelector('#git-branch-confirm').click()`);
-        await fixture.until(`document.querySelector('#git-operation-status').textContent.includes('Running')`);
-        assert.equal(fixture.executedAction.confirmation, fixture.preparedResponse.confirmation);
+        await fixture.until(`document.querySelector('#git-push').getAttribute('aria-busy') === 'true'
+            && document.querySelector('#git-refresh').disabled === false`);
         await fixture.evaluate(`document.querySelector('#git-close').click(); document.querySelector('#project-branch').click()`);
         await fixture.until(`document.querySelector('#git-push').getAttribute('aria-busy') === 'true'`);
+        assert.equal(fixture.executedAction.confirmation, fixture.preparedResponse.confirmation);
+        assert.deepEqual(await fixture.evaluate(`(() => {
+            const icon = document.querySelector('#git-push svg');
+            const label = document.querySelector('#git-operation-status');
+            const preference = document.documentElement.dataset.motionPreference;
+            const expected = matchMedia('(prefers-reduced-motion: reduce)').matches ? 'none' : 'git-push-progress';
+            delete document.documentElement.dataset.motionPreference;
+            const animated = getComputedStyle(icon).animationName === expected;
+            document.documentElement.dataset.motionPreference = 'reduce';
+            const reduced = getComputedStyle(icon).animationName === 'none';
+            if (preference === undefined) delete document.documentElement.dataset.motionPreference;
+            else document.documentElement.dataset.motionPreference = preference;
+            return [animated, reduced, label.textContent];
+        })()`), [true, true, '']);
         fixture.completeAction();
-        await fixture.until(`document.querySelector('#git-operation-status').textContent.includes('succeeded')`);
+        await fixture.until(`!document.querySelector('#git-push').disabled`);
+        assert.equal(await fixture.evaluate(`document.querySelector('#git-operation-status').textContent`), '');
         fixture.executedAction = undefined;
         fixture.preparedAction = undefined;
         fixture.preparedResponse = undefined;
@@ -58,6 +113,24 @@ export async function runBranchManagement(desktopWindow) {
         const menuOpen = `document.querySelector('#git-branch-menu')?.matches(':popover-open')`;
         const openContext = selector => fixture.evaluate(`document.querySelector(${JSON.stringify(selector)})
             .dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 240, clientY: 180 }))`);
+        await fixture.until(`document.querySelector('[data-git-ref="${untracked}"]')`);
+        await openContext(`[data-git-ref="${untracked}"]`);
+        assert.deepEqual(await fixture.evaluate(`(() => {
+            document.querySelector('[data-branch-action="push"]').click();
+            const [first, second] = document.querySelectorAll('#git-branch-push-destinations input[type="checkbox"]');
+            const upstream = document.querySelector('#git-branch-push-upstream');
+            const visible = () => upstream.closest('label').getClientRects().length > 0;
+            const states = [visible()];
+            first.click();
+            states.push(visible());
+            upstream.click();
+            second.click();
+            states.push(visible());
+            first.click();
+            states.push(visible(), upstream.checked);
+            return states;
+        })()`), [false, true, false, true, false], 'Upstream setup requires exactly one selected remote');
+        await fixture.evaluate(`document.querySelector('#git-branch-cancel').click()`);
         await fixture.until(`document.querySelector('[data-git-stash]')`);
         await openContext('[data-git-stash]');
         await fixture.evaluate(`document.querySelector('[data-branch-action="stash-drop"]').click()`);

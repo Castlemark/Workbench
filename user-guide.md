@@ -228,13 +228,19 @@ any of these actions.
 **Push** in Changes publishes the current branch; right-click a local branch
 badge in History to push that branch instead. The dialog selects its upstream
 when configured, or lets you choose remotes and destination branch names.
-To set an upstream, select just one destination. Commit never pushes.
+**Set as upstream** appears only when the branch has no upstream and you select
+exactly one destination. Pushing elsewhere doesn't change an existing upstream.
+Commit never pushes.
 Workbench uses only the first configured push URL for each selected remote.
 Normal pushes refuse diverged history. **Force with lease** warns that it can
 replace remote history. Git checks the saved tracking tip during the push;
-Workbench does not query the remote tip beforehand. Workbench reports each
-remote separately; after an uncertain result, inspect those destinations
-before retrying.
+Workbench does not query the remote tip beforehand. The Push arrow animates
+while a push runs, or stays highlighted with reduced motion. Successful pushes
+leave no status message. Failures and uncertain outcomes still show destination
+details; inspect those destinations before retrying.
+**Force Push…** is a separate option that skips the lease. The confirmation
+lists the destination branches and warns that the push can overwrite commits
+others pushed. Prefer **Force with lease** when rewriting branch history.
 
 If Git stops with conflicts, **Changes** lists the affected files. Resolve them
 outside Workbench, stage the files, then choose **Continue**. **Abort** and,

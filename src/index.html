@@ -153,16 +153,22 @@
     </main>
     <div id="git-branch-menu" popover="auto" role="group" aria-label="Git graph actions"></div>
     <dialog id="git-branch-dialog" class="neutral-dialog surface-reveal" closedby="any" aria-labelledby="git-branch-heading" aria-describedby="git-branch-target">
+        <p id="git-branch-warning" class="eyebrow" hidden>
+            <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+                <path d="M7.1 2.6a1 1 0 0 1 1.8 0l5.7 10A1 1 0 0 1 13.7 14H2.3a1 1 0 0 1-.9-1.4zM8 6v3m0 2.5h.01"/>
+            </svg>
+            DESTRUCTIVE ACTION
+        </p>
         <div class="dialog-header"><h2 id="git-branch-heading"></h2></div>
         <p id="git-branch-target"></p>
         <p id="git-branch-confirmation" role="status" hidden></p>
         <form id="git-branch-form">
             <div id="git-branch-controls">
                 <fieldset id="git-branch-push" hidden>
-                    <legend>Push destinations</legend>
+                    <legend class="visually-hidden">Push destinations</legend>
                     <div id="git-branch-push-destinations"></div>
-                    <label><input id="git-branch-push-upstream" type="checkbox"> Set as upstream (one destination)</label>
-                    <label><input id="git-branch-push-force" type="checkbox"> Force with lease</label>
+                    <label id="git-branch-push-upstream-field" class="git-action-field" hidden><span>Set as upstream</span><input id="git-branch-push-upstream" type="checkbox"></label>
+                    <label class="git-action-field"><span>Force with lease</span><input id="git-branch-push-force" type="checkbox"></label>
                 </fieldset>
                 <label id="git-branch-clean-field" class="git-action-field" hidden><span>Include untracked directories</span>
                     <input id="git-branch-clean-directories" type="checkbox">
@@ -214,6 +220,7 @@
             </div>
             <div class="dialog-actions git-branch-actions">
                 <button id="git-branch-submit" class="primary" type="submit">Continue</button>
+                <button id="git-branch-push-without-lease" class="quiet" type="button" hidden>Force Push…</button>
                 <button id="git-branch-confirm" type="button" class="danger" aria-describedby="git-branch-confirmation" hidden>Confirm</button>
                 <button id="git-branch-cancel" class="quiet" type="button">Cancel</button>
             </div>
