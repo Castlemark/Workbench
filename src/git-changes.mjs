@@ -42,7 +42,6 @@ export function installGitChanges(request, { onSelect, onComplete, onBusyChange,
     const heading = document.querySelector('#git-heading');
     const message = document.querySelector('#git-message');
     const commit = document.querySelector('#git-commit');
-    const status = document.querySelector('#git-operation-status');
     const errorDialog = document.querySelector('#git-error-dialog');
     const errorTitle = document.querySelector('#git-error-title');
     const errorMessage = document.querySelector('#git-error-message');
@@ -51,7 +50,6 @@ export function installGitChanges(request, { onSelect, onComplete, onBusyChange,
     document.addEventListener('workbench:navigate', closeError);
     const shownErrors = new Map();
     function showError(title, text) {
-        status.textContent = '';
         errorTitle.textContent = title;
         errorMessage.textContent = text;
         if (!errorDialog.open) errorDialog.showModal();
@@ -232,16 +230,9 @@ export function installGitChanges(request, { onSelect, onComplete, onBusyChange,
                 if (!isCurrent() || snapshot?.checkout !== checkout || snapshot.version !== version) return;
             }
             beforeExecute?.();
-            if (action === 'push') {
-                status.textContent = '';
+            if (action === 'push' || authorize) {
                 submitting.started = true;
                 updateActions();
-            } else if (authorize) {
-                status.textContent = `${label}${input.target ? ` (${input.target})` : ''}: Starting…`;
-                submitting.started = true;
-                updateActions();
-            } else if (action === 'remote-fetch') {
-                status.textContent = '';
             }
             executing = true;
             const operation = await request('repository/execute', {
@@ -283,7 +274,7 @@ export function installGitChanges(request, { onSelect, onComplete, onBusyChange,
         get fetching() { return submitting?.action === 'remote-fetch'; },
         closeError,
         runAction,
-        update(next, { loading = false, resetStatus = false, reportOutcome = false } = {}) {
+        update(next, { loading = false, reportOutcome = false } = {}) {
             const previous = snapshot;
             snapshot = next;
             if (previous?.checkout !== next?.checkout) closeError();
@@ -303,21 +294,13 @@ export function installGitChanges(request, { onSelect, onComplete, onBusyChange,
                     renderRows();
                 }
                 const operation = snapshot.operation;
-                const operationError = operation?.state === 'failed' || operation?.state === 'uncertain';
-                const branch = branchActions[operation?.action];
-                const actionLabel = branch ?? (operation?.action === 'commit' ? 'Commit' : operation?.action);
-                const target = operation?.target ? ` (${operation.target})` : '';
-                if (reportOutcome && operationError && shownErrors.get(snapshot.checkout) !== operation.id) {
+                if (reportOutcome && (operation?.state === 'failed' || operation?.state === 'uncertain')
+                    && shownErrors.get(snapshot.checkout) !== operation.id) {
+                    const actionLabel = branchActions[operation.action] ?? (operation.action === 'commit' ? 'Commit' : operation.action);
+                    const target = operation.target ? ` (${operation.target})` : '';
                     shownErrors.set(snapshot.checkout, operation.id);
                     showError(`${actionLabel}${target}: ${operation.state === 'failed' ? 'failed' : 'outcome uncertain'}`,
                         operation.message ?? 'Check Git status before retrying.');
-                }
-                if (resetStatus || previous?.checkout !== snapshot.checkout
-                    || ['id', 'action', 'state', 'message'].some(key => previous?.operation?.[key] !== operation?.[key])) {
-                    const quietOperation = ['push', 'remote-fetch'].includes(operation?.action);
-                    status.textContent = operationError || quietOperation || !branch ? ''
-                        : `${branch}${target}: ${operation.state === 'running' ? operation.message ?? 'Running…'
-                            : `${operation.state}. ${operation.message ?? 'Completed.'}`}`;
                 }
                 if (operation?.id === submittedCommit?.id && operation?.state === 'succeeded') {
                     if (message.value === submittedCommit.message) message.value = '';

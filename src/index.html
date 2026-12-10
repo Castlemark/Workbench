@@ -50,7 +50,6 @@
             </div>
             <div id="git-scroll" role="region" aria-label="Repository controls">
                 <section id="git-changes" aria-label="Pending changes" hidden>
-                    <p id="git-operation-status" role="status"></p>
                     <div id="git-recovery" hidden>
                         <p id="git-recovery-status"></p>
                         <button type="button" class="quiet" data-recovery="continue">Continue</button>
@@ -177,9 +176,6 @@
                     <label id="git-branch-push-upstream-field" class="git-action-field" hidden><span>Set as upstream</span><input id="git-branch-push-upstream" type="checkbox"></label>
                     <label id="git-branch-push-force-field" class="git-action-field"><span>Force with lease</span><input id="git-branch-push-force" type="checkbox"></label>
                 </fieldset>
-                <label id="git-branch-tag-message-field" class="git-action-field" hidden><span>Annotation (leave blank for a lightweight tag)</span>
-                    <textarea id="git-branch-tag-message" maxlength="12000" rows="3"></textarea>
-                </label>
                 <fieldset id="git-branch-stash" hidden>
                     <legend class="visually-hidden">Stash options</legend>
                     <label id="git-branch-stash-message-field" class="git-action-field"><span>Message</span>
@@ -191,6 +187,19 @@
                 <label id="git-branch-name-field"><span id="git-branch-name-label">Branch name</span>
                     <input id="git-branch-name" type="text" spellcheck="false" autocomplete="off">
                 </label>
+                <fieldset id="git-branch-tag-options" hidden>
+                    <legend class="visually-hidden">Tag options</legend>
+                    <label class="git-action-field"><span>Type:</span>
+                        <select id="git-branch-tag-type"><option value="annotated">Annotated</option><option value="lightweight">Lightweight</option></select>
+                    </label>
+                    <label id="git-branch-tag-message-field" class="git-action-field"><span>Message:</span>
+                        <input id="git-branch-tag-message" type="text" maxlength="12000" placeholder="Optional">
+                    </label>
+                    <label class="git-action-field"><span>Push to remote:</span><input id="git-branch-tag-push" type="checkbox"></label>
+                    <label id="git-branch-tag-remote-field" class="git-action-field" hidden><span>Remote:</span>
+                        <select id="git-branch-tag-remote"></select>
+                    </label>
+                </fieldset>
                 <label id="git-branch-checkout-field" class="git-action-field"><span>Check out:</span><input id="git-branch-checkout-after" type="checkbox"></label>
                 <label id="git-branch-force-field"><input id="git-branch-force" type="checkbox"> <span id="git-branch-force-label"></span></label>
                 <fieldset id="git-branch-rewrite" hidden>

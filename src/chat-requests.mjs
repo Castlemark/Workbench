@@ -2,6 +2,7 @@ import { animateBlockSize, measureBlockSize } from './motion.mjs';
 
 export function createPendingRequests(reveal, list, { getView, isLoading, afterSwitch }) {
     let resize;
+    let slide;
     const make = tag => document.createElement(tag);
     const pager = make('div');
     pager.className = 'chat-request-pager';
@@ -87,6 +88,20 @@ export function createPendingRequests(reveal, list, { getView, isLoading, afterS
         }
         if (card && replacing) fitPermissionActions();
         if (replacing) resize = animateBlockSize(reveal, from);
+        const nextSlide = reveal.getAnimations().find(animation => animation.transitionProperty === 'grid-template-rows');
+        if (slide !== nextSlide) {
+            slide = nextSlide;
+            reveal.toggleAttribute('data-sliding', Boolean(slide));
+            if (nextSlide) {
+                const settle = () => {
+                    if (slide !== nextSlide) return;
+                    slide = undefined;
+                    reveal.removeAttribute('data-sliding');
+                    if (!reveal.inert) fitPermissionActions();
+                };
+                void nextSlide.finished.then(settle, settle);
+            }
+        }
     }
 
     function select(offset) {

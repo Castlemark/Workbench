@@ -182,8 +182,6 @@
 .git-column-resize { display: none; }
 #dashboard:not([data-git-expanded]) #git-panel[data-git-browse] :is(#git-changes, #git-history-group) { display: none; }
 .git-changes-heading .symbol-icon::before, .git-changes-heading .symbol-icon:not(.symbol-minus)::after { width: 8px; }
-#git-operation-status { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; margin-block: .5em; }
-#git-operation-status:empty { display: none; }
 #git-error-dialog { --dialog-width: 480px; max-block-size: calc(100dvh - 24px); overflow: auto; }
 #git-error-title { margin: 0; font-size: 16px; font-weight: 400; text-align: center; }
 #git-error-message { white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -252,6 +250,12 @@
 #git-branch-dialog[data-action="rebase"]:has(#git-branch-interactive:checked) #git-branch-rewrite { inline-size: 100%; }
 #git-branch-dialog[data-action="create-branch"] #git-branch-controls > #git-branch-name-field:not([hidden]) { margin-block-start: var(--branch-dialog-spacing); }
 #git-branch-dialog[data-action="create-branch"] #git-branch-name { inline-size: 100%; margin: 0; }
+#git-branch-dialog[data-action="create-tag"] {
+    --git-action-label-width: min(8em, 40%);
+    #git-branch-controls { margin-block-start: var(--branch-dialog-spacing); }
+    #git-branch-tag-options { margin: 0; padding: 0; border: 0; min-inline-size: 0; }
+    #git-branch-tag-options input[type="text"], #git-branch-name { inline-size: 100%; margin: 0; }
+}
 #git-branch-dialog .git-action-field input[type="checkbox"] {
     appearance: none; display: grid; place-items: center; justify-self: start;
     inline-size: 24px; block-size: 24px; margin: 0; padding: 0;
@@ -416,9 +420,11 @@
     color: var(--canvas);
 }
 .git-history-ref-icon svg { width: 14px; height: 14px; }
-.git-history-ref[data-git-stash] svg { fill: none; stroke: currentColor; stroke-width: 1.5; }
+.git-history-ref-tag .git-history-ref-icon { background: light-dark(oklch(53% .15 245), oklch(71% .15 245)); }
+.git-history-ref:is([data-git-stash], .git-history-ref-tag) svg { fill: none; stroke: currentColor; stroke-width: 1.5; }
+.git-history-ref-tag svg { stroke-linejoin: round; }
 @media (forced-colors: active) {
-    .git-history-ref-icon { background: CanvasText; color: Canvas; }
+    .git-history-ref-icon, .git-history-ref-tag .git-history-ref-icon { background: CanvasText; color: Canvas; }
     .git-history-head-marker { color: CanvasText; }
 }
 .git-history-subject { overflow: hidden; text-overflow: ellipsis; }

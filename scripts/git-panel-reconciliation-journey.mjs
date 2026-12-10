@@ -51,7 +51,7 @@ export async function runChangesReconciliation(desktopWindow) {
         await fixture.evaluate(`document.querySelector('#git-error-close').click()`);
         await fixture.evaluate(`document.querySelector('#git-refresh').click()`);
         await fixture.until(`!document.querySelector('#git-panel').hasAttribute('aria-busy')
-            && document.querySelector('#git-operation-status').textContent === ''`);
+            && !document.querySelector('#git-error-dialog').open`);
 
         const preparing = Promise.withResolvers();
         preparation = Promise.withResolvers();

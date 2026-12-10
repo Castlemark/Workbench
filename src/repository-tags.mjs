@@ -4,7 +4,7 @@ import { planTagPush } from './repository-push.mjs';
 
 const tags = 'refs/tags/';
 export const tagFields = {
-    'create-tag': ['target', 'name', 'message'],
+    'create-tag': ['target', 'name', 'type', 'message', 'remote'],
     'delete-tag': ['target'],
     'push-tag': ['target', 'remotes', 'force'],
     'delete-remote-tag': ['target', 'remotes']
@@ -14,15 +14,24 @@ export async function planTag(input, { checkout, refs, activeOperation, pushOpti
     requireValue(!activeOperation, 'Finish the active Git operation before managing tags.');
     if (input.action === 'create-tag') {
         const target = revisionId(input.target);
-        const { name, message } = input;
+        const { name, message, type = message === undefined ? 'lightweight' : 'annotated', remote } = input;
         requireValue(typeof name === 'string' && name.length <= 255 && name.length > 0
             && !name.startsWith('-') && !name.includes('\0'), 'Enter a valid tag name.');
         await runGit(checkout, ['check-ref-format', tags + name]).catch(() => requireValue(false, 'Enter a valid tag name.'));
-        requireValue(message === undefined || typeof message === 'string' && message.trim()
-            && message.length <= 12000 && !message.includes('\0'), 'Enter a nonempty annotation of at most 12,000 characters.');
+        requireValue(['lightweight', 'annotated'].includes(type)
+            && (message === undefined || type === 'annotated' && typeof message === 'string'
+                && message.length <= 12000 && !message.includes('\0')), 'Choose a tag type and an optional annotation of at most 12,000 characters.');
         requireValue((await runGit(checkout, ['cat-file', '-t', target])).trim() === 'commit', 'Select a commit.');
-        return { args: ['tag', ...(message === undefined ? ['--no-sign'] : ['-a', '-m', message]), '--', name, target] };
+        const ref = tags + name;
+        requireValue(!refs.some(entry => entry.name === ref), 'A tag with this name already exists.');
+        requireValue(remote === undefined || pushOptions.remotes.includes(remote), 'Select a configured remote.');
+        const destinations = remote === undefined ? undefined : await planTagPush(checkout, ref, [remote], false, false);
+        return {
+            args: ['tag', ...(type === 'lightweight' ? ['--no-sign'] : ['-a', '-m', message ?? '']), '--', name, target],
+            ...(destinations && { pushCreatedTag: { ref, commit: target, type, destinations } })
+        };
     }
+
     const ref = refs.find(ref => ref.name === input.target && ref.name.startsWith(tags) && !ref.symbolicTarget);
     requireValue(ref, 'Select a current tag.');
     const oid = ref.oid;
@@ -40,4 +49,14 @@ export async function planTag(input, { checkout, refs, activeOperation, pushOpti
     }
     return { args: ['update-ref', '--no-deref', '-d', ref.name, oid],
         confirmation: `${checkout}\nDelete local tag ${ref.name} (${oid})? This does not delete remote tags.` };
+}
+
+export async function readCreatedTag(checkout, { ref, commit, type }) {
+    const oid = (await runGit(checkout, ['rev-parse', '--verify', ref])).trim();
+    const matches = type === 'lightweight' ? oid === commit
+        : (await runGit(checkout, ['cat-file', '-t', oid])).trim() === 'tag'
+            && (await runGit(checkout, ['rev-parse', '--verify', `${oid}^{commit}`])).trim() === commit;
+    requireValue(matches && (await runGit(checkout, ['rev-parse', '--verify', ref])).trim() === oid,
+        'The local tag changed before it could be pushed.');
+    return oid;
 }

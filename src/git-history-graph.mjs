@@ -223,31 +223,29 @@ export function mountGraph(container, { detail, onSelect = () => {}, onSelectWor
                 const badge = document.createElement('span');
                 badge.className = 'git-history-ref';
                 if (ref.stash) badge.dataset.gitStash = ref.stash;
-                if (ref.stash) {
+                if (ref.stash || ref.branch || ref.tag) {
                     const icon = document.createElement('span');
                     icon.className = 'git-history-ref-icon';
                     icon.setAttribute('aria-hidden', 'true');
-                    const tray = document.createElementNS(namespace, 'svg');
-                    tray.setAttribute('viewBox', '0 0 16 16');
-                    const path = document.createElementNS(namespace, 'path');
-                    path.setAttribute('d', 'M2 5h12v7H2z M2 8h4l1 2h2l1-2h4');
-                    tray.append(path);
-                    icon.append(tray);
-                    badge.append(icon);
-                } else if (ref.branch) {
-                    badge.classList.add('git-history-ref-branch');
-                    if (ref.current) badge.classList.add('git-history-ref-current');
-                    const icon = document.createElement('span');
-                    icon.className = 'git-history-ref-icon';
-                    icon.setAttribute('aria-hidden', 'true');
-                    const branch = document.createElementNS(namespace, 'svg');
-                    branch.classList.add('git-branch-icon');
-                    branch.setAttribute('viewBox', '0 0 16 16');
-                    branch.setAttribute('focusable', 'false');
-                    const use = document.createElementNS(namespace, 'use');
-                    use.setAttribute('href', '#git-branch-icon');
-                    branch.append(use);
-                    icon.append(branch);
+                    const glyph = document.createElementNS(namespace, 'svg');
+                    glyph.setAttribute('viewBox', '0 0 16 16');
+                    glyph.setAttribute('focusable', 'false');
+                    if (ref.branch) {
+                        badge.classList.add('git-history-ref-branch');
+                        if (ref.current) badge.classList.add('git-history-ref-current');
+                        glyph.classList.add('git-branch-icon');
+                        const use = document.createElementNS(namespace, 'use');
+                        use.setAttribute('href', '#git-branch-icon');
+                        glyph.append(use);
+                    } else {
+                        if (ref.tag) badge.classList.add('git-history-ref-tag');
+                        const path = document.createElementNS(namespace, 'path');
+                        path.setAttribute('d', ref.tag
+                            ? 'M2.5 2.5h5l6 6-5 5-6-6z M5 4.5a.5.5 0 1 0 0 1 .5.5 0 1 0 0-1z'
+                            : 'M2 5h12v7H2z M2 8h4l1 2h2l1-2h4');
+                        glyph.append(path);
+                    }
+                    icon.append(glyph);
                     badge.append(icon);
                 }
                 if (ref.actionRef) badge.dataset.gitRef = ref.actionRef;
@@ -384,16 +382,17 @@ export function mountGraph(container, { detail, onSelect = () => {}, onSelectWor
             if (ref.name === 'refs/stash' || groupedRemotes.has(ref.name)) continue;
             const label = ref.name.replace(/^refs\/(heads|remotes|tags)\//, '$1/');
             const branch = /^refs\/(heads|remotes)\//.test(ref.name);
+            const tag = ref.name.startsWith('refs/tags/');
             const current = Boolean(head?.branch && ref.oid === head.oid
                 && ref.name === `refs/heads/${head.branch}`);
-            const display = branch ? ref.name.replace(/^refs\/(heads|remotes)\//, '') : label;
+            const display = branch || tag ? ref.name.replace(/^refs\/(heads|remotes|tags)\//, '') : label;
             const combined = ref.name.startsWith('refs/heads/') && groupedRemotes.has(ref.upstream)
                 && refsByName.get(ref.upstream)?.oid === ref.oid;
             const remoteName = combined ? ref.upstream.slice('refs/remotes/'.length) : '';
             const remote = combined ? remoteName === `${ref.upstreamRemote}/${display}` ? ref.upstreamRemote : remoteName : undefined;
             const accessible = `${label}${combined ? `, remotes/${remoteName}` : ''}${current ? `, HEAD: ${head.branch}` : ''}`;
-            add(ref.oid, { label: accessible, display, branch, current, remote,
-                actionRef: (branch || ref.name.startsWith('refs/tags/')) && !ref.symbolicTarget ? ref.name : undefined,
+            add(ref.oid, { label: accessible, display, branch, tag, current, remote,
+                actionRef: (branch || tag) && !ref.symbolicTarget ? ref.name : undefined,
                 remoteRef: combined ? ref.upstream : undefined });
         }
         for (const stash of stashes) {

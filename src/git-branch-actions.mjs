@@ -84,7 +84,7 @@ export function installBranchActions({ runAction, previewRebase, saveArchive, ca
         }
         if (!ref) return [
             { action: 'create-branch', label: 'Create Branch…', target: oid, oid, nameLabel: 'Name:' },
-            { action: 'create-tag', label: 'Create Tag…', target: oid, oid, nameLabel: 'Tag name' },
+            { action: 'create-tag', label: 'Add Tag…', target: oid, oid, nameLabel: 'Name:' },
             { action: 'checkout-commit', label: 'Checkout…', target: oid, oid },
             ...Object.entries(verbs).filter(([action]) => (!Object.hasOwn(rewriteLabels, action)
                 || snapshot.head.kind === 'branch') && (action !== 'drop-commit' || commitParents(oid).length === 1))
@@ -179,7 +179,7 @@ export function installBranchActions({ runAction, previewRebase, saveArchive, ca
         dialog.classList.toggle('git-action-popup', ['create-branch', 'checkout-commit'].includes(action.action)
             || integrationAction(action.action) || pendingAction(action.action) || action.action === 'push' || branchNetwork(action.action)
             || action.action.startsWith('stash-') || Boolean(action.recovery));
-        field('name-field').classList.toggle('git-action-field', action.action === 'create-branch');
+        field('name-field').classList.toggle('git-action-field', ['create-branch', 'create-tag'].includes(action.action));
         field('force-field').classList.toggle('git-action-field', action.action === 'fetch-branch');
         if (branchNetwork(action.action)) {
             heading.textContent = action.label.replace(/…$/, '');
@@ -204,6 +204,16 @@ export function installBranchActions({ runAction, previewRebase, saveArchive, ca
             target.hidden = stashSave(action.action);
             target.textContent = target.hidden ? '' :
                 `${action.target} (${action.oid.slice(0, 8)}) in ${snapshot.checkout}. ${stashEffects[action.action]}`;
+            return;
+        }
+        if (action.action === 'create-tag') {
+            dialog.classList.add('git-action-popup');
+            const hash = document.createElement('strong');
+            hash.textContent = action.oid.slice(0, 8);
+            hash.title = action.oid;
+            heading.replaceChildren('Add tag to commit ', hash, ':');
+            target.hidden = true;
+            target.textContent = '';
             return;
         }
         if (action.action.includes('-tag') || action.action === 'archive') {
@@ -249,6 +259,12 @@ export function installBranchActions({ runAction, previewRebase, saveArchive, ca
     function updateName() {
         if (!active?.nameLabel) return;
         const value = name.value.trim();
+        if (active.action === 'create-tag') {
+            field('tag-message-field').hidden = field('tag-type').value === 'lightweight';
+            field('tag-remote-field').hidden = !field('tag-push').checked;
+            submit.disabled = !value || (field('tag-push').checked && !field('tag-remote').value);
+            return;
+        }
         submit.disabled = !value;
         if (active.action !== 'create-branch') return;
         const existing = snapshot.refs?.some(ref => ref.name === `refs/heads/${value}`);
@@ -355,8 +371,18 @@ export function installBranchActions({ runAction, previewRebase, saveArchive, ca
         field('push').hidden = action.action !== 'push' && !tagNetwork(action.action);
         field('push-force-field').hidden = action.action === 'delete-remote-tag';
         if (!field('push').hidden) renderPushDestinations(action.target);
-        field('tag-message-field').hidden = action.action !== 'create-tag';
-        field('tag-message').value = '';
+        field('tag-options').hidden = action.action !== 'create-tag';
+        if (action.action === 'create-tag') {
+            const remotes = snapshot.pushOptions?.remotes ?? [];
+            field('tag-type').value = 'annotated';
+            field('tag-message').value = '';
+            field('tag-push').checked = false;
+            field('tag-push').disabled = !remotes.length;
+            field('tag-push').title = remotes.length ? 'Push the new tag without force' : 'No Git remotes are configured';
+            field('tag-remote').replaceChildren(
+                ...(remotes.length === 1 ? [] : [new Option('Select a remote', '')]),
+                ...remotes.map(remote => new Option(remote, remote)));
+        }
         field('network').hidden = !branchNetwork(action.action);
         if (branchNetwork(action.action)) renderBranchNetwork(action);
         field('controls').hidden = action.action === 'checkout-commit' || action.action === 'delete-branch' && !action.forceLabel;
@@ -401,7 +427,8 @@ export function installBranchActions({ runAction, previewRebase, saveArchive, ca
         updateIntegrationOptions();
         message.hidden = confirm.hidden = true;
         field('warning').hidden = true;
-        dialog.setAttribute('aria-describedby', 'git-branch-target');
+        if (action.action === 'create-tag') dialog.removeAttribute('aria-describedby');
+        else dialog.setAttribute('aria-describedby', 'git-branch-target');
         field('push-without-lease').hidden = action.action !== 'push';
         confirm.textContent = 'Confirm';
         submit.hidden = false;
@@ -530,7 +557,11 @@ export function installBranchActions({ runAction, previewRebase, saveArchive, ca
                 remotes: [...field('push-destinations').querySelectorAll('input:checked')].map(choice => choice.value),
                 ...(action === 'push-tag' && { force: field('push-force').checked })
             }),
-            ...(action === 'create-tag' && field('tag-message').value.trim() && { message: field('tag-message').value }),
+            ...(action === 'create-tag' && {
+                type: field('tag-type').value,
+                ...(field('tag-type').value === 'annotated' && field('tag-message').value.trim() && { message: field('tag-message').value }),
+                ...(field('tag-push').checked && { remote: field('tag-remote').value })
+            }),
             ...(action === 'push' && {
                 destinations: [...field('push-destinations').children].flatMap(row => {
                     const [choice, branch] = row.querySelectorAll('input');
@@ -654,6 +685,7 @@ export function installBranchActions({ runAction, previewRebase, saveArchive, ca
         if (active?.action === 'push' && !field('push-without-lease').hidden && canAct()) execute(active, true);
     });
     name.addEventListener('input', updateName);
+    field('tag-options').addEventListener('change', updateName);
     field('push-destinations').addEventListener('change', event => {
         if ((active?.action === 'push' || tagNetwork(active?.action)) && event.target.matches('input[type="checkbox"]')) updatePushUpstream();
     });

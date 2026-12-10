@@ -93,7 +93,7 @@ export function installGitPanel(request, { onError }) {
         browseToggle.disabled = snapshot?.state !== 'available';
     }
 
-    function applySnapshot(next, { background }) {
+    function applySnapshot(next) {
         snapshot = next;
         const branchViewStale = branches.update(snapshot);
         const available = next.state === 'available';
@@ -117,7 +117,7 @@ export function installGitPanel(request, { onError }) {
             const branch = head.branch ?? 'Detached HEAD';
             if (branchName.textContent !== branch) branchName.textContent = branch;
         }
-        changes.update(snapshot, { loading, resetStatus: !background, reportOutcome: true });
+        changes.update(snapshot, { loading, reportOutcome: true });
         history.refresh(snapshot);
         void fileBrowser.refresh(snapshot);
         layout.setAvailable(available);

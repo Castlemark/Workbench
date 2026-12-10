@@ -449,10 +449,8 @@ export async function runChangesActions(desktopWindow) {
             'A running file action remains visible without hover or focus');
         assert.equal(await fixture.evaluate(`document.querySelector('#git-stage-all').hasAttribute('aria-busy')`), false);
         await checkStageProgress('#git-unstaged button[aria-label="Stage mixed.txt"]', 'stage');
-        assert.equal(await fixture.evaluate(`document.querySelector('#git-operation-status').textContent`), '');
         fixture.completeAction();
         await fixture.until(`document.querySelector('#git-staged').textContent.includes('mixed.txt')`);
-        await fixture.until(`document.querySelector('#git-operation-status').textContent === ''`);
         assert.equal(await fixture.evaluate(`document.querySelector('[data-git-progress]')`), null);
         assert.equal(await fixture.evaluate(`document.querySelector('#git-staged-count').textContent`), '1');
         assert.equal(await fixture.evaluate(`document.querySelector('#git-unstaged-count').textContent`), '0');
@@ -482,7 +480,6 @@ export async function runChangesActions(desktopWindow) {
         await fixture.evaluate(`document.querySelector('#git-close').click(); document.querySelector('#project-branch').click()`);
         await fixture.until(`document.querySelector('#git-commit').getAttribute('aria-busy') === 'true'
             && !document.querySelector('#git-panel').hasAttribute('aria-busy')`);
-        assert.equal(await fixture.evaluate(`document.querySelector('#git-operation-status').textContent`), '');
         fixture.completeAction('Fixture hook rejected');
         await fixture.until(`document.querySelector('#git-error-dialog[open] #git-error-message')?.textContent.includes('Fixture hook rejected')`);
         await fixture.evaluate(`document.querySelector('#git-error-close').click()`);
@@ -506,11 +503,9 @@ export async function runChangesActions(desktopWindow) {
         preparation.resolve();
         await fixture.operationStarted.promise;
         await fixture.until(`!document.querySelector('#git-panel').hasAttribute('aria-busy')
-            && document.querySelector('#git-commit').disabled && document.querySelector('#git-operation-status').textContent === ''`);
-        assert.equal(await fixture.evaluate(`document.querySelector('#git-operation-status').textContent`), '');
+            && document.querySelector('#git-commit').disabled`);
         fixture.completeAction();
         await fixture.until(`document.querySelector('#git-message').value === ''`);
-        assert.equal(await fixture.evaluate(`document.querySelector('#git-operation-status').textContent`), '');
     } finally {
         await fixture.close();
     }

@@ -97,7 +97,8 @@ dialog.chat-frame::backdrop { background: rgb(8 8 14 / 70%); }
 }
 #chat-dialog:has(.chat-read-only:not([hidden])) #chat-log { --chat-read-only-space: var(--chat-read-only-height); }
 .chat-body {
-    position: relative; display: flex; flex: 1; flex-direction: column; min-block-size: 0; overflow: clip;
+    position: relative; display: flex; flex: 1; flex-direction: column; overflow: clip;
+    min-block-size: min(5rem, 20cqb);
     margin-block-end: calc(-1 * var(--chat-footer-overlap));
 }
 .chat-tickets[open]:not([hidden]) + .chat-body:has(> #chat-feedback[hidden]) {
@@ -309,11 +310,13 @@ dialog.completion-dialog:has(.completion-progress:not([hidden])) { height: min(5
 .chat-request-pager { display: flex; flex: none; align-items: center; align-self: flex-start; gap: 6px; margin-inline-start: auto; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
 .chat-request-pager > button { display: grid; place-items: center; inline-size: 24px; padding: 0; border: 0; }
 .chat-request-pager > button:first-child > span { transform: rotate(135deg); }
-/* Clip the scroll area during the reveal, without shrinking it to the animated height. */
 #chat-dialog { container: chat-shell / size; }
-.chat-pending-reveal { flex: none; grid-template-columns: minmax(0, 1fr); min-block-size: 0; margin-inline: var(--chat-composer-inset); }
-.chat-pending-frame { display: flex; flex-direction: column; max-block-size: min(40cqb, 320px); overflow: clip; }
+.chat-pending-reveal { grid-template-columns: minmax(0, 1fr); min-block-size: 0; margin-inline: var(--chat-composer-inset); }
+/* Keep room for the request actions once the reveal has settled. */
+.chat-pending-reveal[data-open="true"]:not([data-sliding]) { min-block-size: 60px; }
+.chat-pending-frame { display: flex; flex-direction: column; max-block-size: min(100%, 40cqb, 320px); overflow: clip; }
 .chat-pending-requests { min-block-size: 0; overflow: auto; overscroll-behavior: contain; }
+.chat-pending-reveal[data-sliding] .chat-pending-requests { scrollbar-width: none; }
 .chat-pending-requests > .chat-card { padding: 7px 12px; border: 0; background: none; animation: none; }
 .chat-pending-requests textarea {
     --request-field-padding: 10px;
@@ -685,10 +688,10 @@ dialog:has(#chat-input:disabled) .chat-composer :is(.chat-input-wrap, #chat-dict
 }
 
 /* Finishing a step inside the chat popup */
-.chat-finish-reveal { flex: none; }
+.chat-finish-reveal { min-block-size: 0; }
 .chat-dialog[data-read-only="true"] .chat-finish-reveal { display: none; }
 .chat-finish-reveal > div { display: flex; align-items: flex-start; justify-content: center; }
-.chat-finish { align-self: flex-start; width: 100%; }
+.chat-finish { align-self: flex-start; width: 100%; max-block-size: 100%; overflow: auto; }
 :is(.chat-finish, .chat-pending-frame) { border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--control-border)); border-bottom: 0; border-radius: var(--chat-panel-radius) var(--chat-panel-radius) 0 0; background: color-mix(in srgb, var(--accent) 7%, var(--work-surface)); font-size: 12px; }
 .chat-pending-frame { background: var(--pending-request-surface); }
 #chat-finish-retry[hidden] { display: none; }

@@ -3833,8 +3833,9 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
         const panel = document.querySelector('.chat-pending-frame');
         const log = document.querySelector('#chat-log');
         const radius = parseFloat(getComputedStyle(panel).borderTopLeftRadius);
-        return log.getBoundingClientRect().bottom - panel.getBoundingClientRect().top >= radius - 0.5;
-    })()`).then(coversCorner => assert.ok(coversCorner, `The transcript reaches behind the ${type} panel corner`));
+        return { overlap: log.getBoundingClientRect().bottom - panel.getBoundingClientRect().top, radius };
+    })()`).then(({ overlap, radius }) => assert.ok(overlap >= radius - 0.5,
+        `The transcript reaches behind the ${type} panel corner: ${overlap}px of ${radius}px`));
     const requestSlide = () => contents.executeJavaScript(`(() => {
         const reveal = document.querySelector('#chat-pending-reveal');
         const slide = reveal.getAnimations().find(animation => animation.transitionProperty === 'grid-template-rows');
@@ -3862,6 +3863,7 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
     assert.ok(openingRequest.delta < -1, 'The first request slides up out of the composer');
     assert.ok(Math.abs(openingRequest.logDelta - openingRequest.delta) < 1, 'The transcript shrinks as the first request opens');
     assert.equal(openingRequest.scrollbarVisible, false, 'No scrollbar flashes as the permission panel opens');
+    await until(`document.querySelector('#chat-finish-reveal').offsetHeight === 0`);
     await assertRequestCorner('permission');
     assert.ok(await contents.executeJavaScript(`(() => {
         const pager = document.querySelector('.chat-request-pager');
@@ -3901,16 +3903,17 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
     await assertRequestCorner('question');
     const fieldGrowth = () => contents.executeJavaScript(`(() => {
         const panel = document.querySelector('#chat-pending-requests');
+        const reveal = document.querySelector('#chat-pending-reveal');
         const log = document.querySelector('#chat-log');
         const field = panel.querySelector('textarea');
         const height = () => field.getBoundingClientRect().height;
         const initial = height();
-        const panelBefore = panel.clientHeight;
+        const panelBefore = reveal.offsetHeight;
         const logBefore = log.clientHeight;
         const draft = field.value;
         field.value = 'Answer line\\n'.repeat(4);
         const growing = height();
-        const panelAfter = panel.clientHeight;
+        const panelAfter = reveal.offsetHeight;
         const logAfter = log.clientHeight;
         field.value = 'Answer line\\n'.repeat(100);
         const capped = height();
@@ -3925,7 +3928,8 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
         if (panelCanGrow) {
             assert.ok(panelAfter > panelBefore, 'The request panel grows with the field when it has room');
             assert.ok(Math.abs((logBefore - logAfter) - (panelAfter - panelBefore)) <= 1 && restored === logBefore,
-                'The transcript gives the request panel room and takes it back when the field shrinks');
+                `The transcript gives the request panel room and takes it back when the field shrinks: ${JSON.stringify({
+                    logBefore, logAfter, restored, panelBefore, panelAfter })}`);
         }
         assert.ok(Math.abs(capped - 3 * initial) < 1 && scrollable, 'The field scrolls at three times its starting height');
     };
@@ -3963,13 +3967,10 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
         return { grows, scrollArea, settledScrollArea: [panel.clientWidth, panel.clientHeight] };
     })()`);
     assert.ok(resizedRequest.grows, 'Answering an intermediate question animates only the panel height');
-    assert.deepEqual(resizedRequest.scrollArea, resizedRequest.settledScrollArea, 'Growing clips the request without resizing its scroll area');
+    assert.ok(resizedRequest.settledScrollArea[1] >= resizedRequest.scrollArea[1],
+        'The request scroll area has at least as much room once growth finishes');
     assert.equal(responses.at(-1)?.requestId, 'pager-question');
     assert.equal(responses.at(-1)?.answer, 'Keep this answer');
-    const planScrollbarVisible = await contents.executeJavaScript(`(() => {
-        const panel = document.querySelector('#chat-pending-requests');
-        return panel.offsetWidth - panel.clientWidth > 2;
-    })()`);
     emit('workbench.resolved', { requestId: 'pager-plan', kind: 'plan', approved: true });
     await until(`document.querySelector('#chat-pending-reveal').inert`);
     assert.ok(await contents.executeJavaScript(`!document.querySelector('#chat-input').disabled
@@ -3978,7 +3979,7 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
     assert.ok(closingRequest.delta > 1, 'The final request slides down into the composer');
     assert.ok(Math.abs(closingRequest.logDelta - closingRequest.delta) < 1,
         `The transcript grows as the final request closes: ${JSON.stringify(closingRequest)}`);
-    assert.equal(closingRequest.scrollbarVisible, planScrollbarVisible, 'No scrollbar flashes as the request panel closes');
+    assert.equal(closingRequest.scrollbarVisible, false, 'No scrollbar flashes as the request panel closes');
     await until(`(() => {
         const transcript = document.querySelector('#chat-log').textContent;
         const permission = transcript.indexOf('Read paged file');
@@ -6125,6 +6126,62 @@ async function checkWayfinderParallel(contents) {
     assert.equal(transcriptEdges.intentBackground, 'rgba(0, 0, 0, 0)', 'Analyzing does not cover the transcript with a background');
     assert.ok(transcriptEdges.coversFinishCorner, `The transcript reaches behind the finish panel corner: ${transcriptEdges.bottom}px`);
     assert.ok(transcriptEdges.coversRequestCorner, `The transcript reaches behind the pending requests panel corner: ${transcriptEdges.request}px`);
+    const coveredTail = await contents.executeJavaScript(`(async () => {
+        const log = document.querySelector('#chat-log');
+        const composer = document.querySelector('#chat-composer');
+        const overflow = document.createElement('div');
+        overflow.style.flex = '0 0 1000px';
+        const last = document.createElement('div');
+        last.style.flex = 'none';
+        last.textContent = 'Last visible message';
+        const card = document.createElement('div');
+        card.style.height = '160px';
+        const frame = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        const scroll = log.scrollTop;
+        log.append(overflow, last);
+        const samples = [];
+        for (const [name, panel] of [['pending', '#chat-pending-requests'], ['finish', '#chat-finish']]) {
+            const reveal = document.querySelector('#chat-' + name + '-reveal');
+            const wasOpen = reveal.getAttribute('data-open');
+            reveal.style.transition = 'none';
+            reveal.dataset.open = 'false';
+            document.querySelector(panel).append(card);
+            await frame();
+            log.scrollTop = log.scrollHeight;
+            reveal.style.transition = 'grid-template-rows 1s linear';
+            await frame();
+            for (const open of [true, false]) {
+                reveal.dataset.open = String(open);
+                reveal.getBoundingClientRect();
+                const animation = reveal.getAnimations().find(item => item.transitionProperty === 'grid-template-rows');
+                if (!animation) throw new Error(name + ' panel transition did not start');
+                animation.pause();
+                animation.currentTime = animation.effect.getTiming().duration / 2;
+                await frame();
+                for (const phase of ['midpoint', 'end']) {
+                    if (phase === 'end') {
+                        animation.finish();
+                        await frame();
+                    }
+                    const footer = reveal.offsetHeight ? reveal : composer;
+                    const visibleEnd = Math.min(footer.getBoundingClientRect().top, log.parentElement.getBoundingClientRect().bottom);
+                    const rect = last.getBoundingClientRect();
+                    samples.push({ name, open, phase, covered: rect.bottom - visibleEnd,
+                        clippedAbove: log.getBoundingClientRect().top - rect.top });
+                }
+            }
+            card.remove();
+            if (wasOpen === null) reveal.removeAttribute('data-open');
+            else reveal.setAttribute('data-open', wasOpen);
+            reveal.style.removeProperty('transition');
+        }
+        overflow.remove();
+        last.remove();
+        log.scrollTop = scroll;
+        return samples;
+    })()`);
+    assert.ok(coveredTail.every(({ covered, clippedAbove }) => covered <= 1 && clippedAbove <= 1),
+        `Attached panels leave the last message visible during both transitions: ${JSON.stringify(coveredTail)}`);
     assert.ok(await contents.executeJavaScript(`(() => {
         const panel = document.querySelector('#chat-tickets');
         const handle = panel.querySelector('.ticket-graph-resize');

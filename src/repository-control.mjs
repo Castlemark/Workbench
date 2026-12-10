@@ -12,7 +12,7 @@ import { integrationFields, planIntegration, recoveryFor } from './repository-in
 import { protectLocalFiles } from './repository-rewrite.mjs';
 import { readStashes, saveUnstagedStash, verifyStash } from './repository-stash.mjs';
 import { executePush, planPush, readPushOptions } from './repository-push.mjs';
-import { planTag, tagFields } from './repository-tags.mjs';
+import { planTag, readCreatedTag, tagFields } from './repository-tags.mjs';
 import { branchNetworkFields, executeBranchNetwork, executeRemoteFetch, planBranchNetwork, planRemoteFetch, readRemoteVersion } from './repository-remotes.mjs';
 
 const operations = new Map();
@@ -712,6 +712,22 @@ export function createRepositoryControl(projectRoot, reportError) {
                     () => assertUnchanged(current, 'Repository changed before saving unstaged changes. Refresh and retry.'))
                 : run(args);
             void execution.then(async () => {
+                if (prepared.plan?.pushCreatedTag) {
+                    const { ref, destinations } = prepared.plan.pushCreatedTag;
+                    let oid;
+                    try {
+                        oid = await readCreatedTag(current.checkout, prepared.plan.pushCreatedTag);
+                    } catch {
+                        Object.assign(record, { state: 'failed',
+                            message: `Created ${ref} locally, but did not push it because the tag could not be verified. Inspect it before retrying.` });
+                        return;
+                    }
+                    const result = await executePush(current.checkout, { target: ref, oid, destinations, tag: true }, record)
+                        .catch(() => ({ state: 'uncertain', message: 'Push outcome could not be verified.' }));
+                    Object.assign(record, { state: result.state,
+                        message: `Created ${ref} locally. ${result.message}${result.state === 'succeeded' ? '' : ' Inspect the remote before retrying with Push Tag.'}` });
+                    return;
+                }
                 if (prepared.plan?.stashRestore) await run(prepared.plan.stashRestore);
                 if (prepared.plan?.stashDrop) {
                     const observed = await readStashes(current.checkout);

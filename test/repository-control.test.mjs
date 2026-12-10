@@ -106,6 +106,7 @@ test('tag pushes and remote deletion use the selected remote and reject a moved 
     const prepare = async action => request('repository/prepare', {
         action, target, remotes: ['origin'], version: (await request()).version
     });
+
     assert.equal((await branchResult(request, await prepare('push-tag'))).operation.state, 'succeeded');
     assert.equal(await git(`--git-dir=${bare}`, 'rev-parse', target), await git('rev-parse', target));
     const deletion = await prepare('delete-remote-tag');
@@ -123,6 +124,36 @@ test('tag pushes and remote deletion use the selected remote and reject a moved 
     assert.equal((await branchResult(request, await prepare('delete-remote-tag'))).operation.state, 'succeeded');
     assert.equal(await git(`--git-dir=${bare}`, 'tag', '--list'), '');
     assert.equal(await git('tag', '--list'), 'release');
+});
+
+test('Add Tag creates locally by default and can push the annotated object without force', async t => {
+    const { root, git, request } = await repositoryFixture(t);
+    const bare = path.join(root, '.git', 'remote');
+    await git('init', '--bare', bare);
+    await git('remote', 'add', 'origin', bare);
+    await git('config', 'tag.gpgSign', 'false');
+    await git('commit', '--allow-empty', '-qm', 'release');
+    const add = async (name, type, remote) => branchResult(request, await request('repository/prepare', {
+        action: 'create-tag', version: (await request()).version, target: await git('rev-parse', 'HEAD'),
+        name, type, remote
+    }));
+    assert.equal((await add('local', 'annotated')).operation.state, 'succeeded');
+    assert.equal(await git('cat-file', '-t', 'refs/tags/local'), 'tag');
+    assert.equal((await add('lightweight', 'lightweight')).operation.state, 'succeeded');
+    assert.equal(await git('cat-file', '-t', 'refs/tags/lightweight'), 'commit');
+    assert.equal(await git(`--git-dir=${bare}`, 'tag', '--list'), '');
+
+    assert.equal((await add('release', 'annotated', 'origin')).operation.state, 'succeeded');
+    const ref = 'refs/tags/release';
+    const remoteTag = await git(`--git-dir=${bare}`, 'rev-parse', ref);
+    assert.equal(remoteTag, await git('rev-parse', ref));
+    await git('tag', '-d', 'release');
+    await git('commit', '--allow-empty', '-qm', 'another release');
+    const result = await add('release', 'annotated', 'origin');
+    assert.equal(result.operation.state, 'failed');
+    assert.match(result.operation.message, /Created refs\/tags\/release locally/);
+    assert.equal(await git('rev-parse', `${ref}^{commit}`), await git('rev-parse', 'HEAD'));
+    assert.equal(await git(`--git-dir=${bare}`, 'rev-parse', ref), remoteTag);
 });
 
 test('annotated tag creation honors configured SSH signing', async t => {

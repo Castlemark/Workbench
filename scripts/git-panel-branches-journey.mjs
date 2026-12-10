@@ -2,6 +2,9 @@ import assert from 'node:assert/strict';
 import { createGitPanelFixture } from './git-panel-fixture.mjs';
 
 export async function runBranchManagement(desktopWindow) {
+    const operationRunning = `document.querySelector('#git-message').disabled
+        && !document.querySelector('#git-refresh').disabled`;
+    const operationSettled = `!document.querySelector('#git-message').disabled`;
     const fixture = await createGitPanelFixture(desktopWindow);
     const head = 'a'.repeat(40);
     const older = 'b'.repeat(40);
@@ -20,6 +23,12 @@ export async function runBranchManagement(desktopWindow) {
         fixture.response = { ...fixture.response, head: { kind: 'branch', branch: 'main', oid: head }, refs, stashes: [stash] };
         await fixture.openPanel();
         await fixture.until(`document.querySelector('[data-git-ref="refs/tags/release"]')`);
+        assert.ok(await fixture.evaluate(`(() => {
+            const badge = document.querySelector('[data-git-ref="refs/tags/release"]');
+            const icon = badge.querySelector('svg');
+            return badge.textContent === 'release' && icon?.getBoundingClientRect().width > 0
+                && badge.closest('[role="option"]').getAttribute('aria-label').includes('tags/release');
+        })()`));
         await fixture.evaluate(`document.querySelector('[data-git-ref="refs/tags/release"]').dispatchEvent(
             new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 200, clientY: 200 }))`);
         assert.ok(await fixture.evaluate(`document.querySelector('#git-branch-menu [data-branch-action="archive"]')
@@ -48,11 +57,13 @@ export async function runBranchManagement(desktopWindow) {
         assert.equal(fixture.executedAction, undefined);
         await fixture.evaluate(`document.querySelector('#git-branch-confirm').click()`);
         await fixture.until(`!document.querySelector('#git-branch-dialog').open
-            && document.querySelector('#git-operation-status').textContent.includes('Running')`);
+            && ${operationRunning}`);
+        assert.equal(await fixture.evaluate(`document.querySelector('#git-operation-status')`), null);
         assert.equal(fixture.preparedAction.target, 'refs/tags/release');
         assert.equal(fixture.executedAction.confirmation, fixture.preparedResponse.confirmation);
         fixture.completeAction();
-        await fixture.until(`document.querySelector('#git-operation-status').textContent.includes('succeeded')`);
+        await fixture.until(operationSettled);
+        assert.equal(await fixture.evaluate(`document.querySelector('#git-operation-status')`), null);
         fixture.preparedResponse = undefined;
         assert.ok(await fixture.evaluate(`document.querySelector('#git-unstage-all')
             && !document.querySelector('[data-git-pending]:not([data-path])')`),
@@ -64,6 +75,35 @@ export async function runBranchManagement(desktopWindow) {
         } };
         await fixture.evaluate(`document.querySelector('#git-refresh').click()`);
         await fixture.until(`!document.querySelector('#git-push').disabled`);
+        await fixture.evaluate(`document.querySelector('#git-history [data-commit="${head}"]').dispatchEvent(
+            new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 200, clientY: 200 }));
+            document.querySelector('#git-branch-menu [data-branch-action="create-tag"]').click()`);
+        assert.ok(await fixture.evaluate(`document.querySelector('#git-branch-heading').textContent === 'Add tag to commit aaaaaaaa:'
+            && document.querySelector('#git-branch-tag-type').value === 'annotated'
+            && !document.querySelector('#git-branch-tag-push').checked
+            && document.querySelector('#git-branch-submit').disabled`));
+        await fixture.evaluate(`document.querySelector('#git-branch-tag-type').value = 'lightweight';
+            document.querySelector('#git-branch-tag-type').dispatchEvent(new Event('change', { bubbles: true }));
+            document.querySelector('#git-branch-tag-push').click();
+            const tagName = document.querySelector('#git-branch-name');
+            tagName.value = 'release';
+            tagName.dispatchEvent(new Event('input', { bubbles: true }));`);
+        assert.ok(await fixture.evaluate(`document.querySelector('#git-branch-tag-message-field').hidden
+            && !document.querySelector('#git-branch-tag-remote-field').hidden
+            && document.querySelector('#git-branch-submit').disabled`));
+        await fixture.evaluate(`const remote = document.querySelector('#git-branch-tag-remote');
+            remote.value = 'backup';
+            remote.dispatchEvent(new Event('change', { bubbles: true }));
+            document.querySelector('#git-branch-submit').click();`);
+        await fixture.until(`!document.querySelector('#git-branch-dialog').open
+            && ${operationRunning}`);
+        assert.deepEqual(fixture.preparedAction, { action: 'create-tag', version: 'push-ready',
+            target: head, name: 'release', type: 'lightweight', remote: 'backup' });
+        fixture.completeAction();
+        await fixture.until(operationSettled);
+        fixture.response = { ...fixture.response, version: 'push-ready', operation: undefined };
+        await fixture.evaluate(`document.querySelector('#git-refresh').click()`);
+        await fixture.until(`!document.querySelector('#git-panel').hasAttribute('aria-busy') && !document.querySelector('#git-push').disabled`);
         assert.equal(await fixture.evaluate(`document.querySelector('#git-pull').disabled`), false);
         await fixture.evaluate(`document.querySelector('#git-pull').click()`);
         assert.ok(await fixture.evaluate(`document.querySelector('#git-branch-dialog').open
@@ -87,7 +127,6 @@ export async function runBranchManagement(desktopWindow) {
             target: remote, destination: 'topic', mode: 'squash', checkout: true });
         fixture.completeAction('Checked out topic. Could not verify the fetch.');
         await fixture.until(`document.querySelector('#git-error-dialog[open] #git-error-message')?.textContent.includes('Checked out topic')`);
-        assert.equal(await fixture.evaluate(`document.querySelector('#git-operation-status').textContent`), '');
         await fixture.evaluate(`document.querySelector('#git-error-close').click(); document.querySelector('#git-refresh').click()`);
         await fixture.until(`!document.querySelector('#git-panel').hasAttribute('aria-busy')`);
         assert.equal(await fixture.evaluate(`document.querySelector('#git-error-dialog').open`), false);
@@ -160,7 +199,6 @@ export async function runBranchManagement(desktopWindow) {
         assert.equal(fixture.executedAction.confirmation, fixture.preparedResponse.confirmation);
         assert.deepEqual(await fixture.evaluate(`(() => {
             const icon = document.querySelector('#git-push svg');
-            const label = document.querySelector('#git-operation-status');
             const preference = document.documentElement.dataset.motionPreference;
             const expected = matchMedia('(prefers-reduced-motion: reduce)').matches ? 'none' : 'git-push-progress';
             delete document.documentElement.dataset.motionPreference;
@@ -169,11 +207,10 @@ export async function runBranchManagement(desktopWindow) {
             const reduced = getComputedStyle(icon).animationName === 'none';
             if (preference === undefined) delete document.documentElement.dataset.motionPreference;
             else document.documentElement.dataset.motionPreference = preference;
-            return [animated, reduced, label.textContent];
-        })()`), [true, true, '']);
+            return [animated, reduced];
+        })()`), [true, true]);
         fixture.completeAction();
         await fixture.until(`!document.querySelector('#git-push').disabled`);
-        assert.equal(await fixture.evaluate(`document.querySelector('#git-operation-status').textContent`), '');
         fixture.executedAction = undefined;
         fixture.preparedAction = undefined;
         fixture.preparedResponse = undefined;
@@ -211,15 +248,14 @@ export async function runBranchManagement(desktopWindow) {
             const reduced = getComputedStyle(arrow).animationName === 'none';
             if (preference === undefined) delete root.dataset.motionPreference;
             else root.dataset.motionPreference = preference;
-            return [animated, reduced, document.querySelector('#git-operation-status').textContent];
-        })()`), [true, true, '']);
+            return [animated, reduced];
+        })()`), [true, true]);
         fixture.completeAction();
         await fixture.until(`!document.querySelector('#git-fetch-remotes').disabled`);
         assert.deepEqual(await fixture.evaluate(`[
             document.querySelector('#git-fetch-remotes').hasAttribute('aria-busy'),
-            getComputedStyle(document.querySelector('#git-fetch-remotes .git-fetch-arrow')).animationName,
-            document.querySelector('#git-operation-status').textContent
-        ]`), [false, 'none', '']);
+            getComputedStyle(document.querySelector('#git-fetch-remotes .git-fetch-arrow')).animationName
+        ]`), [false, 'none']);
         await fixture.evaluate(`document.querySelector('#git-fetch-remotes').click()`);
         await fixture.until(`document.querySelector('#git-fetch-remotes').getAttribute('aria-busy') === 'true'
             && !document.querySelector('#git-refresh').disabled`);
@@ -239,7 +275,7 @@ export async function runBranchManagement(desktopWindow) {
             .dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 240, clientY: 180 }))`);
         await openContext(`[data-git-ref="${remote}"]`);
         await fixture.evaluate(`document.querySelector('[data-branch-action="fetch-tracking-branch"]').click()`);
-        await fixture.until(`document.querySelector('#git-operation-status').textContent.includes('Running')`);
+        await fixture.until(operationRunning);
         assert.equal(await fixture.evaluate(`document.querySelector('#git-branch-dialog').open`), false);
         assert.equal(fixture.preparedAction.target, remote);
         assert.equal(fixture.preparedAction.destination, 'topic');
@@ -308,7 +344,7 @@ export async function runBranchManagement(desktopWindow) {
         await fixture.evaluate(`document.querySelector('[data-branch-action="stash-pop"]').click();
             document.querySelector('#git-branch-stash-index').click();
             document.querySelector('#git-branch-submit').click();`);
-        await fixture.until(`document.querySelector('#git-operation-status').textContent.includes('Running')`);
+        await fixture.until(operationRunning);
         assert.equal(await fixture.evaluate(`document.querySelector('#git-branch-dialog').open`), false);
         assert.equal(fixture.preparedAction.target, stash.name);
         assert.equal(fixture.preparedAction.oid, stash.oid);
@@ -391,11 +427,11 @@ export async function runBranchManagement(desktopWindow) {
             name.dispatchEvent(new Event('input'));
             document.querySelector('#git-branch-checkout-after').click();
             document.querySelector('#git-branch-form').requestSubmit(); })()`);
-        await fixture.until(`document.querySelector('#git-operation-status').textContent.includes('Running')`);
+        await fixture.until(operationRunning);
         assert.deepEqual(fixture.preparedAction, { action: 'create-branch', version: afterStashVersion, target: older,
             name: 'new-topic', checkout: true });
         fixture.completeAction();
-        await fixture.until(`document.querySelector('#git-operation-status').textContent.includes('Completed.')`);
+        await fixture.until(operationSettled);
 
         for (const action of ['cherry-pick', 'revert']) {
             await openContext(`[data-commit="${older}"] .git-history-subject`);
@@ -432,11 +468,11 @@ export async function runBranchManagement(desktopWindow) {
             mode.dispatchEvent(new Event('change'));
             document.querySelector('#git-branch-no-commit').click();
             document.querySelector('#git-branch-form').requestSubmit();`);
-        await fixture.until(`document.querySelector('#git-operation-status').textContent.includes('Running')`);
+        await fixture.until(operationRunning);
         assert.deepEqual(fixture.preparedAction, { action: 'merge', target: remote, oid: older, version: `${afterStashVersion}-next`,
             mode: 'no-fast-forward', noCommit: true });
         fixture.completeAction();
-        await fixture.until(`document.querySelector('#git-operation-status').textContent.includes('Completed.')`);
+        await fixture.until(operationSettled);
 
         fixture.preparedResponse = { confirmation };
         await openContext(`[data-git-ref="${remote}"]`);
@@ -465,7 +501,7 @@ export async function runBranchManagement(desktopWindow) {
         assert.match(await fixture.evaluate(`document.querySelector('#git-branch-reset-effect').textContent`), /discards tracked file edits/);
         assert.equal(await fixture.evaluate(`document.querySelector('#git-branch-submit.danger').textContent`), 'Reset');
         await fixture.evaluate(`document.querySelector('#git-branch-submit').click()`);
-        await fixture.until(`document.querySelector('#git-operation-status').textContent.includes('Running')`);
+        await fixture.until(operationRunning);
         assert.equal(fixture.preparedAction.action, 'reset-history');
         assert.equal(fixture.preparedAction.mode, 'hard');
         assert.equal(fixture.executedAction.confirmation, confirmation, 'The first Reset click sends the prepared confirmation');
@@ -473,7 +509,7 @@ export async function runBranchManagement(desktopWindow) {
             'Reset never asks for a second confirmation');
         const resetExecution = fixture.executedAction;
         fixture.completeAction();
-        await fixture.until(`document.querySelector('#git-operation-status').textContent.includes('Completed.')`);
+        await fixture.until(operationSettled);
         fixture.rebaseCommits = [{ oid: head, subject: 'Current' }];
         await openContext(`[data-commit="${older}"] .git-history-subject`);
         await fixture.evaluate(`document.querySelector('[data-branch-action="rebase"]').click()`);
@@ -503,20 +539,20 @@ export async function runBranchManagement(desktopWindow) {
         assert.equal(await fixture.evaluate(`document.querySelector('#git-branch-mainline-field').checkVisibility()`), false,
             'A single-parent commit does not need a mainline choice');
         await fixture.evaluate(`document.querySelector('#git-branch-submit').click()`);
-        await fixture.until(`document.querySelector('#git-operation-status').textContent.includes('Running')`);
+        await fixture.until(operationRunning);
         assert.deepEqual(fixture.preparedAction, { action: 'revert', target: head, oid: head, version: fixture.response.version });
         fixture.completeAction();
-        await fixture.until(`document.querySelector('#git-operation-status').textContent.includes('Completed.')`);
+        await fixture.until(operationSettled);
         fixture.preparedResponse = { confirmation };
         await openContext(`[data-git-ref="${remote}"]`);
         await fixture.until(menuOpen);
         await fixture.evaluate(`document.querySelector('[data-branch-action="delete-branch"]').click()`);
         await fixture.until(`document.querySelector('#git-branch-confirmation').textContent === ${JSON.stringify(confirmation)}`);
         await fixture.evaluate(`document.querySelector('#git-branch-confirm').click()`);
-        await fixture.until(`document.querySelector('#git-operation-status').textContent.includes('Running')`);
+        await fixture.until(operationRunning);
         assert.deepEqual(fixture.executedAction, { preparation: 'fixture-preparation', confirmation });
         fixture.completeAction();
-        await fixture.until(`document.querySelector('#git-operation-status').textContent.includes('Completed.')`);
+        await fixture.until(operationSettled);
 
         fixture.preparedResponse = undefined;
         await fixture.evaluate(`const row = document.querySelector('[data-commit="${older}"]');
@@ -531,11 +567,11 @@ export async function runBranchManagement(desktopWindow) {
             for (const type of ['click', 'click', 'dblclick']) {
                 badge.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, detail: 2 }));
             }`);
-        await fixture.until(`document.querySelector('#git-operation-status').textContent.includes('Running')`);
+        await fixture.until(operationRunning);
         assert.equal(fixture.preparedAction.action, 'checkout-branch');
         assert.equal(fixture.preparedAction.target, local);
         fixture.completeAction();
-        await fixture.until(`document.querySelector('#git-operation-status').textContent.includes('Completed.')`);
+        await fixture.until(operationSettled);
 
         fixture.contents.debugger.attach('1.3');
         try {

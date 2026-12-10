@@ -49,6 +49,7 @@ The panel has a fixed-width right-hand mode and a maximized mode occupying the d
 30. As a user, I want branch creation, checkout, rename, deletion, fetch-into, merge, pull, push, rebase, and reset actions, so that I can manage branches.
 31. As a user, I want commit checkout, cherry-pick, revert, drop, merge, rebase-to, and reset-to actions, so that I can manipulate history deliberately.
 32. As a user, I want lightweight and annotated tag creation, inspection, deletion, and push, so that I can manage named revisions.
+    Add Tag defaults to Annotated and accepts an optional message. Push to remote is off by default. Enabling it pushes the new tag to one selected remote without force after local creation; a failed push leaves the local tag intact. Standalone Push Tag remains available.
 33. As a user, I want stash creation, inspection, apply, pop, drop, and branch-from-stash actions, so that I can set work aside.
 34. As a user, I want explicit reset, discard, and untracked-clean operations, so that I can intentionally remove unwanted changes.
 35. As a user, I want **Fetch from Remotes** in History to fetch immediately from configured remotes. The icon shows progress; text is reserved for failures and uncertain outcomes.

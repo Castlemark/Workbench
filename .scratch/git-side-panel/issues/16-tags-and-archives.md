@@ -39,3 +39,8 @@ confirmation and archive save/cancel; HTTP coverage includes ZIP export from
 local branches, remote-tracking branches and annotated tags.
 
 Remaining frontier: [17: Find, navigate and customize the graph](17-find-and-customize-graph.md).
+
+**Add Tag follow-up:** The approved popup now defaults to Annotated even when
+the message is blank. This supersedes the original blank-message and
+separate-push-only interaction above. Push to remote is optional, unchecked,
+and non-force; standalone Push Tag remains available.

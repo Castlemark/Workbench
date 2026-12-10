@@ -104,10 +104,14 @@ disclosure behavior together. Column widths are session-only; only panel
 visibility is saved per project. Panel-local CSS tokens define geometry,
 and shared heading, surface, and action-group styles keep columns aligned.
 The outer frame never scrolls; each content region owns its scroll position.
-History tag actions use the shared operation flow. Remote tag deletion and
+History tags use the shared ref badge with a blue tag icon segment and the
+unprefixed tag name. Tag actions use the shared operation flow. Remote tag deletion and
 replacement confirm an observed object ID and use an explicit lease. ZIP
 export saves a pinned commit through the host's save dialog, outside the
 checkout, and publishes the completed file without overwriting a destination.
+Add Tag defaults to Annotated with an optional message. Push is off by
+default; enabling it selects one remote for a non-force push after local
+creation. A failed push leaves the local tag available for a separate retry.
 Enabled panel buttons share the Changes file-action highlight on hover and
 keyboard focus. Primary and selected buttons retain their base color under the
 highlight; Git dialogs keep their own button styles.
@@ -115,6 +119,8 @@ highlight; Git dialogs keep their own button styles.
 The refresh module owns repository-read invalidation and operation polling.
 Changes owns submission and draft state separately: dismissing the panel
 invalidates reads and feedback, not an already prepared/accepted mutation.
+The panel does not show an inline operation status message. Action-specific
+progress indicators and error dialogs remain.
 Files and preview retain their own generation checks for independent reads.
 Shared status predicates describe Git semantics in both the renderer and
 repository control; they do not replace server input validation.
@@ -864,6 +870,8 @@ reader's anchor separately.
   The transcript extends behind the ticket graph's lower corners and the
   upper corners of the composer, finish panel, or pending-request panel.
   Questions and permission prompts share the pending-request panel.
+  In a crowded chat, attached panels scroll internally before taking the
+  transcript's remaining space, including during their reveal animations.
   Analyzing floats above the transcript without a background. Delegated tasks
   also float above the transcript; trailing scroll
   space keeps the latest message reachable when the delegated list is open.
