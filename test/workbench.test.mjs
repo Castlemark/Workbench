@@ -3999,18 +3999,42 @@ test('local delivery refuses dirty or diverged history and fast-forwards without
     await git('commit', '-q', '--allow-empty', '-m', 'Base');
     await git('switch', '-c', 'workflow');
     await writeFile(path.join(root, 'work.txt'), 'Delivered');
-    await assert.rejects(deliverWorkflowBranch(root, 'workflow', 'main', 'merge'), /Commit or set aside/);
     await git('add', 'work.txt');
     await git('commit', '-q', '-m', 'Implementation');
+    await writeFile(path.join(root, 'work.txt'), 'Uncommitted edit');
+    await assert.rejects(deliverWorkflowBranch(root, 'workflow', 'main', 'merge'), /Commit or set aside/);
+    await writeFile(path.join(root, 'work.txt'), 'Delivered');
     await git('switch', 'main');
     await git('switch', '-c', 'diverged');
     await git('commit', '-q', '--allow-empty', '-m', 'Different history');
     await git('switch', 'workflow');
     await assert.rejects(deliverWorkflowBranch(root, 'workflow', 'diverged', 'merge'), /fast-forward is not possible/);
     assert.equal((await git('branch', '--show-current')).stdout.trim(), 'workflow');
+    await writeFile(path.join(root, 'local-notes.txt'), 'Keep untracked');
     assert.deepEqual(await deliverWorkflowBranch(root, 'workflow', 'main', 'merge'), { merged: true });
     assert.equal((await git('branch', '--show-current')).stdout.trim(), 'main');
     assert.equal((await git('rev-parse', 'main')).stdout, (await git('rev-parse', 'workflow')).stdout);
+    assert.equal(await readFile(path.join(root, 'local-notes.txt'), 'utf8'), 'Keep untracked');
+    assert.equal((await git('status', '--porcelain')).stdout.trim(), '?? local-notes.txt');
+});
+
+test('local delivery preserves untracked files that conflict with workflow changes', async t => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'workbench-delivery-'));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const git = (...args) => promisify(execFile)('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', ...args], { cwd: root });
+    await git('init', '-q', '-b', 'main');
+    await git('commit', '-q', '--allow-empty', '-m', 'Base');
+    const base = (await git('rev-parse', 'HEAD')).stdout;
+    await git('switch', '-c', 'workflow');
+    await writeFile(path.join(root, 'work.txt'), 'Workflow content');
+    await git('add', 'work.txt');
+    await git('commit', '-qm', 'Implementation');
+    await git('switch', 'main');
+    await writeFile(path.join(root, 'work.txt'), 'Local untracked content');
+    await assert.rejects(deliverWorkflowBranch(root, 'workflow', 'main', 'merge'), /Cannot fast-forward/);
+    assert.equal(await readFile(path.join(root, 'work.txt'), 'utf8'), 'Local untracked content');
+    assert.equal((await git('rev-parse', 'HEAD')).stdout, base);
+    assert.equal((await git('status', '--porcelain')).stdout.trim(), '?? work.txt');
 });
 
 test('PR delivery pushes the completion commit and opens the correct compare form', async t => {

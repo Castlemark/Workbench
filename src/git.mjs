@@ -63,10 +63,11 @@ async function workflowStatus(root, files = []) {
     return status.split('\0').filter(Boolean);
 }
 
-async function requireClean(root, dashboardFile) {
+async function requireClean(root, dashboardFile, { allowUntracked = false } = {}) {
     const allowed = dashboardFile && path.relative(root, dashboardFile).split(path.sep).join('/');
     requireValue((await workflowStatus(root)).every(record =>
-        allowed && [' M', '??'].includes(record.slice(0, 2)) && record.slice(3) === allowed),
+        (allowUntracked && record.startsWith('??')) ||
+        (allowed && [' M', '??'].includes(record.slice(0, 2)) && record.slice(3) === allowed)),
     'Commit or set aside local changes before changing branches. Workbench will not stash or overwrite them.');
 }
 
@@ -220,7 +221,7 @@ export async function deliverWorkflowBranch(root, source, target, action, record
             await commitWorkflowRecords(root, source, records);
             tip = await workflowGit(root, ['rev-parse', '--verify', '--end-of-options', `${sourceRef}^{commit}`], 'Cannot find the workflow branch.');
         }
-        await requireClean(root);
+        await requireClean(root, undefined, { allowUntracked: true });
         if (current !== target) await workflowGit(root, ['switch', '--no-overwrite-ignore', '--', target], 'Cannot switch to the destination branch.');
         requireValue(await currentWorkflowBranch(root) === target, `Check out ${target} before merging.`);
         await workflowGit(root, ['merge', '--ff-only', '--no-autostash', '--no-overwrite-ignore', '--', tip],

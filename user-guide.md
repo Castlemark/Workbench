@@ -1059,8 +1059,10 @@ branch without force, then opens GitHub's form. You still submit the PR yourself
 If PR delivery fails after the commit, use **Retry delivery** in the completion
 dialog. If you dismiss it, use **Resume branch delivery** on the completed
 item in the same dashboard. Neither action reruns the summary or commit.
-**Merge directly** requires an otherwise clean checkout, then switches to the
-destination branch and fast-forwards it without pushing. If the completion
+**Merge directly** requires no staged or unstaged tracked changes after committing
+completion records, then switches to the destination branch and fast-forwards it
+without pushing. Unrelated untracked files are left untouched and uncommitted;
+Git still refuses any switch or merge that would overwrite them. If the completion
 commit itself failed, use **Resume branch delivery** to retry the commit, or
 commit the records in Git before delivering manually. Reloading the dashboard
 clears these retry controls.
