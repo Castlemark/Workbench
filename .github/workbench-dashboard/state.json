@@ -1,7 +1,7 @@
 {
   "format": "workbench-dashboard",
   "version": 2,
-  "revision": 445,
+  "revision": 473,
   "items": [
     {
       "id": "6507286d-4dbe-4813-af45-c872ca1dee2e",
@@ -906,6 +906,72 @@
       "sessionId": "7b1ad234-17d4-44b8-bcc0-ae6cfd9313af",
       "trackerFolder": ".scratch/git-side-panel",
       "completionSummary": ".scratch/git-side-panel/issues/workflow-completion-summary.md"
+    },
+    {
+      "id": "ee6d6163-8dae-46a7-b116-aff2c5444a87",
+      "workflow": "architecture",
+      "title": "I2",
+      "updatedAt": "2026-12-10T20:50:06.727Z",
+      "context": "",
+      "currentStepId": null,
+      "history": [
+        {
+          "stepId": "survey",
+          "nextStepId": "design",
+          "confirmedAt": "2026-12-10T16:33:34.538Z",
+          "notes": "Work item: I2, workflow branch `improve-2`.\nAgreed scope: Survey the Git panel / commit graph, as selected by the user. No prior decisions were recorded.\nAgreed next-step focus: “Localize the History loading lifecycle.” This is a direction for the next step only; no interface or implementation is agreed.\nProposal: Keep the existing History module seam and make pagination, refresh invalidation/stale replies, and selection retention a more cohesive lifecycle within `src\\git-history.mjs`, separate from toolbar and detail presentation. Preserve scoped pagination, selection retention, and synchronous graph updates. Related module: `src\\git-history-graph.mjs`.\nAlternative considered: Focused tests for History and graph behavior at existing seams. Lower confidence; no direct test references to `installGitHistory` or `mountGraph` were found. Do not split the graph module without evidence for another adapter.\nTesting: No tests run during this survey. The next step should settle test coverage for append/reload, refresh races, and selection retention through observable behavior. Relevant existing tests: `test\\git-panel-refresh.test.mjs`, `test\\git-status.test.mjs`.\nADR: No relevant conflict found; `docs\\adr\\0001-editor-independent-language-analysis.md` is unrelated. See `architecture.md` for graph behavior constraints.\nReport: `C:\\Users\\Marc\\AppData\\Local\\Temp\\architecture-review-20261210-173232303.html`.\nTracker: None created or identified.\nChanges and commit: No repository files changed, so no commit was made. The pre-existing dashboard `state.json` modification was left untouched.\nOpen questions for the next step: Which loading responsibilities stay with History versus toolbar/details, and what observable tests best cover the transition rules? No interface has been finalized."
+        },
+        {
+          "stepId": "design",
+          "nextStepId": "spec",
+          "confirmedAt": "2026-12-10T16:37:51.849Z",
+          "notes": "Work item: I2; branch: `improve-2`. Survey and design completed; implementation has not started.\n\nAgreed: Deepen the existing `src\\git-history.mjs` seam. Keep History’s loading policy separate from `src\\git-panel-refresh.mjs`: History queues refreshes, loads scoped pages, and retains selection, whereas panel refresh handles repository reads and operation polling. The lifecycle owns scope/page transitions, invalidation, queued refreshes, and selection-retention decisions. History presentation retains graph rendering, toolbar, details, and HEAD/parent/stash navigation. Private helpers are allowed; no separately exposed module is planned.\n\nPreserve current behavior and appearance, scoped continuations, synchronous graph updates, and desktop/side-tab parity. Exclude graph-module splitting, a new adapter, and broader History redesign. Exact private helper structure remains open.\n\nVerification plan: Extend observable tests in `scripts\\renderer-git-history.mjs` for scoped pagination, stale replies after scope/checkout changes or close, queued forced retry, retained or missing selection, and existing navigation through older pages. Existing renderer checks already cover queued retry and retained selection; this corrects the survey’s incomplete test-coverage observation. No tests were run in this design step.\n\nRelevant guidance: `architecture.md` Git panel, reuse, and runtime parity sections. Survey report: `C:\\Users\\Marc\\AppData\\Local\\Temp\\architecture-review-20261210-173232303.html`. Research external reuse options before substantial implementation as required by repository guidance.\n\nNo new glossary term or ADR was agreed. No tracker was created or identified. No repository files changed and no commit was made; the pre-existing dashboard `state.json` modification was left untouched."
+        },
+        {
+          "stepId": "spec",
+          "nextStepId": "tickets",
+          "confirmedAt": "2026-12-10T16:39:14.474Z",
+          "notes": "Spec: [spec.md](.scratch/history-loading-lifecycle/spec.md), approved and marked `ready-for-agent`.\nAgreed scope and constraints are recorded in the spec. No glossary or ADR update was needed.\nCommit: `9a5b9d8674fecb6e9b2f2d8041b483d74e43081d` on `improve-2`.\nNo tests run; documentation-only change. Existing dashboard modification remains untouched."
+        },
+        {
+          "stepId": "tickets",
+          "nextStepId": "implement-spec",
+          "confirmedAt": "2026-12-10T16:40:05.044Z",
+          "notes": "Ticket: [01: Localize the Git History loading lifecycle](.scratch/history-loading-lifecycle/issues/01-localize-history-loading-lifecycle.md). Approved; ready-for-agent; no blockers.\nApproved granularity: one ticket combines the localized, behavior-preserving History loading refactor with its observable renderer coverage.\nSpec: [spec.md](.scratch/history-loading-lifecycle/spec.md).\nCommit: `c268f506dffd561a8cb641a29f1b1e4ccee21116` on `improve-2`.\nNo tests run; documentation-only change. Existing dashboard modification remains untouched."
+        },
+        {
+          "stepId": "implement-spec",
+          "nextStepId": "review",
+          "confirmedAt": "2026-12-10T20:41:14.948Z",
+          "notes": "Spec: [spec.md](.scratch/history-loading-lifecycle/spec.md).\nTicket: [01: Localize the Git History loading lifecycle](.scratch/history-loading-lifecycle/issues/01-localize-history-loading-lifecycle.md) — resolved.\nImplementation: centralized scope/page transitions, invalidation, queued refreshes, and selection/scroll reconciliation within the existing History module. No new public module, adapter, or graph split.\nVerification passed: `npm run test:renderer -- git-history` (desktop and side tab); `node --test --test-name-pattern=\"history|pagination|continuation\" test/repository-control.test.mjs` (9/9); `node --test test/git-panel-refresh.test.mjs` (4/4); syntax and diff checks.\nCode review from `c268f50`: no remaining Standards or Spec findings.\nFinal commit: `e695664ba870e55e37437061edd2c0c10010cabd` on `improve-2`. Implementation commits: `40a8024`, `b757c71`; ticket resolution commit: `e695664`.\nOnly the pre-existing `.github/workbench-dashboard/state.json` modification remains in the worktree; it was not changed or committed. No temporary worktrees were created."
+        },
+        {
+          "stepId": "review",
+          "nextStepId": "fix",
+          "confirmedAt": "2026-12-10T20:42:17.034Z",
+          "notes": "Reviewed `c268f50...cbb7c06` on `improve-2`, starting with changes since prior review point `e695664`.\nStandards: no blocking findings. Spec: one acceptance gap. [Ticket 01](.scratch/history-loading-lifecycle/issues/01-localize-history-loading-lifecycle.md) requires observable coverage of HEAD, parent, and stash navigation across pages. Extend `scripts\\renderer-git-history.mjs` so HEAD and stash targets are absent before navigation and selected after loading an older page. Existing parent navigation already crosses a page. Do not treat this as a proven runtime defect or redesign the lifecycle.\nPrior lifecycle-ownership finding remains resolved. Recorded History renderer runs passed in desktop and side-tab modes; broader Git panel run was incomplete.\nRead-only review; no edits or commit. Dashboard state untouched."
+        },
+        {
+          "stepId": "fix",
+          "nextStepId": "review",
+          "confirmedAt": "2026-12-10T20:45:32.325Z",
+          "notes": "Addressed the sole review blocker from [Ticket 01](.scratch/history-loading-lifecycle/issues/01-localize-history-loading-lifecycle.md): HEAD and stash navigation across pages lacked renderer coverage, not a known runtime defect.\nExtended `scripts\\renderer-git-history.mjs` at the user-confirmed shared fixture seam. The test verifies each target is absent before navigation and selected and focused after pagination. Existing parent navigation coverage remains unchanged. No production changes.\nVerification: `npm run test:renderer -- git-history` passed, including desktop and side-tab journeys; syntax and diff checks passed.\nCommit: `26a6633311ba79338f0cd1674d4e8ed23baba9be` on `improve-2`. For re-review, retain base `c268f50` and start with changes since `cbb7c06`. Dashboard modification left untouched; nothing pushed."
+        },
+        {
+          "stepId": "review",
+          "nextStepId": null,
+          "confirmedAt": "2026-12-10T20:48:03.747Z",
+          "notes": "Re-reviewed `c268f50...26a6633` on `improve-2`, starting with `cbb7c06...26a6633`.\nNo blocking findings. The sole prior blocker is resolved: the shared History renderer fixture verifies older-page HEAD and stash navigation through visible selection and focus. Existing parent coverage is unchanged. See [Ticket 01](.scratch/history-loading-lifecycle/issues/01-localize-history-loading-lifecycle.md).\n`npm run test:renderer -- git-history` passed, including desktop and side-tab journeys. Broader Git panel suite not rerun.\nReviewed fix commit: `26a6633311ba79338f0cd1674d4e8ed23baba9be`. Review was read-only; no new commit or dashboard changes."
+        }
+      ],
+      "status": "ready",
+      "messageId": null,
+      "error": null,
+      "targetBranch": "main",
+      "workflowBranch": "improve-2",
+      "sessionId": "b28d3e92-0b33-4914-a284-e6986d52c355",
+      "trackerFolder": ".scratch/history-loading-lifecycle",
+      "completionSummary": ".scratch/history-loading-lifecycle/issues/workflow-completion-summary.md"
     }
   ]
 }
