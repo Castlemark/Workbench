@@ -307,9 +307,14 @@ async function run(desktopWindow) {
             return above > 0 && Math.abs(above - below) < 1;
         })()`), 'History footer controls have equal space above and below');
         await evaluate(`(() => {
+            document.documentElement.dataset.motionPreference = 'full';
             const fetchOriginal = window.fetch;
             window.fetch = async (url, ...args) => {
                 const query = new URL(url, location.href);
+                if (query.pathname === '/api/repository/revision' && query.searchParams.get('view') === 'details'
+                    && query.searchParams.get('oid') === '${merge}') {
+                    await new Promise(resolve => { window.releaseRevisionDetails = resolve; });
+                }
                 if (query.pathname === '/api/repository/revision' && query.searchParams.get('view') === 'annotations'
                     && query.searchParams.get('oid') === '${merge}') {
                     await new Promise(resolve => { window.releaseAnnotations = resolve; });
@@ -319,9 +324,25 @@ async function run(desktopWindow) {
             window.restoreFetch = () => { window.fetch = fetchOriginal; };
         })()`);
         await evaluate(`document.querySelector('#git-history [data-commit="${merge}"]').click()`);
+        await until(`typeof window.releaseRevisionDetails === 'function'`);
+        assert.ok(await evaluate(`(() => {
+            const detail = document.querySelector('#git-revision-detail');
+            window.pendingRevisionReveal = detail.getAnimations().find(animation => animation.animationName === 'surface-reveal');
+            window.pendingRevisionReveal?.pause();
+            return detail.textContent.includes('Loading revision: Merge work') && !!window.pendingRevisionReveal;
+        })()`), 'Revision details start revealing the subject before the details response');
+        await evaluate(`window.releaseRevisionDetails()`);
         await until(`typeof window.releaseAnnotations === 'function'
             && document.querySelector('.git-revision-message')?.textContent.includes('Merge work')
             && document.querySelector('.git-revision-files')`);
+        assert.ok(await evaluate(`(() => {
+            const detail = document.querySelector('#git-revision-detail');
+            const reveal = detail.getAnimations().find(animation => animation.animationName === 'surface-reveal');
+            const uninterrupted = reveal === window.pendingRevisionReveal && reveal.playState === 'paused';
+            document.documentElement.dataset.motionPreference = 'reduce';
+            delete window.pendingRevisionReveal;
+            return uninterrupted;
+        })()`), 'The details render without waiting for or restarting the reveal');
         assert.equal(await evaluate(`document.querySelector('#git-revision-detail').textContent.includes('First version')`), false);
         await evaluate(`window.restoreFetch(); window.releaseAnnotations();`);
         await until(`document.querySelector('#git-revision-detail')?.textContent.includes('First version')`);
@@ -546,8 +567,10 @@ async function run(desktopWindow) {
             document.documentElement.dataset.motionPreference = 'full';
             const detail = document.querySelector('#git-revision-detail');
             document.activeElement.click();
-            const collapse = detail.getAnimations().find(animation => animation.effect.getKeyframes().at(-1).blockSize === '0px');
+            const animations = detail.getAnimations();
+            const collapse = animations.find(animation => animation.effect.getKeyframes().at(-1).blockSize === '0px');
             if (!collapse || !detail.inert || detail.hidden) return false;
+            if (animations.some(animation => animation.animationName === 'surface-reveal')) return false;
             collapse.finish();
             document.documentElement.dataset.motionPreference = 'reduce';
             return true;

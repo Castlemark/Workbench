@@ -860,20 +860,23 @@ export function createRepositoryControl(projectRoot, reportError) {
     }
 
     async function readRevisionDetails(checkout, oid) {
-        const metadata = await boundedGitText(checkout, ['show', '-s', '--no-show-signature', '--encoding=UTF-8',
-            '--format=%H%x00%P%x00%s%x00%B%x00%an%x00%ae%x00%aI%x00%cn%x00%ce%x00%cI%x00',
-            `${oid}^{commit}`], 8 * 1024 * 1024, 'Commit metadata');
+        const revision = `${oid}^{commit}`;
+        const [metadata, names] = await Promise.allSettled([
+            boundedGitText(checkout, ['show', '-s', '--no-show-signature', '--encoding=UTF-8',
+                '--format=%H%x00%P%x00%s%x00%B%x00%an%x00%ae%x00%aI%x00%cn%x00%ce%x00%cI%x00',
+                revision], 8 * 1024 * 1024, 'Commit metadata'),
+            boundedGitText(checkout, ['diff-tree', '--root', '--diff-merges=first-parent', '--no-ext-diff', '--no-textconv',
+                '--no-commit-id', '--name-status', '-r', '-M', '-z', revision], 16 * 1024 * 1024, 'Changed-file listing')
+        ]);
+        if (metadata.status === 'rejected') throw metadata.reason;
         const [id, parents, subject, message, authorName, authorEmail, authorDate,
-            committerName, committerEmail, committerDate] = metadata.split('\0');
+            committerName, committerEmail, committerDate] = metadata.value.split('\0');
         requireValue(id === oid && typeof message === 'string', 'Git returned incomplete commit metadata.');
-        const parentIds = parents.split(' ').filter(Boolean);
-        const names = await boundedGitText(checkout, ['diff-tree', '--root', '--no-ext-diff', '--no-textconv',
-            '--no-commit-id', '--name-status', '-r', '-M', '-z', ...(parentIds.length ? [parentIds[0], id] : [id])],
-        16 * 1024 * 1024, 'Changed-file listing');
-        return { checkout, commit: { id, parents: parentIds, subject, message,
+        if (names.status === 'rejected') throw names.reason;
+        return { checkout, commit: { id, parents: parents.split(' ').filter(Boolean), subject, message,
             author: { name: authorName, email: authorEmail, date: authorDate },
             committer: { name: committerName, email: committerEmail, date: committerDate } },
-        files: changedFiles(names) };
+        files: changedFiles(names.value) };
     }
 
     async function readStashChanges(checkout, oid) {

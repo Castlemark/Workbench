@@ -123,6 +123,64 @@ try {
         { key: 'ArrowDown', bubbles: true, cancelable: true }))`);
     assert.equal(await evaluate(`document.activeElement.dataset.commit`), 'topic');
     assert.equal(await evaluate(`document.activeElement.getAttribute('aria-selected')`), 'true');
+    const inlineDetail = await evaluate(`(async () => {
+        const previouslyFocused = document.activeElement;
+        const element = document.createElement('div');
+        element.style.height = '320px';
+        document.body.append(element);
+        const detail = document.createElement('div');
+        detail.id = 'inline-detail-proof';
+        detail.hidden = true;
+        detail.style.height = '24px';
+        const frame = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        const graph = mountGraph(element, { detail, onSelect: commit => graph.showDetail(commit.id) });
+        graph.append([
+            { id: 'a', parents: ['b'], subject: 'A' },
+            { id: 'b', parents: ['c'], subject: 'B' },
+            { id: 'c', parents: [], subject: 'C' }
+        ]);
+        await frame();
+        const trigger = element.querySelector('[data-commit="b"]');
+        const row = element.querySelector('[data-commit="c"]');
+        const edge = element.querySelector('[data-from="b"][data-to="c"]');
+        const vertex = element.querySelector('[data-vertex="c"]');
+        const initialTop = row.offsetTop;
+        trigger.click();
+        const focused = document.activeElement === trigger;
+        const expanded = trigger.getAttribute('aria-expanded');
+        detail.style.height = '72px';
+        await frame();
+        const sameNodes = trigger === element.querySelector('[data-commit="b"]')
+            && row === element.querySelector('[data-commit="c"]')
+            && edge === element.querySelector('[data-from="b"][data-to="c"]')
+            && vertex === element.querySelector('[data-vertex="c"]');
+        const shifts = [
+            row.offsetTop - initialTop,
+            Number(vertex.getAttribute('cy')) - initialTop - 12,
+            edge.getPointAtLength(edge.getTotalLength()).y - initialTop - 12
+        ];
+        let detailHeightReads = 0;
+        const { get: readDetailHeight } = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight');
+        Object.defineProperty(detail, 'offsetHeight', { get() {
+            detailHeightReads++;
+            return readDetailHeight.call(this);
+        } });
+        detail.inert = true;
+        detail.style.borderBlock = '2px solid';
+        detail.style.height = '32px';
+        await frame();
+        const collapsedShift = row.offsetTop - initialTop;
+        const collapsing = trigger.getAttribute('aria-expanded') === 'false';
+        graph.showDetail();
+        const reset = row.offsetTop === initialTop && trigger.getAttribute('aria-expanded') === 'false';
+        element.remove();
+        previouslyFocused.focus({ preventScroll: true });
+        return { focused, expanded, sameNodes, shifts, collapsedShift, collapsing, reset, detailHeightReads };
+    })()`);
+    assert.deepEqual(inlineDetail, {
+        focused: true, expanded: 'true', sameNodes: true, shifts: [72, 72, 72],
+        collapsedShift: 36, collapsing: true, reset: true, detailHeightReads: 0
+    });
     const batchedUpdate = await evaluate(`new Promise(resolve => {
         const element = document.createElement('div');
         document.body.append(element);

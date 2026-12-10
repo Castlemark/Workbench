@@ -170,7 +170,9 @@ Imperative graph updates are synchronous; scroll and resize rendering is
 coalesced per animation frame and skipped when the visible row range is unchanged.
 Lane assignment and long edges remain independent of viewport rendering.
 Revision inspection uses immutable commit IDs and first-parent changed-file
-lists. The renderer displays these first and loads tag and stash annotations
+lists. The inline detail reveals the selected subject when it opens, without
+waiting for metadata and changed files to load concurrently. Filling the
+panel does not replay the reveal. The renderer loads tag and stash annotations
 separately. Annotation reads revalidate checkout and history identity without
 scanning the index or hashing working-tree files. Comparisons distinguish another
 commit, the index, and the working tree, including non-ignored untracked files.
@@ -244,6 +246,24 @@ Use the shared `surface-reveal` and `surface-dismiss` styles for directional
 surface transitions. Use [the block-size helper](src/motion.mjs) when switching
 between two measured layouts; native disclosures and state-driven grid
 transitions stay in CSS.
+
+Run general renderer journeys with reduced motion by default and assert
+observable behavior: Git actions show and clear a busy state, closing a diff
+hides it and updates its expanded state, and oversized chat requests scroll
+within their height cap. Do not assert that a spinner or fade is running at a
+particular instant, inspect intermediate animation frames, or infer scrolling
+from scrollbar width. Overlay scrollbars need not take up layout space.
+
+Keep a small set of dedicated motion tests that explicitly control motion
+preferences rather than inheriting the runner's settings. Verify that reduced
+motion applies state changes immediately and that interrupted transitions leave
+controls usable, restore focus where expected, and settle into the correct
+final state. Review purely cosmetic motion manually.
+
+The Git history graph keeps its mounted rows and SVG elements while the inline
+detail changes height, as long as they still cover the visible range. It updates
+their positions from the detail's observed border-box size, without rebuilding
+the graph or measuring the detail again on the next animation frame.
 
 The workflow graph pauses looping motion outside the visible scroll area and
 resumes the same animation when it returns. Both ticket views pair status text

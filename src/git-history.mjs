@@ -392,7 +392,7 @@ export function installGitHistory(request) {
         const id = ++detailGeneration;
         const expectedCheckout = checkout;
         const isCurrent = () => id === detailGeneration && checkout === expectedCheckout;
-        if (!preserve) detail.textContent = 'Loading revision...';
+        if (!preserve) detail.textContent = commit.subject ? `Loading revision: ${commit.subject}` : 'Loading revision...';
         expandedCommit = commit.id;
         graph.showDetail(commit.id);
         try {
@@ -469,7 +469,6 @@ export function installGitHistory(request) {
             const stashFiles = document.createElement('div');
             fileDetails.append(files, stashFiles, comparison, feedback);
             detail.replaceChildren(columns);
-            restartSurfaceReveal(detail, { fade: true });
             void loadAnnotations(commit.id, annotations, stashFiles, feedback, isCurrent);
             if (activeComparison) void compare(activeComparison, comparison);
         } catch (error) {

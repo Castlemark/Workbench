@@ -101,7 +101,9 @@ export function mountGraph(container, { detail, headings, bindColumnResize, onSe
     }
     renderHeadings();
     let renderFrame;
-    let lastRenderedRange;
+    let renderedRange;
+    const rowOptions = new Map();
+    const positions = [];
     const scheduleRender = () => {
         if (renderFrame !== undefined) return;
         renderFrame = requestAnimationFrame(() => {
@@ -111,7 +113,9 @@ export function mountGraph(container, { detail, headings, bindColumnResize, onSe
     };
     container.addEventListener('scroll', scheduleRender);
     new ResizeObserver(scheduleRender).observe(container);
-    if (detail) new ResizeObserver(scheduleRender).observe(detail);
+    if (detail) new ResizeObserver(([entry]) => {
+        render(true, Math.round(entry.borderBoxSize[0].blockSize));
+    }).observe(detail, { box: 'border-box' });
     function compareOnActivate(row, target) {
         const compare = event => {
             if (!(event.ctrlKey || event.metaKey) || !onCompare?.(target)) return;
@@ -123,11 +127,11 @@ export function mountGraph(container, { detail, headings, bindColumnResize, onSe
             if (!event.repeat && ['Enter', ' '].includes(event.key)) compare(event);
         });
     }
-    function geometry() {
+    function geometry(detailHeight) {
         const offset = workingCount ? 1 : 0;
         const owner = byId.get(detailId);
         const boundary = owner ? (owner.index + offset + 1) * ROW_HEIGHT : Infinity;
-        const gap = owner ? detail.offsetHeight : 0;
+        const gap = owner ? (detailHeight ?? detail.offsetHeight) : 0;
         return {
             offset, boundary, gap,
             y: value => value < boundary ? value : value + gap,
@@ -155,22 +159,40 @@ export function mountGraph(container, { detail, headings, bindColumnResize, onSe
         render(true);
         options.querySelector('[aria-selected="true"]')?.focus({ preventScroll: true });
     });
-    function render(skipUnchangedRange = false) {
-        const hadFocus = options.contains(document.activeElement);
-        const { offset, boundary, gap, y, logical } = geometry();
-        const first = Math.max(0, Math.floor(logical(container.scrollTop) / ROW_HEIGHT) - OVERSCAN_ROWS);
+    function render(reuseMountedRows = false, detailHeight) {
+        const layout = geometry(detailHeight);
+        const { offset, boundary, gap, logical } = layout;
+        const { scrollTop, clientWidth } = container;
+        const first = Math.max(0, Math.floor(logical(scrollTop) / ROW_HEIGHT) - OVERSCAN_ROWS);
         const end = Math.min(rows.length + offset, first + MAX_RENDERED_ROWS,
-            Math.ceil(logical(container.scrollTop + visibleHeight()) / ROW_HEIGHT) + OVERSCAN_ROWS);
-        const range = `${offset}:${first}:${end}:${boundary}:${gap}:${container.clientWidth}:${detail?.inert}`;
-        if (skipUnchangedRange && range === lastRenderedRange) return;
-        lastRenderedRange = range;
+            Math.ceil(logical(scrollTop + visibleHeight()) / ROW_HEIGHT) + OVERSCAN_ROWS);
+        if (reuseMountedRows && renderedRange && offset === renderedRange.offset && clientWidth === renderedRange.clientWidth
+            && first >= renderedRange.first && end <= renderedRange.end) {
+            if (boundary !== renderedRange.boundary || gap !== renderedRange.gap) {
+                updateCanvasSize(layout);
+                for (const update of positions) update(layout);
+            }
+            if (detailId !== renderedRange.detailId || detail?.inert !== renderedRange.inert) {
+                for (const [index, row] of rowOptions) syncRowState(row, index);
+            }
+            Object.assign(renderedRange, { boundary, gap, detailId, inert: detail?.inert });
+            return;
+        }
+        renderedRange = { offset, first, end, boundary, gap, clientWidth, detailId, inert: detail?.inert };
+        const hadFocus = options.contains(document.activeElement);
+        rowOptions.clear();
+        positions.length = 0;
         canvas.querySelectorAll('.git-history-row').forEach(row => row.remove());
         svg.replaceChildren();
         layoutColumns();
+        updateCanvasSize(layout);
+        renderRows({ first, end, layout, rowHost: detail ? options : canvas, hadFocus });
+    }
+
+    function updateCanvasSize({ offset, boundary, gap }) {
         if (detail && Number.isFinite(boundary)) detail.style.top = `${boundary}px`;
         canvas.style.height = `${(rows.length + offset) * ROW_HEIGHT + gap}px`;
         svg.setAttribute('height', String((rows.length + offset) * ROW_HEIGHT + gap));
-        renderRows({ first, end, offset, y, boundary, gap, rowHost: detail ? options : canvas, hadFocus });
     }
 
     function layoutColumns() {
@@ -197,11 +219,15 @@ export function mountGraph(container, { detail, headings, bindColumnResize, onSe
         if (headingRow) {
             headingRow.style.setProperty('--git-heading-graph-width', `${graphColumnWidth}px`);
             headings.style.inlineSize = `${canvasWidth}px`;
+            const measurements = [];
             for (const cell of headingRow.children) {
                 const handle = cell.querySelector('.git-history-column-handle');
                 if (!handle) continue;
                 const width = Math.round(cell.getBoundingClientRect().width);
                 const [min, max] = resizeBounds(cell.getAttribute('data-column'));
+                measurements.push({ handle, width, min, max });
+            }
+            for (const { handle, width, min, max } of measurements) {
                 handle.setAttribute('aria-valuenow', String(width));
                 handle.setAttribute('aria-valuemin', String(Math.min(min, width)));
                 handle.setAttribute('aria-valuemax', String(Math.max(max, width)));
@@ -210,14 +236,34 @@ export function mountGraph(container, { detail, headings, bindColumnResize, onSe
         }
     }
 
-    function renderRows({ first, end, offset, y, boundary, gap, rowHost, hadFocus }) {
+    function syncRowState(row, index) {
+        const active = !workingSelected && index === selected;
+        row.setAttribute('aria-selected', String(active));
+        row.tabIndex = active ? 0 : -1;
+        if (detail) row.setAttribute('aria-expanded', String(rows[index].id === detailId && !detail.inert));
+    }
+
+    function renderRows({ first, end, layout, rowHost, hadFocus }) {
+        const { offset } = layout;
+        const trackPosition = (read, write) => {
+            let previous;
+            const update = geometry => {
+                const next = read(geometry);
+                if (next === previous) return;
+                previous = next;
+                write(next);
+            };
+            update(layout);
+            if (detail) positions.push(update);
+        };
         if (workingCount) {
             const head = byId.get(headOid);
             const x = (head?.lane ?? 0) * LANE_WIDTH + LANE_CENTER;
             if (head) {
                 const edge = document.createElementNS(namespace, 'path');
                 edge.dataset.workingHead = head.id;
-                edge.setAttribute('d', `M${x},${ROW_CENTER} L${x},${y((head.index + 1) * ROW_HEIGHT + ROW_CENTER)}`);
+                trackPosition(({ y }) => `M${x},${ROW_CENTER} L${x},${y((head.index + 1) * ROW_HEIGHT + ROW_CENTER)}`,
+                    value => edge.setAttribute('d', value));
                 edge.classList.add('git-history-working-edge');
                 svg.append(edge);
             }
@@ -254,28 +300,27 @@ export function mountGraph(container, { detail, headings, bindColumnResize, onSe
             const commit = rows[index];
             const x = commit.lane * LANE_WIDTH + LANE_CENTER;
             const baseY = (index + offset) * ROW_HEIGHT + ROW_CENTER;
-            const center = y(baseY);
             for (const parent of commit.parents) {
                 const target = byId.get(parent.id);
                 const baseEnd = target ? (target.index + offset) * ROW_HEIGHT + ROW_CENTER
                     : (rows.length + offset) * ROW_HEIGHT + ROW_CENTER;
                 if (baseY > end * ROW_HEIGHT || baseEnd < first * ROW_HEIGHT) continue;
-                const endY = y(baseEnd);
                 const parentX = (target?.lane ?? parent.lane) * LANE_WIDTH + LANE_CENTER;
                 const edge = document.createElementNS(namespace, 'path');
                 edge.dataset.from = commit.id;
                 edge.dataset.to = parent.id;
                 edge.style.setProperty('--git-lane-hue', commit.stash ? stashHue : laneHue(parent.colorLane));
-                if (x === parentX) {
-                    edge.setAttribute('d', `M${x},${center} L${parentX},${endY}`);
-                } else {
+                trackPosition(({ y, boundary, gap }) => {
+                    const center = y(baseY);
+                    const endY = y(baseEnd);
+                    if (x === parentX) return `M${x},${center} L${parentX},${endY}`;
                     const start = parent.joins ? Math.max(baseY, baseEnd - ROW_HEIGHT) : baseY;
                     const finish = Math.min(baseEnd, start + ROW_HEIGHT);
                     const startY = y(start) + (start < boundary && finish >= boundary ? gap : 0);
                     const finishY = y(finish);
                     const bend = (finishY - startY) * 0.75;
-                    edge.setAttribute('d', `M${x},${center} L${x},${startY} C${x},${startY + bend} ${parentX},${finishY - bend} ${parentX},${finishY} L${parentX},${endY}`);
-                }
+                    return `M${x},${center} L${x},${startY} C${x},${startY + bend} ${parentX},${finishY - bend} ${parentX},${finishY} L${parentX},${endY}`;
+                }, value => edge.setAttribute('d', value));
                 if (!target) edge.classList.add('git-history-continuation');
                 svg.append(edge);
             }
@@ -283,7 +328,7 @@ export function mountGraph(container, { detail, headings, bindColumnResize, onSe
             const circle = document.createElementNS(namespace, 'circle');
             circle.dataset.vertex = commit.id;
             circle.setAttribute('cx', String(x));
-            circle.setAttribute('cy', String(center));
+            trackPosition(({ y }) => y(baseY), value => circle.setAttribute('cy', String(value)));
             circle.setAttribute('r', '4');
             if (commit.id === headOid && !workingCount) circle.classList.add('git-history-head');
             if (commit.stash) circle.classList.add('git-history-stash-marker');
@@ -293,7 +338,7 @@ export function mountGraph(container, { detail, headings, bindColumnResize, onSe
                 const dot = document.createElementNS(namespace, 'circle');
                 dot.classList.add('git-history-stash-dot');
                 dot.setAttribute('cx', String(x));
-                dot.setAttribute('cy', String(center));
+                trackPosition(({ y }) => y(baseY), value => dot.setAttribute('cy', String(value)));
                 dot.setAttribute('r', '1.5');
                 dot.style.setProperty('--git-lane-hue', stashHue);
                 svg.append(dot);
@@ -381,25 +426,32 @@ export function mountGraph(container, { detail, headings, bindColumnResize, onSe
             ].filter(Boolean).join('; ');
             if (description) row.setAttribute('aria-description', description);
             row.title = `${commit.subject}\n${commit.id}\n${commit.author ?? ''} ${commit.date ?? ''}\n${labels}`;
-            row.setAttribute('aria-selected', String(!workingSelected && index === selected));
+            syncRowState(row, index);
+            rowOptions.set(index, row);
             if (detail) {
-                row.setAttribute('aria-expanded', String(commit.id === detailId && !detail.inert));
                 row.setAttribute('aria-controls', detail.id);
             }
             row.setAttribute('aria-posinset', String(index + offset + 1));
             row.setAttribute('aria-setsize', complete ? String(rows.length + offset) : '-1');
-            row.tabIndex = !workingSelected && index === selected ? 0 : -1;
             compareOnActivate(row, commit.id);
             row.addEventListener('click', event => {
                 if (container.hasAttribute('data-branch-actions') && event.target.closest('[data-git-ref]')
                     && !event.ctrlKey && !event.metaKey) return;
+                const previous = selected;
+                const workingRow = workingSelected && rowHost.querySelector('[data-working-changes]');
                 workingSelected = false;
                 selected = index;
-                render();
-                container.querySelector('[aria-selected="true"]')?.focus({ preventScroll: true });
+                if (workingRow) {
+                    workingRow.setAttribute('aria-selected', 'false');
+                    workingRow.tabIndex = -1;
+                }
+                const previousRow = rowOptions.get(previous);
+                if (previousRow && previous !== index) syncRowState(previousRow, previous);
+                syncRowState(row, index);
+                row.focus({ preventScroll: true });
                 onSelect(commit, { activate: true });
             });
-            row.style.top = `${y((index + offset) * ROW_HEIGHT)}px`;
+            trackPosition(({ y }) => y((index + offset) * ROW_HEIGHT), value => { row.style.top = `${value}px`; });
             row.style.left = '0';
             rowHost.append(row);
         }
@@ -566,7 +618,7 @@ export function mountGraph(container, { detail, headings, bindColumnResize, onSe
             if (!detail || id === detailId) return;
             detailId = id;
             detail.hidden = !id;
-            render();
+            render(true);
         },
         revealSelection({ revealDetail = false } = {}) {
             if (!workingSelected && rows[selected]) {

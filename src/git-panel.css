@@ -407,6 +407,7 @@
     font-size: 12px; overflow-wrap: anywhere; background: var(--surface);
     border-block: 1px solid var(--line);
 }
+#git-revision-detail[inert] { animation-name: none; }
 #git-revision-detail::before {
     content: ''; position: absolute; inset-block: 0;
     inset-inline-start: var(--git-graph-width); border-inline-start: 1px solid var(--line);
