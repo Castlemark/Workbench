@@ -948,9 +948,7 @@ async function run(desktopWindow) {
             view.scrollLeft = 0;
             const box = view.querySelector('[aria-label="Resize Graph column"]').getBoundingClientRect();
             return { x: Math.round(box.left + box.width / 2), y: Math.round(box.top + box.height / 2),
-                width: box.right - view.querySelector('[data-column="graph"]').getBoundingClientRect().left,
-                headingWidth: document.querySelector('#git-history-columns [data-column="graph"]').getBoundingClientRect().width,
-                devicePixelRatio: window.devicePixelRatio };
+                width: document.querySelector('#git-history-columns [data-column="graph"]').getBoundingClientRect().width };
         })()`);
         window.webContents.debugger.attach();
         try {
@@ -960,8 +958,7 @@ async function run(desktopWindow) {
             await mouse('mouseMoved', divider.x + 30, 'left', 1);
             await mouse('mouseReleased', divider.x + 30, 'left', 0);
             const dragged = await evaluate(`document.querySelector('#git-history-columns [data-column="graph"]').getBoundingClientRect().width`);
-            assert.ok(Math.abs(dragged - divider.width - 30) < 1,
-                `Expected a 30px drag, got ${dragged - divider.width}px [DEBUG-history-drag] ${JSON.stringify({ divider, dragged })}`);
+            assert.ok(Math.abs(dragged - divider.width - 30) < 1, `Expected a 30px drag, got ${dragged - divider.width}px`);
             await window.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [
                 { name: 'forced-colors', value: 'active' }, { name: 'prefers-reduced-motion', value: 'reduce' }
             ] });

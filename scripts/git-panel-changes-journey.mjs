@@ -132,28 +132,15 @@ export async function runChangesActions(desktopWindow) {
         for (const scope of ['staged', 'unstaged']) {
             const selector = JSON.stringify(stashSelector(scope));
             const point = await fixture.evaluate(`(() => {
-                const { left, top, height } = document.querySelector('#git-${scope}-group > summary').getBoundingClientRect();
-                return { x: left + 8, y: top + height / 2 };
+                const summary = document.querySelector('#git-${scope}-group > summary');
+                summary.scrollIntoView({ block: 'center', behavior: 'instant' });
+                const { left, top, height } = summary.getBoundingClientRect();
+                const x = left + 8, y = top + height / 2;
+                return { x, y, hit: summary.contains(document.elementFromPoint(x, y)) };
             })()`);
-            await fixture.contents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point });
-            try {
-                await fixture.until(`getComputedStyle(document.querySelector(${selector})).opacity === '1'`);
-            } catch (error) {
-                const hover = await fixture.evaluate(`(() => {
-                    const summary = document.querySelector('#git-${scope}-group > summary');
-                    const button = document.querySelector(${selector});
-                    const hit = document.elementFromPoint(${point.x}, ${point.y});
-                    return { summary: summary?.getBoundingClientRect().toJSON(),
-                        summaryHovered: summary?.matches(':hover'), summaryHit: summary?.contains(hit),
-                        hitTag: hit?.tagName, hitId: hit?.id, disabled: button?.disabled,
-                        visible: button?.checkVisibility(), opacity: button && getComputedStyle(button).opacity,
-                        unstagedRows: document.querySelectorAll('#git-unstaged [data-git-diff]').length,
-                        stagedRows: document.querySelectorAll('#git-staged [data-git-diff]').length,
-                        devicePixelRatio: window.devicePixelRatio };
-                })()`);
-                console.error('[DEBUG-stash-hover]', JSON.stringify({ scope, point, hover }));
-                throw error;
-            }
+            assert.ok(point.hit, `The ${scope} summary is reachable after scrolling into view`);
+            await fixture.contents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: point.x, y: point.y });
+            await fixture.until(`getComputedStyle(document.querySelector(${selector})).opacity === '1'`);
             assert.ok(await fixture.evaluate(`(() => {
                 const button = document.querySelector(${selector});
                 const box = button.getBoundingClientRect();
