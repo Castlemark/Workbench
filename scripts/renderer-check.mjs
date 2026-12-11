@@ -2391,10 +2391,21 @@ async function checkAppearance(contents) {
 async function checkToolBurst(contents) {
     const count = 120;
     const files = Array.from({ length: count }, (_, index) => `File ${index}.md`);
+    const scrollState = `(log, anchor) => {
+        const top = log.getBoundingClientRect().top;
+        return { scrollTop: log.scrollTop, distanceFromBottom: log.scrollHeight - log.clientHeight - log.scrollTop,
+            anchorOffset: anchor?.isConnected ? anchor.getBoundingClientRect().top - top : null };
+    }`;
     for (const pinned of [false, true]) {
-        await contents.executeJavaScript(`(() => {
+        const before = await contents.executeJavaScript(`(() => {
             const log = document.querySelector('#chat-log');
             log.scrollTop = ${pinned ? 'log.scrollHeight' : '0'};
+            const bounds = log.getBoundingClientRect();
+            window.toolBurstAnchor = Array.from(log.children).find(child => {
+                const rect = child.getBoundingClientRect();
+                return rect.bottom > bounds.top && rect.top < bounds.bottom;
+            });
+            const before = (${scrollState})(log, window.toolBurstAnchor);
             const { get } = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollHeight');
             window.toolBatchReads = 0;
             window.toolPreviewWrites = 0;
@@ -2407,6 +2418,7 @@ async function checkToolBurst(contents) {
                 window.toolBatchReads++;
                 return get.call(this);
             } });
+            return before;
         })()`);
         for (const [index, summary] of files.entries()) {
             const toolCallId = `batch-${pinned}-${index}`;
@@ -2421,7 +2433,9 @@ async function checkToolBurst(contents) {
             delete log.scrollHeight;
             window.toolPreviewObserver.disconnect();
             const stack = log.lastElementChild.previousElementSibling;
-            return { reads: window.toolBatchReads, previewWrites: window.toolPreviewWrites,
+            const after = (${scrollState})(log, window.toolBurstAnchor);
+            delete window.toolBurstAnchor;
+            return { reads: window.toolBatchReads, previewWrites: window.toolPreviewWrites, after,
                 preview: stack.querySelector('.chat-group > summary > .chat-tool-summary')?.title,
                 badge: stack.querySelector('.chat-group > summary > .chat-group-count')?.textContent,
                 results: [...stack.querySelectorAll('.chat-tool-result')].filter(node => node.textContent === 'Burst result').length,
@@ -2430,7 +2444,8 @@ async function checkToolBurst(contents) {
         assert.equal(burst.results, count, 'Tool results render before the following reply');
         assert.equal(burst.preview, files.join(' \u00b7 '), 'The group preview preserves all files in order');
         assert.equal(burst.badge, `\u00d7${count}`);
-        assert.ok(burst.preserved, 'A tool burst honors the reader’s scroll position');
+        assert.ok(burst.preserved, `[DEBUG-chat-tool-burst] A tool burst honors the reader’s scroll position: ${
+            JSON.stringify({ pinned, before, after: burst.after })}`);
         assert.ok(burst.reads < 12, `A tool burst must not measure scroll geometry per tool: ${burst.reads} reads`);
         assert.ok(burst.previewWrites < count / 2,
             `A tool burst must not rebuild the group preview per tool: ${burst.previewWrites} writes`);

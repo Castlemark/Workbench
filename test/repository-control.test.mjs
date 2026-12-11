@@ -91,6 +91,41 @@ async function branchResult(request, { id, confirmation }) {
     assert.fail('Branch operation did not finish');
 }
 
+async function traceStashBranch(root, action) {
+    if (!process.env.WORKBENCH_REPOSITORY_TEST_TRACE) return action();
+    const trace = path.join(root, '.git', 'workbench-stash-trace.jsonl');
+    const overrides = { GIT_TRACE2_EVENT: trace, GIT_TRACE2_EVENT_NESTING: '6', GIT_TRACE2_ENV_VARS: 'GIT_OPTIONAL_LOCKS' };
+    const previous = Object.entries(overrides).map(([name]) => [name, process.env[name]]);
+    Object.assign(process.env, overrides);
+    try {
+        return await action();
+    } finally {
+        for (const [name, value] of previous) {
+            if (value === undefined) delete process.env[name];
+            else process.env[name] = value;
+        }
+        try {
+            const events = (await readFile(trace, 'utf8')).trim().split('\n').map(line => JSON.parse(line));
+            const sessions = new Map();
+            const start = Date.parse(events[0].time);
+            const timeline = [];
+            for (const event of events) {
+                if (!sessions.has(event.sid)) sessions.set(event.sid, sessions.size + 1);
+                const details = event.event === 'cmd_name' && /^[a-z][a-z0-9-]*$/.test(event.name) ? event.name
+                    : event.event === 'def_param' && event.param === 'GIT_OPTIONAL_LOCKS' && /^[01]$/.test(event.value) ? `optional-locks=${event.value}`
+                    : event.event === 'error' && event.msg?.includes('index.lock') ? 'index.lock collision'
+                    : event.category === 'index' && event.label === 'do_write_index' ? 'index write'
+                    : event.event === 'exit' && Number.isInteger(event.code) ? event.code
+                    : undefined;
+                if (details !== undefined) timeline.push([Date.parse(event.time) - start, sessions.get(event.sid), event.event, details]);
+            }
+            console.error('[DEBUG-stash-git-trace]', JSON.stringify(timeline));
+        } catch (error) {
+            console.error('[DEBUG-stash-git-trace] Could not summarize the fixture trace:', error.code ?? error.name);
+        }
+    }
+}
+
 test('background Git snapshots share a read and never replace exact action checks', async t => {
     const { board, git, request, reject, root } = await repositoryFixture(t);
     await git('commit', '--allow-empty', '-qm', 'Initial');
@@ -815,7 +850,8 @@ test('stash apply restores the index, conflicted pop keeps the stash, and branch
     assert.equal(conflicted.recovery, null);
     assert.ok(conflicted.changes.some(change => change.index === 'U'));
     await git('restore', '--source=HEAD', '--staged', '--worktree', 'tracked');
-    const branched = await branchResult(request, await prepare('stash-branch', { name: 'restored' }));
+    const branched = await traceStashBranch(root, async () =>
+        branchResult(request, await prepare('stash-branch', { name: 'restored' })));
     assert.equal(branched.operation.state, 'succeeded', branched.operation.message);
     assert.deepEqual(branched.stashes, []);
     assert.equal(branched.head.branch, 'restored');
