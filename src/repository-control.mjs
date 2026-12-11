@@ -14,9 +14,11 @@ import { readStashes, saveUnstagedStash, verifyStash } from './repository-stash.
 import { executePush, planPush, readPushOptions } from './repository-push.mjs';
 import { planTag, readCreatedTag, tagFields } from './repository-tags.mjs';
 import { branchNetworkFields, executeBranchNetwork, executeRemoteFetch, planBranchNetwork, planRemoteFetch, readRemoteVersion } from './repository-remotes.mjs';
+import { fileStamp } from './file-stamp.mjs';
 
 const operations = new Map();
 const commitDrafts = new Map();
+const backgroundRecheckMs = 30_000;
 const pendingEffects = {
     'discard-worktree': 'Restore working files from the index; keep staged changes.',
     'reset-pending': 'Reset the selected index entries and working files to HEAD; lose staged and unstaged changes.',
@@ -147,6 +149,7 @@ async function boundedGitText(root, args, limit, label, env) {
 
 export function createRepositoryControl(projectRoot, reportError) {
     const preparations = new Map();
+    let displayVersion, pendingDisplay;
     const control = {
         async revision(input) {
             requireValue(input && Object.keys(input).every(key => ['oid', 'view'].includes(key))
@@ -840,19 +843,26 @@ export function createRepositoryControl(projectRoot, reportError) {
             }).finally(() => lease.release());
             return { ...record };
         },
-        snapshot: async () => {
-            // A terminal result must not be paired with Git state sampled before it finished.
-            const before = new Map([...operations].map(([checkout, operation]) => [checkout, `${operation.id}:${operation.state}`]));
-            let snapshot = await readSnapshot();
-            if (snapshot.state === 'available') {
-                const operation = operations.get(snapshot.checkout);
-                if (operation && operation.state !== 'running'
-                    && before.get(snapshot.checkout) !== `${operation.id}:${operation.state}`) snapshot = await readSnapshot();
-            }
-            return snapshot.state === 'available' ? { ...snapshot, operation: operations.get(snapshot.checkout) ?? null,
-                commitDraft: commitDrafts.get(snapshot.checkout) ?? '' } : snapshot;
+        snapshot({ background = false } = {}) {
+            if (!background) return readObservedSnapshot(false);
+            pendingDisplay ??= readObservedSnapshot(true).finally(() => { pendingDisplay = undefined; });
+            return pendingDisplay;
         }
     };
+
+    async function readObservedSnapshot(background) {
+        // A terminal result must not be paired with Git state sampled before it finished.
+        const before = new Map([...operations].map(([checkout, operation]) => [checkout, `${operation.id}:${operation.state}`]));
+        let snapshot = await readSnapshot(background);
+        if (snapshot.state === 'available') {
+            const operation = operations.get(snapshot.checkout);
+            if (operation && operation.state !== 'running'
+                && before.get(snapshot.checkout) !== `${operation.id}:${operation.state}`) snapshot = await readSnapshot();
+        }
+        return snapshot.state === 'available' ? { ...snapshot, operation: operations.get(snapshot.checkout) ?? null,
+            commitDraft: commitDrafts.get(snapshot.checkout) ?? '' } : snapshot;
+    }
+
     async function availableSnapshot(message) {
         const current = await readSnapshot();
         requireValue(current.state === 'available', current.message ?? message);
@@ -982,15 +992,43 @@ export function createRepositoryControl(projectRoot, reportError) {
         return { ...current, commonDirectory, head: { oid } };
     }
 
-    async function readSnapshot() {
+    async function displayStamp(checkout, gitDirectory, changes, digest) {
+        const index = process.env.GIT_INDEX_FILE === undefined ? path.join(gitDirectory, 'index')
+            : (await runGit(checkout, ['rev-parse', '--path-format=absolute', '--git-path', 'index'])).replace(/\r?\n$/, '');
+        async function stamp(file, submodule = false) {
+            try {
+                const info = await lstat(file, { bigint: true });
+                return submodule && info.isDirectory()
+                    ? `${fileStamp(info)}:${await runGit(file, ['rev-parse', 'HEAD'])}` : fileStamp(info);
+            } catch (error) {
+                if (error.code !== 'ENOENT') throw error;
+                return 'missing';
+            }
+        }
+        digest.update(await stamp(index));
+        for (let offset = 0; offset < changes.length; offset += 32) {
+            const stamps = await Promise.all(changes.slice(offset, offset + 32)
+                .map(change => stamp(path.join(checkout, change.path), true)));
+            digest.update(JSON.stringify(stamps));
+        }
+        return digest.digest('hex');
+    }
+
+    async function readSnapshot(background = false) {
+        const startedAt = performance.now();
         const current = await discoverCheckout();
-        if (current.state !== 'available') return current;
+        if (current.state !== 'available') {
+            if (background) displayVersion = undefined;
+            return current;
+        }
         const { checkout } = current;
         const [commonDirectory, gitDirectory] = await Promise.all([
             resolveGitDirectory(checkout, ['rev-parse', '--path-format=absolute', '--git-common-dir']),
             resolveGitDirectory(checkout, ['rev-parse', '--absolute-git-dir'])
         ]);
-        const status = await runGit(checkout, ['status', '--porcelain=v2', '--branch', '-z', '--untracked-files=no']);
+        const readStatus = args => runGit(checkout, ['status', ...args], undefined, undefined,
+            background ? { env: { GIT_OPTIONAL_LOCKS: '0' } } : undefined);
+        const status = await readStatus(['--porcelain=v2', '--branch', '-z', '--untracked-files=no']);
         const records = status.split('\0');
         const oid = records.find(record => record.startsWith('# branch.oid '))?.slice(13);
         const branchName = records.find(record => record.startsWith('# branch.head '))?.slice(14);
@@ -998,7 +1036,7 @@ export function createRepositoryControl(projectRoot, reportError) {
         const head = { kind: oid === '(initial)' ? 'unborn' : branchName === '(detached)' ? 'detached' : 'branch',
             branch: branchName === '(detached)' ? null : branchName, oid: oid === '(initial)' ? null : oid };
         const [fileStatus, refStatus] = await Promise.all([
-            runGit(checkout, ['status', '--porcelain=v1', '-z', '--no-renames', '--untracked-files=all']),
+            readStatus(['--porcelain=v1', '-z', '--no-renames', '--untracked-files=all']),
             runGit(checkout, ['for-each-ref', '--format=%(objectname)%00%(refname)%00%(symref)%00%(*objectname)%00%(*objecttype)'])
         ]);
         const changes = fileStatus.split('\0').filter(record => record && !(record.startsWith('?? ') && record.endsWith('/'))).map(record => ({
@@ -1058,6 +1096,12 @@ export function createRepositoryControl(projectRoot, reportError) {
                 Object.assign(snapshot.recovery, recoveryFor(snapshot));
             }
         }
+        // These metadata hints are for display only. Action preparation, execution and bounded reads never use them.
+        const stamp = background ? await displayStamp(checkout, gitDirectory, changes, digest.copy()) : undefined;
+        if (background && displayVersion?.stamp === stamp && startedAt - displayVersion.checkedAt < backgroundRecheckMs) {
+            return { ...snapshot, version: displayVersion.version };
+        }
+        if (background) displayVersion = undefined;
         digest.update(await runGit(checkout, ['ls-files', '--stage', '-z']));
         let bytes = 0;
         for (const change of changes) {
@@ -1081,7 +1125,9 @@ export function createRepositoryControl(projectRoot, reportError) {
                 digest.update('missing');
             }
         }
-        return { ...snapshot, version: digest.digest('hex') };
+        const version = digest.digest('hex');
+        if (background) displayVersion = { stamp, version, checkedAt: startedAt };
+        return { ...snapshot, version };
     }
     return control;
 }

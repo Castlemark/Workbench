@@ -6,7 +6,7 @@ export { WorkbenchError } from './errors.mjs';
 import { acceptsStepSkillInput, catalogWorkflowFor, hasWorkflowSteps, isFreestyle, workflowFor, workflowCatalog, skillPrompt, transitionsFor } from './workflows.mjs';
 import { hasStepDelivery, isStepDeliveryRejected, needsDeliveryVerification, restorableChat } from './step-state.mjs';
 import { claimWayfinderTicket, claimWayfinderResearchTicket, eligibleWayfinderTickets, clearWayfinderJournal, closeProjectWorkflow, completionSummaryTarget, createWayfinderHandoff, inspectWayfinderJournal, readCompletionSummary, rejectedWayfinderClaimTarget, resolveWayfinderTicket, restoreRejectedWayfinderClaim,
-    readProjectDocument, recordWayfinderResearchResult, failWayfinderResearch, scanProjectWorkflows, withWayfinderLock } from './project-workflows.mjs';
+    readProjectDocument, recordWayfinderResearchResult, failWayfinderResearch, scanProjectWorkflows, createProjectWorkflowScanner, withWayfinderLock } from './project-workflows.mjs';
 import { dashboardItems, isTrackerFolder, linkProjects } from './dashboard-projection.mjs';
 import { createDashboardStorage } from './dashboard-storage.mjs';
 import { createRepositoryControl } from './repository-control.mjs';
@@ -192,6 +192,7 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
     const storage = createDashboardStorage(file, { format: stateFormat, validate, migrate, lockWaitMs });
     const { read, locked, commit } = storage;
     const repository = createRepositoryControl(projectRoot, reportError);
+    const scanForDisplay = createProjectWorkflowScanner(projectRoot);
     const decisionEvents = trackDecisionEvents(recordParallelEvent, reportError);
     const decisions = createDecisionLifecycle({
         scan, commit, clearJournal: folder => clearWayfinderJournal(projectRoot, folder),
@@ -260,11 +261,11 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
         return work;
     }
 
-    async function scan() {
+    async function scan(background = false) {
         let projectWorkflows = [];
         if (projectRoot) {
             try {
-                projectWorkflows = await scanProjectWorkflows(projectRoot);
+                projectWorkflows = await (background ? scanForDisplay() : scanProjectWorkflows(projectRoot));
             } catch (error) {
                 throw new WorkbenchError('PROJECT_SCAN_ERROR', `Cannot scan local workflows: ${error.message}`);
             }
@@ -272,10 +273,10 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
         return projectWorkflows;
     }
 
-    async function getState() {
+    async function getState({ background = false } = {}) {
         await decisionEvents.retry();
         const state = await read();
-        const projectWorkflows = await scan();
+        const projectWorkflows = await scan(background);
         const items = dashboardItems(state.items, projectWorkflows).map(work => {
             const warning = decisionEvents.warning(work);
             return warning ? { ...work, error: [work.error, warning].filter(Boolean).join(' ') } : work;

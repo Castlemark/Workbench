@@ -1,8 +1,10 @@
 export function createRequest(token) {
-    return async (route, input, { blob = false, keepalive = false } = {}) => {
+    return async (route, input, { blob = false, keepalive = false, background = false, stateVersion } = {}) => {
         const response = await fetch(`/api/${route}`, {
             keepalive,
-            headers: { 'X-Workbench-Token': token, ...(input === undefined ? {} : { 'Content-Type': 'application/json' }) },
+            headers: { 'X-Workbench-Token': token, ...(input === undefined ? {} : { 'Content-Type': 'application/json' }),
+                ...(background && { 'X-Workbench-Refresh': 'background' }),
+                ...(stateVersion && { 'X-Workbench-State-Version': stateVersion }) },
             ...(input === undefined ? {} : { method: 'POST', body: JSON.stringify(input) })
         }).catch(cause => {
             throw Object.assign(new Error(cause.message, { cause }), { code: 'NETWORK_ERROR' });

@@ -1,6 +1,6 @@
 import http from 'node:http';
 import { readFile } from 'node:fs/promises';
-import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { WorkbenchError, requireValue } from './errors.mjs';
 import { openBrowser } from './open-browser.mjs';
 import { createNemotronDictation, maxDictationBytes } from './nemotron-dictation.mjs';
@@ -454,8 +454,9 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
                 response.end(bytes);
                 return;
             }
-            async function dashboardState() {
-                const state = await board.getState();
+            const background = request.method === 'GET' && request.headers['x-workbench-refresh'] === 'background';
+            async function dashboardState(useDisplayCache = false) {
+                const state = await board.getState({ background: useDisplayCache });
                 return {
                     ...state,
                     ...(board.skillSetup ? { skillSetup: await board.skillSetup.status() } : {}),
@@ -463,6 +464,16 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
                     ...(gitPanelVisibility ? { gitPanelOpen: await gitPanelVisibility.load() } : {}),
                     ...(gitPanelVisibility?.loadGraph && { gitHistoryDisplaySupported: true })
                 };
+            }
+            async function readDashboard() {
+                if (!background) return dashboardState();
+                const known = request.headers['x-workbench-state-version'];
+                requireValue(known === undefined || /^[a-f0-9]{64}$/.test(known), 'Provide a valid dashboard state version.');
+                context.dashboardPoll ??= dashboardState(true).then(state => ({
+                    ...state, refreshVersion: createHash('sha256').update(JSON.stringify(state)).digest('hex')
+                })).finally(() => { context.dashboardPoll = undefined; });
+                const next = await context.dashboardPoll;
+                return known === next.refreshVersion ? { unchanged: true } : next;
             }
             function parameter(name, message) {
                 requireValue([...url.searchParams.keys()].length === 1 && url.searchParams.has(name), message);
@@ -478,7 +489,7 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
                 ...(projects ? { '/api/projects': projects.list } : {}),
                 ...(checkSetup ? { '/api/setup': checkSetup } : {}),
                 ...(signInStatus ? { '/api/setup/sign-in': signInStatus } : {}),
-                ...(board ? { '/api/state': dashboardState, '/api/roadmap': async () => {
+                ...(board ? { '/api/state': readDashboard, '/api/roadmap': async () => {
                     const [items, restriction] = await Promise.all([board.getRoadmapItems(), board.roadmapCreationRestriction()]);
                     return { items, restriction };
                 } } : {})
@@ -525,7 +536,7 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
                 },
                 '/api/repository': () => {
                     requireValue(!url.search, 'Repository snapshots do not accept parameters.');
-                    return board.getRepositorySnapshot();
+                    return board.getRepositorySnapshot({ background });
                 },
                 '/api/freestyle/conversation': () => board.freestyleConversation(parameter('workId', 'Provide exactly one work item.')),
                 '/api/agent/catalog': () => hub.catalog({ includePricing: url.searchParams.get('pricing') !== 'deferred' }),

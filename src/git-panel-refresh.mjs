@@ -24,7 +24,7 @@ export function createGitPanelRefresh({ read, canRead, apply, onError, onLoading
         current.promise = (async () => {
             let running = false;
             try {
-                const snapshot = await read();
+                const snapshot = await read({ background });
                 if (!isCurrent()) return;
                 apply(snapshot, { background });
                 running = snapshot.operation?.state === 'running';

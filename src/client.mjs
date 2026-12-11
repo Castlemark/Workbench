@@ -63,9 +63,9 @@ attachTip(refreshButton);
 void installProjectPicker(request);
 
 const dashboardRefresh = createDashboardRefresh({
-    load: () => request('state'),
+    load: ({ background }) => request('state', undefined, { background, stateVersion: background ? state?.refreshVersion : undefined }),
     canRefresh: () => !busy && !completionDialog.open && (!state || !editing()),
-    apply: next => applySnapshot(next, { background: true }),
+    apply: next => { if (!next.unchanged) applySnapshot(next, { background: true }); },
     onError: showError
 });
 let catalogKey;
@@ -1186,7 +1186,7 @@ $('#workflow').onchange = syncCreateForm;
 await dashboardRefresh.refresh();
 setInterval(() => {
     if (!document.hidden) {
-        void dashboardRefresh.refresh();
+        void dashboardRefresh.refresh({ background: true });
         gitPanel.refreshBackground();
     }
 }, 3000);

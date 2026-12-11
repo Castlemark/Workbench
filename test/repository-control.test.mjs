@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { createServer } from 'node:http';
-import { mkdtemp, mkdir, readFile, realpath, rm, symlink, truncate, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, realpath, rename, rm, symlink, truncate, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -25,9 +25,9 @@ async function repositoryFixture(t, options = {}) {
         undefined, { openPath: options.openPath, chooseArchive: options.chooseArchive });
     t.after(() => live.close());
     const token = (await (await fetch(live.url)).text()).match(/name="workbench-token" content="([^"]+)"/)[1];
-    const request = async (route = 'repository', input) => {
+    const request = async (route = 'repository', input, headers = {}) => {
         const response = await fetch(new URL(`api/${route}`, live.url), {
-            headers: { 'X-Workbench-Token': token, ...(input ? { 'Content-Type': 'application/json' } : {}) },
+            headers: { 'X-Workbench-Token': token, ...(input ? { 'Content-Type': 'application/json' } : {}), ...headers },
             ...(input ? { method: 'POST', body: JSON.stringify(input) } : {})
         });
         const body = await response.json();
@@ -72,6 +72,64 @@ async function branchResult(request, { id, confirmation }) {
     } while (Date.now() < deadline);
     assert.fail('Branch operation did not finish');
 }
+
+test('background Git snapshots share a read and never replace exact action checks', async t => {
+    const { board, git, request, reject, root } = await repositoryFixture(t);
+    await git('commit', '--allow-empty', '-qm', 'Initial');
+    const file = path.join(root, 'pending.txt');
+    await writeFile(file, 'original');
+    const first = board.getRepositorySnapshot({ background: true });
+    assert.equal(board.getRepositorySnapshot({ background: true }), first);
+    assert.deepEqual(await first, await request());
+    const poll = () => request('repository', undefined, { 'X-Workbench-Refresh': 'background' });
+    const displayed = await poll();
+    const input = { action: 'clean-untracked', paths: ['pending.txt'], version: displayed.version };
+    const prepared = await request('repository/prepare', input);
+
+    await writeFile(file, 'modified');
+    await reject('repository/prepare', input, /Repository changed/);
+    await reject('repository/execute', { preparation: prepared.id, confirmation: prepared.confirmation }, /Repository changed/);
+    const next = await poll();
+    assert.deepEqual(next.changes, displayed.changes, 'The same-size edit does not affect the porcelain status');
+    assert.notEqual(next.version, displayed.version);
+    assert.equal(next.version, (await request()).version);
+    assert.equal(await readFile(file, 'utf8'), 'modified');
+});
+
+test('background Dashboard skips unchanged results but detects tracker and branch edits without a revision change', async t => {
+    const { git, request, root } = await repositoryFixture(t, { manageWorkflowBranches: true });
+    await git('commit', '--allow-empty', '-qm', 'Initial');
+    const folder = path.join(root, '.scratch', 'demo');
+    const issues = path.join(folder, 'issues');
+    await mkdir(issues, { recursive: true });
+    await writeFile(path.join(folder, 'spec.md'), '# Spec\n\nWorkflow: feature\n');
+    const ticket = path.join(issues, '1-track.md');
+    await writeFile(ticket, '# Task\n\nStatus: ready\n');
+    const poll = version => request('state', undefined, {
+        'X-Workbench-Refresh': 'background', ...(version && { 'X-Workbench-State-Version': version })
+    });
+    const first = await poll();
+    assert.equal(first.projectWorkflows[0].tickets[0].status, 'ready');
+    assert.deepEqual(await poll(first.refreshVersion), { unchanged: true });
+    assert.equal((await request('state')).projectWorkflows[0].tickets[0].status, 'ready', 'Manual refresh returns the full state');
+
+    await writeFile(ticket, '# Task\n\nStatus: done \n');
+    const updated = await poll(first.refreshVersion);
+    assert.equal(updated.revision, first.revision);
+    assert.equal(updated.projectWorkflows[0].tickets[0].status, 'done');
+    const renamed = path.join(issues, '2-renamed.md');
+    await rename(ticket, renamed);
+    const moved = await poll(updated.refreshVersion);
+    assert.deepEqual(moved.projectWorkflows[0].tickets.map(entry => entry.number), [2]);
+    await rm(renamed);
+    const removed = await poll(moved.refreshVersion);
+    assert.deepEqual(removed.projectWorkflows[0].tickets, []);
+    await git('branch', '-m', 'other');
+    const branch = await poll(removed.refreshVersion);
+    assert.equal(branch.revision, first.revision);
+    assert.equal(branch.currentBranch, 'other');
+    assert.deepEqual(await poll(branch.refreshVersion), { unchanged: true });
+});
 
 test('tag actions preserve annotations and require exact confirmation before deleting', async t => {
     const { git, request, reject } = await repositoryFixture(t);

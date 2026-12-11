@@ -69,7 +69,7 @@ export function installGitPanel(request, { onError }) {
         }
     });
     const reads = createGitPanelRefresh({
-        read: () => request('repository'),
+        read: ({ background }) => request('repository', undefined, { background }),
         canRead: ({ background }) => layout.isOpen && (!background || !changes.submitting && snapshot?.operation?.state !== 'running'),
         apply: applySnapshot,
         onError(error) {

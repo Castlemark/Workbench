@@ -6,7 +6,7 @@ export function createDashboardRefresh({ load, canRefresh, apply, onError }) {
         invalidate() {
             generation += 1;
         },
-        async refresh({ onStart } = {}) {
+        async refresh({ onStart, background = false } = {}) {
             if (!canRefresh()) return 'blocked';
             if (pending) return 'pending';
             pending = true;
@@ -14,7 +14,7 @@ export function createDashboardRefresh({ load, canRefresh, apply, onError }) {
             const isCurrent = () => requested === generation && canRefresh();
             try {
                 onStart?.();
-                const snapshot = await load();
+                const snapshot = await load({ background });
                 if (!isCurrent()) return 'superseded';
                 apply(snapshot);
                 return 'refreshed';

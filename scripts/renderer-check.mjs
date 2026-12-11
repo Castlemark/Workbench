@@ -1520,6 +1520,31 @@ async function checkDashboard(contents) {
         return document.activeElement === row && viewport === document.querySelector('.graph-viewport')
             && card === document.querySelector('.workflow-card');
     })()`), 'An unrelated refresh preserves queue focus, the catalogue, and the active graph');
+    await contents.executeJavaScript(`(() => {
+        const fetchState = window.fetch;
+        window.fetch = async (target, options) => {
+            const response = await fetchState(target, options);
+            if (target === '/api/state' && options?.headers?.['X-Workbench-State-Version']) {
+                window.fetch = fetchState;
+                const json = response.json.bind(response);
+                response.json = async () => {
+                    const snapshot = await json();
+                    let mutations = 0;
+                    const observer = new MutationObserver(records => { mutations += records.length; });
+                    observer.observe(document.querySelector('#open-work'), { attributes: true, childList: true, subtree: true });
+                    setTimeout(() => {
+                        window.unchangedDashboardMutations = mutations + observer.takeRecords().length;
+                        observer.disconnect();
+                    }, 0);
+                    return snapshot;
+                };
+            }
+            return response;
+        };
+    })()`);
+    await until(`Number.isInteger(window.unchangedDashboardMutations)`);
+    assert.equal(await contents.executeJavaScript('window.unchangedDashboardMutations'), 0,
+        'An unchanged background poll does not touch the queue');
     const graphScroll = await contents.executeJavaScript(`(() => {
         const viewport = document.querySelector('.graph-viewport');
         const context = document.querySelector('.work-context');

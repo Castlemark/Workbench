@@ -123,6 +123,11 @@ keyboard focus. Primary and selected buttons retain their base color under the
 highlight; Git dialogs keep their own button styles.
 
 The refresh module owns repository-read invalidation and operation polling.
+Background display reads share one in-flight snapshot per project. They still
+read Git status, refs, and operation state, but unchanged index and changed-path
+metadata can reuse the last exact version for up to 30 seconds. Opening the
+panel, manual refresh, operation polling, bounded reads, and action preparation
+and execution do not use that cache.
 Changes owns submission and draft state separately: dismissing the panel
 invalidates reads and feedback, not an already prepared/accepted mutation.
 The panel does not show an inline operation status message. History actions
@@ -355,8 +360,13 @@ there is more than one.
 Dashboard reads combine [saved state](src/dashboard-storage.mjs) and
 [tracker scans](src/project-workflows.mjs) using a [read projection](src/dashboard-projection.mjs).
 Scans overlap independent tracker folders with bounded concurrency, preserve
-ordering, and do not cache external edits. Background refreshes are single-flight
-and discard responses invalidated by a mutation or a draft being edited. Queue
+ordering, and rediscover directories and file metadata on each poll. Concurrent
+background requests for the active project share a read. They reuse unchanged
+parsed files for up to 30 seconds, and return a small unchanged response only
+when the entire dashboard payload (including branch and setup state) matches.
+Periodic background reads use this path; initial and manual reads and mutations
+read tracker contents directly. The renderer discards responses invalidated by
+a mutation or a draft being edited and skips unchanged background renders. Queue
 rows and the active graph survive unrelated state changes. Activity uses its
 own single-flight refresh and applies results only to the selected session.
 The [graph model](src/graph.mjs)

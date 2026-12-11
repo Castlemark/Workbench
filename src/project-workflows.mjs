@@ -5,6 +5,7 @@ import { inferWorkflowProgress, workflowFor } from './workflows.mjs';
 import { isDoneStatus, isDroppedStatus, parseBlockers, ticketNumber, readyWayfinderTickets, unresolvedWayfinderDependencies } from './insights.mjs';
 import { replaceFileAtomically } from './atomic-file.mjs';
 import { WorkbenchError } from './errors.mjs';
+import { fileStamp } from './file-stamp.mjs';
 
 async function entries(directory, optional = false) {
     try {
@@ -102,7 +103,36 @@ export function projectWorkItem(project) {
     };
 }
 
-export async function scanProjectWorkflows(root) {
+const readTrackerFile = async (file, parse) => parse(await readFile(file, 'utf8'));
+
+export function scanProjectWorkflows(root) {
+    return scanWorkflows(root, readTrackerFile);
+}
+
+export function createProjectWorkflowScanner(root) {
+    let files = new Map();
+    let checkedAt = -Infinity;
+    return async () => {
+        const now = performance.now();
+        const reconcile = now - checkedAt >= 30_000;
+        const next = new Map();
+        const workflows = await scanWorkflows(root, async (file, parse, context) => {
+            const info = await lstat(file, { bigint: true });
+            if (!info.isFile()) throw new Error(`Tracker entry is not a regular file: ${path.relative(root, file)}`);
+            const stamp = fileStamp(info);
+            const cached = reconcile ? undefined : files.get(file);
+            const entry = cached?.stamp === stamp && cached.context === context
+                ? cached : { stamp, context, value: await readTrackerFile(file, parse) };
+            next.set(file, entry);
+            return entry.value;
+        });
+        files = next;
+        if (reconcile) checkedAt = now;
+        return workflows;
+    };
+}
+
+async function scanWorkflows(root, readTracker) {
     const tracker = path.join(root, '.scratch');
     const directories = (await entries(tracker, true)).filter(directory => directory.isDirectory())
         .sort((a, b) => a.name.localeCompare(b.name));
@@ -114,22 +144,35 @@ export async function scanProjectWorkflows(root) {
             return null;
         }
         const source = `.scratch/${directory.name}/${document}`;
-        const contents = await readFile(path.join(folder, document), 'utf8');
-        const summary = metadata(contents, directory.name);
-        const workflow = contents.split(/^## /m, 1)[0].match(/^(?:\*\*)?Workflow:(?:\*\*)?\s*(.+?)\s*$/mi)?.[1].trim().toLowerCase() ?? 'feature';
-        if (!workflowFor(workflow)) {
-            throw new Error(`Unknown Workflow: ${workflow} in ${source}. Use wayfinder, feature, optimization, simplification, or architecture.`);
-        }
+        const { summary, workflow, wayfinderMapIssues, wayfinderFog } = await readTracker(path.join(folder, document), contents => {
+            const summary = metadata(contents, directory.name);
+            const workflow = contents.split(/^## /m, 1)[0].match(/^(?:\*\*)?Workflow:(?:\*\*)?\s*(.+?)\s*$/mi)?.[1].trim().toLowerCase() ?? 'feature';
+            if (!workflowFor(workflow)) {
+                throw new Error(`Unknown Workflow: ${workflow} in ${source}. Use wayfinder, feature, optimization, simplification, or architecture.`);
+            }
+            const sections = workflow === 'wayfinder' && document === 'map.md' ? wayfinderSections(contents) : null;
+            const requiredSections = ['Destination', 'Notes', 'Decisions so far', 'Fog', 'Out of scope'];
+            const wayfinderMapIssues = !sections ? ['A Wayfinder map.md is required.'] : [
+                ...[...sections].filter(([, matches]) => matches.length > 1)
+                    .map(([name]) => `Duplicate section: ${name}.`),
+                ...requiredSections.filter(section => !sections.has(section.toLowerCase()))
+                    .map(section => `Missing section: ${section}.`),
+                ...['Destination', 'Out of scope'].filter(section => sections.has(section.toLowerCase())
+                    && !sections.get(section.toLowerCase())[0].body.trim()).map(section => `Empty section: ${section}.`)
+            ];
+            return { summary, workflow, wayfinderMapIssues, wayfinderFog: sections?.get('fog')?.[0].body.trim() ?? '' };
+        });
         const tickets = [];
+        const strict = workflow === 'wayfinder';
         for (const issue of (await entries(path.join(folder, 'issues'), true)).sort((a, b) => a.name.localeCompare(b.name))) {
             if (!issue.isFile() || !/^\d+-.+\.md$/i.test(issue.name)) {
                 continue;
             }
             const ticketSource = `.scratch/${directory.name}/issues/${issue.name}`;
             tickets.push({
-                ...ticketMetadata(await readFile(path.join(folder, 'issues', issue.name), 'utf8'), issue.name, ticketSource,
-                    { strict: workflow === 'wayfinder' }),
-                ...(workflow === 'wayfinder' ? { wayfinder: true } : {}),
+                ...await readTracker(path.join(folder, 'issues', issue.name),
+                    contents => ticketMetadata(contents, issue.name, ticketSource, { strict }), strict),
+                ...(strict ? { wayfinder: true } : {}),
                 source: ticketSource
             });
         }
@@ -140,18 +183,7 @@ export async function scanProjectWorkflows(root) {
                 if (counts.get(ticket.number) > 1) ticket.dependencyError = `Duplicate ticket number ${ticket.number}; rename the conflicting tickets.`;
             }
         }
-        const sections = workflow === 'wayfinder' && document === 'map.md' ? wayfinderSections(contents) : null;
-        const requiredSections = ['Destination', 'Notes', 'Decisions so far', 'Fog', 'Out of scope'];
-        const wayfinderMapIssues = !sections ? ['A Wayfinder map.md is required.'] : [
-            ...[...sections].filter(([, matches]) => matches.length > 1)
-                .map(([name]) => `Duplicate section: ${name}.`),
-            ...requiredSections.filter(section => !sections.has(section.toLowerCase()))
-                .map(section => `Missing section: ${section}.`),
-            ...['Destination', 'Out of scope'].filter(section => sections.has(section.toLowerCase())
-                && !sections.get(section.toLowerCase())[0].body.trim()).map(section => `Empty section: ${section}.`)
-        ];
         const wayfinderCharted = wayfinderMapIssues.length === 0;
-        const wayfinderFog = sections?.get('fog')?.[0].body.trim() ?? '';
         const route = { workflow, wayfinderCharted, wayfinderFog, tickets };
         return {
             id: source, ...summary, workflow, source, folder: `.scratch/${directory.name}`, tickets,
