@@ -85,3 +85,90 @@ editing JavaScript or changing which steps run.
 Keep tracker conventions and delivery rules unchanged in the first version.
 Making those configurable would be a separate decision because they affect
 how Workbench tracks progress and delivers completed work.
+
+## Deepen repository action execution
+
+**Survey recommendation:** Worth exploring. **Dependencies:** Local Git
+fixtures can stand in for remote repositories.
+
+**Files:** `src\repository-control.mjs:602-843`, `src\repository-remotes.mjs`,
+`src\repository-push.mjs`, and `test\repository-control.test.mjs:285,498,561`.
+
+**Before:** Prepared action dispatch branches into branch network, remote
+fetch, push, and general execution. Each promise chain owns terminal record
+updates and lease cleanup.
+
+**After:** Keep the existing repository-control seam. Give the operation
+lifetime one owner within repository control: publish the running record,
+hold the lease through verification, and settle once with action-specific
+evidence. Start with the three network paths; preserve each path's distinct
+outcome and reconciliation rules.
+
+**Deletion test:** Removing the action runners would push real Git behavior
+into dispatch. Removing repeated settlement plumbing makes dispatch simpler
+without moving that behavior. This improves lease locality and gives each
+caller leverage from consistent operation record behavior.
+
+**Verification and limits:** Test through repository control using existing
+local Git fixtures. Retain linked-worktree lease coverage, push partial
+success, stale remote configuration, and branch conflict recovery. Do not
+add another Git adapter, redesign action planning, or change freshness,
+confirmation, or archive policy.
+
+## Deepen saved chat turn replay
+
+**Survey recommendation:** Worth exploring. **Dependencies:** In-process
+event replay.
+
+**Files:** `src\agent-hub.mjs:44-60,739-740,2007-2009` and
+`test\agent-hub.test.mjs:4244`.
+
+**Before:** Reconnect and saved activity lookup both drive the shared fold
+over saved turn events. Reconnect also tracks the previous status for each
+applied event, while saved activity lookup needs the final status.
+
+**After:** Consolidate interpretation of ordered saved turn events: track
+turn identity and delegate cancellation, and derive consistent transitions
+and final activity. Keep reconnect deduplication and transcript presentation
+separate from turn-status policy.
+
+**Deletion test:** Removing the shared fold would duplicate transition rules,
+so it earns its keep. Deepen it only if callers can stop driving the same
+replay bookkeeping; do not extract the fold merely to test it. This improves
+transition locality and gives both callers leverage from one interpretation.
+
+**Verification and limits:** Test saved behavior through Agent Hub's
+reconnect recovery and saved activity paths. Check that shutdown followed by
+delegate cancellation does not corrupt saved status and that the next turn
+resets prior-turn flags. Do not change permission, live-session, or delivery
+semantics.
+
+## Deepen language result paging
+
+**Survey recommendation:** Worth exploring. **Dependencies:** The existing
+Roslyn and TypeScript language adapters.
+
+**Files:** `src\language-tool.mjs:12-29,71-108,139-164`,
+`src\roslyn-diagnostics.mjs:162-174,230-265`,
+`src\typescript-diagnostics.mjs`, and `test\agent-hub.test.mjs:2647,3005-3045`.
+
+**Before:** Roslyn pages selected lists at the host; TypeScript returns lists
+that the language tool slices. The language tool passes Roslyn its offsets and
+knows which Roslyn lists are already paged, so changing a pageable result
+requires understanding both conventions.
+
+**After:** Keep the existing language analysis seam and Roslyn's bounded host
+output. Give each adapter locality over which lists it already paged while
+retaining shared outcomes: distinguish omissions from truncation, and let
+callers continue within the same analysis scope.
+
+**Deletion test:** Removing shared result shaping would duplicate what
+partial and truncated mean. Move Roslyn-specific paging knowledge out of
+shared shaping without sacrificing the leverage of shared continuation.
+
+**Verification and limits:** Test through the language tool. Continued pages
+must not repeat findings, omissions must not imply truncation, and denial of a
+larger page must retain normal sizing. Preserve
+[editor-independent language analysis](docs/adr/0001-editor-independent-language-analysis.md),
+including saved-source analysis and separate restore, build, and download
+approvals. This is separate from the TypeScript 7 migration.
