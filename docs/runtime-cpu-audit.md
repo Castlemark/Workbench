@@ -4,6 +4,31 @@ This audit combines a source review with a controlled Windows idle baseline.
 The source findings below describe how often work runs and what it scales
 with; only the idle dashboard has been measured.
 
+## Ready dashboard: composited animation
+
+The ready card now fades a fixed-width halo behind its static shadow and
+rotates the pickaxe handle and head as one HTML layer over the static rock.
+Both loops keep their 2.4-second duration and easing. The halo fades instead
+of changing width; other card states retain their existing motion. The two
+loops still pause offscreen and follow Workbench and OS reduced-motion settings.
+
+On Windows, a visible Electron dashboard fixture compared the original
+styles, the new styles, and the original styles restored, with both
+loops running throughout. CPU samples were 12 seconds; each trace was
+3.5 seconds. Percentages are relative to one logical core.
+
+| Variant | Electron CPU | Paint / layout events | Draw events | p95 / longest draw gap |
+| --- | ---: | ---: | ---: | ---: |
+| Original | 43.4% | 836 / 418 | 418 | 8.5 / 9.3 ms |
+| Composited halo and tool | 18.8% | 0 / 0 | 418 | 8.8 / 9.4 ms |
+| Original restored | 43.4% | 836 / 418 | 418 | 8.7 / 9.6 ms |
+
+In the preceding four-variant run, the halo alone removed the observed
+paint events, but layout events continued at frame cadence until the
+tool also moved to an HTML layer. These results are for the fixture on
+this machine, not a threshold or a claim that other dashboard states are
+paint-free.
+
 ## Measured idle baseline
 
 The probe ran the actual dashboard renderer, local server, and store in an

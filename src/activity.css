@@ -3,6 +3,7 @@
 .graph-end.candidate { color: var(--step-accent); font-weight: 700; }
 @keyframes candidate-glow { 50% { box-shadow: 0 0 0 6px color-mix(in srgb, var(--step-accent) 8%, transparent); } }
 .session-node { display: flex; flex-direction: column; border: 1px solid var(--accent); border-radius: 11px; background: color-mix(in srgb, var(--accent) 9%, light-dark(var(--surface), #171823)); box-shadow: 0 6px 22px #0006; overflow: hidden; }
+.session-ready-glow { position: absolute; pointer-events: none; border-radius: 11px; opacity: 0; box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 16%, transparent); }
 .session-head { position: relative; flex: 0 0 var(--session-head-height); box-sizing: border-box; padding: 7px 48px 6px 9px; }
 .session-state { display: block; color: var(--accent); font-size: 9px; font-weight: 700; letter-spacing: 1px; text-transform: uppercase; }
 .session-summary { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin: 2px 0 0; color: var(--text); font-size: 11px; line-height: 14px; }
@@ -16,7 +17,10 @@
 .session-node.clickable:has(> .session-head:hover) .step.candidate { background: color-mix(in srgb, var(--step-accent) var(--available-hover-tint), var(--graph-surface)); }
 .session-node > .session-body { position: static; width: 100%; flex: 1; border-radius: 0; border-width: 1px 0 0; }
 .session-node > .artifact-node.session-body > .step { border-radius: 0; }
-.pickaxe { position: absolute; top: 9px; right: 7px; overflow: visible; }
+:is(.pickaxe, .ready-pickaxe-tool) { position: absolute; top: 9px; right: 7px; }
+.pickaxe { overflow: visible; }
+.ready-pickaxe-tool { pointer-events: none; transform-origin: 6px 28px; transform: rotate(-40deg); }
+.ready-pickaxe-tool svg { display: block; overflow: visible; }
 .pickaxe-rock-shape { fill: light-dark(#80768f, #6c6779); stroke: light-dark(#453d54, #8d889c); stroke-width: 1; stroke-linejoin: round; }
 .pickaxe-rock-facet { fill: none; stroke: light-dark(#453d54, #8d889c); stroke-width: .8; stroke-linejoin: round; opacity: .8; }
 .pickaxe-handle { stroke: var(--pink); stroke-width: 2.6; stroke-linecap: round; }
@@ -46,11 +50,11 @@
 .pickaxe[data-motion="offline"] :is(.pickaxe-tool, .pickaxe-rock) { filter: grayscale(1); }
 @container workbench-motion style(--motion: full) {
     .step.candidate, .graph-end.candidate { animation: candidate-glow 1.8s ease-in-out infinite; }
-    .session-node:has(> .session-head[data-state="next"]) { animation: up-next-pulse 2.4s ease-in-out infinite; }
+    .session-ready-glow { animation: up-next-pulse 2.4s ease-in-out infinite; }
     .pickaxe[data-motion="busy"] .pickaxe-tool { animation: pickaxe-swing 1.15s ease-in-out infinite; }
     .pickaxe[data-motion="busy"] .pickaxe-rock { transform-origin: 29px 31px; animation: pickaxe-impact 1.15s ease-out infinite; }
     .pickaxe[data-motion="busy"] .pickaxe-sparks { transform-origin: 29px 18px; animation: pickaxe-sparks 1.15s ease-out infinite; }
-    .pickaxe[data-motion="next"] .pickaxe-tool { animation: pickaxe-ready 2.4s ease-in-out infinite; }
+    .pickaxe[data-motion="next"] .pickaxe-tool, .ready-pickaxe-tool { animation: pickaxe-ready 2.4s ease-in-out infinite; }
     .pickaxe[data-motion="choose"] .pickaxe-shine { animation: pickaxe-shine 2.8s linear infinite; }
     .pickaxe[data-motion="choose"] .pickaxe-tool { animation: pickaxe-tilt 2.8s ease-in-out infinite; }
     .pickaxe[data-motion="waiting"] .pickaxe-rock-shape { animation: pickaxe-amber 2s ease-in-out infinite; }
@@ -66,7 +70,8 @@
     .pickaxe[data-motion="loading"] .pickaxe-dots circle { animation: pickaxe-dot 1.2s ease-in-out infinite; }
     .pickaxe[data-motion="loading"] .pickaxe-dots circle:nth-child(2) { animation-delay: .2s; }
     .pickaxe[data-motion="loading"] .pickaxe-dots circle:nth-child(3) { animation-delay: .4s; }
-    .session-node[data-motion-offscreen]:has(> .session-head[data-state="next"]),
+    .session-ready-glow:has(+ .session-node[data-motion-offscreen]),
+    .session-node[data-motion-offscreen] .ready-pickaxe-tool,
     .session-node[data-motion-offscreen] .pickaxe:not([data-motion="stopped"], [data-motion="released"]) *,
     :is(.step.candidate, .graph-end.candidate)[data-motion-offscreen] { animation-play-state: paused; }
 }
@@ -89,7 +94,7 @@
     44% { opacity: 1; transform: scale(.55); }
     68%, 100% { opacity: 0; transform: translate(-2px, -3px) scale(1.25); }
 }
-@keyframes up-next-pulse { 50% { box-shadow: 0 6px 22px #0006, 0 0 0 4px color-mix(in srgb, var(--accent) 16%, transparent); } }
+@keyframes up-next-pulse { 50% { opacity: 1; } }
 @keyframes pickaxe-ready { 0%, 100% { transform: rotate(-30deg); } 50% { transform: rotate(-46deg); } }
 @keyframes pickaxe-shine { from { stroke-dashoffset: 60; } to { stroke-dashoffset: 0; } }
 @keyframes pickaxe-tilt { 0%, 100% { transform: rotate(-38deg); } 50% { transform: rotate(-20deg); } }

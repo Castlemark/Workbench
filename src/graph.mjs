@@ -114,9 +114,14 @@ function svgText(className, x, y, text) {
     return node;
 }
 
+function pickaxeViewport() {
+    return svgElement('svg', { viewBox: '0 0 40 32', width: 40, height: 32, 'aria-hidden': 'true' });
+}
+
 // A logo-styled pickaxe and rock whose animation shows the session's state.
 export function pickaxe(state) {
-    const icon = svgElement('svg', { class: 'pickaxe', viewBox: '0 0 40 32', width: 40, height: 32, 'aria-hidden': 'true' });
+    const icon = pickaxeViewport();
+    icon.classList.add('pickaxe');
     if (state) icon.dataset.motion = state;
     const rockShape = 'M 19 31 L 22 22 L 29 18 L 37 21 L 39 31 Z';
     const rock = svgElement('g', { class: 'pickaxe-rock' });
@@ -162,6 +167,20 @@ export function pickaxe(state) {
     );
     icon.append(sparks, tool, bubble, sleep, pause, stop, lock, dots);
     return icon;
+}
+
+function sessionPickaxe(state) {
+    const icon = pickaxe(state);
+    if (state !== 'next') return [icon];
+    // Let the compositor rotate the tool without animating inside the rock SVG.
+    const toolLayer = document.createElement('span');
+    toolLayer.className = 'ready-pickaxe-tool';
+    const drawing = pickaxeViewport();
+    const tool = icon.querySelector('.pickaxe-tool');
+    tool.classList.remove('pickaxe-tool');
+    drawing.append(tool);
+    toolLayer.append(drawing);
+    return [icon, toolLayer];
 }
 
 const activityText = {
@@ -733,10 +752,11 @@ export function renderGraph(workflow, work, { onStart, onResume, onChoose, activ
         }
         const box = document.createElement('div');
         box.className = 'graph-node session-node';
-        box.style.left = `${point.x}px`;
-        box.style.top = `${point.y - sessionHeadHeight}px`;
-        box.style.width = `${point.width}px`;
-        box.style.height = `${point.height + sessionHeadHeight}px`;
+        const bounds = {
+            left: `${point.x}px`, top: `${point.y - sessionHeadHeight}px`,
+            width: `${point.width}px`, height: `${point.height + sessionHeadHeight}px`
+        };
+        Object.assign(box.style, bounds);
         const head = document.createElement('div');
         head.className = 'session-head';
         if (next) {
@@ -752,7 +772,7 @@ export function renderGraph(workflow, work, { onStart, onResume, onChoose, activ
         summary.className = 'session-summary';
         summary.textContent = next?.summary ?? '';
         summary.title = summary.textContent;
-        head.append(state, summary, pickaxe(head.dataset.state));
+        head.append(state, summary, ...sessionPickaxe(head.dataset.state));
         element.classList.remove('graph-node');
         element.style.left = '';
         element.style.top = '';
@@ -767,6 +787,12 @@ export function renderGraph(workflow, work, { onStart, onResume, onChoose, activ
             head.addEventListener('click', () => stepButton.click());
         }
         paintSessionActivity(box, activity);
+        if (next?.kind === 'next') {
+            const glow = document.createElement('div');
+            glow.className = 'session-ready-glow';
+            Object.assign(glow.style, bounds);
+            graph.append(glow);
+        }
         graph.append(box);
     };
     for (const model of steps) {

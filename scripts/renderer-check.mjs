@@ -1720,28 +1720,43 @@ async function checkDashboard(contents) {
     await contents.executeJavaScript(`document.querySelector('#refresh').click()`);
     const readyNode = `document.querySelector('#active-content > .graph-viewport .session-node:has(.session-head[data-state="next"])')`;
     await until(readyNode);
-    await contents.executeJavaScript(`${readyNode}.scrollIntoView({ block: 'center', inline: 'center' })`);
-    await until(`${readyNode}.getAnimations().some(animation => animation.animationName === 'up-next-pulse' && animation.playState === 'running')`);
-    await sampleMotion('dashboard visible idle');
-    await contents.executeJavaScript(`(() => {
-        const node = ${readyNode};
-        window.readyPulse = node.getAnimations().find(animation => animation.animationName === 'up-next-pulse');
-        const viewport = node.closest('.graph-viewport');
-        viewport.scrollLeft = viewport.scrollWidth;
-    })()`);
-    await until(`window.readyPulse.playState === 'paused' && !window.readyPulse.pending`);
-    await sampleMotion('dashboard offscreen idle');
-    const pausedAt = await contents.executeJavaScript('window.readyPulse.currentTime');
-    await delay(80);
-    assert.equal(await contents.executeJavaScript('window.readyPulse.currentTime'), pausedAt,
-        'The offscreen ready pulse keeps the same animation phase');
-    assert.ok(await contents.executeJavaScript(`${readyNode}.getAnimations({ subtree: true })
-        .some(animation => animation.animationName === 'pickaxe-ready' && animation.playState === 'paused')`),
-    'The offscreen pickaxe pauses with its card');
-    await contents.executeJavaScript(`${readyNode}.scrollIntoView({ block: 'nearest', inline: 'center' })`);
-    await until(`window.readyPulse.playState === 'running' && window.readyPulse.currentTime > ${pausedAt}`);
-    assert.ok(await contents.executeJavaScript(`${readyNode}.getAnimations().includes(window.readyPulse)`),
-        'Returning to view resumes the same animation');
+    // A hidden window need not deliver compositor frames after both loops pause.
+    window.showInactive();
+    try {
+        await contents.executeJavaScript(`${readyNode}.scrollIntoView({ block: 'center', inline: 'center' })`);
+        const readyGlow = `${readyNode}.previousElementSibling`;
+        await until(`${readyGlow}.getAnimations().some(animation => animation.animationName === 'up-next-pulse' && animation.playState === 'running')`);
+        await sampleMotion('dashboard visible idle');
+        await contents.executeJavaScript(`(() => {
+            const node = ${readyNode};
+            window.readyPulse = node.previousElementSibling.getAnimations().find(animation => animation.animationName === 'up-next-pulse');
+            window.readyTool = node.querySelector('.ready-pickaxe-tool').getAnimations().find(animation => animation.animationName === 'pickaxe-ready');
+            const viewport = node.closest('.graph-viewport');
+            viewport.scrollLeft = viewport.scrollWidth;
+        })()`);
+        await until(`window.readyPulse.playState === 'paused' && !window.readyPulse.pending`);
+        await sampleMotion('dashboard offscreen idle');
+        const pausedAt = await contents.executeJavaScript('window.readyPulse.currentTime');
+        await delay(80);
+        assert.equal(await contents.executeJavaScript('window.readyPulse.currentTime'), pausedAt,
+            'The offscreen ready pulse keeps the same animation phase');
+        await until(`window.readyTool.playState === 'paused' && !window.readyTool.pending`);
+        await contents.executeJavaScript(`${readyNode}.scrollIntoView({ block: 'nearest', inline: 'center' })`);
+        await until(`window.readyPulse.playState === 'running' && window.readyPulse.currentTime > ${pausedAt}
+            && window.readyTool.playState === 'running'`);
+        assert.ok(await contents.executeJavaScript(`${readyGlow}.getAnimations().includes(window.readyPulse)`),
+            'Returning to view resumes the same animation');
+        await contents.debugger.sendCommand('Emulation.setEmulatedMedia', {
+            features: [{ name: 'prefers-reduced-motion', value: 'reduce' }]
+        });
+        await until(`${readyGlow}.getAnimations().length === 0 && getComputedStyle(${readyGlow}).opacity === '0'
+            && ${readyNode}.querySelector('.ready-pickaxe-tool').getAnimations().length === 0`);
+        await contents.debugger.sendCommand('Emulation.setEmulatedMedia', {
+            features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }]
+        });
+    } finally {
+        window.hide();
+    }
     await contents.debugger.sendCommand('Emulation.setDeviceMetricsOverride', {
         width: 1600, height: 1000, deviceScaleFactor: 1, mobile: false
     });
