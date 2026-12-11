@@ -172,3 +172,13 @@ larger page must retain normal sizing. Preserve
 [editor-independent language analysis](docs/adr/0001-editor-independent-language-analysis.md),
 including saved-source analysis and separate restore, build, and download
 approvals. This is separate from the TypeScript 7 migration.
+
+## Route Improve architecture findings through the roadmap
+
+After presenting the architecture report, ask the user which findings, if
+any, to add to the project's roadmap. Record only the selected findings and
+create `ROADMAP.md` if the project does not already have a roadmap.
+
+Keep Improve architecture focused on surveying and shaping the design.
+Defer implementation of the findings to separate feature workflows started
+from the roadmap.

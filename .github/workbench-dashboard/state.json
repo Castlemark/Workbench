@@ -1,7 +1,7 @@
 {
   "format": "workbench-dashboard",
   "version": 2,
-  "revision": 473,
+  "revision": 492,
   "items": [
     {
       "id": "6507286d-4dbe-4813-af45-c872ca1dee2e",
@@ -972,6 +972,53 @@
       "sessionId": "b28d3e92-0b33-4914-a284-e6986d52c355",
       "trackerFolder": ".scratch/history-loading-lifecycle",
       "completionSummary": ".scratch/history-loading-lifecycle/issues/workflow-completion-summary.md"
+    },
+    {
+      "id": "67acf2a1-3d4e-4eb9-8c5d-fa5663cda091",
+      "workflow": "architecture",
+      "title": "Improvement 03",
+      "updatedAt": "2026-12-11T13:00:09.346Z",
+      "context": "",
+      "currentStepId": "review",
+      "history": [
+        {
+          "stepId": "survey",
+          "nextStepId": "design",
+          "confirmedAt": "2026-12-11T11:52:02.920Z",
+          "notes": "## Improvement 03 — architecture survey\n- Agreed: survey the whole Workbench codebase, prioritizing recent hotspots. The user selected **Git panel action submission** for the next step and asked to defer the other three candidates to `ROADMAP.md`.\n- Report: `C:\\Users\\Marc\\AppData\\Local\\Temp\\architecture-review-20261211-115829534.html`, candidate 01. No tracker folder was created or identified for this item.\n- Finding: History submits through Changes. Checkout/view freshness, operation identity, and feedback ordering are spread across `src\\git-changes.mjs:204-264`, `src\\git-panel.mjs:98-163,195-208`, and `src\\git-branch-actions.mjs:398-411,664-687`.\n- Proposal to discuss next with the `grilling` skill: deepen the Git panel submission module around prepare/confirm/execute and reconciliation. The seam and interface are undecided. Preserve Changes drafts, action-specific confirmation, distinct History and Changes feedback, server freshness checks, runtime parity, repository polling, and the separate ZIP archive path. Do not reopen [History loading](.scratch/history-loading-lifecycle/spec.md).\n- Proposed verification: extend the existing Changes, branches, and reconciliation journeys. Contrast dismissal before confirmation with dismissal after acceptance: stale feedback must not appear, but an accepted action must still reconcile. These journeys were inspected, not run.\n- Roadmap-only local commit on `i03`: `98499e58d29406e7dcaf5bb6ece89129a7b9eab0`. All 24 roadmap tests passed; the pre-existing dashboard change was untouched and excluded. No push or implementation."
+        },
+        {
+          "stepId": "design",
+          "nextStepId": "spec",
+          "confirmedAt": "2026-12-11T12:01:15.458Z",
+          "notes": "## Improvement 03 — agreed design\n- Candidate 01 from `C:\\Users\\Marc\\AppData\\Local\\Temp\\architecture-review-20261211-115829534.html`. No tracker folder for this item.\n- Move the shared submission lifecycle out of Changes into a private Git panel module used by Changes, History, and Fetch Remotes. It owns freshness, busy state, and reconciliation; do not transplant the existing ordered callback chain. Keep action-specific authorization and wording in the dialogs, commit drafts and inline indicators in Changes, and modal progress in History. Exact private methods and state representation are open.\n- The execute request is the dismissal cutoff. Before dispatch, closing the panel or invalidating the view, checkout, or repository version prevents execution. After dispatch, do not cancel or resend; if the same checkout is visible again, reconcile from a fresh snapshot and do not restore the old dialog. A lost response does not prove acceptance or success. Preserve server-side freshness and exact confirmation checks, runtime parity, repository polling, the separate ZIP archive path, and the existing [History loading design](.scratch/history-loading-lifecycle/spec.md).\n- Start from `src\\git-changes.mjs` (`runAction`), `src\\git-panel.mjs` (`runHistoryAction`, snapshot and progress handling), and `src\\git-branch-actions.mjs` (authorization). Extend the existing Changes, branches, and reconciliation renderer journeys. The reconciliation journey currently gates preparation while expecting execution after reopening; move that gate to execute for the post-dispatch case. Add a pre-dispatch dismissal case and a lost execute response case; verify no resend, no stale dialog, and that an older reopen read cannot overwrite current state. Renderer journeys were inspected, not run.\n- [Git action and Git operation](GLOSSARY.md#repository-control) glossary definitions committed locally on `i03`: `68265d84b3555e685a0fd9e2b32a8b2c0af73d6e`. Only `GLOSSARY.md` was committed. The dashboard artifact was excluded; nothing was pushed."
+        },
+        {
+          "stepId": "spec",
+          "nextStepId": "tickets",
+          "confirmedAt": "2026-12-11T12:10:07.595Z",
+          "notes": "- Approved spec: [.scratch/git-panel-action-submission/spec.md](.scratch/git-panel-action-submission/spec.md), `ready-for-agent`.\n- The spec records the private submission module, the execute-dispatch cutoff, and the existing Git panel renderer journeys as the verification seam. The cutoff supersedes the old journey’s pre-dispatch behavior; private methods and state representation remain open.\n- Spec-only local commit on `i03`: `a63b92ce04c8ab226535e619e16f76490a38caf3`. No implementation or renderer tests run. The dashboard artifact and unrelated `ROADMAP.md` edit remain uncommitted and untouched by this step. Nothing was pushed."
+        },
+        {
+          "stepId": "tickets",
+          "nextStepId": "implement-spec",
+          "confirmedAt": "2026-12-11T12:11:34.905Z",
+          "notes": "- Approved [spec](.scratch/git-panel-action-submission/spec.md) and two `ready-for-agent` tickets. Start with [01](.scratch/git-panel-action-submission/issues/01-unify-submission-and-enforce-dispatch-cutoff.md): migrate all three callers together so the submission lifecycle has one owner, and verify both sides of the dispatch cutoff through the existing renderer journeys. [02](.scratch/git-panel-action-submission/issues/02-reconcile-a-lost-execute-response.md) depends on 01 and covers a lost execute response with and without conclusive repository evidence.\n- Private methods and state representation remain open. Scope and exclusions are in the spec. No implementation or renderer tests run during slicing.\n- Ticket-only local commit on `i03`: `7008981ef0322ce00f8c87a6cce29d6652e28320`. Dashboard and unrelated `ROADMAP.md` changes were excluded. Nothing was pushed."
+        },
+        {
+          "stepId": "implement-spec",
+          "nextStepId": "review",
+          "confirmedAt": "2026-12-11T13:00:01.004Z",
+          "notes": "- Implemented the [approved spec](.scratch/git-panel-action-submission/spec.md) on `i03`. Both numbered tickets are `resolved`. Implementation commits: `3efe45fb0f0b14fad480824a5dfeae3e7428f472`, `797697c928eb0f9640bb01f3d9a20ac641957307`; integration review fixes: `832382179d6d9945cefefb46ba6db27b8114a3f9`.\n- Review fixes: a superseded terminal operation releases progress as unverifiable, without treating the newer operation as the original result. Snapshot-only failures appear in repository status without reviving dismissed dialogs; operation-specific failure dialogs require a matching ID in the current view.\n- Verification: all 12 Git panel renderer journeys passed across desktop and VS Code side-tab after review fixes. Refresh tests: 4 passed. Repository-control tests: 88 passed, 2 skipped. Integration diff passed `git diff --check`.\n- No temporary worktrees were created. Dashboard and unrelated `ROADMAP.md` edits remain uncommitted and excluded. Nothing was pushed."
+        }
+      ],
+      "status": "awaiting-confirmation",
+      "messageId": "6f954bf1-bfce-4b6d-afe0-66edbc576b02",
+      "error": null,
+      "targetBranch": "main",
+      "workflowBranch": "i03",
+      "sessionId": "0973c5d6-0550-4662-b71a-fc21117fa38a",
+      "trackerFolder": ".scratch/git-panel-action-submission"
     }
   ]
 }
