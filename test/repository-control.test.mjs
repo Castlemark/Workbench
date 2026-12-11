@@ -2082,13 +2082,18 @@ test('repository operations are single-owner and survive replacement of the proj
     const snapshot = await request();
     const prepared = await request('repository/prepare', { action: 'commit', version: snapshot.version, message: 'Gated commit' });
     const other = await request('repository/prepare', { action: 'commit', version: snapshot.version, message: 'Duplicate' });
-    const results = await Promise.all([prepared, other].map(preparation =>
-        fetch(new URL('api/repository/execute', live.url), { method: 'POST',
-            headers: { 'X-Workbench-Token': token, 'Content-Type': 'application/json' },
-            body: JSON.stringify({ preparation: preparation.id }) })));
     let read = request;
+    let winner;
     try {
+        const results = await Promise.all([prepared, other].map(async (preparation, index) => {
+            const response = await fetch(new URL('api/repository/execute', live.url), { method: 'POST',
+                headers: { 'X-Workbench-Token': token, 'Content-Type': 'application/json' },
+                body: JSON.stringify({ preparation: preparation.id }) });
+            return { ok: response.ok, body: await response.json(), message: index === 0 ? 'Gated commit' : 'Duplicate' };
+        }));
         assert.equal(results.filter(result => result.ok).length, 1, 'Only one execution may acquire repository ownership');
+        winner = results.find(result => result.ok);
+        assert.match(results.find(result => !result.ok).body.error, /owns this repository/i);
         await reject('start', { revision: created.revision, workId: work.id, stepId: work.currentStepId,
             workflowBranch: 'feature/blocked' }, /owns this repository/i);
         const linkedBoard = createWorkbench(path.join(root, '.git', 'linked-state.json'), assert.fail, { projectRoot: linked });
@@ -2110,15 +2115,18 @@ test('repository operations are single-owner and survive replacement of the proj
         live.setProject(createWorkbench(path.join(root, 'state.json'), assert.fail, { projectRoot: root }));
         nextToken = (await (await fetch(live.url)).text()).match(/name="workbench-token" content="([^"]+)"/)[1];
         read = async () => (await fetch(new URL('api/repository', live.url), { headers: { 'X-Workbench-Token': nextToken } })).json();
-        assert.equal((await read()).operation.state, 'running');
+        const { operation } = await read();
+        assert.equal(operation.id, winner.body.id);
+        assert.equal(operation.state, 'running');
     } finally {
         await writeFile(gate, 'release');
     }
     let current;
     do { await new Promise(resolve => setTimeout(resolve, 20)); current = await read(); }
     while (current.operation.state === 'running');
+    assert.equal(current.operation.id, winner.body.id);
     assert.equal(current.operation.state, 'succeeded');
-    assert.equal(await git('log', '-1', '--format=%s'), 'Gated commit');
+    assert.equal(await git('log', '-1', '--format=%s'), winner.message);
 });
 
 test('repository snapshot discovers the enclosing checkout and distinguishes unborn and detached HEAD', async t => {

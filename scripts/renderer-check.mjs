@@ -4448,7 +4448,7 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
         return [Math.round(rect.left + rect.width / 2), Math.round(rect.top + rect.height / 2)];
     })()`);
     await pointer('mousePressed', gripX, gripY, { button: 'left', clickCount: 1 });
-    await pointer('mouseMoved', gripX, gripY + 30, { buttons: 1 });
+    await pointer('mouseMoved', gripX, gripY + 30, { button: 'left', buttons: 1 });
     await pointer('mouseReleased', gripX, gripY + 30, { button: 'left', clickCount: 1 });
     assert.ok(await contents.executeJavaScript(`${heightRatio} > 1 / 3`), 'Dragging the handle grows the graph');
     for (const [key, code, ratio] of [['End', 35, .9], ['Home', 36, .15]]) {

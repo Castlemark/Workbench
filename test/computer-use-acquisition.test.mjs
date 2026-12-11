@@ -248,7 +248,9 @@ test('Settings will not install without an authorized source or on an unsupporte
         assert.deepEqual(app.calls, [releaseUrl, assetUrl]);
     });
 
-    test('Settings acquires the macOS arm64 release only after consent and preserves executable modes', async t => {
+    test('Settings acquires the macOS arm64 release only after consent and preserves executable modes', {
+        skip: process.platform === 'win32' && 'Windows cannot preserve POSIX executable modes'
+    }, async t => {
         let enabled = false;
         const changes = [];
         const app = await releaseHarness(t, {

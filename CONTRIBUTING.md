@@ -29,6 +29,7 @@ file symlink cases report a skip if the OS denies symlink creation. Use
 Developer Mode or an elevated test shell if permitted. The
 [pull request check](.github/workflows/verify.yml) runs Node tests on Windows
 and Linux, requires file symlinks on Linux, and runs Electron on Windows.
+Each verification job has a 15-minute timeout, including during release runs.
 
 The bundled TypeScript language adapter uses the JavaScript language-service
 API. Dependabot holds TypeScript 7 and later because their default export no
