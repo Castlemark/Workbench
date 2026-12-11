@@ -255,6 +255,8 @@ timing and easing (for example, the fold transitions in [base.css](src/base.css)
 If none fits, add a short animation suited to the transition. Verify that
 `prefers-reduced-motion` shows the same state and feedback without nonessential
 motion.
+The Home screen project card and Settings panel use static stripes while
+unavailable, then share the diagonal wipe when setup or loading finishes.
 Use the shared `surface-reveal` and `surface-dismiss` styles for directional
 surface transitions. Use [the block-size helper](src/motion.mjs) when switching
 between two measured layouts; native disclosures and state-driven grid

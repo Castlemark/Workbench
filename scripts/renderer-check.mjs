@@ -829,13 +829,48 @@ async function checkHeaderSettings(contents, desktop, inProject) {
         await until(`document.querySelector('#settings-status').textContent.startsWith('Loading settings')`);
         save.resolve();
         await reload.started.promise;
+        await contents.debugger.sendCommand('Emulation.setEmulatedMedia', {
+            features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }]
+        });
+        assert.deepEqual(await contents.executeJavaScript(`(() => {
+            const panel = document.querySelector('#settings-menu');
+            const overlay = document.querySelector('#settings-loading-overlay');
+            const style = getComputedStyle(overlay);
+            const panelStyle = getComputedStyle(panel);
+            return {
+                busy: panel.getAttribute('aria-busy'),
+                hidden: overlay.hidden,
+                position: style.position,
+                pointerEvents: style.pointerEvents,
+                stripes: panelStyle.backgroundImage.includes('repeating-linear-gradient'),
+                animation: panelStyle.animationName
+            };
+        })()`), {
+            busy: 'true', hidden: false, position: 'absolute', pointerEvents: 'auto',
+            stripes: true, animation: 'none'
+        },
+        'Settings shows a static, interaction-blocking striped overlay even when motion is enabled');
         assert.ok(await contents.executeJavaScript(`${dotnet}.disabled && ${adapter}.disabled`),
             'Reopening during a save keeps both switches disabled until the queued load finishes');
+        await contents.executeJavaScript(`(() => {
+            const panel = document.querySelector('#settings-menu');
+            panel.addEventListener('animationend', event => {
+                if (event.target === panel && event.animationName === 'accent-wipe') panel.dataset.wipeFinished = 'true';
+            }, { once: true });
+        })()`);
+        reload.release.resolve();
+        await until(`document.querySelector('#settings-menu').dataset.wipeFinished === 'true'`);
     } finally {
         save.resolve();
         reload.release.resolve();
+        await contents.debugger.sendCommand('Emulation.setEmulatedMedia', {
+            features: [{ name: 'prefers-reduced-motion', value: 'reduce' }]
+        });
     }
     await until(`!${dotnet}.disabled && ${dotnet}.checked && !${adapter}.checked`);
+    await until(`!document.querySelector('#settings-menu').hasAttribute('aria-busy')
+        && document.querySelector('#settings-loading-overlay').hidden
+        && getComputedStyle(document.querySelector('#settings-menu')).backgroundImage === 'none'`);
     rejectAdapterSave = true;
     await contents.executeJavaScript(`${dotnet}.click()`);
     await until(`!${dotnet}.disabled && ${dotnet}.checked &&
