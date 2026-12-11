@@ -36,6 +36,9 @@ Copilot sessions. Desktop updates and computer-use acquisition checks live
 in [renderer-release-journeys.mjs](scripts/renderer-release-journeys.mjs)
 and use the same dashboard harness as the other journeys.
 Run one journey with `npm run test:renderer -- chat`, for example.
+The standard Chat journey starts at an Electron content size of 728 × 678
+device-independent pixels on both local and hosted runs. It still exercises
+its scripted resizes and zoom changes without changing desktop resolution.
 Use `npm run test:renderer -- dashboard roadmap` for desktop dashboard
 checks and the roadmap picker in both desktop and side-tab modes.
 Use `npm run test:renderer -- links` for link behavior in both desktop and

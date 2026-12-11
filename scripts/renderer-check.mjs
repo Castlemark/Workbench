@@ -719,7 +719,9 @@ async function openDashboard(desktopWindow = journey === 'dashboard') {
         ...(journey === 'chat' ? { dictation: { status: async () => ({ installed: true }) } } : {}),
         checkSetup: async () => ({ ready: true, authenticated: true, missingSkills: [] })
     });
+    const chatContentSize = journey === 'chat' && !process.env.WORKBENCH_CHAT_STREAM_PROBE ? [728, 678] : null;
     window = new BrowserWindow({ show: false, width: journey === 'freestyle' ? 1000 : 750, height: 760,
+        ...(chatContentSize && { width: chatContentSize[0], height: chatContentSize[1], useContentSize: true }),
         ...(desktopWindow ? {
             titleBarStyle: 'hidden',
             titleBarOverlay: process.platform === 'darwin' ? true : { color: '#101119', symbolColor: '#eeedf5', height: 36 }
@@ -743,6 +745,9 @@ async function openDashboard(desktopWindow = journey === 'dashboard') {
         if (sideTabStream) webRequest.onResponseStarted(null);
     }
     assert.ok(Math.abs(contents.getZoomFactor() - zoomFactor) < 0.001, 'The starting window zoom applies on first load');
+    if (chatContentSize) {
+        assert.deepEqual(window.getContentSize(), chatContentSize, 'Chat starts with the same content size locally and in CI');
+    }
     contents.debugger.attach();
     await contents.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true });
     await contents.debugger.sendCommand('Emulation.setEmulatedMedia', {
