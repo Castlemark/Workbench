@@ -241,6 +241,47 @@ export async function runChangesReconciliation(desktopWindow) {
         assert.ok(await fixture.evaluate(`window.gitExecuteRequests === 7
             && document.querySelector('#git-staged [data-git-diff="lost.txt"]')`),
         'A definite rejection is shown as such and does not change repository state or resend');
+        fixture.executeError = undefined;
+        await fixture.evaluate(`document.querySelector('#git-error-close').click()`);
+
+        const acceptedFetch = Promise.withResolvers();
+        execution = Promise.withResolvers();
+        fixture.executionGate = { started: acceptedFetch.resolve, result: execution.promise };
+        await fixture.evaluate(`document.querySelector('#git-fetch-remotes').click()`);
+        await acceptedFetch.promise;
+        const runningFetch = fixture.response;
+        fixture.response = { state: 'unavailable', reason: 'not-repository', message: 'Fixture repository is unavailable.' };
+        execution.resolve();
+        execution = undefined;
+        await fixture.until(`document.querySelector('#git-status').textContent === 'Fixture repository is unavailable.'
+            && !document.querySelector('#git-panel').hasAttribute('aria-busy')`);
+        assert.ok(await fixture.evaluate(`!document.querySelector('#git-progress-dialog').open
+            && document.querySelector('#git-error-dialog[open] #git-error-title')?.textContent === 'Could not verify Git operation'`),
+        'An unavailable snapshot closes accepted progress with an unverifiable outcome warning');
+        fixture.response = runningFetch;
+        fixture.completeAction();
+        await fixture.evaluate(`document.querySelector('#git-error-close').click();
+            document.querySelector('#git-refresh').click()`);
+        await fixture.until(`!document.querySelector('#git-fetch-remotes').disabled`);
+
+        const lostReply = Promise.withResolvers();
+        execution = Promise.withResolvers();
+        fixture.executionGate = { started: lostReply.resolve, result: execution.promise };
+        const readsBeforeFailure = await fixture.evaluate(`window.repositoryRequests`);
+        await fixture.evaluate(`window.loseExecuteReply = 'network';
+            document.querySelector('#git-fetch-remotes').click()`);
+        await lostReply.promise;
+        fixture.completeAction();
+        fixture.readError = new Error('Fixture reconciliation read failed.');
+        execution.resolve();
+        execution = undefined;
+        await fixture.until(`window.repositoryRequests > ${readsBeforeFailure}
+            && document.querySelector('#git-status').textContent.startsWith('Could not read repository:')
+            && !document.querySelector('#git-panel').hasAttribute('aria-busy')`);
+        assert.ok(await fixture.evaluate(`window.gitExecuteRequests === 9
+            && !document.querySelector('#git-progress-dialog').open
+            && document.querySelector('#git-error-dialog[open] #git-error-title')?.textContent === 'Fetch remotes: outcome uncertain'`),
+        'A lost execute reply remains uncertain without resending when the repository read also fails');
     } finally {
         preparation?.resolve();
         execution?.resolve();

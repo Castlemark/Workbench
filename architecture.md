@@ -135,7 +135,10 @@ dismisses its feedback. An accepted or unusable execute reply for the visible
 checkout requests a fresh snapshot through the refresh module without
 restoring the old dialog. A lost reply never causes a resend: a snapshot may
 show the requested repository state, but it does not identify the request
-without a matching operation ID.
+without a matching operation ID. A failed or unavailable read prevents
+dispatch of prepared actions but is not evidence of a checkout switch.
+If reconciliation fails after a lost reply, the still-open view warns that
+the outcome is uncertain.
 Changes owns its commit draft and inline indicators.
 History and Fetch Remotes show a shared, non-dismissible progress dialog after
 dispatch. It closes when the matching operation settles, or as unverifiable

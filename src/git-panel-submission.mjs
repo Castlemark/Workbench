@@ -40,6 +40,7 @@ const rejections = new Set(['INVALID_INPUT', 'STALE_REPOSITORY', 'REPOSITORY_BUS
 export function createGitPanelSubmission(request, { canStart, isVisible, invalidateReads, reconcile, onChange,
     progressDialog, progressLabel, showError, onCommitAccepted }) {
     let snapshot;
+    let lastCheckout;
     let preparing;
     let progress;
     let accepted;
@@ -51,27 +52,35 @@ export function createGitPanelSubmission(request, { canStart, isVisible, invalid
         progressDialog.close();
     }
 
+    function readFailed(text) {
+        if (!progress?.operation) return;
+        accepted = undefined;
+        closeProgress();
+        showError('Could not verify Git operation', text);
+    }
+
     function dismiss() {
         preparing = undefined;
-        const sent = dispatched.get(snapshot?.checkout);
+        const sent = dispatched.get(lastCheckout);
         if (sent) sent.detached = true;
         accepted = undefined;
         closeProgress();
     }
 
     function update(next) {
-        if (snapshot?.checkout !== next?.checkout) dismiss();
-        else if (next?.state !== 'available' || preparing && (next.version !== preparing.version
+        if (next?.checkout && next.checkout !== lastCheckout) {
+            dismiss();
+            lastCheckout = next.checkout;
+        }
+        if (next?.state !== 'available' || preparing && (next.version !== preparing.version
             || next.operation?.state === 'running')) preparing = undefined;
         snapshot = next;
         const operation = next?.operation;
         if (progress?.operation) {
             if (operation?.id === progress.operation.id) {
                 if (operation.state !== 'running') closeProgress();
-            } else if (next.state !== 'available' || operation?.state !== 'running') {
-                accepted = undefined;
-                closeProgress();
-                showError('Could not verify Git operation', 'Refresh and check Git status before retrying.');
+            } else if (next?.state !== 'available' || operation?.state !== 'running') {
+                readFailed('Refresh and check Git status before retrying.');
             }
         }
         if (operation?.state !== 'failed' && operation?.state !== 'uncertain') return;
@@ -89,8 +98,8 @@ export function createGitPanelSubmission(request, { canStart, isVisible, invalid
         }
     }
 
-    const visible = checkout => isVisible() && snapshot?.checkout === checkout;
-    const local = () => preparing ?? dispatched.get(snapshot?.checkout);
+    const visible = checkout => isVisible() && lastCheckout === checkout;
+    const local = () => preparing ?? dispatched.get(lastCheckout);
     const busy = () => Boolean(local() || progress);
 
     async function submit(input, { modal = false, confirm } = {}) {
@@ -99,7 +108,8 @@ export function createGitPanelSubmission(request, { canStart, isVisible, invalid
         const { action, paths } = input;
         const label = labels[action] ?? action;
         const current = { checkout, version, action, paths, scope: paths ? 'files' : 'all', started: false };
-        const canDispatch = () => preparing === current && visible(checkout) && snapshot.version === version;
+        const canDispatch = () => preparing === current && visible(checkout)
+            && snapshot?.state === 'available' && snapshot.version === version;
         const canReport = () => !current.detached && visible(checkout);
         preparing = current;
         invalidateReads();
@@ -172,11 +182,7 @@ export function createGitPanelSubmission(request, { canStart, isVisible, invalid
             dismiss();
             onChange();
         },
-        readFailed(text) {
-            if (!progress?.operation) return;
-            closeProgress();
-            showError('Could not verify Git operation', text);
-        },
+        readFailed,
         get busy() { return busy(); },
         get submitting() { return Boolean(local()); },
         get feedback() {
