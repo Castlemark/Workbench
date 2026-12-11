@@ -3,6 +3,146 @@ import { setTimeout as delay } from 'node:timers/promises';
 
 const p95 = values => values.toSorted((a, b) => a - b)[Math.ceil(values.length * .95) - 1];
 
+export function prepareChatScroll(contents) {
+    return contents.executeJavaScript(`(() => {
+        const listen = EventTarget.prototype.addEventListener;
+        const write = Element.prototype.setAttribute;
+        let restorePager;
+        const probe = window.chatScrollProbe = { mode: 'control', scrolls: 0, writes: 0, pagerCalls: 0 };
+        Element.prototype.setAttribute = function (name, value) {
+            if (this.id === 'chat-log' && name === 'data-scrolling') {
+                probe.scrolls++;
+                if (probe.mode === 'no-scrollbar' || (probe.mode === 'skip-unchanged' && this.hasAttribute(name))) return;
+                probe.writes++;
+            }
+            return write.call(this, name, value);
+        };
+        EventTarget.prototype.addEventListener = function (type, handler, options) {
+            if (this.id === 'chat-log' && type === 'scroll' && handler.name === 'schedule') {
+                EventTarget.prototype.addEventListener = listen;
+                const profilePager = event => {
+                    if (probe.mode !== 'no-pager') {
+                        probe.pagerCalls++;
+                        handler(event);
+                    }
+                };
+                restorePager = () => {
+                    this.removeEventListener(type, profilePager, options);
+                    listen.call(this, type, handler, options);
+                };
+                return listen.call(this, type, profilePager, options);
+            }
+            return listen.call(this, type, handler, options);
+        };
+        probe.restore = () => {
+            Element.prototype.setAttribute = write;
+            EventTarget.prototype.addEventListener = listen;
+            restorePager?.();
+            delete window.chatScrollProbe;
+        };
+    })()`);
+}
+
+export async function profileChatScroll(contents, { emit, until }) {
+    const js = code => contents.executeJavaScript(code);
+    const cdp = (name, params) => contents.debugger.sendCommand(name, params);
+    const metrics = async () => Object.fromEntries((await cdp('Performance.getMetrics')).metrics.map(({ name, value }) => [name, value]));
+    const log = `document.querySelector('#chat-log')`;
+    try {
+        await until(`${log}.textContent.includes('Prefetched message 100')`);
+        for (let index = 0; index < 3; index++) {
+            const content = `Scroll fixture ${index}\n\n${'- **Example** with \`code\` and [link](#section)\n'.repeat(480)}`;
+            emit('assistant.message', { messageId: `scroll-history-${index}`, content });
+        }
+        const toolCount = 180;
+        const startTool = (toolCallId, title) => emit('tool.execution_start', { toolCallId, toolName: 'view', title });
+        const completeTool = toolCallId => emit('tool.execution_complete', { toolCallId, success: true, result: 'Read complete' });
+        for (let index = 0; index < toolCount; index++) {
+            const id = `scroll-tool-${index}`;
+            startTool(id, `Scroll tool ${index}`);
+            completeTool(id);
+        }
+        emit('session.idle', {});
+        await until(`${log}.textContent.includes('Scroll fixture 2')
+            && ${log}.querySelectorAll('.chat-tool.succeeded > summary > .chat-tool-title')
+                .length >= ${toolCount}
+            && document.querySelector('#chat-finish-reveal').dataset.open === 'true'`);
+        await cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
+        await cdp('Performance.enable');
+        const { x, y, viewport, elements } = await js(`(() => {
+            const bounds = ${log}.getBoundingClientRect();
+            return { x: Math.floor(bounds.x + bounds.width / 2), y: Math.floor(bounds.y + bounds.height / 2),
+                viewport: [innerWidth, innerHeight, devicePixelRatio], elements: document.querySelectorAll('*').length };
+        })()`);
+        console.log('Chat scroll fixture:', JSON.stringify({ viewport, elements }));
+        const start = await js(`Math.floor(${log}.scrollHeight - ${log}.clientHeight - 100)`);
+        await js(`(() => {
+            const probe = window.chatScrollProbe;
+            probe.motionChanges = 0;
+            probe.motionObserver = new MutationObserver(records => {
+                probe.motionChanges += records.filter(({ target }) => target.parentElement?.matches('.chat-tool.succeeded')).length;
+            });
+            probe.motionObserver.observe(${log}, { subtree: true, attributeFilter: ['data-motion-offscreen'] });
+        })()`);
+        const motionChanges = [];
+        for (const mode of ['control', 'no-scrollbar', 'no-pager', 'skip-unchanged', 'control']) {
+            await js(`${log}.scrollTop = ${start}`);
+            await delay(1100);
+            await js(`void Object.assign(window.chatScrollProbe,
+                { mode: ${JSON.stringify(mode)}, scrolls: 0, writes: 0, pagerCalls: 0, motionChanges: 0 })`);
+            const before = await metrics();
+            await cdp('Input.synthesizeScrollGesture', {
+                x, y, yDistance: 480, speed: 1800, gestureSourceType: 'mouse', repeatCount: 2, repeatDelayMs: 200
+            });
+            await delay(250);
+            const after = await metrics();
+            const sample = await js(`(() => {
+                const { scrolls, writes, pagerCalls, motionChanges } = window.chatScrollProbe;
+                return { scrolls, writes, pagerCalls, motionChanges, distance: ${start} - ${log}.scrollTop };
+            })()`);
+            assert.ok(sample.scrolls > 10 && sample.distance >= 1400, 'The same native gesture scrolls the long transcript');
+            assert.equal(sample.pagerCalls, mode === 'no-pager' ? 0 : sample.scrolls);
+            assert.equal(sample.writes, mode === 'no-scrollbar' ? 0 : mode === 'skip-unchanged' ? 1 : sample.scrolls);
+            console.log('Chat scroll:', JSON.stringify({ mode, ...sample, nodes: after.Nodes,
+                layouts: after.LayoutCount - before.LayoutCount, stylePasses: after.RecalcStyleCount - before.RecalcStyleCount,
+                layoutMs: (after.LayoutDuration - before.LayoutDuration) * 1000,
+                styleMs: (after.RecalcStyleDuration - before.RecalcStyleDuration) * 1000 }));
+            motionChanges.push(sample.motionChanges);
+        }
+        assert.deepEqual(motionChanges, [0, 0, 0, 0, 0], 'Scrolling completed tool rows must not toggle motion visibility');
+        const checkShimmer = async (summary, complete) => {
+            const title = `${summary}.querySelector('.chat-tool-title')`;
+            const playState = `getComputedStyle(${title}).animationPlayState`;
+            const atBottom = `${log}.scrollTop = ${log}.scrollHeight`;
+            await until(`${summary}`);
+            await js(atBottom);
+            await until(`${playState} === 'running'`);
+            assert.equal(await js(`getComputedStyle(${title}).animationName`), 'chat-shimmer');
+            await js(`${log}.scrollTop = ${start - 2000}`);
+            await until(`${playState} === 'paused'`);
+            await js(atBottom);
+            await until(`${playState} === 'running'`);
+            await js(`${log}.scrollTop = ${start - 2000}`);
+            await until(`${playState} === 'paused'`);
+            complete();
+            await until(`${summary}.parentElement.classList.contains('succeeded')
+                && !${summary}.hasAttribute('data-motion-offscreen')`);
+        };
+        startTool('scroll-running', 'Running scroll tool');
+        const tool = `[...${log}.querySelectorAll('.chat-tool > summary')].find(row => row.textContent.includes('Running scroll tool'))`;
+        await checkShimmer(tool, () => completeTool('scroll-running'));
+        const toolCallId = 'scroll-delegate';
+        emit('tool.execution_start', { toolCallId, toolName: 'task', title: 'task', summary: 'Scroll delegate fixture' });
+        emit('subagent.started', { toolCallId, name: 'runtime-profile' });
+        completeTool(toolCallId);
+        const launch = `[...${log}.querySelectorAll('[data-launch-state] > summary')]
+            .find(row => row.textContent.includes('Scroll delegate fixture'))`;
+        await checkShimmer(launch, () => emit('subagent.completed', { toolCallId }));
+    } finally {
+        await js('window.chatScrollProbe.motionObserver?.disconnect(); window.chatScrollProbe.restore()');
+    }
+}
+
 export async function profileIdleChat(contents, { emit, until }) {
     const js = code => contents.executeJavaScript(code);
     for (let index = 0; index < 3; index++) {

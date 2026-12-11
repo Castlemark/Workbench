@@ -253,6 +253,8 @@ between two measured layouts; native disclosures and state-driven grid
 transitions stay in CSS.
 The ready and idle pickaxe effects animate HTML layers containing static SVG
 artwork, so the continuous motion does not reflow the drawing on every frame.
+In chat, observe visibility only for running tool summaries and active
+subagents. Completed rows in the transcript have no motion to pause.
 
 Run general renderer journeys with reduced motion by default and assert
 observable behavior: Git actions show and clear a busy state, closing a diff
