@@ -67,10 +67,10 @@ saved files or project configuration change between pages.
 
 In the VS Code **Agents** window for the Workbench source folder, choose
 **Launch Workbench desktop** from the top-bar Run menu. This runs `npm start`
-from source, so install dependencies first. The Agents Run menu can open the
-integrated terminal even when the task is configured not to reveal it. To
-launch without opening the terminal panel, open the Workbench folder in the
-regular VS Code editor window, then choose **Tasks: Run Task** →
+from source, so run `npm ci` in the Workbench folder first. The Agents Run menu
+can open the integrated terminal even when the task is configured not to reveal
+it. To launch without opening the terminal panel, open the Workbench folder in
+the regular VS Code editor window, then choose **Tasks: Run Task** →
 **Launch Workbench desktop** from the Command Palette. If Workbench is already
 running in a side tab, the task shuts down that instance before opening the
 desktop window. If an agent run is active, Workbench asks whether to switch;

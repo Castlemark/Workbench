@@ -562,7 +562,8 @@ if (await acquireInstance()) {
             return;
         }
         if (sideTab && intent?.switchToDesktop === true) {
-            requestQuit(true);
+            // Let Electron acknowledge the second instance before shutting down to relaunch.
+            setImmediate(() => requestQuit(true));
             return;
         }
         if (window && !window.isDestroyed()) {
