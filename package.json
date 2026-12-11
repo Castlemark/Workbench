@@ -6,6 +6,7 @@
   "scripts": {
     "start": "electron .",
     "package": "electron-builder --config electron-builder.cjs --publish never",
+    "verify": "node scripts/verify.mjs",
     "test": "node --test",
     "test:renderer": "node scripts/renderer-suite.mjs",
     "test:browser-smoke": "electron scripts/browser-smoke.mjs"

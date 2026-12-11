@@ -8,6 +8,23 @@ Repository conventions for coding agents are in [AGENTS.md](AGENTS.md).
 
 ## Validate changes
 
+To reproduce a [CI verification job](.github/workflows/verify.yml), start
+from a clean checkout of the same commit, activate the exact Node version in
+[`.nvmrc`](.nvmrc) with your version manager, and run the matching command.
+On Windows, keep the checkout path short so tests have room for nested
+fixture paths.
+
+```sh
+npm run verify -- node
+npm run verify -- renderer
+```
+
+These are the commands GitHub Actions runs. Each prints the Node and Git
+versions, OS, and runner image (when available), then runs `npm ci` before
+its selected suite. The renderer runner uses one fixed display scale (100%);
+journeys can still exercise app zoom. For quick iteration with dependencies
+already installed, run either suite directly:
+
 ```sh
 npm test
 npm run test:renderer
@@ -27,8 +44,8 @@ a temporary local page in the system default browser and verifies it arrives.
 Both suites use fixtures instead of real agent requests. On Windows, the two
 file symlink cases report a skip if the OS denies symlink creation. Use
 Developer Mode or an elevated test shell if permitted. The
-[pull request check](.github/workflows/verify.yml) runs Node tests on Windows
-and Linux, requires file symlinks on Linux, and runs Electron on Windows.
+pull request check runs Node tests on Windows and Linux and runs Electron on
+Windows. The shared Node verification command requires file symlinks on Linux.
 Each verification job has a 15-minute timeout, including during release runs.
 
 The bundled TypeScript language adapter uses the JavaScript language-service
