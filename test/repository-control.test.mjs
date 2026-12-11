@@ -2,7 +2,7 @@ import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { createServer } from 'node:http';
-import { mkdtemp, mkdir, readFile, realpath, rename, rm, symlink, truncate, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, realpath, rename, rm, symlink, truncate, utimes, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -125,6 +125,33 @@ async function traceStashBranch(root, action) {
         }
     }
 }
+
+test('exact Git snapshots report current changes without rewriting the index', async t => {
+    const { git, request, root } = await repositoryFixture(t);
+    const tracked = path.join(root, 'tracked.txt');
+    const index = path.join(root, '.git', 'index');
+    await writeFile(tracked, 'unchanged\n');
+    await git('add', 'tracked.txt');
+    await git('commit', '-qm', 'Initial');
+    const initial = await request();
+
+    // Make the tracked file's cached stat data stale without changing its contents.
+    const older = new Date(Date.now() - 15000);
+    await utimes(tracked, older, older);
+    await writeFile(path.join(root, 'new.txt'), 'new change\n');
+    const before = await readFile(index);
+
+    const current = await request();
+    assert.ok(current.changes.some(change => change.path === 'new.txt' && change.worktree === '?'));
+    assert.ok(!current.changes.some(change => change.path === 'tracked.txt'));
+    assert.notEqual(current.version, initial.version);
+    assert.ok(before.equals(await readFile(index)), 'Reading an exact snapshot rewrote the Git index');
+
+    await promisify(execFile)('git', ['status', '--porcelain=v1'], {
+        cwd: root, env: { ...process.env, GIT_OPTIONAL_LOCKS: '1' }
+    });
+    assert.ok(!before.equals(await readFile(index)), 'Plain git status should refresh the stale index in this fixture');
+});
 
 test('background Git snapshots share a read and never replace exact action checks', async t => {
     const { board, git, request, reject, root } = await repositoryFixture(t);
