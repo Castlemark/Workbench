@@ -55,3 +55,10 @@ Permission for one requested desktop action in a window the user chooses. It doe
 **Git panel**:
 Workbench's repository-control surface, combining a commit graph of history and branches with a file tree of current repository files and pending changes.
 _Avoid_: Git tree (ambiguous between history and files)
+
+**Git action**:
+A request from the Git panel to change repository state. Preparing or
+confirming the request does not mean the repository has accepted it.
+
+**Git operation**:
+An accepted Git action that Workbench tracks through completion.
