@@ -7,7 +7,7 @@ action succeeded or retrying it automatically.
 
 **Blocked by:** 01 (Unify Git panel submission and enforce the dispatch cutoff).
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] Reconcile through the existing refresh path when the originating
   checkout is visible. A sent request is not proof of acceptance or success;

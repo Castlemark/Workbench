@@ -1,3 +1,5 @@
+import { staged, unstaged } from './git-status.mjs';
+
 const labels = {
     'create-branch': 'Create branch',
     'checkout-branch': 'Checkout branch',
@@ -32,6 +34,8 @@ const labels = {
     'fetch-branch': 'Fetch into local branch',
     'remote-fetch': 'Fetch remotes'
 };
+// These execute errors are returned before an operation is registered.
+const rejections = new Set(['INVALID_INPUT', 'STALE_REPOSITORY', 'REPOSITORY_BUSY']);
 
 export function createGitPanelSubmission(request, { canStart, isVisible, invalidateReads, reconcile, onChange,
     progressDialog, progressLabel, showError, onCommitAccepted }) {
@@ -41,6 +45,7 @@ export function createGitPanelSubmission(request, { canStart, isVisible, invalid
     let accepted;
     const dispatched = new Map();
     const dismissed = new Map();
+    const pendingDismissals = new Map();
     const reported = new Map();
 
     function closeProgress() {
@@ -67,6 +72,15 @@ export function createGitPanelSubmission(request, { canStart, isVisible, invalid
             || next.operation?.state === 'running')) preparing = undefined;
         snapshot = next;
         const operation = next?.operation;
+        const sent = dispatched.get(next?.checkout);
+        const unacknowledged = sent && !sent.operation && operation && operation.id !== sent.previousOperationId;
+        const pending = next?.state === 'available' ? pendingDismissals.get(next.checkout) : undefined;
+        if (pending) pendingDismissals.delete(next.checkout);
+        if ((unacknowledged && (sent.detached || sent.lostReply))
+            || (pending && operation && operation.id !== pending.previousOperationId)) {
+            // Do not turn an unattributed snapshot record into feedback for the old request.
+            dismissed.set(next.checkout, operation.id);
+        }
         if (accepted && operation?.id === accepted.operation.id && operation.state !== 'running') accepted = undefined;
         if (progress?.operation) {
             if (operation?.id === progress.operation.id) {
@@ -79,10 +93,7 @@ export function createGitPanelSubmission(request, { canStart, isVisible, invalid
         }
         if (operation?.state === 'failed' || operation?.state === 'uncertain') {
             const { checkout } = next;
-            const sent = dispatched.get(checkout);
-            // A reopened read can see an operation before the old execute response supplies its ID.
-            if (sent?.detached && !sent.operation && operation.id !== sent.previousOperationId
-                && operation.action === sent.action) return;
+            if (unacknowledged) return;
             if (dismissed.get(checkout) === operation.id || reported.get(checkout) === operation.id) return;
             reported.set(checkout, operation.id);
             const target = operation.target ? ` (${operation.target})` : '';
@@ -125,7 +136,12 @@ export function createGitPanelSubmission(request, { canStart, isVisible, invalid
                 progressDialog.showModal();
             }
             onChange();
-            current.operation = await response;
+            const operation = await response;
+            if (typeof operation?.id !== 'string' || !operation.id || operation.action !== action
+                || !['running', 'succeeded', 'failed', 'uncertain'].includes(operation.state)) {
+                throw new Error('The server did not return a usable Git operation.');
+            }
+            current.operation = operation;
             if (current.detached) dismissed.set(checkout, current.operation.id);
             if (visible(checkout)) {
                 if (!current.detached) accepted = current;
@@ -139,15 +155,25 @@ export function createGitPanelSubmission(request, { canStart, isVisible, invalid
                 if (canDispatch()) showError(title, text);
                 return;
             }
-            if (modal && canReport()) {
-                closeProgress();
-                showError(title, text);
+            if (!rejections.has(error.code)) {
+                current.lostReply = true;
+                const fresh = visible(checkout) ? await reconcile() : undefined;
+                if (current.detached && fresh?.checkout !== checkout) pendingDismissals.set(checkout, current);
+                if (canReport()) {
+                    closeProgress();
+                    const stagedPaths = action === 'stage' && paths?.length && fresh?.checkout === checkout
+                        && paths.every(path => fresh.changes?.some(change => change.path === path && staged(change) && !unstaged(change)));
+                    showError(`${label}: outcome uncertain`, stagedPaths
+                        ? 'The selected paths are staged in the refreshed snapshot, but Workbench could not verify whether this request staged them.'
+                        : `${error.message} Check Git status before retrying.`);
+                }
+                return;
             }
-            // Preserve the existing reconciliation for dialog-driven execute errors.
             if ((confirm || modal) && visible(checkout)) await reconcile();
-            const operation = snapshot?.operation;
-            if (!modal && canReport() && (!confirm || operation?.action !== action
-                || operation.id === current.previousOperationId)) showError(title, text);
+            if (canReport()) {
+                closeProgress();
+                showError(`${label} rejected`, text);
+            }
         } finally {
             if (preparing === current) preparing = undefined;
             if (dispatched.get(checkout) === current) dispatched.delete(checkout);

@@ -131,8 +131,11 @@ and execution do not use that cache.
 The private submission module owns preparation, confirmation, dispatch
 freshness, and reconciliation for Changes, History, and Fetch Remotes.
 Closing before dispatch invalidates the action; closing after dispatch only
-dismisses its feedback. A response for the visible checkout requests a fresh
-snapshot through the refresh module without restoring the old dialog.
+dismisses its feedback. An accepted or unusable execute reply for the visible
+checkout requests a fresh snapshot through the refresh module without
+restoring the old dialog. A lost reply never causes a resend: a snapshot may
+show the requested repository state, but it does not identify the request
+without a matching operation ID.
 Changes owns its commit draft and inline indicators.
 The panel does not show an inline operation status message. History actions
 show a shared, non-dismissible progress dialog after confirmation, through the

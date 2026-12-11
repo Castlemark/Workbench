@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { WorkbenchError } from '../src/errors.mjs';
 import { createGitPanelFixture } from './git-panel-fixture.mjs';
 
 export async function runChangesReconciliation(desktopWindow) {
@@ -22,8 +23,18 @@ export async function runChangesReconciliation(desktopWindow) {
                 .observe(document.querySelector('#git-head'), { childList: true });
             window.fetch = async (...args) => {
                 if (args[0] === '/api/repository') window.repositoryRequests++;
-                if (args[0] === '/api/repository/execute') window.gitExecuteRequests++;
+                let loseReply;
+                if (args[0] === '/api/repository/execute') {
+                    window.gitExecuteRequests++;
+                    loseReply = window.loseExecuteReply;
+                    window.loseExecuteReply = undefined;
+                }
                 const response = await fetch(...args);
+                if (loseReply === 'network') {
+                    setTimeout(() => window.gitExecuteResponses++, 0);
+                    throw new TypeError('Fixture dropped the execute response');
+                }
+                if (loseReply === 'invalid-json') return new Response('not JSON', { status: 200 });
                 const counter = {
                     '/api/repository': 'repositoryResponses',
                     '/api/repository/prepare': 'gitPrepareResponses',
@@ -144,6 +155,79 @@ export async function runChangesReconciliation(desktopWindow) {
                 : 'The old fetch response triggers a fresh read but does not restore feedback');
         }
         assert.equal(await fixture.evaluate(`window.gitExecuteRequests`), 3, 'Each action dispatches once');
+
+        fixture.response = { ...fixture.response, version: 'lost-stage-reply',
+            changes: [{ index: ' ', worktree: 'M', path: 'lost.txt' }] };
+        await fixture.evaluate(`document.querySelector('#git-refresh').click()`);
+        await fixture.until(`!document.querySelector('#git-unstaged [data-git-action="stage"]')?.disabled
+            && document.querySelector('#git-unstaged [data-git-diff="lost.txt"]')`);
+        const lostStage = Promise.withResolvers();
+        execution = Promise.withResolvers();
+        fixture.executionGate = { started: lostStage.resolve, result: execution.promise };
+        const readsBeforeLoss = await fixture.evaluate(`window.repositoryRequests`);
+        await fixture.evaluate(`window.loseExecuteReply = 'network';
+            document.querySelector('#git-unstaged [data-git-action="stage"]').click()`);
+        await lostStage.promise;
+        fixture.completeAction();
+        execution.resolve();
+        execution = undefined;
+        await fixture.until(`window.repositoryRequests > ${readsBeforeLoss}
+            && document.querySelector('#git-staged [data-git-diff="lost.txt"]')
+            && document.querySelector('#git-error-dialog[open] #git-error-message')?.textContent.includes('selected paths are staged')
+            && document.querySelector('#git-error-message').textContent.includes('could not verify whether this request staged them')`);
+        assert.equal(await fixture.evaluate(`window.gitExecuteRequests`), 4, 'A lost reply does not resend stage');
+        await fixture.evaluate(`document.querySelector('#git-error-close').click()`);
+
+        const lostFetch = Promise.withResolvers();
+        execution = Promise.withResolvers();
+        fixture.executionGate = { started: lostFetch.resolve, result: execution.promise };
+        const readsBeforeUnreadable = await fixture.evaluate(`window.repositoryRequests`);
+        await fixture.evaluate(`window.loseExecuteReply = 'invalid-json';
+            document.querySelector('#git-fetch-remotes').click()`);
+        await lostFetch.promise;
+        fixture.response = { ...fixture.response, version: 'lost-fetch-reply',
+            head: { kind: 'branch', branch: 'refreshed-after-loss', oid: 'other' },
+            operation: { id: 'unrelated-fetch', action: 'remote-fetch', state: 'failed', message: 'Unrelated fetch failed' } };
+        execution.resolve();
+        execution = undefined;
+        await fixture.until(`window.repositoryRequests > ${readsBeforeUnreadable}
+            && document.querySelector('#git-head').textContent === 'refreshed-after-loss'
+            && !document.querySelector('#git-progress-dialog').open
+            && document.querySelector('#git-error-dialog[open] #git-error-title')?.textContent === 'Fetch remotes: outcome uncertain'`);
+        assert.ok(await fixture.evaluate(`window.gitExecuteRequests === 5
+            && document.querySelector('#git-error-message').textContent.includes('Check Git status before retrying')
+            && !document.querySelector('#git-error-message').textContent.includes('Unrelated fetch failed')`),
+        'An unreadable reply stays uncertain even when a different operation has the same action name');
+        await fixture.evaluate(`document.querySelector('#git-error-close').click()`);
+
+        const dismissedFetch = Promise.withResolvers();
+        execution = Promise.withResolvers();
+        fixture.executionGate = { started: dismissedFetch.resolve, result: execution.promise };
+        const repliesBeforeDismissal = await fixture.evaluate(`window.gitExecuteResponses`);
+        await fixture.evaluate(`window.loseExecuteReply = 'network';
+            document.querySelector('#git-fetch-remotes').click()`);
+        await dismissedFetch.promise;
+        await fixture.until(`document.querySelector('#git-progress-dialog').open`);
+        await fixture.evaluate(`document.querySelector('#git-close').click()`);
+        fixture.completeAction('Old fetch failed while the panel was closed');
+        execution.resolve();
+        execution = undefined;
+        await fixture.until(`window.gitExecuteResponses === ${repliesBeforeDismissal + 1}
+            && document.querySelector('#git-panel').hidden && !document.querySelector('dialog[open]')`);
+        const readsBeforeReopen = await fixture.evaluate(`window.repositoryRequests`);
+        await fixture.evaluate(`document.querySelector('#project-branch').click()`);
+        await fixture.until(`window.repositoryRequests > ${readsBeforeReopen}
+            && !document.querySelector('#git-fetch-remotes').disabled`);
+        assert.ok(await fixture.evaluate(`window.gitExecuteRequests === 6 && !document.querySelector('dialog[open]')`),
+            'Reopening after a lost reply reads the checkout without restoring the dismissed failure');
+
+        fixture.executeError = new WorkbenchError('STALE_REPOSITORY', 'The fixture rejected a stale action.');
+        await fixture.evaluate(`document.querySelector('#git-staged [data-git-action="unstage"]').click()`);
+        await fixture.until(`document.querySelector('#git-error-dialog[open] #git-error-title')?.textContent === 'unstage rejected'
+            && document.querySelector('#git-error-message').textContent.includes('The fixture rejected a stale action.')`);
+        assert.ok(await fixture.evaluate(`window.gitExecuteRequests === 7
+            && document.querySelector('#git-staged [data-git-diff="lost.txt"]')`),
+        'A definite rejection is shown as such and does not change repository state or resend');
     } finally {
         preparation?.resolve();
         execution?.resolve();

@@ -28,6 +28,7 @@ export function createGitPanelRefresh({ read, canRead, apply, onError, onLoading
                 if (!isCurrent()) return;
                 apply(snapshot, { background });
                 running = snapshot.operation?.state === 'running';
+                return snapshot;
             } catch (error) {
                 if (isCurrent()) onError(error);
             } finally {
