@@ -169,6 +169,10 @@ export async function runBranchManagement(desktopWindow) {
         assert.ok(await fixture.evaluate(`document.querySelector('#git-branch-dialog').open
             && !document.querySelector('#git-branch-network').hidden
             && !document.querySelector('#git-branch-mode-field').hidden`));
+        assert.ok(await fixture.evaluate(`['#git-branch-submit', '#git-branch-cancel'].every(selector =>
+            getComputedStyle(document.querySelector(selector)).fontSize
+            === getComputedStyle(document.querySelector('#git-branch-target')).fontSize)`),
+        'The Pull Branch subtitle matches the action buttons’ font size');
         assert.equal(await fixture.evaluate(`document.querySelector('#git-branch-network-source').value`), mainRemote,
             'Pull in Changes preselects the current branch upstream from the repository snapshot');
         await fixture.evaluate(`(() => {

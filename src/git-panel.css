@@ -253,6 +253,7 @@
 }
 #git-branch-rewrite > :is(p, ol) { grid-column: 1 / -1; }
 #git-branch-rewrite #git-branch-reset-effect { margin: 0; color: var(--muted); font-size: 13px; text-align: center; }
+#git-branch-dialog[data-action="pull"] #git-branch-target { font-size: 12px; }
 #git-branch-dialog[data-action="reset-history"] #git-branch-target { margin-block-start: 4px; color: var(--muted); font-size: 13px; }
 #git-branch-dialog[data-action="rebase"]:has(#git-branch-interactive:checked) #git-branch-rewrite { inline-size: 100%; }
 #git-branch-dialog[data-action="create-branch"] #git-branch-controls > #git-branch-name-field:not([hidden]) { margin-block-start: var(--branch-dialog-spacing); }
