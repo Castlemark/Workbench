@@ -1,9 +1,10 @@
 import { motionAllowed } from './motion.mjs';
 import { installGitHistory } from './git-history.mjs';
 import { installGitFiles } from './git-files.mjs';
-import { gitActionLabels, installGitChanges } from './git-changes.mjs';
+import { installGitChanges } from './git-changes.mjs';
 import { installGitPanelLayout } from './git-panel-layout.mjs';
 import { createGitPanelRefresh } from './git-panel-refresh.mjs';
+import { createGitPanelSubmission } from './git-panel-submission.mjs';
 import { installBranchActions } from './git-branch-actions.mjs';
 
 export function installGitPanel(request, { onError }) {
@@ -17,9 +18,19 @@ export function installGitPanel(request, { onError }) {
     const progressDialog = document.querySelector('#git-progress-dialog');
     const progressLabel = document.querySelector('#git-progress-label');
     progressDialog.addEventListener('cancel', event => event.preventDefault());
+    const errorDialog = document.querySelector('#git-error-dialog');
+    const errorTitle = document.querySelector('#git-error-title');
+    const errorMessage = document.querySelector('#git-error-message');
+    const closeError = () => { if (errorDialog.open) errorDialog.close(); };
+    document.querySelector('#git-error-close').addEventListener('click', closeError);
+    function showError(title, text) {
+        errorTitle.textContent = title;
+        errorMessage.textContent = text;
+        if (!errorDialog.open) errorDialog.showModal();
+    }
     const history = installGitHistory(request);
     let snapshot;
-    let progress;
+    let archive;
     let loading = false;
     let session = 0;
     let rememberVisibility = false;
@@ -27,23 +38,30 @@ export function installGitPanel(request, { onError }) {
     const layout = installGitPanelLayout({ onRestore: () => fileBrowser.closePreview() });
     const changes = installGitChanges(request, {
         onSelect: (path, side) => { void fileBrowser.select(path, side); },
-        onComplete(checkout) {
-            if (!layout.isOpen || snapshot?.checkout !== checkout) return;
-            reads.invalidate();
-            return reads.refresh();
-        },
-        onBusyChange() {
-            if (changes.submitting) reads.invalidate();
-            updateActions();
-        },
+        submit: input => submission.submit(input),
+        showError,
         captureView() {
             const id = session;
             return () => id === session && layout.isOpen;
         }
     });
+    const submission = createGitPanelSubmission(request, {
+        canStart: () => layout.isOpen && !loading && !archive,
+        isVisible: () => layout.isOpen,
+        invalidateReads: () => reads.invalidate(),
+        reconcile() {
+            reads.invalidate();
+            return reads.refresh();
+        },
+        onChange() {
+            changes.updateSubmission(submission.busy, submission.feedback);
+            updateActions();
+        },
+        progressDialog, progressLabel, showError,
+        onCommitAccepted: changes.commitAccepted
+    });
     const branches = installBranchActions({
-        runAction: changes.runAction,
-        runHistoryAction,
+        submitAction: submission.submit,
         previewRebase: input => request('repository/prepare', input),
         saveArchive,
         hasCommit: history.hasCommit,
@@ -53,12 +71,12 @@ export function installGitPanel(request, { onError }) {
         toggleBranch: history.toggleBranch,
         readTagDetails: oid => request(`repository/revision?${new URLSearchParams({ oid, view: 'annotations' })}`),
         commitParents: history.commitParents,
-        canAct: recovery => layout.isOpen && snapshot?.state === 'available' && !loading && !changes.submitting && !progress
+        canAct: recovery => layout.isOpen && snapshot?.state === 'available' && !loading && !submission.busy && !archive
             && snapshot.operation?.state !== 'running' && (recovery ? Boolean(snapshot.recovery) : !snapshot.activeOperation)
     });
     const fetchRemotes = document.querySelector('#git-fetch-remotes');
     fetchRemotes.addEventListener('click', () => {
-        if (!fetchRemotes.disabled && !progress) void runHistoryAction({ action: 'remote-fetch' });
+        if (!fetchRemotes.disabled) void submission.submit({ action: 'remote-fetch' }, { modal: true });
     });
     const fileBrowser = installGitFiles(request, {
         onSelect: () => layout.showPreview(),
@@ -70,19 +88,21 @@ export function installGitPanel(request, { onError }) {
     });
     const reads = createGitPanelRefresh({
         read: ({ background }) => request('repository', undefined, { background }),
-        canRead: ({ background }) => layout.isOpen && (!background || !changes.submitting && snapshot?.operation?.state !== 'running'),
+        canRead: ({ background }) => layout.isOpen && (!background || !submission.submitting && snapshot?.operation?.state !== 'running'),
         apply: applySnapshot,
         onError(error) {
-            const operationProgress = progress?.id ? progress : undefined;
+            closeError();
+            const text = `Could not read repository: ${error.message} Use Refresh to retry.`;
+            submission.readFailed(text);
             snapshot = undefined;
+            submission.update(undefined);
             branches.update(undefined);
             details.hidden = true;
             changes.update(undefined);
             history.refresh(undefined);
             void fileBrowser.refresh(undefined);
             layout.setAvailable(false);
-            status.textContent = `Could not read repository: ${error.message} Use Refresh to retry.`;
-            if (operationProgress) failProgress(operationProgress, 'Could not verify Git operation', status.textContent);
+            status.textContent = text;
         },
         onLoading(value) {
             loading = value;
@@ -93,73 +113,43 @@ export function installGitPanel(request, { onError }) {
         }
     });
 
-    function showProgress(action) {
-        progress = { checkout: snapshot.checkout };
-        progressLabel.textContent = `${gitActionLabels[action]}…`;
-        progressDialog.showModal();
-        return progress;
-    }
-
-    function closeProgress(current = progress) {
-        if (!current || current !== progress) return;
-        progress = undefined;
+    function closeArchive(current = archive) {
+        if (!current || current !== archive) return;
+        archive = undefined;
         progressDialog.close();
-    }
-
-    function failProgress(current, title, text) {
-        if (!current || current !== progress) return;
-        closeProgress(current);
-        changes.showError(title, text);
-    }
-
-    function runHistoryAction(input, options = {}) {
-        let current;
-        return changes.runAction(input, {
-            ...options,
-            beforeExecute() {
-                options.beforeExecute?.();
-                current = showProgress(input.action);
-            },
-            accepted(operation) { current.id = operation.id; },
-            onExecuteError(title, text) { failProgress(current, title, text); },
-            onSettled() {
-                if (current && !current.id) closeProgress(current);
-                options.onSettled?.();
-            }
-        });
+        updateActions();
     }
 
     async function saveArchive(input) {
-        const current = showProgress('archive');
+        const current = archive = { checkout: snapshot.checkout };
+        progressLabel.textContent = 'Save Git archive…';
+        progressDialog.showModal();
+        updateActions();
         try {
             await request('repository/archive', input);
-            closeProgress(current);
+            closeArchive(current);
         } catch (error) {
-            failProgress(current, 'Could not save Git archive', error.message);
+            if (archive !== current) return;
+            closeArchive(current);
+            showError('Could not save Git archive', error.message);
         }
     }
 
     function updateActions() {
-        const fetching = changes.fetching || (snapshot?.operation?.action === 'remote-fetch' && snapshot.operation.state === 'running');
+        const fetching = submission.feedback?.action === 'remote-fetch'
+            || (snapshot?.operation?.action === 'remote-fetch' && snapshot.operation.state === 'running');
         fetchRemotes.toggleAttribute('data-git-progress', fetching);
         if (fetching) fetchRemotes.setAttribute('aria-busy', 'true');
         else fetchRemotes.removeAttribute('aria-busy');
-        fetchRemotes.disabled = !layout.isOpen || snapshot?.state !== 'available' || loading || changes.submitting
+        fetchRemotes.disabled = !layout.isOpen || snapshot?.state !== 'available' || loading || submission.busy || Boolean(archive)
             || Boolean(snapshot.activeOperation) || snapshot.operation?.state === 'running' || !snapshot.pushOptions?.remotes.length;
-        refresh.disabled = loading || changes.submitting;
+        refresh.disabled = loading || submission.submitting;
         browseToggle.disabled = snapshot?.state !== 'available';
     }
 
     function applySnapshot(next) {
-        let unverified = false;
-        if (progress && next.checkout && next.checkout !== progress.checkout) closeProgress();
-        else if (progress?.id) {
-            if (next.operation?.id === progress.id && next.operation.state !== 'running') closeProgress();
-            else if (next.state !== 'available' || next.operation?.id !== progress.id) {
-                unverified = true;
-                closeProgress();
-            }
-        }
+        if (archive && next.checkout && next.checkout !== archive.checkout) closeArchive();
+        if (snapshot?.checkout !== next.checkout) closeError();
         snapshot = next;
         const branchViewStale = branches.update(snapshot);
         const available = next.state === 'available';
@@ -183,10 +173,9 @@ export function installGitPanel(request, { onError }) {
             const branch = head.branch ?? 'Detached HEAD';
             if (branchName.textContent !== branch) branchName.textContent = branch;
         }
-        changes.update(snapshot, { loading, reportOutcome: true });
-        if (unverified) {
-            changes.showError('Could not verify Git operation', 'Refresh and check Git status before retrying.');
-        }
+        submission.update(next);
+        changes.updateSubmission(submission.busy, submission.feedback);
+        changes.update(snapshot, { loading });
         history.refresh(snapshot);
         void fileBrowser.refresh(snapshot);
         layout.setAvailable(available);
@@ -204,8 +193,9 @@ export function installGitPanel(request, { onError }) {
         saveVisibility(false);
         session++;
         branches.close();
-        closeProgress();
-        changes.closeError();
+        submission.dismiss();
+        closeArchive();
+        closeError();
         reads.invalidate();
         history.close();
         fileBrowser.close();
@@ -238,6 +228,10 @@ export function installGitPanel(request, { onError }) {
         else close();
     });
     refresh.addEventListener('click', () => { shineBranch(); void reads.refresh(); });
+    document.addEventListener('workbench:navigate', () => {
+        submission.dismiss();
+        closeError();
+    });
     return {
         restoreHistoryDisplay: history.restoreDisplay,
         refreshBackground: () => { void reads.refresh({ background: true }); },

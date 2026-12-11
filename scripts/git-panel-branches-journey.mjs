@@ -294,6 +294,15 @@ export async function runBranchManagement(desktopWindow) {
             return popup.open && popup.matches(':modal') && !popup.querySelector('button')
                 && popup.textContent.includes('Fetch remotes');
         })()`), true);
+        const fetching = fixture.response;
+        const unrelatedRead = Promise.withResolvers();
+        fixture.delayedRead = { started: unrelatedRead.resolve,
+            result: Promise.resolve({ ...fetching, head: { ...fetching.head, branch: 'unrelated-operation' },
+                operation: { id: 'unrelated-operation', action: 'stage', state: 'running' } }) };
+        await unrelatedRead.promise;
+        await fixture.until(`document.querySelector('#git-head').textContent === 'unrelated-operation'`);
+        assert.ok(await fixture.evaluate(`document.querySelector('#git-progress-dialog[open]')?.textContent.includes('Fetch remotes')`),
+            'An unrelated operation does not dismiss the fetch progress');
         fixture.completeAction();
         await fixture.until(`!document.querySelector('#git-fetch-remotes').disabled`);
         assert.equal(await fixture.evaluate(`document.querySelector('dialog[open]') === null
@@ -564,7 +573,40 @@ export async function runBranchManagement(desktopWindow) {
         assert.equal(fixture.preparedAction.target, remote, 'The combined badge targets its remote portion');
         const previousExecution = fixture.executedAction;
         await fixture.evaluate(`document.querySelector('#git-branch-cancel').click()`);
+        await fixture.until(`!document.querySelector('#git-refresh').disabled`);
         assert.equal(fixture.executedAction, previousExecution, 'Cancel does not execute remote deletion');
+
+        await openContext(`[data-git-ref="${remote}"]`);
+        await fixture.until(menuOpen);
+        await fixture.evaluate(`document.querySelector('[data-branch-action="delete-branch"]').click()`);
+        await fixture.until(`document.querySelector('#git-branch-dialog[open] #git-branch-confirmation')
+            ?.textContent === ${JSON.stringify(confirmation)}`);
+        await fixture.evaluate(`document.dispatchEvent(new Event('workbench:navigate'))`);
+        await fixture.until(`!document.querySelector('#git-refresh').disabled && !document.querySelector('dialog[open]')`);
+        assert.equal(fixture.executedAction, previousExecution, 'Leaving the originating view does not execute remote deletion');
+
+        for (const [changes, text] of [
+            [{ version: 'confirmation-version-changed' }, 'Repository changed. Select a current graph target'],
+            [{ checkout: `${fixture.root}-other`, version: 'same-version-other-checkout' }, 'Repository ready']
+        ]) {
+            await openContext(`[data-git-ref="${remote}"]`);
+            await fixture.until(menuOpen);
+            await fixture.evaluate(`document.querySelector('[data-branch-action="delete-branch"]').click()`);
+            await fixture.until(`document.querySelector('#git-branch-dialog[open] #git-branch-confirmation')
+                ?.textContent === ${JSON.stringify(confirmation)}`);
+            const current = fixture.response;
+            fixture.response = { ...current, ...changes };
+            // Deliver a new snapshot while the confirmation remains pending.
+            await fixture.evaluate(`document.querySelector('#git-refresh').dispatchEvent(new Event('click'))`);
+            await fixture.until(`!document.querySelector('#git-refresh').disabled
+                && document.querySelector('#git-status').textContent.includes(${JSON.stringify(text)})
+                && !document.querySelector('dialog[open]')`);
+            await fixture.evaluate(`document.querySelector('#git-branch-confirm').click()`);
+            assert.equal(fixture.executedAction, previousExecution, 'A stale confirmation cannot dispatch');
+            fixture.response = current;
+            await fixture.evaluate(`document.querySelector('#git-refresh').click()`);
+            await fixture.until(`!document.querySelector('#git-refresh').disabled`);
+        }
         const openReset = async () => {
             await openContext(`[data-commit="${older}"] .git-history-subject`);
             await fixture.evaluate(`document.querySelector('[data-branch-action="reset-history"]').click()`);

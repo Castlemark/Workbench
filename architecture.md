@@ -128,8 +128,12 @@ read Git status, refs, and operation state, but unchanged index and changed-path
 metadata can reuse the last exact version for up to 30 seconds. Opening the
 panel, manual refresh, operation polling, bounded reads, and action preparation
 and execution do not use that cache.
-Changes owns submission and draft state separately: dismissing the panel
-invalidates reads and feedback, not an already prepared/accepted mutation.
+The private submission module owns preparation, confirmation, dispatch
+freshness, and reconciliation for Changes, History, and Fetch Remotes.
+Closing before dispatch invalidates the action; closing after dispatch only
+dismisses its feedback. A response for the visible checkout requests a fresh
+snapshot through the refresh module without restoring the old dialog.
+Changes owns its commit draft and inline indicators.
 The panel does not show an inline operation status message. History actions
 show a shared, non-dismissible progress dialog after confirmation, through the
 matching repository operation's terminal state (or until the archive request

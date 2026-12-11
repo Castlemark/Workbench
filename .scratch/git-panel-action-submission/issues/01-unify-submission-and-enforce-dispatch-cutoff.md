@@ -8,7 +8,7 @@ the request or preventing fresh reconciliation when the same checkout is visible
 
 **Blocked by:** None (can start immediately).
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] One private module owns the prepare, confirm, execute, and reconcile
   lifecycle, including submission busy state and freshness. History and Fetch

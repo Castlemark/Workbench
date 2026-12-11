@@ -1,4 +1,4 @@
-export function installBranchActions({ runAction, runHistoryAction, previewRebase, saveArchive, canAct,
+export function installBranchActions({ submitAction, previewRebase, saveArchive, canAct,
     hasCommit, commitParents, copyCommit, copyRefName, isBranchSelected, toggleBranch, readTagDetails }) {
     const graph = document.querySelector('#git-history');
     const menu = document.querySelector('#git-branch-menu');
@@ -399,8 +399,9 @@ export function installBranchActions({ runAction, runHistoryAction, previewRebas
         }
         if (action.fetchDestination && !action.forceFetch) {
             row.focus({ preventScroll: true });
-            void runHistoryAction({ action: action.action, target: action.target, destination: action.fetchDestination, force: false }, {
-                authorize(prepared) {
+            void submitAction({ action: action.action, target: action.target, destination: action.fetchDestination, force: false }, {
+                modal: true,
+                confirm(prepared) {
                     if (!valid(action) || trackingDestination(action.target) !== action.fetchDestination
                         || prepared.action !== action.action || prepared.target !== action.target || prepared.confirmation !== undefined) {
                         throw new Error('The prepared fetch does not match the selected tracking branch.');
@@ -608,7 +609,7 @@ export function installBranchActions({ runAction, runHistoryAction, previewRebas
             || active?.recovery === 'continue' && snapshot.activeOperation === 'merge');
     }
 
-    function execute(opened, withoutLease = false) {
+    async function execute(opened, withoutLease = false) {
         if (!valid(opened)) { closeDialog(); return; }
         const { action, nameLabel } = opened;
         if (action === 'archive') {
@@ -665,9 +666,9 @@ export function installBranchActions({ runAction, runHistoryAction, previewRebas
         message.hidden = false;
         message.textContent = 'Preparing Git action…';
         if (dialog.open) field('cancel').focus();
-        const run = graph.contains(opened.row) ? runHistoryAction : runAction;
-        void run(input, {
-            async authorize(prepared) {
+        await submitAction(input, {
+            modal: graph.contains(opened.row),
+            async confirm(prepared) {
                 if (active !== opened) return false;
                 if (!valid(opened) || prepared.action !== action || prepared.target !== target) {
                     throw new Error('The prepared action does not match a current graph target.');
@@ -678,7 +679,10 @@ export function installBranchActions({ runAction, runHistoryAction, previewRebas
                 }
                 // These dialogs show the consequences before the user submits.
                 if (action === 'delete-tag' || action === 'reset-history' || action.startsWith('stash-')
-                    || prepared.confirmation === undefined) return true;
+                    || prepared.confirmation === undefined) {
+                    closeDialog();
+                    return true;
+                }
                 message.textContent = prepared.confirmation;
                 if (action === 'push-tag') confirm.textContent = 'Yes, push';
                 if (withoutLease || action === 'fetch-branch') {
@@ -693,21 +697,16 @@ export function installBranchActions({ runAction, runHistoryAction, previewRebas
                 const accepted = await new Promise(resolve => { awaiting = resolve; });
                 cancelled = !accepted;
                 if (accepted && active === opened && !valid(opened)) throw new Error('The graph target changed.');
-                return accepted && active === opened;
-            },
-            beforeExecute: closeDialog,
-            onSettled() {
-                if ((pendingAction(action) || action === 'push') && cancelled && !dialog.open
-                    && opened.row.isConnected && !opened.row.disabled) {
-                    opened.row.focus({ preventScroll: true });
-                }
-            },
-            onError() {
-                if (active !== opened) return false;
+                if (!accepted || active !== opened) return false;
                 closeDialog();
                 return true;
             }
         });
+        if (active === opened) closeDialog();
+        if ((pendingAction(action) || action === 'push') && cancelled && !dialog.open
+            && opened.row.isConnected && !opened.row.disabled && canAct()) {
+            opened.row.focus({ preventScroll: true });
+        }
     }
 
     graph.addEventListener('contextmenu', event => {

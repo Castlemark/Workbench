@@ -400,6 +400,7 @@ export async function runChangesActions(desktopWindow) {
             ['#git-unstage-all', '#git-unstaged'],
             ['#git-unstaged button[aria-label="Stage mixed.txt"]', '#git-staged']
         ]) {
+            await fixture.until(`document.querySelector(${JSON.stringify(selector)})?.disabled === false`);
             fixture.operationStarted = Promise.withResolvers();
             await fixture.evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);
             await fixture.operationStarted.promise;
@@ -416,35 +417,51 @@ export async function runChangesActions(desktopWindow) {
         await fixture.operationStarted.promise;
         await fixture.until(`!document.querySelector('#git-panel').hasAttribute('aria-busy') && document.querySelector('#git-commit').disabled`);
         await fixture.until(`document.querySelector('#git-commit').getAttribute('aria-busy') === 'true'`);
-        await fixture.evaluate(`document.querySelector('#git-close').click(); document.querySelector('#project-branch').click()`);
-        await fixture.until(`document.querySelector('#git-commit').getAttribute('aria-busy') === 'true'
-            && !document.querySelector('#git-panel').hasAttribute('aria-busy')`);
         fixture.completeAction('Fixture hook rejected');
         await fixture.until(`document.querySelector('#git-error-dialog[open] #git-error-message')?.textContent.includes('Fixture hook rejected')`);
         await fixture.evaluate(`document.querySelector('#git-error-close').click()`);
         assert.equal(await fixture.evaluate(`document.querySelector('#git-message').value`), 'Keep draft');
+        await fixture.waitForVisibility(true);
         await fixture.reload();
-        await fixture.until(`document.querySelector('#project-branch')?.hidden === false`);
-        await fixture.evaluate(`document.querySelector('#project-branch').click()`);
-        await fixture.until(`document.querySelector('#git-message').value === 'Keep draft'`);
+        await fixture.until(`!document.querySelector('#git-panel').hidden
+            && document.querySelector('#git-message').value === 'Keep draft'`);
         await fixture.evaluate(`if (document.querySelector('#git-error-dialog').open)
             document.querySelector('#git-error-close').click()`);
         await fixture.until(`!document.querySelector('#git-commit').disabled`);
-        const preparing = Promise.withResolvers();
-        const preparation = Promise.withResolvers();
-        fixture.preparationGate = { started: preparing.resolve, result: preparation.promise };
+        const dispatch = Promise.withResolvers();
+        const execution = Promise.withResolvers();
+        fixture.executionGate = { started: dispatch.resolve, result: execution.promise };
         await fixture.evaluate(`document.querySelector('#git-commit').click()`);
-        await preparing.promise;
-        assert.equal(await fixture.evaluate(`document.querySelector('#git-commit').getAttribute('aria-busy')`), 'true');
-        await fixture.evaluate(`document.querySelector('#git-close').click(); document.querySelector('#project-branch').click()`);
-        await fixture.until(`!document.querySelector('#git-panel').hasAttribute('aria-busy')`);
+        await fixture.until(`document.querySelector('#git-commit').getAttribute('aria-busy') === 'true'
+            && !document.querySelector('#git-error-dialog[open]')`);
+        await dispatch.promise;
+        try {
+            await fixture.evaluate(`document.querySelector('#git-close').click(); document.querySelector('#project-branch').click()`);
+            await fixture.until(`!document.querySelector('#git-panel').hasAttribute('aria-busy')`);
+            assert.equal(await fixture.evaluate(`document.querySelector('#git-message').value`), 'Keep draft');
+            fixture.completeAction();
+        } finally {
+            execution.resolve();
+        }
+        await fixture.until(`document.querySelector('#git-message').value === ''
+            && !document.querySelector('#git-refresh').disabled`);
+
+        fixture.response = { ...fixture.response, version: 'edited-draft',
+            changes: [{ index: 'M', worktree: ' ', path: 'mixed.txt' }] };
+        await fixture.evaluate(`document.querySelector('#git-refresh').click();
+            const draft = document.querySelector('#git-message');
+            draft.value = 'Submitted message';
+            draft.dispatchEvent(new Event('input'))`);
+        await fixture.until(`!document.querySelector('#git-commit').disabled`);
         fixture.operationStarted = Promise.withResolvers();
-        preparation.resolve();
+        await fixture.evaluate(`document.querySelector('#git-commit').click()`);
         await fixture.operationStarted.promise;
-        await fixture.until(`!document.querySelector('#git-panel').hasAttribute('aria-busy')
-            && document.querySelector('#git-commit').disabled`);
+        await fixture.evaluate(`document.querySelector('#git-message').value = 'New draft'`);
         fixture.completeAction();
-        await fixture.until(`document.querySelector('#git-message').value === ''`);
+        await fixture.until(`document.querySelector('#git-staged-count').textContent === '0'
+            && !document.querySelector('#git-refresh').disabled`);
+        assert.equal(await fixture.evaluate(`document.querySelector('#git-message').value`), 'New draft',
+            'The matching successful commit does not clear a draft that no longer matches');
     } finally {
         await fixture.close();
     }

@@ -29,6 +29,7 @@ const assets = {
     '/git-branch-actions.mjs': ['git-branch-actions.mjs', 'text/javascript; charset=utf-8'],
     '/git-panel-layout.mjs': ['git-panel-layout.mjs', 'text/javascript; charset=utf-8'],
     '/git-panel-refresh.mjs': ['git-panel-refresh.mjs', 'text/javascript; charset=utf-8'],
+    '/git-panel-submission.mjs': ['git-panel-submission.mjs', 'text/javascript; charset=utf-8'],
     '/git-changes.mjs': ['git-changes.mjs', 'text/javascript; charset=utf-8'],
     '/git-status.mjs': ['git-status.mjs', 'text/javascript; charset=utf-8'],
     '/git-open-file.mjs': ['git-open-file.mjs', 'text/javascript; charset=utf-8'],

@@ -2,71 +2,25 @@ import { appendGitFileLabel, appendGitFileRow, styleGitFileAction } from './git-
 import { gitFileStatus, conflicted, staged, canUnstage, unstaged } from './git-status.mjs';
 import { openGitFile } from './git-open-file.mjs';
 
-export const gitActionLabels = {
-    'create-branch': 'Create branch',
-    'checkout-branch': 'Checkout branch',
-    'checkout-commit': 'Checkout commit',
-    'rename-branch': 'Rename branch',
-    'delete-branch': 'Delete branch',
-    'create-tag': 'Create tag',
-    'delete-tag': 'Delete local tag',
-    'push-tag': 'Push tag',
-    'delete-remote-tag': 'Delete remote tag',
-    archive: 'Save Git archive',
-    merge: 'Merge',
-    'cherry-pick': 'Cherry-pick',
-    revert: 'Revert',
-    rebase: 'Rebase',
-    'stash-staged': 'Stash staged changes',
-    'stash-unstaged': 'Stash unstaged changes',
-    'stash-apply': 'Apply stash',
-    'stash-pop': 'Pop stash',
-    'stash-drop': 'Drop stash',
-    'stash-branch': 'Create branch from stash',
-    'discard-worktree': 'Discard working changes',
-    'reset-pending': 'Reset tracked changes',
-    'clean-untracked': 'Clean untracked files',
-    'drop-commit': 'Drop commit',
-    'reset-history': 'Reset history',
-    'continue-operation': 'Continue Git operation',
-    'abort-operation': 'Abort Git operation',
-    'skip-operation': 'Skip current commit',
-    push: 'Push branch',
-    pull: 'Pull branch',
-    'fetch-branch': 'Fetch into local branch',
-    'remote-fetch': 'Fetch remotes'
-};
-
-export function installGitChanges(request, { onSelect, onComplete, onBusyChange, captureView }) {
+export function installGitChanges(request, { onSelect, submit, showError, captureView }) {
     const section = document.querySelector('#git-changes');
     const heading = document.querySelector('#git-heading');
     const message = document.querySelector('#git-message');
     const commit = document.querySelector('#git-commit');
-    const errorDialog = document.querySelector('#git-error-dialog');
-    const errorTitle = document.querySelector('#git-error-title');
-    const errorMessage = document.querySelector('#git-error-message');
-    const closeError = () => { if (errorDialog.open) errorDialog.close(); };
-    document.querySelector('#git-error-close').addEventListener('click', closeError);
-    document.addEventListener('workbench:navigate', closeError);
-    const shownErrors = new Map();
-    function showError(title, text) {
-        errorTitle.textContent = title;
-        errorMessage.textContent = text;
-        if (!errorDialog.open) errorDialog.showModal();
-    }
     const stageAll = document.querySelector('#git-stage-all');
     const unstageAll = document.querySelector('#git-unstage-all');
     const recovery = document.querySelector('#git-recovery');
     let snapshot;
     let icons;
     let reading = false;
+    let submissionBusy = false;
     let submitting;
     let submittedCommit;
     let draftCheckout;
 
     function updateActions() {
         const available = snapshot?.state === 'available';
-        const busy = reading || Boolean(submitting) || snapshot?.operation?.state === 'running';
+        const busy = reading || submissionBusy || snapshot?.operation?.state === 'running';
         section.querySelectorAll('button').forEach(button => {
             button.disabled = button.hasAttribute('data-not-available') || !available || busy;
         });
@@ -204,85 +158,33 @@ export function installGitChanges(request, { onSelect, onComplete, onBusyChange,
         section.scrollTop = scrollTop;
     }
 
-    async function act(action, paths) {
-        const submittedMessage = message.value;
-        return runAction({ action, ...(paths ? { paths } : {}), ...(action === 'commit' ? { message: submittedMessage } : {}) },
-            { accepted(operation) { if (action === 'commit') submittedCommit = { id: operation.id, message: submittedMessage }; } });
-    }
-
-    async function runAction(input, { authorize, beforeExecute, accepted, onError, onExecuteError, onSettled } = {}) {
-        if (submitting || reading || snapshot?.state !== 'available' || snapshot.operation?.state === 'running') return;
-        const isCurrent = captureView();
-        const { checkout, version } = snapshot;
-        const previousOperationId = snapshot.operation?.id;
-        const { action, paths } = input;
-        const label = gitActionLabels[action] ?? action;
-        submitting = { action, scope: paths ? 'files' : 'all', paths };
+    function act(action, paths) {
         if (section.contains(document.activeElement)) heading.focus({ preventScroll: true });
-        updateActions();
-        onBusyChange();
-        let executing = false;
-        try {
-            const prepared = await request('repository/prepare', { ...input, version });
-            if (!isCurrent() || snapshot?.checkout !== checkout || snapshot.version !== version) return;
-            if (authorize) {
-                if (!await authorize(prepared)) return;
-                if (!isCurrent() || snapshot?.checkout !== checkout || snapshot.version !== version) return;
-            }
-            beforeExecute?.();
-            if (action === 'push' || authorize) {
-                submitting.started = true;
-                updateActions();
-            }
-            executing = true;
-            const operation = await request('repository/execute', {
-                preparation: prepared.id,
-                ...(prepared.confirmation === undefined ? {} : { confirmation: prepared.confirmation })
-            });
-            if (checkout === snapshot?.checkout) accepted?.(operation);
-            await onComplete(checkout);
-        } catch (error) {
-            const title = `${label} could not be confirmed`;
-            const text = `${error.message} Refresh before retrying.`;
-            const reportImmediately = executing && onExecuteError;
-            if (reportImmediately && isCurrent()) onExecuteError(title, text);
-            if (executing && (authorize || onExecuteError)) await onComplete(checkout);
-            if (!reportImmediately && isCurrent() && (executing || !onError || onError())) {
-                const result = snapshot?.operation;
-                if (!authorize || !executing || result?.action !== action || result.id === previousOperationId) {
-                    showError(title, text);
-                }
-            }
-        } finally {
-            submitting = undefined;
-            updateActions();
-            onBusyChange();
-            if (isCurrent()) onSettled?.();
-        }
+        void submit({ action, ...(paths ? { paths } : {}), ...(action === 'commit' ? { message: message.value } : {}) });
     }
 
     for (const [button, action] of [[stageAll, 'stage'], [unstageAll, 'unstage'],
         [commit, 'commit'], [document.querySelector('#git-push'), 'push'], [document.querySelector('#git-pull'), 'pull']]) {
         button.dataset.gitAction = action;
     }
-    stageAll.addEventListener('click', () => { void act('stage'); });
-    unstageAll.addEventListener('click', () => { void act('unstage'); });
+    stageAll.addEventListener('click', () => act('stage'));
+    unstageAll.addEventListener('click', () => act('unstage'));
     message.addEventListener('input', updateActions);
     document.querySelector('#git-commit-form').addEventListener('submit', event => {
         event.preventDefault();
-        if (!commit.disabled) void act('commit');
+        if (!commit.disabled) act('commit');
     });
 
     return {
-        get submitting() { return Boolean(submitting); },
-        get fetching() { return submitting?.action === 'remote-fetch'; },
-        closeError,
-        showError,
-        runAction,
-        update(next, { loading = false, reportOutcome = false } = {}) {
+        updateSubmission(busy, feedback) {
+            submissionBusy = busy;
+            submitting = feedback;
+            updateActions();
+        },
+        commitAccepted(id, message) { submittedCommit = { id, message }; },
+        update(next, { loading = false } = {}) {
             const previous = snapshot;
             snapshot = next;
-            if (previous?.checkout !== next?.checkout) closeError();
             reading = loading;
             section.hidden = snapshot?.state !== 'available';
             if (!section.hidden) {
@@ -299,14 +201,6 @@ export function installGitChanges(request, { onSelect, onComplete, onBusyChange,
                     renderRows();
                 }
                 const operation = snapshot.operation;
-                if (reportOutcome && (operation?.state === 'failed' || operation?.state === 'uncertain')
-                    && shownErrors.get(snapshot.checkout) !== operation.id) {
-                    const actionLabel = gitActionLabels[operation.action] ?? (operation.action === 'commit' ? 'Commit' : operation.action);
-                    const target = operation.target ? ` (${operation.target})` : '';
-                    shownErrors.set(snapshot.checkout, operation.id);
-                    showError(`${actionLabel}${target}: ${operation.state === 'failed' ? 'failed' : 'outcome uncertain'}`,
-                        operation.message ?? 'Check Git status before retrying.');
-                }
                 if (operation?.id === submittedCommit?.id && operation?.state === 'succeeded') {
                     if (message.value === submittedCommit.message) message.value = '';
                     submittedCommit = undefined;

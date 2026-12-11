@@ -24,6 +24,7 @@ export async function createGitPanelFixture(desktopWindow, { width = 1400, heigh
         delayedRead: undefined,
         preparedAction: undefined,
         preparationGate: undefined,
+        executionGate: undefined,
         completeAction: undefined,
         operationStarted: undefined,
         openedFiles: [],
@@ -150,6 +151,12 @@ export async function createGitPanelFixture(desktopWindow, { width = 1400, heigh
                 };
             };
             fixture.operationStarted?.resolve();
+            if (fixture.executionGate) {
+                const gate = fixture.executionGate;
+                fixture.executionGate = undefined;
+                gate.started();
+                await gate.result;
+            }
             return operation;
         },
         getRepositorySnapshot: async () => {
