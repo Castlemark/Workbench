@@ -1,8 +1,8 @@
-import test from 'node:test';
+import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { createServer } from 'node:http';
-import { mkdtemp, mkdir, readFile, realpath, rename, rm, symlink, truncate, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, realpath, rename, rm, symlink, truncate, utimes, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -10,9 +10,28 @@ import { pathToFileURL } from 'node:url';
 import { createWorkbench } from '../src/store.mjs';
 import { serveWorkbench } from '../src/server.mjs';
 
+if (process.env.WORKBENCH_REPOSITORY_TEST_TRACE) {
+    after(() => {
+        setTimeout(() => {
+            const active = process.getActiveResourcesInfo();
+            const libuv = process.report.getReport().libuv
+                .filter(handle => handle.is_active && handle.is_referenced)
+                .map(handle => handle.type);
+            process.stderr.write(`[DEBUG-repository-resources] ${JSON.stringify({ active, libuv })}\n`);
+        }, 5000).unref();
+    });
+}
+
 async function repositoryFixture(t, options = {}) {
     const root = await mkdtemp(path.join(os.tmpdir(), 'workbench-git-actions-'));
-    t.after(() => rm(root, { recursive: true, force: true }));
+    let live;
+    t.after(async () => {
+        try {
+            await live?.close();
+        } finally {
+            await rm(root, { recursive: true, force: true, maxRetries: 3 });
+        }
+    });
     const git = async (...args) => (await promisify(execFile)('git', args, { cwd: root })).stdout.trimEnd();
     await git('init', '-q', '-b', 'main');
     await git('config', 'user.name', 'Test');
@@ -21,9 +40,8 @@ async function repositoryFixture(t, options = {}) {
     const errors = [];
     const board = createWorkbench(path.join(root, 'state.json'), assert.fail,
         { projectRoot: root, reportError: error => errors.push(error), ...options });
-    const live = await serveWorkbench(board, error => errors.push(error), { busyCount: () => 0 },
+    live = await serveWorkbench(board, error => errors.push(error), { busyCount: () => 0 },
         undefined, { openPath: options.openPath, chooseArchive: options.chooseArchive });
-    t.after(() => live.close());
     const token = (await (await fetch(live.url)).text()).match(/name="workbench-token" content="([^"]+)"/)[1];
     const request = async (route = 'repository', input, headers = {}) => {
         const response = await fetch(new URL(`api/${route}`, live.url), {
@@ -72,6 +90,68 @@ async function branchResult(request, { id, confirmation }) {
     } while (Date.now() < deadline);
     assert.fail('Branch operation did not finish');
 }
+
+async function traceStashBranch(root, action) {
+    if (!process.env.WORKBENCH_REPOSITORY_TEST_TRACE) return action();
+    const trace = path.join(root, '.git', 'workbench-stash-trace.jsonl');
+    const overrides = { GIT_TRACE2_EVENT: trace, GIT_TRACE2_EVENT_NESTING: '6', GIT_TRACE2_ENV_VARS: 'GIT_OPTIONAL_LOCKS' };
+    const previous = Object.entries(overrides).map(([name]) => [name, process.env[name]]);
+    Object.assign(process.env, overrides);
+    try {
+        return await action();
+    } finally {
+        for (const [name, value] of previous) {
+            if (value === undefined) delete process.env[name];
+            else process.env[name] = value;
+        }
+        try {
+            const events = (await readFile(trace, 'utf8')).trim().split('\n').map(line => JSON.parse(line));
+            const sessions = new Map();
+            const start = Date.parse(events[0].time);
+            const timeline = [];
+            for (const event of events) {
+                if (!sessions.has(event.sid)) sessions.set(event.sid, sessions.size + 1);
+                const details = event.event === 'cmd_name' && /^[a-z][a-z0-9-]*$/.test(event.name) ? event.name
+                    : event.event === 'def_param' && event.param === 'GIT_OPTIONAL_LOCKS' && /^[01]$/.test(event.value) ? `optional-locks=${event.value}`
+                    : event.event === 'error' && event.msg?.includes('index.lock') ? 'index.lock collision'
+                    : event.category === 'index' && event.label === 'do_write_index' ? 'index write'
+                    : event.event === 'exit' && Number.isInteger(event.code) ? event.code
+                    : undefined;
+                if (details !== undefined) timeline.push([Date.parse(event.time) - start, sessions.get(event.sid), event.event, details]);
+            }
+            console.error('[DEBUG-stash-git-trace]', JSON.stringify(timeline));
+        } catch (error) {
+            console.error('[DEBUG-stash-git-trace] Could not summarize the fixture trace:', error.code ?? error.name);
+        }
+    }
+}
+
+test('exact Git snapshots report current changes without rewriting the index', async t => {
+    const { git, request, root } = await repositoryFixture(t);
+    const tracked = path.join(root, 'tracked.txt');
+    const index = path.join(root, '.git', 'index');
+    await writeFile(tracked, 'unchanged\n');
+    await git('add', 'tracked.txt');
+    await git('commit', '-qm', 'Initial');
+    const initial = await request();
+
+    // Make the tracked file's cached stat data stale without changing its contents.
+    const older = new Date(Date.now() - 15000);
+    await utimes(tracked, older, older);
+    await writeFile(path.join(root, 'new.txt'), 'new change\n');
+    const before = await readFile(index);
+
+    const current = await request();
+    assert.ok(current.changes.some(change => change.path === 'new.txt' && change.worktree === '?'));
+    assert.ok(!current.changes.some(change => change.path === 'tracked.txt'));
+    assert.notEqual(current.version, initial.version);
+    assert.ok(before.equals(await readFile(index)), 'Reading an exact snapshot rewrote the Git index');
+
+    await promisify(execFile)('git', ['status', '--porcelain=v1'], {
+        cwd: root, env: { ...process.env, GIT_OPTIONAL_LOCKS: '1' }
+    });
+    assert.ok(!before.equals(await readFile(index)), 'Plain git status should refresh the stale index in this fixture');
+});
 
 test('background Git snapshots share a read and never replace exact action checks', async t => {
     const { board, git, request, reject, root } = await repositoryFixture(t);
@@ -797,7 +877,8 @@ test('stash apply restores the index, conflicted pop keeps the stash, and branch
     assert.equal(conflicted.recovery, null);
     assert.ok(conflicted.changes.some(change => change.index === 'U'));
     await git('restore', '--source=HEAD', '--staged', '--worktree', 'tracked');
-    const branched = await branchResult(request, await prepare('stash-branch', { name: 'restored' }));
+    const branched = await traceStashBranch(root, async () =>
+        branchResult(request, await prepare('stash-branch', { name: 'restored' })));
     assert.equal(branched.operation.state, 'succeeded', branched.operation.message);
     assert.deepEqual(branched.stashes, []);
     assert.equal(branched.head.branch, 'restored');
@@ -2082,13 +2163,18 @@ test('repository operations are single-owner and survive replacement of the proj
     const snapshot = await request();
     const prepared = await request('repository/prepare', { action: 'commit', version: snapshot.version, message: 'Gated commit' });
     const other = await request('repository/prepare', { action: 'commit', version: snapshot.version, message: 'Duplicate' });
-    const results = await Promise.all([prepared, other].map(preparation =>
-        fetch(new URL('api/repository/execute', live.url), { method: 'POST',
-            headers: { 'X-Workbench-Token': token, 'Content-Type': 'application/json' },
-            body: JSON.stringify({ preparation: preparation.id }) })));
     let read = request;
+    let winner;
     try {
+        const results = await Promise.all([prepared, other].map(async (preparation, index) => {
+            const response = await fetch(new URL('api/repository/execute', live.url), { method: 'POST',
+                headers: { 'X-Workbench-Token': token, 'Content-Type': 'application/json' },
+                body: JSON.stringify({ preparation: preparation.id }) });
+            return { ok: response.ok, body: await response.json(), message: index === 0 ? 'Gated commit' : 'Duplicate' };
+        }));
         assert.equal(results.filter(result => result.ok).length, 1, 'Only one execution may acquire repository ownership');
+        winner = results.find(result => result.ok);
+        assert.match(results.find(result => !result.ok).body.error, /owns this repository/i);
         await reject('start', { revision: created.revision, workId: work.id, stepId: work.currentStepId,
             workflowBranch: 'feature/blocked' }, /owns this repository/i);
         const linkedBoard = createWorkbench(path.join(root, '.git', 'linked-state.json'), assert.fail, { projectRoot: linked });
@@ -2110,15 +2196,18 @@ test('repository operations are single-owner and survive replacement of the proj
         live.setProject(createWorkbench(path.join(root, 'state.json'), assert.fail, { projectRoot: root }));
         nextToken = (await (await fetch(live.url)).text()).match(/name="workbench-token" content="([^"]+)"/)[1];
         read = async () => (await fetch(new URL('api/repository', live.url), { headers: { 'X-Workbench-Token': nextToken } })).json();
-        assert.equal((await read()).operation.state, 'running');
+        const { operation } = await read();
+        assert.equal(operation.id, winner.body.id);
+        assert.equal(operation.state, 'running');
     } finally {
         await writeFile(gate, 'release');
     }
     let current;
     do { await new Promise(resolve => setTimeout(resolve, 20)); current = await read(); }
     while (current.operation.state === 'running');
+    assert.equal(current.operation.id, winner.body.id);
     assert.equal(current.operation.state, 'succeeded');
-    assert.equal(await git('log', '-1', '--format=%s'), 'Gated commit');
+    assert.equal(await git('log', '-1', '--format=%s'), winner.message);
 });
 
 test('repository snapshot discovers the enclosing checkout and distinguishes unborn and detached HEAD', async t => {

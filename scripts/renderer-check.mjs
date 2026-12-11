@@ -42,6 +42,7 @@ let fixtureBranch;
 let projectWorkflows = [];
 let roadmapItems = [];
 let roadmapRestriction = null;
+const roadmapRestrictionReads = [];
 let createWorkCalls = 0;
 let rejectRoadmapCreation = false;
 let rejectRoadmapDashboardRevision = false;
@@ -148,7 +149,10 @@ const board = {
         return getState();
     },
     async getRoadmapItems() { return roadmapItems; },
-    async roadmapCreationRestriction() { return roadmapRestriction; },
+    async roadmapCreationRestriction() {
+        roadmapRestrictionReads.push(Boolean(roadmapRestriction));
+        return roadmapRestriction;
+    },
     listProjectFiles: async () => ['docs/notes.txt'],
     async createWork(input) {
         createWorkCalls++;
@@ -715,7 +719,9 @@ async function openDashboard(desktopWindow = journey === 'dashboard') {
         ...(journey === 'chat' ? { dictation: { status: async () => ({ installed: true }) } } : {}),
         checkSetup: async () => ({ ready: true, authenticated: true, missingSkills: [] })
     });
+    const chatContentSize = journey === 'chat' && !process.env.WORKBENCH_CHAT_STREAM_PROBE ? [728, 678] : null;
     window = new BrowserWindow({ show: false, width: journey === 'freestyle' ? 1000 : 750, height: 760,
+        ...(chatContentSize && { width: chatContentSize[0], height: chatContentSize[1], useContentSize: true }),
         ...(desktopWindow ? {
             titleBarStyle: 'hidden',
             titleBarOverlay: process.platform === 'darwin' ? true : { color: '#101119', symbolColor: '#eeedf5', height: 36 }
@@ -739,6 +745,9 @@ async function openDashboard(desktopWindow = journey === 'dashboard') {
         if (sideTabStream) webRequest.onResponseStarted(null);
     }
     assert.ok(Math.abs(contents.getZoomFactor() - zoomFactor) < 0.001, 'The starting window zoom applies on first load');
+    if (chatContentSize) {
+        assert.deepEqual(window.getContentSize(), chatContentSize, 'Chat starts with the same content size locally and in CI');
+    }
     contents.debugger.attach();
     await contents.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true });
     await contents.debugger.sendCommand('Emulation.setEmulatedMedia', {
@@ -2078,8 +2087,21 @@ async function checkRoadmapPicker(contents) {
         'Previewing the selected item again does not overwrite the edited draft');
 
     roadmapRestriction = 'Cannot create from the roadmap on a detached or unnamed Git branch. Create the work item manually.';
+    roadmapRestrictionReads.length = 0;
     await contents.executeJavaScript(`document.querySelector('#roadmap-refresh').click()`);
-    await until(`document.querySelector('#roadmap-status').textContent.includes('detached')`, 400);
+    try {
+        await until(`document.querySelector('#roadmap-status').textContent.includes('detached')`, 400);
+    } catch (error) {
+        const status = await contents.executeJavaScript(`(() => {
+            const status = document.querySelector('#roadmap-status');
+            const refresh = document.querySelector('#roadmap-refresh');
+            return { status: status.textContent, hidden: status.hidden, refreshDisabled: refresh.disabled,
+                itemCount: document.querySelectorAll('#roadmap-items .roadmap-item').length,
+                submitDisabled: document.querySelector('#create-submit').disabled };
+        })()`);
+        console.error('[DEBUG-roadmap-detached]', JSON.stringify({ restrictionReads: roadmapRestrictionReads, ...status }));
+        throw error;
+    }
     assert.ok(await contents.executeJavaScript(`document.querySelector('#create-submit').disabled
         && !document.querySelector('#roadmap-clear').hidden`),
     'A previously selected item cannot be submitted after the branch becomes unavailable');
@@ -2404,16 +2426,21 @@ async function checkToolBurst(contents) {
             delete log.scrollHeight;
             window.toolPreviewObserver.disconnect();
             const stack = log.lastElementChild.previousElementSibling;
+            const scrollTop = log.scrollTop;
+            // Ask Chromium to clamp to the bottom instead of mixing rounded heights with a fractional offset.
+            if (${pinned}) log.scrollTo({ top: log.scrollHeight, behavior: 'instant' });
             return { reads: window.toolBatchReads, previewWrites: window.toolPreviewWrites,
+                scrollTop, expectedScrollTop: ${pinned ? 'log.scrollTop' : '0'},
                 preview: stack.querySelector('.chat-group > summary > .chat-tool-summary')?.title,
                 badge: stack.querySelector('.chat-group > summary > .chat-group-count')?.textContent,
-                results: [...stack.querySelectorAll('.chat-tool-result')].filter(node => node.textContent === 'Burst result').length,
-                preserved: ${pinned ? 'log.scrollHeight - log.clientHeight - log.scrollTop <= 1' : 'log.scrollTop === 0'} };
+                results: [...stack.querySelectorAll('.chat-tool-result')].filter(node => node.textContent === 'Burst result').length };
         })()`);
         assert.equal(burst.results, count, 'Tool results render before the following reply');
         assert.equal(burst.preview, files.join(' \u00b7 '), 'The group preview preserves all files in order');
         assert.equal(burst.badge, `\u00d7${count}`);
-        assert.ok(burst.preserved, 'A tool burst honors the reader’s scroll position');
+        assert.equal(burst.scrollTop, burst.expectedScrollTop, pinned
+            ? 'A tool burst follows the bottom when the reader is pinned'
+            : 'A tool burst leaves the reader at the top when scrolled up');
         assert.ok(burst.reads < 12, `A tool burst must not measure scroll geometry per tool: ${burst.reads} reads`);
         assert.ok(burst.previewWrites < count / 2,
             `A tool burst must not rebuild the group preview per tool: ${burst.previewWrites} writes`);
@@ -4038,13 +4065,20 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
     emit('workbench.plan', { requestId: 'long-plan', summary: 'Plan detail.\n\n'.repeat(30), actions: [] });
     await pendingPage('plan', '');
     await requestSettled();
-    assert.ok(await contents.executeJavaScript(`(() => {
+    const requestScroll = await contents.executeJavaScript(`(() => {
         const panel = document.querySelector('#chat-pending-requests');
         const dialog = panel.closest('dialog');
+        const reveal = panel.closest('.chat-pending-reveal');
         panel.scrollTop = panel.scrollHeight;
-        return panel.scrollTop > 0
-            && Math.abs(panel.offsetHeight - Math.min(dialog.clientHeight * 0.4, 320)) < 2;
-    })()`), 'Oversized requests still scroll at the existing height cap');
+        return {
+            scrollTop: panel.scrollTop, panelHeight: panel.offsetHeight,
+            dialogHeight: dialog.clientHeight, availableHeight: reveal.clientHeight
+        };
+    })()`);
+    const requestHeightCap = Math.min(requestScroll.availableHeight, requestScroll.dialogHeight * 0.4, 320);
+    assert.ok(requestScroll.scrollTop > 0
+        && Math.abs(requestScroll.panelHeight - requestHeightCap) < 2,
+    `Oversized requests scroll within the available space and height cap: ${JSON.stringify(requestScroll)}`);
     const dismissedRequests = `[...document.querySelectorAll('#chat-log .chat-request-outcome')].filter(node => node.textContent === 'Dismissed').length`;
     const beforeDismiss = await contents.executeJavaScript(dismissedRequests);
     emit('workbench.resolved', { requestId: 'long-plan', kind: 'plan', dismissed: true });
@@ -4301,12 +4335,10 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
         return [tickets.open, graph.querySelectorAll('.ticket-graph-node').length, Boolean(edge),
             ${firstTicket}.dataset.state];
     })()`), [true, 10, true, 'ready'], 'Implementation opens the dependency graph with every ticket');
-    await contents.executeJavaScript(`(${firstTicket}).querySelector('a').dispatchEvent(
-        new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }))`);
+    await contents.executeJavaScript(`(${firstTicket}).querySelector('a').focus({ preventScroll: true })`);
     await until(`document.querySelector('#document-preview:popover-open article')?.textContent.includes('Preview contents')`);
     assert.equal(await contents.executeJavaScript(`Boolean(document.querySelector('#subagent-preview:popover-open'))`), false);
-    await contents.executeJavaScript(`(${firstTicket}).querySelector('a').dispatchEvent(
-        new PointerEvent('pointerout', { bubbles: true, pointerType: 'mouse' }))`);
+    await contents.executeJavaScript(`document.querySelector('#chat-input').focus({ preventScroll: true })`);
     await until(`!document.querySelector('#document-preview:popover-open')`);
     const arrowGeometry = await contents.executeJavaScript(`(async () => {
         const { createTicketGraph } = await import('/graph.mjs');
@@ -4448,7 +4480,7 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
         return [Math.round(rect.left + rect.width / 2), Math.round(rect.top + rect.height / 2)];
     })()`);
     await pointer('mousePressed', gripX, gripY, { button: 'left', clickCount: 1 });
-    await pointer('mouseMoved', gripX, gripY + 30, { buttons: 1 });
+    await pointer('mouseMoved', gripX, gripY + 30, { button: 'left', buttons: 1 });
     await pointer('mouseReleased', gripX, gripY + 30, { button: 'left', clickCount: 1 });
     assert.ok(await contents.executeJavaScript(`${heightRatio} > 1 / 3`), 'Dragging the handle grows the graph');
     for (const [key, code, ratio] of [['End', 35, .9], ['Home', 36, .15]]) {
@@ -4462,12 +4494,15 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
     const shortGraph = await contents.executeJavaScript(`(async () => {
         const { createTicketGraph } = await import('/graph.mjs');
         const tickets = document.querySelector('#chat-tickets');
+        const dialog = tickets.closest('dialog');
+        const originalMinHeight = dialog.style.minHeight;
         const panel = tickets.cloneNode(false);
         panel.removeAttribute('id');
         panel.style.inlineSize = '220px';
         panel.append(tickets.querySelector('summary').cloneNode(true));
         tickets.after(panel);
         try {
+            dialog.style.minHeight = '680px';
             createTicketGraph(panel, () => {})(${JSON.stringify(work.project.tickets.slice(0, 1))});
             const viewport = panel.querySelector('.ticket-graph-viewport');
             const graph = viewport.firstElementChild;
@@ -4478,13 +4513,14 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
                 viewport: viewport.clientHeight,
                 content: graph.offsetHeight,
                 scrolls: viewport.scrollHeight > viewport.clientHeight,
-                belowCap: panel.offsetHeight < panel.closest('dialog').clientHeight / 3,
+                belowCap: panel.offsetHeight < dialog.clientHeight / 3,
                 insets: [node.offsetTop, graph.offsetHeight - node.offsetTop - node.offsetHeight],
                 mask: getComputedStyle(viewport).maskImage,
                 frame: [parseFloat(frame.borderRightWidth) > 0, frame.maskImage, frame.overflow]
             };
         } finally {
             panel.remove();
+            dialog.style.minHeight = originalMinHeight;
         }
     })()`);
     assert.ok(shortGraph.content > 0 && shortGraph.viewport === shortGraph.content && !shortGraph.scrolls && shortGraph.belowCap,

@@ -10,26 +10,40 @@ permissions:
 jobs:
   node:
     strategy:
+      fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
-          node-version: 24
+          node-version-file: .nvmrc
           cache: npm
-      - run: npm ci
-      - run: npm test
+      - run: npm run verify -- node
         env:
-          WORKBENCH_REQUIRE_FILE_SYMLINKS: ${{ runner.os == 'Linux' && '1' || '0' }}
+          WORKBENCH_REPOSITORY_TEST_TRACE: ${{ runner.os == 'Windows' && github.event_name == 'pull_request' && github.head_ref == 'fix/windows-release-verification' && 'full' || '' }}
+  repository-control-diagnostic:
+    if: github.event_name == 'pull_request' && github.head_ref == 'fix/windows-release-verification'
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm run verify -- node
+        env:
+          WORKBENCH_REPOSITORY_TEST_TRACE: focused
   renderer:
     runs-on: windows-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
-          node-version: 24
+          node-version-file: .nvmrc
           cache: npm
-      - run: npm ci
-      - run: npm run test:renderer
+      - run: npm run verify -- renderer

@@ -134,7 +134,9 @@ export async function runBranchManagement(desktopWindow) {
                 remotes: ['origin', 'backup'], upstreams: [mainUpstream, topicUpstream]
             } };
         await fixture.evaluate(`document.querySelector('#git-refresh').click()`);
-        await fixture.until(`!document.querySelector('#git-push').disabled`);
+        await fixture.until(`!document.querySelector('#git-push').disabled
+            && !document.querySelector('#git-history-group').hasAttribute('aria-busy')
+            && document.querySelector('#git-history [data-commit="${head}"]')`);
         await fixture.evaluate(`document.querySelector('#git-history [data-commit="${head}"]').dispatchEvent(
             new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 200, clientY: 200 }));
             document.querySelector('#git-branch-menu [data-branch-action="create-tag"]').click()`);
@@ -346,8 +348,12 @@ export async function runBranchManagement(desktopWindow) {
             return width > 0 && width === height;
         })`), 'Git toolbar icon buttons are square');
         const menuOpen = `document.querySelector('#git-branch-menu')?.matches(':popover-open')`;
-        const openContext = selector => fixture.evaluate(`document.querySelector(${JSON.stringify(selector)})
-            .dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 240, clientY: 180 }))`);
+        const openContext = selector => fixture.until(`(() => {
+            const target = document.querySelector(${JSON.stringify(selector)});
+            if (!target) return false;
+            target.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 240, clientY: 180 }));
+            return true;
+        })()`);
         const menuEntries = () => fixture.evaluate(`[...document.querySelector('#git-branch-menu').children]
             .map(entry => entry.tagName === 'HR' && parseFloat(getComputedStyle(entry).borderBlockStartWidth) > 0
                 ? 'separator' : entry.textContent)`);
@@ -628,8 +634,19 @@ export async function runBranchManagement(desktopWindow) {
             await fixture.evaluate(`document.querySelector('[data-branch-action="reset-history"]').click()`);
         };
         await openReset();
-        assert.ok(await fixture.evaluate(`document.querySelector('#git-branch-dialog').offsetWidth < 480`),
-            'Reset fits its contents rather than the full action dialog width');
+        assert.ok(await fixture.evaluate(`(() => {
+            const dialog = document.querySelector('#git-branch-dialog');
+            const bounds = dialog.getBoundingClientRect();
+            return dialog.open && dialog.scrollWidth <= dialog.clientWidth
+                && ['#git-branch-reset-mode', '#git-branch-cancel', '#git-branch-submit'].every(selector => {
+                    const control = dialog.querySelector(selector);
+                    const { left, right, top, bottom, width, height } = control.getBoundingClientRect();
+                    return width > 0 && height > 0 && left >= Math.max(0, bounds.left)
+                        && right <= Math.min(innerWidth, bounds.right) && top >= Math.max(0, bounds.top)
+                        && bottom <= Math.min(innerHeight, bounds.bottom)
+                        && control.contains(document.elementFromPoint((left + right) / 2, (top + bottom) / 2));
+                });
+        })()`), 'The Reset dialog fits its contents and its controls are reachable');
         await fixture.evaluate(`document.querySelector('#git-branch-cancel').click()`);
         assert.equal(fixture.executedAction, previousExecution, 'Cancel does not reset history');
         await openReset();

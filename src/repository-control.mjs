@@ -1026,8 +1026,9 @@ export function createRepositoryControl(projectRoot, reportError) {
             resolveGitDirectory(checkout, ['rev-parse', '--path-format=absolute', '--git-common-dir']),
             resolveGitDirectory(checkout, ['rev-parse', '--absolute-git-dir'])
         ]);
+        // Exact reads can also overlap a mutation; status does not need to persist its stat refresh.
         const readStatus = args => runGit(checkout, ['status', ...args], undefined, undefined,
-            background ? { env: { GIT_OPTIONAL_LOCKS: '0' } } : undefined);
+            { env: { GIT_OPTIONAL_LOCKS: '0' } });
         const status = await readStatus(['--porcelain=v2', '--branch', '-z', '--untracked-files=no']);
         const records = status.split('\0');
         const oid = records.find(record => record.startsWith('# branch.oid '))?.slice(13);
