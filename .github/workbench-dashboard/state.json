@@ -1,7 +1,7 @@
 {
   "format": "workbench-dashboard",
   "version": 2,
-  "revision": 492,
+  "revision": 501,
   "items": [
     {
       "id": "6507286d-4dbe-4813-af45-c872ca1dee2e",
@@ -977,9 +977,9 @@
       "id": "67acf2a1-3d4e-4eb9-8c5d-fa5663cda091",
       "workflow": "architecture",
       "title": "Improvement 03",
-      "updatedAt": "2026-12-11T13:00:09.346Z",
+      "updatedAt": "2026-12-11T13:13:54.828Z",
       "context": "",
-      "currentStepId": "review",
+      "currentStepId": null,
       "history": [
         {
           "stepId": "survey",
@@ -1010,15 +1010,34 @@
           "nextStepId": "review",
           "confirmedAt": "2026-12-11T13:00:01.004Z",
           "notes": "- Implemented the [approved spec](.scratch/git-panel-action-submission/spec.md) on `i03`. Both numbered tickets are `resolved`. Implementation commits: `3efe45fb0f0b14fad480824a5dfeae3e7428f472`, `797697c928eb0f9640bb01f3d9a20ac641957307`; integration review fixes: `832382179d6d9945cefefb46ba6db27b8114a3f9`.\n- Review fixes: a superseded terminal operation releases progress as unverifiable, without treating the newer operation as the original result. Snapshot-only failures appear in repository status without reviving dismissed dialogs; operation-specific failure dialogs require a matching ID in the current view.\n- Verification: all 12 Git panel renderer journeys passed across desktop and VS Code side-tab after review fixes. Refresh tests: 4 passed. Repository-control tests: 88 passed, 2 skipped. Integration diff passed `git diff --check`.\n- No temporary worktrees were created. Dashboard and unrelated `ROADMAP.md` edits remain uncommitted and excluded. Nothing was pushed."
+        },
+        {
+          "stepId": "review",
+          "nextStepId": "fix",
+          "confirmedAt": "2026-12-11T13:04:10.678Z",
+          "notes": "- Acceptance review of `i03` at `832382179d6d9945cefefb46ba6db27b8114a3f9`, using original diff base `7008981ef0322ce00f8c87a6cce29d6652e28320` and inspecting changes since prior review point `797697c` first. The prior terminal-mismatch, delayed feedback, and unrelated failure findings are resolved.\n- Standards blocker: `src\\git-panel-submission.mjs:62-75` treats an unavailable snapshot (no checkout) as a checkout switch and silently dismisses tracked progress instead of reporting it unverifiable (`architecture.md:140-142`).\n- Spec blocker: `src\\git-panel.mjs:93-105` and `src\\git-panel-submission.mjs:144-153` suppress the lost-reply uncertainty warning if the reconciliation read fails while the originating view remains open. See [ticket 02](.scratch/git-panel-action-submission/issues/02-reconcile-a-lost-execute-response.md).\n- For a fix pass, distinguish read failure or unavailability from explicit dismissal or a confirmed checkout switch. Verify that accepted progress reports an unverifiable result and that a lost reply plus failed refresh still warns the current user without resending or leaking feedback to another view.\n- Targeted submission probes reproduced the blockers. Desktop and VS Code side-tab journeys were not rerun in this review. Read-only step; no commit. Existing dashboard and ROADMAP changes were left untouched."
+        },
+        {
+          "stepId": "fix",
+          "nextStepId": "review",
+          "confirmedAt": "2026-12-11T13:10:36.927Z",
+          "notes": "- Fixed both acceptance blockers in `97d7821b415b7d2831bb614e859ac9bbaff11897` on `i03`. For re-review, inspect changes since `832382179d6d9945cefefb46ba6db27b8114a3f9` first; original diff base is `7008981ef0322ce00f8c87a6cce29d6652e28320`.\n- Cause: clearing the snapshot on a failed or unavailable read was treated as a checkout switch. The submission module now retains the last known checkout for feedback, while requiring a current available snapshot before dispatch. Explicit dismissal and confirmed checkout switches still suppress old feedback.\n- Both renderer regressions failed before their fixes: unavailable snapshot after accepted progress, and lost execute reply plus failed reconciliation read. `npm run test:renderer -- git-panel` passed all 12 desktop and VS Code side-tab journeys; `node --test .\\test\\git-panel-refresh.test.mjs` passed all 4 tests.\n- Scope remains the [approved spec](.scratch/git-panel-action-submission/spec.md). Dashboard changes were excluded; nothing was pushed."
+        },
+        {
+          "stepId": "review",
+          "nextStepId": null,
+          "confirmedAt": "2026-12-11T13:13:20.230Z",
+          "notes": "- Acceptance re-review of `i03` at `97d7821b415b7d2831bb614e859ac9bbaff11897`: no blocking findings. Original diff base `7008981ef0322ce00f8c87a6cce29d6652e28320`; reviewed changes since `832382179d6d9945cefefb46ba6db27b8114a3f9` first. Separate chat, roadmap, and dashboard changes were outside review scope.\n- Both prior blockers are resolved: unavailable snapshots report accepted progress as unverifiable, and lost execute replies remain explicitly uncertain when the follow-up read fails. The fix preserves dismissal and confirmed checkout-switch behavior in the [approved spec](.scratch/git-panel-action-submission/spec.md).\n- Re-ran `npm run test:renderer -- git-panel` (12 passed across both renderer runtimes) and `node --test .\\test\\git-panel-refresh.test.mjs` (4 passed). Integration diff passed `git diff --check`.\n- Read-only review: no new commit, no push, and the dashboard artifact was left untouched."
         }
       ],
-      "status": "awaiting-confirmation",
-      "messageId": "6f954bf1-bfce-4b6d-afe0-66edbc576b02",
+      "status": "ready",
+      "messageId": null,
       "error": null,
       "targetBranch": "main",
       "workflowBranch": "i03",
       "sessionId": "0973c5d6-0550-4662-b71a-fc21117fa38a",
-      "trackerFolder": ".scratch/git-panel-action-submission"
+      "trackerFolder": ".scratch/git-panel-action-submission",
+      "completionSummary": ".scratch/git-panel-action-submission/issues/workflow-completion-summary.md"
     }
   ]
 }
