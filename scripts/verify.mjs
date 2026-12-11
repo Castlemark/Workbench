@@ -1,6 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { release } from 'node:os';
+import { fileURLToPath } from 'node:url';
 
 const [suite, ...extra] = process.argv.slice(2);
 const expectedNode = readFileSync(new URL('../.nvmrc', import.meta.url), 'utf8').trim();
@@ -33,7 +34,15 @@ run('git', ['--version']);
 run(process.execPath, [npm, 'ci']);
 
 if (suite === 'node') {
-    run(process.execPath, [npm, 'test'], {
+    const trace = process.env.WORKBENCH_REPOSITORY_TEST_TRACE;
+    const args = [npm, 'test'];
+    if (trace === 'focused' || trace === 'full') {
+        const reporter = new URL('./repository-test-trace.mjs', import.meta.url);
+        args.push('--', '--test-reporter=spec', `--test-reporter=${reporter.href}`,
+            '--test-reporter-destination=stdout', '--test-reporter-destination=stdout');
+        if (trace === 'focused') args.push(fileURLToPath(new URL('../test/repository-control.test.mjs', import.meta.url)));
+    }
+    run(process.execPath, args, {
         ...process.env,
         WORKBENCH_REQUIRE_FILE_SYMLINKS: process.platform === 'linux' ? '1' : '0'
     });

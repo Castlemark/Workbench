@@ -634,8 +634,15 @@ export async function runBranchManagement(desktopWindow) {
             await fixture.evaluate(`document.querySelector('[data-branch-action="reset-history"]').click()`);
         };
         await openReset();
-        assert.ok(await fixture.evaluate(`document.querySelector('#git-branch-dialog').offsetWidth < 480`),
-            'Reset fits its contents rather than the full action dialog width');
+        const resetSize = await fixture.evaluate(`(() => {
+            const dialog = document.querySelector('#git-branch-dialog');
+            const style = getComputedStyle(dialog);
+            return { open: dialog.open, width: dialog.offsetWidth, scrollWidth: dialog.scrollWidth,
+                maxWidth: style.maxWidth, minWidth: style.minWidth, viewport: innerWidth, scale: devicePixelRatio,
+                confirmWidth: document.querySelector('#git-branch-confirm').offsetWidth };
+        })()`);
+        assert.ok(resetSize.width < 480,
+            `[DEBUG-reset-dialog] Reset fits its contents rather than the full action dialog width: ${JSON.stringify(resetSize)}`);
         await fixture.evaluate(`document.querySelector('#git-branch-cancel').click()`);
         assert.equal(fixture.executedAction, previousExecution, 'Cancel does not reset history');
         await openReset();

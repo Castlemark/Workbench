@@ -42,6 +42,7 @@ let fixtureBranch;
 let projectWorkflows = [];
 let roadmapItems = [];
 let roadmapRestriction = null;
+const roadmapRestrictionReads = [];
 let createWorkCalls = 0;
 let rejectRoadmapCreation = false;
 let rejectRoadmapDashboardRevision = false;
@@ -148,7 +149,10 @@ const board = {
         return getState();
     },
     async getRoadmapItems() { return roadmapItems; },
-    async roadmapCreationRestriction() { return roadmapRestriction; },
+    async roadmapCreationRestriction() {
+        roadmapRestrictionReads.push(Boolean(roadmapRestriction));
+        return roadmapRestriction;
+    },
     listProjectFiles: async () => ['docs/notes.txt'],
     async createWork(input) {
         createWorkCalls++;
@@ -2078,8 +2082,21 @@ async function checkRoadmapPicker(contents) {
         'Previewing the selected item again does not overwrite the edited draft');
 
     roadmapRestriction = 'Cannot create from the roadmap on a detached or unnamed Git branch. Create the work item manually.';
+    roadmapRestrictionReads.length = 0;
     await contents.executeJavaScript(`document.querySelector('#roadmap-refresh').click()`);
-    await until(`document.querySelector('#roadmap-status').textContent.includes('detached')`, 400);
+    try {
+        await until(`document.querySelector('#roadmap-status').textContent.includes('detached')`, 400);
+    } catch (error) {
+        const status = await contents.executeJavaScript(`(() => {
+            const status = document.querySelector('#roadmap-status');
+            const refresh = document.querySelector('#roadmap-refresh');
+            return { status: status.textContent, hidden: status.hidden, refreshDisabled: refresh.disabled,
+                itemCount: document.querySelectorAll('#roadmap-items .roadmap-item').length,
+                submitDisabled: document.querySelector('#create-submit').disabled };
+        })()`);
+        console.error('[DEBUG-roadmap-detached]', JSON.stringify({ restrictionReads: roadmapRestrictionReads, ...status }));
+        throw error;
+    }
     assert.ok(await contents.executeJavaScript(`document.querySelector('#create-submit').disabled
         && !document.querySelector('#roadmap-clear').hidden`),
     'A previously selected item cannot be submitted after the branch becomes unavailable');
@@ -4484,6 +4501,14 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
                 content: graph.offsetHeight,
                 scrolls: viewport.scrollHeight > viewport.clientHeight,
                 belowCap: panel.offsetHeight < panel.closest('dialog').clientHeight / 3,
+                diagnostic: {
+                    scale: devicePixelRatio,
+                    dialogHeight: panel.closest('dialog').clientHeight,
+                    panelHeight: panel.offsetHeight,
+                    summaryHeight: panel.querySelector('summary').offsetHeight,
+                    panelMaxHeight: getComputedStyle(panel).maxHeight,
+                    nodeHeight: node.offsetHeight
+                },
                 insets: [node.offsetTop, graph.offsetHeight - node.offsetTop - node.offsetHeight],
                 mask: getComputedStyle(viewport).maskImage,
                 frame: [parseFloat(frame.borderRightWidth) > 0, frame.maskImage, frame.overflow]
@@ -4493,7 +4518,7 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
         }
     })()`);
     assert.ok(shortGraph.content > 0 && shortGraph.viewport === shortGraph.content && !shortGraph.scrolls && shortGraph.belowCap,
-        `A short ticket graph fits without blank space or vertical scrolling: ${JSON.stringify(shortGraph)}`);
+        `[DEBUG-chat-short-graph] A short ticket graph fits without blank space or vertical scrolling: ${JSON.stringify(shortGraph)}`);
     assert.equal(shortGraph.insets[1], shortGraph.insets[0], 'The ticket canvas has equal top and bottom padding');
     assert.equal(shortGraph.mask, 'none', 'The graph content remains unmasked');
     assert.deepEqual(shortGraph.frame, [true, 'none', 'clip'], 'The graph keeps its surrounding frame');
