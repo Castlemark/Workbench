@@ -34,9 +34,10 @@ export function onMotionChange(callback) {
     document.addEventListener('workbench-motion-change', callback);
 }
 
-export function createMotionVisibilityObserver({ margin = '0px' } = {}) {
+export function createMotionVisibilityObserver({ margin = '0px', isCurrent } = {}) {
     return new IntersectionObserver(entries => {
         for (const { target, isIntersecting } of entries) {
+            if (isCurrent && !isCurrent(target)) continue;
             target.toggleAttribute('data-motion-offscreen', !isIntersecting);
         }
     }, { rootMargin: margin, scrollMargin: margin });

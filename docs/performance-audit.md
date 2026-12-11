@@ -234,6 +234,42 @@ The Git layout journey covers both runtime presentations. Set
 repeat the visible full/reduced/restored motion comparison on a long
 transcript.
 
+### Follow-up scroll replay
+
+The next DevTools capture recorded 202 style passes that each touched 6,609
+elements. Their median was 27 ms and their p95 was 32 ms before layout or
+paint. Of those passes, 177 started within 0.1 ms of a chat scroll update.
+That timing locates the cost but does not identify what invalidated styles.
+
+The first desktop replay used a 1707 x 928 CSS viewport at device pixel
+ratio 1.5, about 8,500 document elements, an active history pager, and
+native wheel gestures totaling 1,440 CSS pixels. It stayed clear of the
+older-page load threshold. Control runs recorded one layout and about
+33-35 ms of total style time. Disabling scrollbar style writes or pager
+scroll callbacks did not consistently improve the result; the replay
+did not reproduce the heavy restyles.
+
+In a second capture with separate no-input and wheel-scrolling intervals,
+the [motion visibility observer](../src/motion.mjs) scheduled work before
+89 expensive restyles, accounting for 2.63 seconds of style time. The
+no-input interval also showed separate repository snapshot and history
+refresh spikes; those are not addressed by the chat change.
+
+Adding 180 completed tool rows to the same desktop replay reproduced
+the scroll churn. Each run recorded 100 offscreen attribute changes on
+completed rows and 649-735 ms of style work. Checking only rows with
+active motion reduced that to zero attribute changes and 38-44 ms of
+style work; layout passes dropped from 18-19 to one. The replay checks
+that running shimmer still pauses offscreen, resumes on return, and
+loses the offscreen flag when the row finishes. These are fixture
+measurements, not a confirmed speedup for the original session.
+
+```powershell
+$env:WORKBENCH_CHAT_STREAM_PROBE = 'scroll'
+npm.cmd run test:renderer -- chat
+Remove-Item Env:\WORKBENCH_CHAT_STREAM_PROBE
+```
+
 ## Opportunities by subsystem
 
 ### Dashboard, workflows and tracker

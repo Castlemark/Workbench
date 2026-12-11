@@ -2341,19 +2341,31 @@ async function checkToolBurst(contents) {
 
 async function checkChat(contents) {
     const mode = process.env.WORKBENCH_CHAT_STREAM_PROBE;
-    if (mode === '1' || mode === 'permission' || mode === 'idle') {
+    if (mode === '1' || mode === 'permission' || mode === 'idle' || mode === 'scroll') {
         attached = true;
         sessionStatus = 'busy';
         chatCatalog.resolve();
-        window.setContentSize(560, 620);
+        window.setContentSize(...(mode === 'scroll' ? [1707, 928] : [560, 620]));
         window.showInactive();
+        const { profileChatStream, checkPermissionFitting, profileIdleChat, prepareChatScroll, profileChatScroll } =
+            await import('./chat-stream-probe.mjs');
+        if (mode === 'scroll') {
+            contents.setZoomFactor(1);
+            checkHistoryPaging = true;
+            firstHistoryPage.resolve();
+            await prepareChatScroll(contents);
+        }
         await contents.executeJavaScript(`Array.from(document.querySelectorAll('button')).find(button => button.textContent === 'Open chat').click()`);
         await until(`document.querySelector('#chat-log .assistant') && !document.querySelector('#chat-send').disabled`);
         await until(`getComputedStyle(document.querySelector('#chat-dialog')).transform === 'none'`);
-        const { profileChatStream, checkPermissionFitting, profileIdleChat } = await import('./chat-stream-probe.mjs');
         const emit = (type, data) => publish(event(type, data));
         if (mode === 'permission') return checkPermissionFitting(contents, { emit, until, resize: (...size) => window.setContentSize(...size) });
         if (mode === 'idle') return profileIdleChat(contents, { emit, until });
+        if (mode === 'scroll') {
+            await profileChatScroll(contents, { emit, until });
+            assert.deepEqual(historyRequests, ['older-fixture'], 'The gesture stays clear of the older-page threshold');
+            return;
+        }
         return profileChatStream(contents, { emit, until });
     }
     const { pointer, clickAt, escape } = inputControls(contents);
@@ -6221,7 +6233,8 @@ app.whenReady().then(async () => {
             if (journey === 'links') attached = false;
         }
     } else {
-        const contents = await openDashboard();
+        const contents = await openDashboard(journey === 'dashboard'
+            || (journey === 'chat' && process.env.WORKBENCH_CHAT_STREAM_PROBE === 'scroll'));
         if (journey !== 'setup') await until(`document.querySelector('.workflow-graph .step.current')`);
         await check(contents);
         if (journey === 'dashboard') {

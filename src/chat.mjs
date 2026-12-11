@@ -157,32 +157,43 @@ function summaryIcon(kind) {
 
 function observeChatMotion(...dialogs) {
     const selector = '.chat-tool > summary, .chat-subagent';
-    const visibility = createMotionVisibilityObserver();
+    const active = '.chat-tool:is(.running, [data-launch-state="running"]) > summary, .chat-subagent';
+    const observed = new WeakSet();
+    const visibility = createMotionVisibilityObserver({ isCurrent: target => observed.has(target) });
     const inChat = node => dialogs.some(dialog => dialog.contains(node));
     const visit = (root, callback) => {
         if (!(root instanceof Element)) return;
-        if (root.matches(selector) || root.hasAttribute('data-motion-offscreen')) callback(root);
+        if (root.matches(selector) || observed.has(root)) callback(root);
         for (const target of root.querySelectorAll(selector)) callback(target);
     };
-    const changes = new MutationObserver(records => {
-        const added = new Set();
-        const removed = new Set();
-        for (const record of records) {
-            for (const node of record.addedNodes) visit(node, target => added.add(target));
-            for (const node of record.removedNodes) visit(node, target => removed.add(target));
-        }
-        for (const target of removed) {
-            if (inChat(target)) continue;
+    const sync = target => {
+        if (target.matches(active) && inChat(target)) {
+            if (observed.has(target)) return;
+            observed.add(target);
+            visibility.observe(target);
+        } else if (observed.delete(target)) {
             visibility.unobserve(target);
             target.removeAttribute('data-motion-offscreen');
         }
-        for (const target of added) {
-            if (inChat(target)) visibility.observe(target);
+    };
+    const changes = new MutationObserver(records => {
+        const targets = new Set();
+        const queue = target => targets.add(target);
+        for (const record of records) {
+            if (record.type === 'attributes') {
+                if (record.target.matches('.chat-tool') && record.target.firstElementChild?.matches('summary')) {
+                    queue(record.target.firstElementChild);
+                }
+            } else {
+                for (const node of record.addedNodes) visit(node, queue);
+                for (const node of record.removedNodes) visit(node, queue);
+            }
         }
+        for (const target of targets) sync(target);
     });
     for (const dialog of dialogs) {
-        visit(dialog, target => visibility.observe(target));
-        changes.observe(dialog, { childList: true, subtree: true });
+        visit(dialog, sync);
+        changes.observe(dialog, { childList: true, subtree: true, attributeFilter: ['class', 'data-launch-state'] });
     }
 }
 
