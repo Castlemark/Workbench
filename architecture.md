@@ -63,9 +63,12 @@ container instead of duplicating it on the underlying input.
 Desktop computer use Settings reuses the [.NET prerequisite decision
 lifecycle](src/prerequisite-download.mjs) and [progress card](src/download-card.mjs)
 without attaching a chat session. Both surfaces can acquire the pinned Windows
-x64 release only after consent. macOS arm64 remains unavailable pending native
-signer and notarization verification. A verified Windows install is not an
-activation, and registration-only evidence does not qualify the tuple for use.
+x64 or macOS arm64 release only after consent. Both verify the archive digest
+and exact cached tree; Windows also verifies Authenticode, while Workbench does
+not verify the macOS native signature or notarization. The macOS archive is
+preserved unchanged and its Unix executable modes are retained. Installation
+does not activate the plugin. macOS live-use and packaged qualification remain
+unverified.
 The [source and cache rules](.scratch/copilot-computer-use/issues/03-save-and-revoke-application-grants.md)
 record the pin, update and rollback boundaries.
 
@@ -162,6 +165,11 @@ Branch selection and glob filters scope the Git ancestry walk; continuation
 tokens are bound to that scope. Find searches the loaded messages and metadata
 and reports whether older pages remain. Graph and column settings live in
 Workbench preferences keyed by the canonical common Git directory.
+The checked-out HEAD's first-parent chain anchors lane zero. If a branch filter
+excludes HEAD, the first selected branch anchors it; other scopes fall back to
+the first available ref or loaded commit. Other first-parent paths use reusable
+side lanes, keeping the anchor chain continuous through merges. Cross-lane
+edges depart toward higher-index lanes and join toward lower-index lanes.
 The History toolbar uses a searchable multi-select branch dropdown with selected
 branches first and a Show All reset. History's footer joins pagination, HEAD,
 and stash navigation into a segmented control with independently focusable buttons.
@@ -259,6 +267,8 @@ timing and easing (for example, the fold transitions in [base.css](src/base.css)
 If none fits, add a short animation suited to the transition. Verify that
 `prefers-reduced-motion` shows the same state and feedback without nonessential
 motion.
+The Home screen project card and Settings panel use static stripes while
+unavailable, then share the diagonal wipe when setup or loading finishes.
 Use the shared `surface-reveal` and `surface-dismiss` styles for directional
 surface transitions. Use [the block-size helper](src/motion.mjs) when switching
 between two measured layouts; native disclosures and state-driven grid

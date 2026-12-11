@@ -11,10 +11,85 @@ const LANE_HUE_STEP = 137.50776405003785;
 const laneHue = lane => `${(250 + lane * LANE_HUE_STEP) % 360}deg`;
 const stashHue = '345deg';
 
+export function layoutHistoryRows(commits, headId, branchHeads = []) {
+    const byId = new Map(commits.map((commit, index) => [commit.id, { commit, index }]));
+    const pathFor = new Map();
+    const laneFor = new Map();
+    const paths = [];
+    const anchor = byId.has(headId) ? headId
+        : branchHeads.find(id => byId.has(id)) ?? commits.find(commit => !commit.stash)?.id;
+    for (let id = anchor; byId.has(id) && !pathFor.has(id);) {
+        pathFor.set(id, -1);
+        laneFor.set(id, 0);
+        const parent = byId.get(id).commit.parents[0];
+        if (!byId.has(parent)) break;
+        id = parent;
+    }
+
+    function addPath(startId, sourceId) {
+        if (!byId.has(startId) || pathFor.has(startId)) return;
+        const ids = [];
+        let id = startId;
+        while (byId.has(id) && !pathFor.has(id)) {
+            ids.push(id);
+            id = byId.get(id).commit.parents[0];
+        }
+        if (!ids.length) return;
+        let start = Infinity;
+        let end = -Infinity;
+        for (const pathId of ids) {
+            const rowIndex = byId.get(pathId).index;
+            start = Math.min(start, rowIndex);
+            end = Math.max(end, rowIndex);
+        }
+        if (sourceId && byId.has(sourceId)) {
+            const sourceIndex = byId.get(sourceId).index;
+            start = Math.min(start, sourceIndex);
+            end = Math.max(end, sourceIndex);
+        }
+        if (byId.has(id)) {
+            const joinIndex = byId.get(id).index;
+            start = Math.min(start, joinIndex);
+            end = Math.max(end, joinIndex);
+        }
+        const path = { ids, start, end };
+        const pathIndex = paths.push(path) - 1;
+        for (const pathId of ids) pathFor.set(pathId, pathIndex);
+    }
+
+    for (const id of branchHeads) addPath(id);
+    for (const commit of commits) {
+        for (const parentId of commit.parents.slice(1)) addPath(parentId, commit.id);
+    }
+    for (const commit of commits) addPath(commit.id);
+
+    const occupied = [];
+    for (const path of paths) {
+        let lane = 1;
+        while ((occupied[lane] ?? []).some(other => path.start <= other.end && path.end >= other.start)) lane++;
+        if (!occupied[lane]) occupied[lane] = [];
+        occupied[lane].push(path);
+        for (const id of path.ids) laneFor.set(id, lane);
+    }
+
+    const rows = commits.map((commit, index) => {
+        const lane = laneFor.get(commit.id) ?? 0;
+        const parents = commit.parents.map(id => {
+            const parentLane = laneFor.get(id) ?? (commit.stash ? 0 : lane);
+            const joins = parentLane < lane;
+            return { id, lane: parentLane, joins, colorLane: joins ? lane : parentLane };
+        });
+        return { ...commit, lane, parents, index };
+    });
+    let lanes = 1;
+    for (const lane of laneFor.values()) lanes = Math.max(lanes, lane + 1);
+    return { rows, lanes };
+}
+
 export function mountGraph(container, { detail, headings, bindColumnResize, onSelect = () => {}, onSelectWorking = () => {}, onCompare } = {}) {
     const rows = [];
     const byId = new Map();
-    const frontier = [];
+    let sourceCommits = [];
     let selected = 0;
     let workingCount = 0;
     let workingSelected = false;
@@ -470,61 +545,39 @@ export function mountGraph(container, { detail, headings, bindColumnResize, onSe
         }
     }
 
-    function appendCommits(commits) {
-        for (const commit of commits) {
-            let lane = frontier.indexOf(commit.id);
-            if (commit.stash && lane === -1) {
-                const id = commit.parents[0];
-                let baseLane = id ? frontier.indexOf(id) : -1;
-                if (id && baseLane === -1) {
-                    baseLane = frontier.indexOf(null);
-                    if (baseLane === -1) baseLane = frontier.length;
-                    frontier[baseLane] = id;
-                }
-                lane = Math.max(1, baseLane + 1);
-                while (frontier[lane]) lane++;
-                const parents = id ? [{ id, lane: baseLane, joins: true, colorLane: lane }] : [];
-                const row = { ...commit, parents, lane, index: rows.length };
-                rows.push(row);
-                byId.set(row.id, row);
-                lanes = Math.max(lanes, lane + 1);
-                continue;
-            }
-            if (lane === -1) {
-                lane = frontier.indexOf(null);
-                if (lane === -1) lane = frontier.length;
-            }
-            frontier[lane] = null;
-            const parents = commit.parents.map(id => {
-                let parentLane = frontier.indexOf(id);
-                const joins = parentLane !== -1;
-                if (parentLane === -1) {
-                    parentLane = frontier[lane] === null ? lane : frontier.indexOf(null);
-                    if (parentLane === -1) parentLane = frontier.length;
-                    frontier[parentLane] = id;
-                }
-                return { id, lane: parentLane, joins, colorLane: joins ? lane : parentLane };
-            });
-            lanes = Math.max(lanes, frontier.length);
-            const row = { ...commit, parents, lane, index: rows.length };
+    function rebuildLayout() {
+        const layout = layoutHistoryRows(sourceCommits, headOid, branchHeads);
+        rows.length = 0;
+        byId.clear();
+        for (const row of layout.rows) {
             rows.push(row);
             byId.set(row.id, row);
         }
+        lanes = layout.lanes;
+    }
+
+    function appendCommits(commits) {
+        for (const commit of commits) sourceCommits.push(commit);
+        rebuildLayout();
     }
 
     function resetData() {
+        sourceCommits = [];
         rows.length = 0;
         byId.clear();
-        frontier.length = 0;
         selected = 0;
         workingSelected = false;
         lanes = 1;
     }
 
-    function setMetadata({ refs = [], stashes = [], head, complete: done = true } = {}) {
+    let branchHeads = [];
+    function setMetadata({ refs = [], stashes = [], head, complete: done = true, branchHeads: scopedBranchHeads } = {}) {
         complete = done;
         headOid = head?.oid;
         headBranch = head?.branch;
+        branchHeads = scopedBranchHeads ?? Array.from(new Set(refs
+            .filter(ref => !ref.symbolicTarget && /^refs\/(?:heads|remotes)\//.test(ref.name))
+            .map(ref => ref.oid).filter(Boolean)));
         badges = new Map();
         const add = (id, ref) => {
             if (!id) return;
@@ -595,6 +648,7 @@ export function mountGraph(container, { detail, headings, bindColumnResize, onSe
         if (reset) resetData();
         if (metadata !== undefined) setMetadata(metadata);
         if (append) appendCommits(append);
+        else if (metadata !== undefined && sourceCommits.length) rebuildLayout();
         if (workingChanges !== undefined) setWorkingChanges(workingChanges);
         if (select !== undefined) setSelection(select);
         else if (selectWorking) setWorkingSelection();
@@ -647,6 +701,7 @@ export function mountGraph(container, { detail, headings, bindColumnResize, onSe
         },
         metadata(value) {
             setMetadata(value);
+            if (sourceCommits.length) rebuildLayout();
             render();
         },
         select(id, { notify = false } = {}) {

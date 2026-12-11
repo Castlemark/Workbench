@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync, randomUUID, sign } from 'node:crypto';
-import { mkdir, readdir, rm, writeFile } from 'node:fs/promises';
+import { chmod, lstat, mkdir, readdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import test from 'node:test';
 import { serveWorkbench } from '../src/server.mjs';
-import { releaseUrl, releaseZip, validSigner } from '../scripts/fixtures/computer-use-release.mjs';
+import { macReleaseUrl, macReleaseZip, releaseUrl, releaseZip, validSigner } from '../scripts/fixtures/computer-use-release.mjs';
 import { createComputerUseFixture } from '../scripts/fixtures/computer-use-acquisition.mjs';
 
 const tuple = { sdkVersion: 'fixture-sdk', runtimeVersion: 'fixture-runtime', pluginVersion: 'fixture-plugin' };
@@ -118,12 +118,13 @@ test('Settings will not install without an authorized source or on an unsupporte
     async function releaseHarness(t, controls = {}) {
         const calls = [];
         const inspected = [];
+        const target = controls.environment?.target ?? 'win32-x64';
         let root;
-        const app = await harness(t, 'win32-x64', ({ directory }) => {
+        const app = await harness(t, target, ({ directory }) => {
             root = directory;
-            const bytes = controls.bytes ?? releaseZip;
+            const bytes = controls.bytes ?? (target === 'darwin-arm64' ? macReleaseZip : releaseZip);
             return { options: { pin: undefined, profileClient: controls.profileClient, release: {
-                directory, target: 'win32-x64', sdkVersion: '1.0.34', runtimeVersion: '1.0.112',
+                directory, target, sdkVersion: '1.0.34', runtimeVersion: '1.0.112',
                 fixturePin: { sha256: createHash('sha256').update(bytes).digest('hex'), size: bytes.length },
                 fetch: async (url, options) => {
                     calls.push(String(url));
@@ -247,9 +248,50 @@ test('Settings will not install without an authorized source or on an unsupporte
         assert.deepEqual(app.calls, [releaseUrl, assetUrl]);
     });
 
-    test('Settings distinguishes macOS signer verification and unsupported Windows SDK/runtime', async t => {
+    test('Settings acquires the macOS arm64 release only after consent and preserves executable modes', async t => {
+        let enabled = false;
+        const changes = [];
+        const app = await releaseHarness(t, {
+            environment: { target: 'darwin-arm64' },
+            profileClient: async (_directory, use) => use({
+                managedSettings: { resolve: async () => ({
+                    account: 'fixture', diagnostics: [], resolved: { source: 'none', failClosed: false }
+                }) },
+                plugins: {
+                    list: async () => ({ plugins: [{ name: 'computer-use', version: '0.1.102', source: 'builtin', enabled }] }),
+                    enable: async () => { changes.push(true); enabled = true; },
+                    disable: async () => { changes.push(false); enabled = false; }
+                }
+            })
+        });
+        assert.equal((await app.settings()).state, 'available');
+        const { offer } = await app.start();
+        assert.equal(offer.source, macReleaseUrl);
+        assert.equal(app.calls.length, 0);
+        await app.answer(offer.requestId, 'decline');
+        await untilState(app.settings, 'available');
+        assert.deepEqual(app.calls, []);
+        const retry = (await app.start()).offer;
+        await app.answer(retry.requestId, 'approve');
+        const installed = await untilState(app.settings, 'installed');
+        assert.equal(installed.experiment.enabled, false);
+        assert.deepEqual(app.inspected, [], 'macOS installs do not invoke Workbench signer verification');
+        const cache = path.join(app.directory, 'computer-use-releases');
+        const [version] = await readdir(cache);
+        const helper = path.join(cache, version, 'plugin', 'computer-use-mcp');
+        assert.equal((await lstat(helper)).mode & 0o777, 0o755);
+        assert.equal((await app.request('/computer-use/opt-in', { enabled: true })).status, 200);
+        assert.equal((await app.settings()).experiment.enabled, true);
+        assert.deepEqual(changes, [true]);
+        await app.request('/computer-use/opt-in', { enabled: false });
+        await chmod(helper, 0o644);
+        assert.match((await untilState(app.settings, 'unavailable')).message, /invalid file/i);
+        assert.deepEqual(app.calls, [macReleaseUrl]);
+    });
+
+    test('Settings rejects unsupported targets and mismatched Windows SDK/runtime', async t => {
         for (const [environment, reason] of [
-            [{ target: 'darwin-arm64' }, /pending native signer/],
+            [{ target: 'linux-x64' }, /no authorized/i],
             [{ runtimeVersion: 'other' }, /requires the pinned SDK and bundled runtime/]
         ]) {
             const app = await releaseHarness(t, { environment });

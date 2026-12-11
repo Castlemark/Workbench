@@ -4,6 +4,37 @@ import { EventEmitter } from 'node:events';
 import { readFile } from 'node:fs/promises';
 import { runInNewContext } from 'node:vm';
 
+test('switching from the side tab gives Electron time to acknowledge the second instance before relaunching', async () => {
+    const source = await readFile(new URL('../src/main.mjs', import.meta.url), 'utf8');
+    const calls = [];
+    const app = Object.assign(new EventEmitter(), {
+        requestSingleInstanceLock: () => true,
+        whenReady: async () => {},
+        relaunch: () => calls.push('relaunch'),
+        quit: () => calls.push('quit')
+    });
+    await runInNewContext(`(async () => {
+        ${source.slice(source.indexOf('async function stopRunning()'), source.indexOf('async function computerUseRelease()'))}
+        ${source.slice(source.indexOf('async function acquireInstance()'))}
+    })()`, {
+        app, setImmediate, sideTab: true, restartSideTab: false, switchToDesktop: false,
+        startup: undefined, quitPending: false, readyToQuit: false,
+        running: { server: { close: async () => {} } },
+        startWorkbench() {}, activeSessionCount: () => 0, reportError: assert.fail, showFatal: assert.fail,
+        process: { argv: ['electron', '.', '--side-tab'] }
+    });
+
+    // Electron returns the acknowledgment when the notification callback unwinds, after its JS microtasks.
+    const acknowledged = new Promise(resolve => setImmediate(() => {
+        calls.push('acknowledge second instance');
+        resolve();
+    }));
+    app.emit('second-instance', {}, [], '', { switchToDesktop: true });
+    await acknowledged;
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(calls, ['acknowledge second instance', 'relaunch', 'quit']);
+});
+
 test('desktop stays hidden until its first rendered frame is ready', async () => {
     const source = (await readFile(new URL('../src/main.mjs', import.meta.url), 'utf8'))
         .replaceAll('import.meta.url', 'moduleUrl');

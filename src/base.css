@@ -11,6 +11,7 @@
     --button-border: light-dark(#827491, #565266);
     --text: light-dark(#242133, #eeedf5);
     --muted: light-dark(#615a70, #acaabe);
+    --unavailable-stripes: repeating-linear-gradient(45deg, color-mix(in srgb, var(--muted) 8%, transparent) 0 12px, transparent 12px 24px);
     --text-on-accent: light-dark(#fff, #251723);
     --pink: light-dark(#922558, #f5a4ce);
     --mint: light-dark(#14634d, #a3e4cb);
@@ -173,6 +174,16 @@ header:has(#workflow-picker:not([hidden])) #project-button { flex: 0 1 auto; min
 #workflow-menu > .scroll-popover-body { min-height: 0; padding: 14px; }
 .scroll-popover-body { overflow: auto; border-radius: inherit; }
 :is(#project-menu, #settings-menu) > .scroll-popover-body { max-height: calc(100dvh - 78px); padding: 14px; }
+:is(#welcome-project[data-setup-locked], #settings-menu[aria-busy="true"]) { background-image: var(--unavailable-stripes); }
+#settings-loading-overlay {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    border-radius: inherit;
+    background-color: color-mix(in srgb, var(--popover-surface) 12%, transparent);
+    pointer-events: auto;
+}
+#settings-menu[aria-busy="true"] #settings-status { position: relative; z-index: 2; }
 #settings-menu h2 { margin: 0; font-size: 16px; }
 .settings-details { display: grid; grid-template-columns: max-content 1fr; gap: 8px 16px; margin: 12px 0; font-size: 13px; }
 .settings-details dt { color: var(--muted); }
@@ -254,9 +265,7 @@ p { line-height: 1.6; }
 .welcome > p:not(.eyebrow), .welcome section p:not(.eyebrow) { color: var(--muted); }
 .welcome-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); align-items: start; gap: 16px; margin-top: 28px; }
 .welcome-grid section { min-width: 0; padding: 24px; background: var(--popover-surface); border: 1px solid var(--line); border-radius: 14px; }
-#welcome-project { --project-stripes: repeating-linear-gradient(45deg, color-mix(in srgb, var(--muted) 8%, transparent) 0 12px, transparent 12px 24px); }
-#welcome-project[data-setup-locked] { background-image: var(--project-stripes); }
-#welcome-project:not([data-setup-locked]) { --wipe-image: linear-gradient(45deg, var(--popover-surface) 50%, transparent 50%), var(--project-stripes); --wipe-size: 200% 200%, auto; }
+:is(#welcome-project:not([data-setup-locked]), #settings-menu[data-load-finished]:popover-open) { --wipe-image: linear-gradient(45deg, var(--popover-surface) 50%, transparent 50%), var(--unavailable-stripes); --wipe-size: 200% 200%, auto; }
 .welcome-grid section:has(.welcome-step[data-required] :is([data-status="incomplete"], [data-status="pending"])) { border: 4px solid var(--gold); padding: 21px; }
 .welcome-grid .primary { margin-top: 4px; }
 :is(.welcome-grid, #settings-setup) a { color: var(--pink); }
@@ -373,7 +382,7 @@ dialog.neutral-dialog.new-work-dialog { max-width: 900px; max-height: calc(100dv
 }
 @container workbench-motion style(--motion: full) {
     #create-submit { transition: background-color var(--fold-duration) var(--fold-easing); }
-    #welcome-project:not([data-setup-locked]), :is(.welcome-step p, .welcome-status)[data-status="complete"], #project-button:enabled, #project-branch[data-shine] { animation: accent-wipe .45s ease-in-out; }
+    #welcome-project:not([data-setup-locked]), #settings-menu[data-load-finished]:popover-open, :is(.welcome-step p, .welcome-status)[data-status="complete"], #project-button:enabled, #project-branch[data-shine] { animation: accent-wipe .45s ease-in-out; }
 }
 #create-error { margin: 14px 0 0; padding: 10px 12px; border: 1px solid var(--error-border); border-radius: 8px; color: var(--danger-text); font-size: 12px; white-space: pre-wrap; }
 :root {

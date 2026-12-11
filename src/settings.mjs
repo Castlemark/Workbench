@@ -6,6 +6,7 @@ import { setMotionPreference } from './motion.mjs';
 const token = document.querySelector('meta[name="workbench-token"]').content;
 const request = createRequest(token);
 const panel = document.querySelector('#settings-menu');
+const loadingOverlay = document.querySelector('#settings-loading-overlay');
 const computerUseButton = document.querySelector('#settings-computer-use-download');
 const computerUseStatus = document.querySelector('#settings-computer-use-status');
 const computerUseConsent = document.querySelector('#settings-computer-use-consent');
@@ -39,6 +40,7 @@ if (preferences.appearance !== 'unavailable') {
 const adapters = [...document.querySelectorAll('[data-language-adapter]')];
 let languageTask;
 let confirmedAdapters;
+let pendingSettingsLoads = 0;
 const delivery = document.querySelector('#settings-workflow-delivery');
 const deliveryMode = delivery.querySelector('select');
 const setupPanel = document.querySelector('#setup-panel');
@@ -58,6 +60,14 @@ function renderAdapters() {
         if (confirmedAdapters) adapter.checked = confirmedAdapters[adapter.dataset.languageAdapter];
         adapter.disabled = Boolean(languageTask) || !confirmedAdapters;
     }
+}
+
+function renderSettingsLoading() {
+    const loading = pendingSettingsLoads > 0;
+    if (loading) panel.setAttribute('aria-busy', 'true');
+    else panel.removeAttribute('aria-busy');
+    loadingOverlay.hidden = !loading;
+    panel.toggleAttribute('data-load-finished', !loading && panel.matches(':popover-open'));
 }
 
 function queueLanguageTask(update) {
@@ -170,6 +180,7 @@ computerUseButton.onclick = () => updateComputerUse(async task => {
     }
 });
 
+panel.addEventListener('beforetoggle', () => panel.removeAttribute('data-load-finished'));
 panel.addEventListener('toggle', event => {
     if (!setup) {
         if (event.newState === 'open') settingsSetup.prepend(setupPanel);
@@ -180,10 +191,12 @@ panel.addEventListener('toggle', event => {
         return;
     }
     setup?.refresh();
+    pendingSettingsLoads++;
+    renderSettingsLoading();
     status.textContent = 'Loading settings\u2026';
     queueLanguageTask(async () => {
-        const revision = computerUseTask ? null : computerUseRevision;
         try {
+            const revision = computerUseTask ? null : computerUseRevision;
             const settings = await request('settings');
             if (revision === computerUseRevision) renderComputerUse(settings.computerUse);
             confirmedAdapters = settings.languageAdapters;
@@ -200,6 +213,10 @@ panel.addEventListener('toggle', event => {
         } catch (error) {
             confirmedAdapters = undefined;
             status.textContent = `Could not load settings. ${error.message}`;
+        } finally {
+            pendingSettingsLoads--;
+            if (pendingSettingsLoads > 0) status.textContent = 'Loading settings\u2026';
+            renderSettingsLoading();
         }
     });
 });

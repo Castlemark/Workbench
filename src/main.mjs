@@ -177,15 +177,21 @@ function requestQuit(switchingToDesktop = false) {
 
 async function computerUseRelease() {
     const release = { directory: app.getPath('userData') };
-    if (process.platform !== 'win32' || process.arch !== 'x64' || process.env.COPILOT_CLI_PATH) return release;
+    const target = `${process.platform}-${process.arch}`;
+    const runtimeTargets = {
+        'win32-x64': { packageName: '@github/copilot-sdk-win32-x64/package.json', files: ['runtime.node', 'copilot-runtime.exe'] },
+        'darwin-arm64': { packageName: '@github/copilot-sdk-darwin-arm64/package.json', files: ['runtime.node', 'copilot-runtime'] }
+    };
+    const runtimeTarget = runtimeTargets[target];
+    if (!runtimeTarget || process.env.COPILOT_CLI_PATH) return release;
     try {
         const sdkEntry = import.meta.resolve('@github/copilot-sdk');
         const sdk = JSON.parse(await readFile(new URL('../package.json', sdkEntry)));
         const require = createRequire(sdkEntry);
-        const runtimeManifest = require.resolve('@github/copilot-sdk-win32-x64/package.json');
+        const runtimeManifest = require.resolve(runtimeTarget.packageName);
         const runtime = JSON.parse(await readFile(runtimeManifest));
-        const prebuild = path.join(path.dirname(runtimeManifest), 'prebuilds', 'win32-x64');
-        if (runtime.version === sdk.version && ['runtime.node', 'copilot-runtime.exe'].every(name => existsSync(path.join(prebuild, name)))) {
+        const prebuild = path.join(path.dirname(runtimeManifest), 'prebuilds', target);
+        if (runtime.version === sdk.version && runtimeTarget.files.every(name => existsSync(path.join(prebuild, name)))) {
             return { ...release, sdkVersion: sdk.version, runtimeVersion: sdk.copilotCliVersion };
         }
     } catch { /* Missing or unrecognized bundled runtime: leave acquisition unavailable. */ }
@@ -562,7 +568,8 @@ if (await acquireInstance()) {
             return;
         }
         if (sideTab && intent?.switchToDesktop === true) {
-            requestQuit(true);
+            // Let Electron acknowledge the second instance before shutting down to relaunch.
+            setImmediate(() => requestQuit(true));
             return;
         }
         if (window && !window.isDestroyed()) {
