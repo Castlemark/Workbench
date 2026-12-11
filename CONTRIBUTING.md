@@ -46,7 +46,9 @@ file symlink cases report a skip if the OS denies symlink creation. Use
 Developer Mode or an elevated test shell if permitted. The
 pull request check runs Node tests on Windows and Linux and runs Electron on
 Windows. The shared Node verification command requires file symlinks on Linux.
-Each verification job has a 15-minute timeout, including during release runs.
+The standard verification jobs have a 15-minute timeout, including during
+release runs. The Windows and Linux Node jobs finish independently so one
+platform's failure doesn't hide the other's result.
 
 The bundled TypeScript language adapter uses the JavaScript language-service
 API. Dependabot holds TypeScript 7 and later because their default export no
