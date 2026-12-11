@@ -21,4 +21,4 @@ Parent: [Revised spec](../spec.md)
 
 - [x] Verify the experimental opt-in in a clean packaged Windows install in both the Workbench desktop window and the local VS Code side tab.
 
-This confirmation covers the packaged Windows experience. Exact build details, asset failure cases, and legacy-tool regression checks were not included in the report. macOS remains unavailable pending native signer and notarization verification.
+This confirmation covers the packaged Windows experience. Exact build details, asset failure cases, and legacy-tool regression checks were not included in the report. macOS arm64 acquisition is now available through explicit consent and a pinned SHA-256, but its live-use and packaged behavior have not been qualified; Workbench does not verify native signature or notarization.

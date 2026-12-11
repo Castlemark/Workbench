@@ -63,9 +63,12 @@ container instead of duplicating it on the underlying input.
 Desktop computer use Settings reuses the [.NET prerequisite decision
 lifecycle](src/prerequisite-download.mjs) and [progress card](src/download-card.mjs)
 without attaching a chat session. Both surfaces can acquire the pinned Windows
-x64 release only after consent. macOS arm64 remains unavailable pending native
-signer and notarization verification. A verified Windows install is not an
-activation, and registration-only evidence does not qualify the tuple for use.
+x64 or macOS arm64 release only after consent. Both verify the archive digest
+and exact cached tree; Windows also verifies Authenticode, while Workbench does
+not verify the macOS native signature or notarization. The macOS archive is
+preserved unchanged and its Unix executable modes are retained. Installation
+does not activate the plugin. macOS live-use and packaged qualification remain
+unverified.
 The [source and cache rules](.scratch/copilot-computer-use/issues/03-save-and-revoke-application-grants.md)
 record the pin, update and rollback boundaries.
 

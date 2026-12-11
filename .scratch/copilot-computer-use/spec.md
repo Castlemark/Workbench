@@ -8,16 +8,17 @@ Workbench's former selected-window tools were useful for one-off requests but di
 
 ## Solution
 
-Add a default-off Windows x64 experiment for local Workbench-hosted sessions, including the VS Code side tab. Workbench acquires the plugin through an explicit, authorized download. Remove the legacy desktop tools and keep the isolated browser unchanged. Desktop computer use is unavailable unless the plugin is available and the chat opts in.
+Add a default-off Windows x64 and macOS arm64 experiment for local Workbench-hosted sessions, including the VS Code side tab. Workbench acquires the plugin through an explicit, authorized download. Remove the legacy desktop tools and keep the isolated browser unchanged. Desktop computer use is unavailable unless the plugin is available and the chat opts in.
 
 ## User Stories
 
 1. As an experiment participant, I want to opt in after seeing the limitations, so that I can decide whether to try the plugin.
 2. As a Windows x64 user, I want a Download button in Settings, so that I can install the compatible plugin without using another host's cache.
-3. As a user, I want clear feedback when the plugin is unavailable, blocked, or invalid, so that I don't mistake it for working desktop access.
-4. As a user, I want to try supported inspection, screenshots, and interaction on disposable apps, so that I can evaluate the experiment.
-5. As a user, I want to know what Workbench's Stop and disable controls do and don't guarantee, so that I don't rely on them as proof that the desktop helper has stopped.
-6. As a user, I want desktop computer use to have one implementation so I know which consent model applies.
+3. As a macOS arm64 user, I want the same consented download and separate profile/chat controls, so that I can opt in without weakening the existing approval flow.
+4. As a user, I want clear feedback when the plugin is unavailable, blocked, or invalid, so that I don't mistake it for working desktop access.
+5. As a user, I want to try supported inspection, screenshots, and interaction on disposable apps, so that I can evaluate the experiment.
+6. As a user, I want to know what Workbench's Stop and disable controls do and don't guarantee, so that I don't rely on them as proof that the desktop helper has stopped.
+7. As a user, I want desktop computer use to have one implementation so I know which consent model applies.
 
 ## Implementation Decisions
 
@@ -26,7 +27,7 @@ Add a default-off Windows x64 experiment for local Workbench-hosted sessions, in
 - Workbench displays supported structured requests from the desktop plugin in the opted-in chat. It does not need a separately verified app identifier to display the plugin's wording. Submit the selected response or decline; the plugin decides what access follows. Workbench does not promise a window-only or one-action grant. Unsupported request formats are declined.
 - Use only supported SDK surfaces. Reuse shared permission and lifecycle wiring where the SDK supports it. The plugin/runtime owns any application prompts, grants, revocation, and protected-target behavior it provides. Workbench does not promise application-scope enforcement, Workbench-only saved grants, grant isolation from other hosts, or independent protected-target enforcement. Disclose these limitations before activation; never turn a general chat permission into an application grant. Honor known policy denials and keep tools unavailable when Workbench cannot determine whether managed policy permits the experiment.
 - Stop and session release request cancellation and invalidate any pending Workbench-owned approval. Do not claim that acknowledgement means the helper stopped or that a plugin-owned prompt can no longer act. Denial, cancellation, and policy blocks never trigger legacy fallback.
-- Start with Workbench-managed download, not bundling. Reuse the existing prerequisite consent and progress flow. Settings shows a Download button when a compatible authorized source is configured and the plugin is absent. Replace the button with installed setup guidance once verification succeeds; installing does not activate the plugin. Never download in the background. Use a reviewed, pinned SDK/runtime/plugin tuple, per-target integrity verification, and publisher signing requirements. Keep tools unavailable and give a visible reason if a source is not authorized, or assets are missing, invalid, or incompatible. No public pin, first-party precedent, or runtime-package copy is proof of authorization. Do not copy from another host's cache, use private RPCs, or invoke the helper directly. Specify update and rollback before enabling real assets.
+- Start with Workbench-managed download, not bundling. Reuse the existing prerequisite consent and progress flow. Settings shows a Download button when a compatible authorized source is configured and the plugin is absent. Replace the button with installed setup guidance once verification succeeds; installing does not activate the plugin. Never download in the background. Pin the SDK/runtime/plugin tuple and verify archive integrity per target. Windows also verifies Authenticode; macOS verifies the SHA-256 pin and cached tree without a Workbench native-signature or notarization gate, and preserves the publisher's archive unchanged. macOS may still apply its own launch and privacy checks. Keep tools unavailable and give a visible reason if a source is not authorized, or assets are missing, invalid, or incompatible. No public pin, first-party precedent, or runtime-package copy is proof of authorization. Do not copy from another host's cache, use private RPCs, or invoke the helper directly. Specify update and rollback before enabling real assets.
 - Build and test with controlled fixtures while the asset route is unresolved. Do not fetch, bundle, or expose the real plugin without authorization for that route and target. A proven target can be evaluated independently; the other stays unavailable until its own gates pass. This does not claim two-platform parity.
 
 ## Testing Decisions
@@ -39,7 +40,7 @@ Add a default-off Windows x64 experiment for local Workbench-hosted sessions, in
 
 - Production rollout or a claim of VS Code parity; Workbench-managed saved application grants; retrospectively revoking live plugin grants; guaranteed helper quiescence after Stop.
 - Integrated browser changes, remote/cloud sessions, Linux, and other architectures.
-- Remaining packaged qualification, macOS acquisition and qualification (including native signing and notarization verification), and measuring cancellation latency. This supersedes the earlier requirement to finish those checks for this feature; existing verification and safety requirements are unchanged.
+- Remaining packaged qualification, macOS live-use and packaged qualification, and measuring cancellation latency. This supersedes the earlier requirement to finish those checks for this feature; existing verification and safety requirements are unchanged.
 
 ## Further Notes
 
