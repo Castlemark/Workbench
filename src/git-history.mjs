@@ -830,6 +830,12 @@ export function installGitHistory(request) {
     function hasUnloadedStashes(loaded) {
         return Boolean(historyLoading.page?.next && new Set(historyLoading.page.stashes?.map(stash => stash.oid)).size > loaded);
     }
+    function graphMetadata(page) {
+        const selectedBranches = new URLSearchParams(historyLoading.scope).get('branch');
+        if (selectedBranches === null) return page;
+        const refs = new Map((page.refs ?? []).map(ref => [ref.name, ref.oid]));
+        return { ...page, branchHeads: selectedBranches.split('\n').map(name => refs.get(name)).filter(Boolean) };
+    }
     head.onclick = () => navigateTo(historyLoading.page?.head?.oid);
     nextStash.onclick = () => navigateStash(1);
     previousStash.onclick = () => navigateStash(-1);
@@ -873,7 +879,7 @@ export function installGitHistory(request) {
             if (!historyLoading.isCurrent(id)) return;
             if (next.checkout !== checkout) throw new Error('Repository changed. Reopen the panel.');
             if (older) {
-                graph.update({ metadata: next, append: next.commits });
+                graph.update({ metadata: graphMetadata(next), append: next.commits });
                 messagesOmitted ||= next.messagesOmitted === true;
             } else if (force || next.version !== historyLoading.page?.version) {
                 const selected = graph.selectedId;
@@ -893,7 +899,7 @@ export function installGitHistory(request) {
                 viewport.scrollTop = retained ? scrollTop : 0;
                 viewport.scrollLeft = scrollLeft;
                 if (missing) resetDetail();
-                graph.update({ reset: true, metadata: next, append: commits,
+                graph.update({ reset: true, metadata: graphMetadata(next), append: commits,
                     ...(retained ? { select: selected } : working ? { selectWorking: true } : {}) });
                 messagesOmitted = omitted;
                 if (retained && expandedCommit && historyLoading.page && next.version !== historyLoading.page.version) {

@@ -153,6 +153,11 @@ Branch selection and glob filters scope the Git ancestry walk; continuation
 tokens are bound to that scope. Find searches the loaded messages and metadata
 and reports whether older pages remain. Graph and column settings live in
 Workbench preferences keyed by the canonical common Git directory.
+The checked-out HEAD's first-parent chain anchors lane zero. If a branch filter
+excludes HEAD, the first selected branch anchors it; other scopes fall back to
+the first available ref or loaded commit. Other first-parent paths use reusable
+side lanes, keeping the anchor chain continuous through merges. Cross-lane
+edges depart toward higher-index lanes and join toward lower-index lanes.
 The History toolbar uses a searchable multi-select branch dropdown with selected
 branches first and a Show All reset. History's footer joins pagination, HEAD,
 and stash navigation into a segmented control with independently focusable buttons.
