@@ -134,7 +134,9 @@ export async function runBranchManagement(desktopWindow) {
                 remotes: ['origin', 'backup'], upstreams: [mainUpstream, topicUpstream]
             } };
         await fixture.evaluate(`document.querySelector('#git-refresh').click()`);
-        await fixture.until(`!document.querySelector('#git-push').disabled`);
+        await fixture.until(`!document.querySelector('#git-push').disabled
+            && !document.querySelector('#git-history-group').hasAttribute('aria-busy')
+            && document.querySelector('#git-history [data-commit="${head}"]')`);
         await fixture.evaluate(`document.querySelector('#git-history [data-commit="${head}"]').dispatchEvent(
             new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 200, clientY: 200 }));
             document.querySelector('#git-branch-menu [data-branch-action="create-tag"]').click()`);
@@ -346,8 +348,12 @@ export async function runBranchManagement(desktopWindow) {
             return width > 0 && width === height;
         })`), 'Git toolbar icon buttons are square');
         const menuOpen = `document.querySelector('#git-branch-menu')?.matches(':popover-open')`;
-        const openContext = selector => fixture.evaluate(`document.querySelector(${JSON.stringify(selector)})
-            .dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 240, clientY: 180 }))`);
+        const openContext = selector => fixture.until(`(() => {
+            const target = document.querySelector(${JSON.stringify(selector)});
+            if (!target) return false;
+            target.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 240, clientY: 180 }));
+            return true;
+        })()`);
         const menuEntries = () => fixture.evaluate(`[...document.querySelector('#git-branch-menu').children]
             .map(entry => entry.tagName === 'HR' && parseFloat(getComputedStyle(entry).borderBlockStartWidth) > 0
                 ? 'separator' : entry.textContent)`);

@@ -4308,12 +4308,10 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
         return [tickets.open, graph.querySelectorAll('.ticket-graph-node').length, Boolean(edge),
             ${firstTicket}.dataset.state];
     })()`), [true, 10, true, 'ready'], 'Implementation opens the dependency graph with every ticket');
-    await contents.executeJavaScript(`(${firstTicket}).querySelector('a').dispatchEvent(
-        new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }))`);
+    await contents.executeJavaScript(`(${firstTicket}).querySelector('a').focus({ preventScroll: true })`);
     await until(`document.querySelector('#document-preview:popover-open article')?.textContent.includes('Preview contents')`);
     assert.equal(await contents.executeJavaScript(`Boolean(document.querySelector('#subagent-preview:popover-open'))`), false);
-    await contents.executeJavaScript(`(${firstTicket}).querySelector('a').dispatchEvent(
-        new PointerEvent('pointerout', { bubbles: true, pointerType: 'mouse' }))`);
+    await contents.executeJavaScript(`document.querySelector('#chat-input').focus({ preventScroll: true })`);
     await until(`!document.querySelector('#document-preview:popover-open')`);
     const arrowGeometry = await contents.executeJavaScript(`(async () => {
         const { createTicketGraph } = await import('/graph.mjs');
