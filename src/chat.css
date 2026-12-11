@@ -41,7 +41,7 @@ dialog.chat-dialog[data-presentation="inline"] {
 dialog.chat-frame::backdrop { background: rgb(8 8 14 / 70%); }
 .dialog-header.chat-header, .chat-start { border-block-end: 1px solid var(--line); }
 .dialog-header.chat-header { align-items: center; gap: 14px; padding: 16px 20px 10px; }
-.chat-header > .pickaxe { position: static; flex: none; }
+.chat-header > .pickaxe { position: relative; flex: none; }
 #chat-freestyle-restart { flex: none; white-space: nowrap; }
 @container chat-shell (max-width: 430px) {
     [data-presentation="inline"] > .chat-header { flex-wrap: wrap; justify-content: flex-start; gap: 6px 12px; }

@@ -2,6 +2,42 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { createGitPanelFixture } from './git-panel-fixture.mjs';
 
+async function checkScrollbarPointerBatch(fixture) {
+    const result = await fixture.evaluate(`(async () => {
+        const scroll = document.createElement('div');
+        scroll.style.cssText = 'position:fixed;inset:100px auto auto 50px;width:120px;height:80px;overflow:auto;z-index:100';
+        const child = scroll.appendChild(document.createElement('div'));
+        child.style.height = '240px';
+        document.body.append(scroll);
+        const { right, left, top } = scroll.getBoundingClientRect();
+        const readWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetWidth').get;
+        const reads = { scroll: 0, child: 0 };
+        for (const [node, name] of [[scroll, 'scroll'], [child, 'child']]) {
+            Object.defineProperty(node, 'offsetWidth', { get() { reads[name]++; return readWidth.call(this); } });
+        }
+        const move = x => child.dispatchEvent(new PointerEvent('pointermove', {
+            bubbles: true, composed: true, pointerType: 'mouse', clientX: x, clientY: top + 8
+        }));
+        const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+        try {
+            for (let i = 0; i < 12; i++) move(i === 11 ? right - 3 : left + 10);
+            const immediate = { ...reads };
+            await frame();
+            const revealed = scroll.hasAttribute('data-scrollbar-hover');
+            const measured = { ...reads };
+            move(right - 3);
+            child.dispatchEvent(new PointerEvent('pointerout', { bubbles: true, composed: true, pointerType: 'mouse' }));
+            await frame();
+            return { immediate, measured, revealed, exited: !scroll.hasAttribute('data-scrollbar-hover') };
+        } finally {
+            scroll.remove();
+        }
+    })()`);
+    assert.deepEqual(result, {
+        immediate: { scroll: 0, child: 0 }, measured: { scroll: 1, child: 0 }, revealed: true, exited: true
+    }, 'Pointer bursts measure only the latest position, never ordinary child boxes, and cancel on exit');
+}
+
 export async function runLayoutMotionAccessibility(desktopWindow) {
     const fixture = await createGitPanelFixture(desktopWindow);
     try {
@@ -54,6 +90,32 @@ export async function runLayoutMotionAccessibility(desktopWindow) {
         assert.equal(await fixture.evaluate(`getComputedStyle(document.querySelector('#git-maximize .git-restore-icon')).opacity`), '1');
         assert.equal(await fixture.evaluate(`getComputedStyle(document.querySelector('#git-maximize .git-maximize-icon')).opacity`), '0');
         assert.ok(await fixture.evaluate(`document.querySelector('#git-panel').getBoundingClientRect().width === document.documentElement.clientWidth`));
+        await fixture.evaluate(`(async () => {
+            await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+            const separator = document.querySelector('#git-resize-changes');
+            const changes = document.querySelector('#git-changes');
+            const readBounds = changes.getBoundingClientRect;
+            window.pollSizing = { reads: 0, writes: 0 };
+            changes.getBoundingClientRect = function () {
+                window.pollSizing.reads++;
+                return readBounds.call(this);
+            };
+            const observer = new MutationObserver(records => window.pollSizing.writes += records.length);
+            observer.observe(separator, { attributeFilter: ['aria-valuenow'] });
+            window.pollSizing.stop = () => {
+                observer.disconnect();
+                delete changes.getBoundingClientRect;
+                const { reads, writes } = window.pollSizing;
+                delete window.pollSizing;
+                return { reads, writes };
+            };
+            Object.defineProperty(document, 'hidden', { configurable: true, value: false });
+        })()`);
+        fixture.response = { ...fixture.response, head: { ...fixture.response.head, branch: 'background-change' } };
+        await fixture.until(`document.querySelector('#git-head').textContent === 'background-change'`);
+        assert.deepEqual(await fixture.evaluate(`window.pollSizing.stop()`), { reads: 0, writes: 0 },
+            'A background snapshot updates the branch without remeasuring unchanged columns');
+        await checkScrollbarPointerBatch(fixture);
         await fixture.evaluate(`document.querySelector('#git-maximize').click()`);
         assert.equal(await fixture.evaluate(`document.querySelector('#git-panel').getBoundingClientRect().width`), 480);
         const context = await fixture.evaluate(`(() => {
@@ -164,6 +226,7 @@ export async function runLayoutMotionAccessibility(desktopWindow) {
                 })()`);
                 assert.ok(ratio >= 4.5, `${appearance}/${contrast} status contrast ${ratio}`);
             }
+
         }
         fixture.window.setSize(800, 900);
         await fixture.until(`innerWidth < 1000`);

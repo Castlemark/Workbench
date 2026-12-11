@@ -44,8 +44,12 @@ export function createPendingRequests(reveal, list, { getView, isLoading, afterS
         card.toggleAttribute('data-pin-actions', card.offsetHeight > list.clientHeight);
     }
 
-    new ResizeObserver(() => {
-        if (!reveal.inert) fitPermissionActions();
+    let listInlineSize;
+    new ResizeObserver(([entry]) => {
+        const inlineSize = entry.contentBoxSize[0].inlineSize;
+        const widthChanged = inlineSize !== listInlineSize;
+        listInlineSize = inlineSize;
+        if (!reveal.inert && (!slide || widthChanged)) fitPermissionActions();
     }).observe(list);
 
     function render(fallbackIndex = 0, closingCard) {

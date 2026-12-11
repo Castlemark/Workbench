@@ -529,14 +529,36 @@ export function createTranscriptRenderer({ log, summaryIcon, delegation, loadMed
         progress = undefined;
     }
 
-    function markdown(node, text, target = log) {
+    function replaceMarkdownSuffix(node, html, timestamp) {
+        const template = document.createElement('template');
+        template.innerHTML = html;
+        // Compare rendered blocks, since a later definition can change earlier Markdown.
+        let current = timestamp ? timestamp.nextSibling : node.firstChild;
+        while (current && current.isEqualNode(template.content.firstChild)) {
+            template.content.firstChild.remove();
+            current = current.nextSibling;
+        }
+        while (current) {
+            const next = current.nextSibling;
+            current.remove();
+            current = next;
+        }
+        node.append(template.content);
+    }
+
+    function markdown(node, text, target = log, { reusePrefix = false } = {}) {
         const stick = nearBottom(target);
         track(node, target);
         const time = node.querySelector(':scope > .chat-timestamp');
         const timeFocused = time && document.activeElement === time;
-        node.innerHTML = renderMarkdown(text, undefined, { hideHandoff: true, sourceLinks: true });
-        if (time) node.prepend(time);
-        if (timeFocused) time.focus({ preventScroll: true });
+        const html = renderMarkdown(text, undefined, { hideHandoff: true, sourceLinks: true });
+        if (reusePrefix) {
+            replaceMarkdownSuffix(node, html, time);
+        } else {
+            node.innerHTML = html;
+            if (time) node.prepend(time);
+            if (timeFocused) time.focus({ preventScroll: true });
+        }
         if (stick) {
             scrollToBottom(target);
         }
@@ -1529,7 +1551,8 @@ export function createTranscriptRenderer({ log, summaryIcon, delegation, loadMed
     const batchesMessages = () => !replaying;
 
     function renderReply(node, target) {
-        markdown(node, node.dataset.text, target);
+        const text = node.dataset.text;
+        markdown(node, text, target, { reusePrefix: !replaying && text.length >= 8 * 1024 });
         node.hidden = ![...node.childNodes].some(child => !child.matches?.('.chat-timestamp'));
     }
 

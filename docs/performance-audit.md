@@ -21,12 +21,12 @@ result is not a production latency estimate.
    Prior measurement isolated most visible idle CPU to two continuous
    animations. Retain the current motion until a genuinely equivalent
    alternative is measured, or explicitly decide to make the pulse finite.
-4. **Capture question, permission and completion transitions under a held
-   response.** Permissions already have a concrete forced-layout candidate;
-   the Git trace does not establish a common cause for these transitions.
-5. **Measure and bound long-chat costs.** Start with history open/page and
-   full streaming Markdown, then look at retention and backpressure. Do
-   not undo the existing frame batching or final-flush guarantees.
+4. **Keep the permission slide and avoid refitting on its height ticks.**
+   The [visible chat profiles](#visible-chat-profiles) separate this cost
+   from the question and finish trays' ordinary layout work.
+5. **Bound remaining long-chat costs.** Reuse unchanged rendered Markdown
+   nodes during streaming. Further work should measure history open/page
+   and parser cost without undoing frame batching or the final flush.
 
 ## Measurements
 
@@ -80,6 +80,160 @@ do not include HTTP, DOM, or the cost of a large committed Git index.
   paging and keyboard selection. It bypasses the repository Git reads
   and is not a user-visible timing for opening History.
 
+## Visible chat profiles
+
+Follow-up on `206e63a`, using the Windows Electron
+[chat fixture](../scripts/renderer-check.mjs) in side-tab configuration
+with its window shown (448 × 496 CSS pixels, device pixel ratio 1.875). The mock hub
+published isolated events over the normal session stream; no real model
+was involved. Chromium tracing counted renderer-main-thread `Layout`
+events, including their JS stacks. We marked the tray's open-state change
+and animation settlement separately. The finish tray is the one inside
+chat, not the separate workflow-completion dialog.
+
+To re-run the comparison, start at the fixture's first chat attachment.
+Replay permission request/completion, question request/resolution, and
+session idle/turn start events in a busy session, allowing each transition
+to settle before the next. Keep the viewport, zoom, motion preference and
+starting transcript fixed, and repeat both with and without tracing when
+comparing streaming frame gaps. These samples cover one narrow viewport,
+not the desktop host or a real agent run.
+
+**Permission opening.** In a control / skip-refits / restored comparison,
+the middle arm skipped only the list observer's fitting calls while
+`data-sliding` was set. It kept the slide and the initial and settled fits.
+Across three runs:
+
+| Permission opening | Control layouts | Skip-refits layouts | Restored layouts | Layouts attributed to fitter, control → skip → restored |
+| --- | ---: | ---: | ---: | ---: |
+| Short file preview | 127–148 | 73–74 | 158–161 | 49–64 → 7 → 70–72 |
+| Long shell preview | 162–166 | 74–75 | 161–165 | 71–74 → 5 → 71–74 |
+
+These are counts over a fixed 520 ms observation window, not per-frame
+counts. The long-preview slide still settled about 236–244 ms after the
+trigger and already drew regularly when opening in the control. This
+shows a reduction in layout work, not a consistent speedup in animation
+duration. Action reachability during a real resize, card replacement
+partway through the slide, and narrow pinned actions still need checks
+before adopting the change.
+
+Permission closes did not call the fitter: 65–66 layout events with full
+motion, versus 4–5 with reduced motion. The long-preview close had a
+31–33 ms worst compositor draw gap despite a p95 near 10.5 ms. It is
+worth checking the close path independently if that stutter is noticeable.
+
+**Questions and finish.** Their opening and closing still performed layout
+with motion enabled, but neither called the permission fitter. Closing
+either request type could also trigger reads from transcript scroll-follow
+as the resolved row moved into the transcript. The reduced-motion control
+removed the slide:
+
+| Tray | Motion on, layouts open / close | Reduced motion, layouts open / close | Motion on, p95 draw gap open / close |
+| --- | ---: | ---: | ---: |
+| Question | 64 / 69–71 | 5 / 4–5 | 8.7–8.8 / 9.4–10.4 ms |
+| In-chat finish | 65–66 / 65–66 | 4–5 / 3 | 9.0–10.8 / 8.9–9.1 ms |
+
+The finish tray set its open/closed state in under 1 ms in the fixture.
+These results do not justify replacing the shared slide.
+
+**Held answers.** In a separate run, a DOM click on each answer disabled
+its controls within 0.5 ms of entering the click handler. With the mock
+acknowledgment held for about 180 ms, the panel stayed open. After release,
+both panels switched to closing in about 20 ms, then the slide settled
+about 236–242 ms after release. Waiting for the acknowledgment and
+animating the dismissal are separate phases; do not treat their sum as a
+renderer stall or close the card before the response is accepted.
+
+**Streaming.** The fixture sent 60 chunks per reply at a configured
+20 ms interval, using repeated sections with headings, lists, links,
+inline code and fenced code. Both replies had their exact final Markdown,
+ordered rendered headings, and final marker checked. Instrumentation
+timed the parser, `innerHTML` assignment, and the interval from handling
+the latest delta in the batch to the end of the DOM write. The latter is
+not proof that pixels were presented at that time. The trace also recorded
+scroll-follow, block-size measurement and layout, which are outside the
+parse and immediate DOM-write timings. `requestAnimationFrame` callback
+gaps captured main-thread starvation even when compositor `DrawFrame`
+events kept arriving.
+
+| Across three runs | 6.9 KiB reply | 58.0 KiB reply |
+| --- | ---: | ---: |
+| Intermediate renders of 60 deltas | 60 | 46–47 |
+| Parser p95 over the last quarter by size | 1.4–4.4 ms | 9.3–13.0 ms |
+| Immediate DOM write p95 over the last quarter | 1.1–1.4 ms | 6.0–8.9 ms |
+| Latest delta handler to DOM write p95 over the last quarter | 9.7–10.8 ms | 41.9–47.3 ms |
+| Main-thread animation callback p95 gap over the stream | 20.7–20.8 ms | 62.6–69.5 ms |
+| Longest main-thread animation callback gap | 20.9–22.2 ms | 90.3–97.3 ms |
+
+With Chromium tracing disabled (two more runs), p95 callback gaps were
+14–21 ms for the short reply and about 63 ms for the long reply. The long
+reply's worst gap was 83–90 ms. Tracing changed some timings but did not
+cause the stall.
+
+**Follow-up implementation.** Tests of an 80 ms update interval reduced the
+number of stalls but also reduced visible updates. Skipping repeated reply
+height animations alone gave a smaller improvement than keeping unchanged
+rendered blocks; adding it on top of block reuse did not materially improve
+frame gaps. The implementation therefore keeps the original motion and frame
+queue. Live replies at or above 8 Ki UTF-16 code units still use the full
+Markdown parser and replace the rendered suffix starting at the first changed
+node. Permission opening now skips its observer's slide-only height changes,
+while fitting on width changes, new cards and settlement.
+
+On the visible 58 KiB replay, four baseline samples had 63–83 ms p95
+main-thread callback gaps (90–118 ms worst) and 41–48 DOM updates. Three
+verification runs after the change had about 42 ms p95 gaps (49–63 ms
+worst) and 57–58 updates, with the height animations still active. The
+separate permission regression saw five `data-stacked` mutations while
+opening, down from 43 on the initial test. These are local results, not
+production latency estimates; parsing can still delay a frame.
+
+To run the focused visible fixtures in PowerShell:
+
+```powershell
+$env:WORKBENCH_CHAT_STREAM_PROBE = '1'
+npm.cmd run test:renderer -- chat
+$env:WORKBENCH_CHAT_STREAM_PROBE = 'permission'
+npm.cmd run test:renderer -- chat
+Remove-Item Env:\WORKBENCH_CHAT_STREAM_PROBE
+```
+
+The streaming probe reports callback and DOM-update gaps and checks rendered
+output and both scroll-follow states. It deliberately has no default timing
+gate because refresh rate and machine load differ. Set
+`WORKBENCH_CHAT_STREAM_BUDGET` in milliseconds to check a local p95 limit.
+
+## Follow-up: idle chat, Git panel, and scrollbar
+
+A 25.6-second Windows DevTools capture on December 11 showed about
+15 seconds of renderer layout and six seconds of style recalculation.
+In an input-free 850 ms segment Chromium still ran 73 layouts. The
+capture also exposed eight Git column-sizing bursts (about 40 ms per
+refresh on average) and a 44 ms scrollbar pointer handler.
+
+- **Idle chat:** With the same populated fixture shown, the idle pickaxe
+  and three sleeping glyphs were the only continuous animations. Full
+  motion, reduced motion, then full motion again gave 361, 2–3, and
+  360–361 layout passes per three seconds. Moving the tool and glyphs
+  onto HTML layers reduced full-motion samples to 2 layouts with all
+  four loops still running. This reproduces the steady invalidation
+  pattern, not the capture's exact layout duration.
+- **Git sizing:** The open wide panel still accepts background snapshots
+  and reflects branch changes. It no longer reapplies layout when
+  repository availability is unchanged or when the scroll area's height
+  alone changes. The fixture went from one separator update during a
+  background snapshot to none.
+- **Scrollbars:** Hit testing uses only the last mouse position per
+  frame and skips box measurements for non-scrollable elements. In a
+  12-move burst the fixture measured the scroll container once, down
+  from 12 synchronous measurements, and no longer measured the child.
+  A window exit cancels a queued hover update.
+
+The Git layout journey covers both runtime presentations. Set
+`WORKBENCH_CHAT_STREAM_PROBE=idle` and run the Electron `chat` journey to
+repeat the visible full/reduced/restored motion comparison on a long
+transcript.
+
 ## Opportunities by subsystem
 
 ### Dashboard, workflows and tracker
@@ -109,8 +263,8 @@ do not include HTTP, DOM, or the cost of a large committed Git index.
 
 | Priority / evidence | Opportunity | How to verify and what to preserve |
 | --- | --- | --- |
-| High / source evidence | [Permission layout fitting](../src/chat-requests.mjs#L26) switches horizontal/stacked states and reads geometry after each write. It can run on replacement, during list resize and after animation. Use one trace per transition; consider stable intrinsic CSS or decide once per stable card/width. Investigate question and completion separately; a size-changing layout transition, network load and renderer work may overlap. | Capture open/close and rapid replacement of short/long question, permission and completion cards with a held response. Track forced layout, click delay, max frame gap and accessible action visibility across widths and reduced motion. |
-| High / measured parser scaling | [Transcript Markdown](../src/chat-transcript.mjs#L537) still reparses the accumulated text and replaces rendered content once per flushed frame. Try stable block reuse or bounded intermediate update cadence before building a streaming parser; Markdown definitions, list nesting and unfinished fences complicate safe incremental rendering. | Record a visible renderer with long mixed-format streaming, measuring parse/DOM/layout separately; verify final flush, ordering, exact final HTML, citations, pinned/unpinned scroll, and collapsed reasoning. |
+| High / measured permission opening | [Permission layout fitting](../src/chat-requests.mjs#L26) switches horizontal/stacked states and reads geometry after each write. Skipping refits caused by the slide removes most of the extra layouts relative to the question tray. | Verify real width changes, rapid replacement, and accessible/pinned actions on narrow windows; keep full and reduced motion behavior. |
+| High / measured main-thread stalls | [Transcript Markdown](../src/chat-transcript.mjs#L537) still reparses accumulated text and replaces rendered content on each flushed frame. Try a bounded intermediate update cadence before building a streaming parser; Markdown definitions, list nesting and unfinished fences complicate safe incremental rendering. | Use the visible mixed-format fixture, separating parse, DOM, layout and frame timing; verify final flush, ordering, exact final HTML, citations, pinned/unpinned scroll, and collapsed reasoning. |
 | High for long sessions / source evidence | [Saved history reads](../src/agent-hub.mjs#L65), [page boundaries](../src/agent-hub.mjs#L1627) and [renderer replay](../src/chat-session.mjs#L9) can traverse or materialize large journals. Consider a validated sparse index plus bounded reads, then staged replay or viewport-limited mounting if the frontend is still expensive; normalize only what is needed without losing context. | Use synthetic 1k/10k/100k-event journals. Measure first useful paint, older-page latency, heap and reconnect/network bytes; test append, rotate, truncate, interrupted turns, subagents, attachments, and no duplicates or cursor gaps. |
 | Medium / source evidence | [Chat timestamp sweep](../src/chat-transcript.mjs#L163) runs every five seconds in a visible document even for retained closed chat DOM. Start with scoping it to open/visible transcripts and refresh on reopen. Track memory from detached/retained transcript state, [normalizer maps](../src/agent-events.mjs#L260) and caches across many sessions; trim on proven lifetime boundaries. | Count scans/formatting and measure retained heap with long chat open, closed and reopened. Preserve correct relative/exact timestamps and history. |
 | Medium / source evidence | [SSE publisher](../src/server.mjs#L113) serializes and writes each event; `response.write()` backpressure is not used to throttle a slow reader. Measure slow consumers; consider ordered bounded queues or disconnect/replay from a durable cursor on overload. Ordinary heartbeat traffic is not a major hotspot. | Stall one client under a high-rate fake stream and measure peak buffered bytes, healthy-client delivery, reconnect and exact event order. Never silently drop terminal, permission or question events. |

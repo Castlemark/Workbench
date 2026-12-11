@@ -251,6 +251,8 @@ Use the shared `surface-reveal` and `surface-dismiss` styles for directional
 surface transitions. Use [the block-size helper](src/motion.mjs) when switching
 between two measured layouts; native disclosures and state-driven grid
 transitions stay in CSS.
+The ready and idle pickaxe effects animate HTML layers containing static SVG
+artwork, so the continuous motion does not reflow the drawing on every frame.
 
 Run general renderer journeys with reduced motion by default and assert
 observable behavior: Git actions show and clear a busy state, closing a diff
@@ -829,6 +831,10 @@ area; both skill previews reuse the disclosure and panel styles.
 
 Agent replies remain unfolded, left-aligned Markdown. They use the full
 transcript width without a background, border, or tail.
+Long live replies still parse the full accumulated text, but keep the unchanged
+prefix of rendered nodes and replace only the changed suffix. This preserves
+correctness when later Markdown changes an earlier block, without rebuilding
+every unchanged block on each update. Final replies still render immediately.
 
 **Grouping and replay**
 
@@ -861,7 +867,9 @@ reader's anchor separately.
   of a different height, only the panel height animates. The animation clips
   the scroll area instead of resizing it, so only oversized requests need a
   scrollbar. Permission previews use whichever button orientation makes the
-  row shorter, favoring the wider preview when heights match.
+  row shorter, favoring the wider preview when heights match. During the slide,
+  only inline-size changes trigger observer-driven refitting; refit again when
+  the slide settles to account for the final available height.
   Resolved cards fold into summaries at their original transcript positions.
   An agent question makes the first choice containing "recommended"
   (case-insensitive) its primary button without changing focus or submission.

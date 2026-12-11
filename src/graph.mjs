@@ -118,18 +118,31 @@ function pickaxeViewport() {
     return svgElement('svg', { viewBox: '0 0 40 32', width: 40, height: 32, 'aria-hidden': 'true' });
 }
 
+function pickaxeLayer(className, node) {
+    const layer = document.createElement('span');
+    layer.className = className;
+    layer.setAttribute('aria-hidden', 'true');
+    const drawing = pickaxeViewport();
+    drawing.append(node);
+    layer.append(drawing);
+    return layer;
+}
+
 // A logo-styled pickaxe and rock whose animation shows the session's state.
 export function pickaxe(state) {
-    const icon = pickaxeViewport();
-    icon.classList.add('pickaxe');
+    const icon = document.createElement('span');
+    icon.className = 'pickaxe';
+    icon.setAttribute('aria-hidden', 'true');
     if (state) icon.dataset.motion = state;
+    const drawing = pickaxeViewport();
+    icon.append(drawing);
     const rockShape = 'M 19 31 L 22 22 L 29 18 L 37 21 L 39 31 Z';
     const rock = svgElement('g', { class: 'pickaxe-rock' });
     rock.append(
         svgElement('path', { class: 'pickaxe-rock-shape', d: rockShape }),
         svgElement('path', { class: 'pickaxe-rock-facet', d: 'M 22 22 L 29 31 L 29 18 M 29 31 L 37 21' })
     );
-    icon.append(rock, svgElement('path', { class: 'pickaxe-shine', d: rockShape, pathLength: 60 }));
+    drawing.append(rock, svgElement('path', { class: 'pickaxe-shine', d: rockShape, pathLength: 60 }));
     const sparks = svgElement('g', { class: 'pickaxe-sparks' });
     for (const [x, y] of [[24, 14], [29, 11], [20, 20]]) {
         sparks.append(svgElement('circle', { cx: x, cy: y, r: 1.3 }));
@@ -145,8 +158,6 @@ export function pickaxe(state) {
         svgElement('path', { d: 'M 27 -8 H 38 Q 41 -8 41 -5 V 1 Q 41 4 38 4 H 32 L 28 8 L 29 4 Q 24 4 24 1 V -5 Q 24 -8 27 -8 Z' }),
         svgText('pickaxe-bubble-mark', 32.5, 1.5, '?')
     );
-    const sleep = svgElement('g', { class: 'pickaxe-sleep' });
-    sleep.append(...Array.from({ length: 3 }, () => svgText('pickaxe-z', 31, 15, 'z')));
     const pause = svgElement('g', { class: 'pickaxe-pause' });
     pause.append(
         svgElement('circle', { cx: 35, cy: 9, r: 5.5 }),
@@ -165,7 +176,15 @@ export function pickaxe(state) {
         svgElement('rect', { x: 30, y: 8, width: 10, height: 7, rx: 1.5 }),
         svgElement('path', { d: 'M 32 8 V 6 A 3 3 0 0 1 38 6 V 8' })
     );
-    icon.append(sparks, tool, bubble, sleep, pause, stop, lock, dots);
+    drawing.append(sparks, tool, bubble, pause, stop, lock, dots);
+    if (state !== 'next') {
+        const idleTool = tool.cloneNode(true);
+        idleTool.removeAttribute('class');
+        const sleep = document.createElement('span');
+        sleep.className = 'pickaxe-sleep';
+        sleep.append(...Array.from({ length: 3 }, () => pickaxeLayer('pickaxe-z', svgText('pickaxe-z-glyph', 31, 15, 'z'))));
+        icon.append(pickaxeLayer('pickaxe-idle-tool', idleTool), sleep);
+    }
     return icon;
 }
 
@@ -173,14 +192,9 @@ function sessionPickaxe(state) {
     const icon = pickaxe(state);
     if (state !== 'next') return [icon];
     // Let the compositor rotate the tool without animating inside the rock SVG.
-    const toolLayer = document.createElement('span');
-    toolLayer.className = 'ready-pickaxe-tool';
-    const drawing = pickaxeViewport();
     const tool = icon.querySelector('.pickaxe-tool');
     tool.classList.remove('pickaxe-tool');
-    drawing.append(tool);
-    toolLayer.append(drawing);
-    return [icon, toolLayer];
+    return [icon, pickaxeLayer('ready-pickaxe-tool', tool)];
 }
 
 const activityText = {

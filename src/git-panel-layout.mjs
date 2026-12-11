@@ -116,7 +116,13 @@ export function installGitPanelLayout({ onRestore }) {
         }
     });
     narrow.addEventListener('change', apply);
-    new ResizeObserver(applyWidths).observe(scroll);
+    let inlineSize;
+    new ResizeObserver(([entry]) => {
+        const nextSize = entry.contentBoxSize[0].inlineSize;
+        if (nextSize === inlineSize) return;
+        inlineSize = nextSize;
+        applyWidths();
+    }).observe(scroll);
 
     return {
         get isOpen() { return state.visibility === 'open'; },
@@ -138,7 +144,11 @@ export function installGitPanelLayout({ onRestore }) {
                 apply();
             });
         },
-        setAvailable(available) { state.available = available; apply(); },
+        setAvailable(available) {
+            if (state.available === available) return;
+            state.available = available;
+            apply();
+        },
         showPreview() {
             if (!state.preview) previewReturnFocus = document.activeElement;
             state.preview = true;

@@ -18,7 +18,8 @@
 .session-node > .session-body { position: static; width: 100%; flex: 1; border-radius: 0; border-width: 1px 0 0; }
 .session-node > .artifact-node.session-body > .step { border-radius: 0; }
 :is(.pickaxe, .ready-pickaxe-tool) { position: absolute; top: 9px; right: 7px; }
-.pickaxe { overflow: visible; }
+.pickaxe { display: block; width: 40px; height: 32px; }
+.pickaxe svg { display: block; width: 100%; height: 100%; overflow: visible; }
 .ready-pickaxe-tool { pointer-events: none; transform-origin: 6px 28px; transform: rotate(-40deg); }
 .ready-pickaxe-tool svg { display: block; overflow: visible; }
 .pickaxe-rock-shape { fill: light-dark(#80768f, #6c6779); stroke: light-dark(#453d54, #8d889c); stroke-width: 1; stroke-linejoin: round; }
@@ -28,10 +29,14 @@
 .pickaxe-tool { transform-origin: 6px 28px; transform: rotate(-30deg); }
 .pickaxe-sparks { fill: var(--gold); opacity: 0; }
 .pickaxe-shine { fill: none; stroke: var(--mint); stroke-width: 1.6; stroke-linecap: round; stroke-dasharray: 9 51; opacity: 0; }
-.pickaxe-bubble, .pickaxe-sleep, .pickaxe-pause, .pickaxe-stop, .pickaxe-lock, .pickaxe-dots { opacity: 0; }
+.pickaxe-bubble, .pickaxe-pause, .pickaxe-stop, .pickaxe-lock, .pickaxe-dots { opacity: 0; }
 .pickaxe-bubble path { fill: var(--gold); }
 .pickaxe-bubble-mark { fill: light-dark(var(--surface), #171823); font: 800 9px system-ui, sans-serif; text-anchor: middle; }
-.pickaxe-z { fill: var(--lavender); font: 800 9px system-ui, sans-serif; opacity: 0; transform-box: fill-box; transform-origin: center; }
+.pickaxe-idle-tool, .pickaxe-sleep { display: none; pointer-events: none; }
+.pickaxe-idle-tool, .pickaxe-sleep, .pickaxe-z { position: absolute; inset: 0; }
+.pickaxe-idle-tool { transform-origin: 15% 87.5%; transform: rotate(12deg); }
+.pickaxe-z { opacity: 0; transform-origin: 33.5px 12.5px; }
+.pickaxe-z-glyph { fill: var(--lavender); font: 800 9px system-ui, sans-serif; }
 .pickaxe-pause circle { fill: light-dark(var(--surface-hover), #3a3946); stroke: var(--muted); stroke-width: 1; }
 .pickaxe-pause rect { fill: var(--muted); }
 .pickaxe-stop circle { fill: light-dark(var(--surface-hover), #3a3946); stroke: var(--pink); stroke-width: 1; }
@@ -41,11 +46,13 @@
 .pickaxe-lock path { fill: none; }
 .pickaxe-dots circle { fill: var(--lavender); opacity: .25; }
 .pickaxe[data-motion="waiting"] .pickaxe-tool { transform: rotate(-55deg); }
-.pickaxe[data-motion="idle"] .pickaxe-sleep, .pickaxe[data-motion="waiting"] .pickaxe-bubble,
+.pickaxe[data-motion="idle"] > :is(.pickaxe-idle-tool, .pickaxe-sleep) { display: block; }
+.pickaxe[data-motion="idle"] .pickaxe-tool { visibility: hidden; }
+.pickaxe[data-motion="waiting"] .pickaxe-bubble,
 .pickaxe[data-motion="choose"] .pickaxe-shine, .pickaxe[data-motion="offline"] .pickaxe-pause,
 .pickaxe[data-motion="stopped"] .pickaxe-stop, .pickaxe[data-motion="released"] .pickaxe-lock,
 .pickaxe[data-motion="loading"] .pickaxe-dots { opacity: 1; }
-.pickaxe:is([data-motion="idle"], [data-motion="offline"], [data-motion="stopped"], [data-motion="released"]) .pickaxe-tool { transform: rotate(12deg); }
+.pickaxe:is([data-motion="offline"], [data-motion="stopped"], [data-motion="released"]) .pickaxe-tool { transform: rotate(12deg); }
 .pickaxe:is([data-motion="offline"], [data-motion="released"]) :is(.pickaxe-tool, .pickaxe-rock) { opacity: .45; }
 .pickaxe[data-motion="offline"] :is(.pickaxe-tool, .pickaxe-rock) { filter: grayscale(1); }
 @container workbench-motion style(--motion: full) {
@@ -60,7 +67,7 @@
     .pickaxe[data-motion="waiting"] .pickaxe-rock-shape { animation: pickaxe-amber 2s ease-in-out infinite; }
     .pickaxe[data-motion="waiting"] .pickaxe-bubble { animation: pickaxe-bubble 2s ease-in-out infinite; }
     .pickaxe[data-motion="waiting"] .pickaxe-tool { animation: pickaxe-hold 2s ease-in-out infinite; }
-    .pickaxe[data-motion="idle"] .pickaxe-tool { animation: pickaxe-breathe 4s ease-in-out infinite; }
+    .pickaxe[data-motion="idle"] .pickaxe-idle-tool { animation: pickaxe-breathe 4s ease-in-out infinite; }
     .pickaxe[data-motion="idle"] .pickaxe-z { animation: pickaxe-z 3s ease-out infinite; }
     .pickaxe[data-motion="idle"] .pickaxe-z:nth-child(2) { animation-delay: 1s; }
     .pickaxe[data-motion="idle"] .pickaxe-z:nth-child(3) { animation-delay: 2s; }
