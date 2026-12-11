@@ -3,7 +3,7 @@ import { createHash, generateKeyPairSync, randomUUID, sign } from 'node:crypto';
 import { EventEmitter, once } from 'node:events';
 import { rm } from 'node:fs/promises';
 import path from 'node:path';
-import { app, BrowserWindow, screen } from 'electron';
+import { app, BrowserWindow } from 'electron';
 import { createDesktopUpdateNotifications } from '../src/desktop-update-notifications.mjs';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createAgentHub, validateSettings } from '../src/agent-hub.mjs';
@@ -2391,21 +2391,10 @@ async function checkAppearance(contents) {
 async function checkToolBurst(contents) {
     const count = 120;
     const files = Array.from({ length: count }, (_, index) => `File ${index}.md`);
-    const scrollState = `(log, anchor) => {
-        const top = log.getBoundingClientRect().top;
-        return { scrollTop: log.scrollTop, distanceFromBottom: log.scrollHeight - log.clientHeight - log.scrollTop,
-            anchorOffset: anchor?.isConnected ? anchor.getBoundingClientRect().top - top : null };
-    }`;
     for (const pinned of [false, true]) {
-        const before = await contents.executeJavaScript(`(() => {
+        await contents.executeJavaScript(`(() => {
             const log = document.querySelector('#chat-log');
             log.scrollTop = ${pinned ? 'log.scrollHeight' : '0'};
-            const bounds = log.getBoundingClientRect();
-            window.toolBurstAnchor = Array.from(log.children).find(child => {
-                const rect = child.getBoundingClientRect();
-                return rect.bottom > bounds.top && rect.top < bounds.bottom;
-            });
-            const before = (${scrollState})(log, window.toolBurstAnchor);
             const { get } = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollHeight');
             window.toolBatchReads = 0;
             window.toolPreviewWrites = 0;
@@ -2418,7 +2407,6 @@ async function checkToolBurst(contents) {
                 window.toolBatchReads++;
                 return get.call(this);
             } });
-            return before;
         })()`);
         for (const [index, summary] of files.entries()) {
             const toolCallId = `batch-${pinned}-${index}`;
@@ -2433,32 +2421,21 @@ async function checkToolBurst(contents) {
             delete log.scrollHeight;
             window.toolPreviewObserver.disconnect();
             const stack = log.lastElementChild.previousElementSibling;
-            const after = (${scrollState})(log, window.toolBurstAnchor);
-            delete window.toolBurstAnchor;
-            const preserved = ${pinned ? 'after.distanceFromBottom <= 1' : 'after.scrollTop === 0'};
-            const viewport = { width: innerWidth, height: innerHeight, devicePixelRatio,
-                transcriptWidth: log.clientWidth, transcriptHeight: log.clientHeight };
-            const bottom = ${pinned} ? (() => {
-                log.scrollTo({ top: log.scrollHeight, behavior: 'instant' });
-                const limit = log.scrollTop;
-                if (limit !== after.scrollTop) log.scrollTo({ top: after.scrollTop, behavior: 'instant' });
-                return { limit, remaining: limit - after.scrollTop };
-            })() : null;
-            return { reads: window.toolBatchReads, previewWrites: window.toolPreviewWrites, after, viewport, bottom,
+            const scrollTop = log.scrollTop;
+            // Ask Chromium to clamp to the bottom instead of mixing rounded heights with a fractional offset.
+            if (${pinned}) log.scrollTo({ top: log.scrollHeight, behavior: 'instant' });
+            return { reads: window.toolBatchReads, previewWrites: window.toolPreviewWrites,
+                scrollTop, expectedScrollTop: ${pinned ? 'log.scrollTop' : '0'},
                 preview: stack.querySelector('.chat-group > summary > .chat-tool-summary')?.title,
                 badge: stack.querySelector('.chat-group > summary > .chat-group-count')?.textContent,
-                results: [...stack.querySelectorAll('.chat-tool-result')].filter(node => node.textContent === 'Burst result').length,
-                preserved };
+                results: [...stack.querySelectorAll('.chat-tool-result')].filter(node => node.textContent === 'Burst result').length };
         })()`);
-        const { size, scaleFactor } = screen.getDisplayMatching(window.getBounds());
-        const diagnostic = JSON.stringify({ pinned, before, after: burst.after,
-            display: { dipSize: size, scaleFactor }, windowContentSize: window.getContentSize(),
-            zoomFactor: contents.getZoomFactor(), viewport: burst.viewport, bottom: burst.bottom });
-        console.log(`[DEBUG-chat-tool-burst] ${diagnostic}`);
         assert.equal(burst.results, count, 'Tool results render before the following reply');
         assert.equal(burst.preview, files.join(' \u00b7 '), 'The group preview preserves all files in order');
         assert.equal(burst.badge, `\u00d7${count}`);
-        assert.ok(burst.preserved, 'A tool burst honors the reader’s scroll position');
+        assert.equal(burst.scrollTop, burst.expectedScrollTop, pinned
+            ? 'A tool burst follows the bottom when the reader is pinned'
+            : 'A tool burst leaves the reader at the top when scrolled up');
         assert.ok(burst.reads < 12, `A tool burst must not measure scroll geometry per tool: ${burst.reads} reads`);
         assert.ok(burst.previewWrites < count / 2,
             `A tool burst must not rebuild the group preview per tool: ${burst.previewWrites} writes`);
