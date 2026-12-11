@@ -24,7 +24,14 @@ if (process.env.WORKBENCH_REPOSITORY_TEST_TRACE) {
 
 async function repositoryFixture(t, options = {}) {
     const root = await mkdtemp(path.join(os.tmpdir(), 'workbench-git-actions-'));
-    t.after(() => rm(root, { recursive: true, force: true }));
+    let live;
+    t.after(async () => {
+        try {
+            await live?.close();
+        } finally {
+            await rm(root, { recursive: true, force: true, maxRetries: 3 });
+        }
+    });
     const git = async (...args) => (await promisify(execFile)('git', args, { cwd: root })).stdout.trimEnd();
     await git('init', '-q', '-b', 'main');
     await git('config', 'user.name', 'Test');
@@ -33,9 +40,8 @@ async function repositoryFixture(t, options = {}) {
     const errors = [];
     const board = createWorkbench(path.join(root, 'state.json'), assert.fail,
         { projectRoot: root, reportError: error => errors.push(error), ...options });
-    const live = await serveWorkbench(board, error => errors.push(error), { busyCount: () => 0 },
+    live = await serveWorkbench(board, error => errors.push(error), { busyCount: () => 0 },
         undefined, { openPath: options.openPath, chooseArchive: options.chooseArchive });
-    t.after(() => live.close());
     const token = (await (await fetch(live.url)).text()).match(/name="workbench-token" content="([^"]+)"/)[1];
     const request = async (route = 'repository', input, headers = {}) => {
         const response = await fetch(new URL(`api/${route}`, live.url), {
