@@ -667,8 +667,10 @@ report it rather than substitute another workflow. Verify `grill-with-docs`,
 ## Dashboard
 
 The dashboard and its header use the full window width, with responsive padding.
-The Work queue and work area fill the remaining window height and scroll when
-their content needs more room.
+The Work queue itself does not scroll. **Open workflows** grows from the top
+up to half the available list space. **Completed & closed workflows** grows
+from the bottom and can use the space the open section leaves. Both headings
+stay visible, and each list scrolls only when its cards no longer fit.
 
 Pick a workflow card or press **+** to open the **New work item** popup. For a
 guided workflow, enter a title and context; the new item is selected automatically.

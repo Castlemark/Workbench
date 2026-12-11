@@ -1265,6 +1265,51 @@ const resolveCssColor = `(scope, value) => {
     return color;
 }`;
 
+async function checkWorkflowQueueLayout(contents) {
+    const measure = (openCount = Infinity, completedCount = Infinity) => contents.executeJavaScript(`(() => {
+        const open = document.querySelector('#open-work');
+        const completed = document.querySelector('#completed-work');
+        const queue = open.closest('aside');
+        for (const [section, count] of [[open, ${openCount}], [completed, ${completedCount}]]) {
+            [...section.querySelectorAll('.item')].forEach((item, index) => {
+                item.style.display = index < count ? '' : 'none';
+            });
+        }
+        const bounds = section => section.getBoundingClientRect();
+        const overflows = section => {
+            const list = section.querySelector('.item-list');
+            return list.scrollHeight > list.clientHeight;
+        };
+        return {
+            openHeight: bounds(open.parentElement).height,
+            completedHeight: bounds(completed).height,
+            completedInset: bounds(queue).bottom - bounds(completed).bottom,
+            sectionGap: bounds(completed).top - bounds(open.parentElement).bottom,
+            queueOverflows: queue.scrollHeight > queue.clientHeight,
+            scrolling: [overflows(open), overflows(completed)]
+        };
+    })()`);
+    try {
+        const oneOpen = await measure(1, 24);
+        const shortOpen = await measure(2, 24);
+        assert.deepEqual(shortOpen.scrolling, [false, true], 'Two open workflows fit while completed workflows scroll');
+        assert.ok(shortOpen.openHeight > oneOpen.openHeight && shortOpen.completedHeight < oneOpen.completedHeight,
+            'Open workflows claim more space before scrolling');
+        const bothLong = await measure(24, 24);
+        assert.deepEqual(bothLong.scrolling, [true, true], 'Both long lists scroll independently');
+        assert.ok(Math.abs(bothLong.openHeight - bothLong.completedHeight) <= 1, 'Long lists split the available height evenly');
+        const bothShort = await measure(2, 1);
+        assert.deepEqual(bothShort.scrolling, [false, false], 'Neither short list scrolls');
+        assert.ok(bothShort.sectionGap > bothLong.sectionGap, 'Short lists leave spare room between sections');
+        for (const layout of [shortOpen, bothLong, bothShort]) {
+            assert.equal(layout.queueOverflows, false, 'The Work queue itself does not scroll');
+            assert.ok(Math.abs(layout.completedInset - 12) <= 1, 'Completed workflows stay anchored to the bottom padding');
+        }
+    } finally {
+        await measure();
+    }
+}
+
 async function checkWorkflowListScrollbar(contents) {
     const shortQueue = await contents.insertCSS('.item-list { min-height: 0; max-height: 70px; }');
     try {
@@ -1460,6 +1505,7 @@ async function checkDashboard(contents) {
     await delay(200);
     assert.equal(await thumbPosition(), null, 'The scrollbar dims after release and pointer exit');
     await contents.executeJavaScript(`document.querySelector('#dashboard').scrollTop = 0`);
+    await checkWorkflowQueueLayout(contents);
     await checkWorkflowListScrollbar(contents);
     await checkHeaderSettings(contents, true, true);
     window.setContentSize(...originalContentSize);
@@ -6290,6 +6336,10 @@ app.whenReady().then(async () => {
             const sideTab = await openDashboard(false);
             await until(`document.querySelector('.workflow-graph .step.current')`);
             await checkWorkflowPicker(sideTab);
+            sideTab.setZoomFactor(1);
+            window.setContentSize(560, 900);
+            await until(`matchMedia('(max-width: 700px)').matches && innerHeight >= 800`);
+            await checkWorkflowQueueLayout(sideTab);
         }
     }
     console.log(`Renderer journey passed: ${journey}`);

@@ -17,17 +17,19 @@
         <section class="workspace" aria-label="Work items">
             <aside>
                 <h2>Work queue</h2>
-                <div class="list-group">
-                    <details id="open-work" data-fold-layout="work-queue" open>
-                        <summary>Open workflows</summary>
+                <div class="work-queue-lists">
+                    <div class="list-group">
+                        <details id="open-work" data-fold-layout="work-queue" open>
+                            <summary>Open workflows</summary>
+                            <div class="item-list scroll-gutters"></div>
+                        </details>
+                        <button id="new-work-button" type="button" class="add-work" aria-label="New work item" title="New work item" aria-haspopup="dialog" disabled><span class="icon-plus" aria-hidden="true"></span></button>
+                    </div>
+                    <details id="completed-work" data-fold-layout="work-queue" open>
+                        <summary>Completed &amp; closed workflows</summary>
                         <div class="item-list scroll-gutters"></div>
                     </details>
-                    <button id="new-work-button" type="button" class="add-work" aria-label="New work item" title="New work item" aria-haspopup="dialog" disabled><span class="icon-plus" aria-hidden="true"></span></button>
                 </div>
-                <details id="completed-work" data-fold-layout="work-queue" open>
-                    <summary>Completed &amp; closed workflows</summary>
-                    <div class="item-list scroll-gutters"></div>
-                </details>
             </aside>
             <section id="active" aria-label="Active workflow"><div id="active-content"></div></section>
         </section>

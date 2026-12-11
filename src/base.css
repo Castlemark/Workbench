@@ -302,18 +302,21 @@ p { line-height: 1.6; }
 .workflow-card .number, .workflow-card .choose { color: var(--accent); font-size: 10px; letter-spacing: .5px; }
 .workflow-card:hover { border-color: var(--accent); background: var(--surface-hover); }
 .workspace { display: grid; grid-template-columns: 280px minmax(0, 1fr); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; min-height: 400px; }
-/* Size containment keeps the sidebar's own content from setting the row height, so the lists fill the height of the active workflow and scroll only once they run out of room. */
+/* Size containment lets the active workflow set the shared row height. */
 aside { display: flex; flex-direction: column; contain: size; background: var(--surface); padding: var(--work-queue-padding); padding-block-start: 8px; border-right: 1px solid var(--line); }
 .workspace > aside > h2 { margin-block-start: 0; }
-aside > .list-group, aside details[open], aside details[open]::details-content { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
-aside > .list-group:not(:has(> details[open])) { flex-grow: 0; }
+.work-queue-lists { --section-gap: 16px; display: flex; flex-direction: column; flex: 1; min-height: 0; gap: var(--section-gap); }
+.work-queue-lists > .list-group, .work-queue-lists details[open], .work-queue-lists details[open]::details-content { display: flex; flex-direction: column; min-height: 0; }
+.work-queue-lists > .list-group { flex: 0 0 auto; max-height: calc((100% - var(--section-gap)) / 2); }
+.work-queue-lists details[open]::details-content { flex: 0 1 auto; }
+#completed-work { margin-top: auto; }
 #active { padding: 15px; min-width: 0; background: var(--work-surface); }
 :where(#active:has(> dialog[data-presentation="inline"][open])) {
     --inline-chat-min-size: 440px;
     display: flex;
     flex-direction: column;
 }
-.item-list { display: grid; align-content: start; gap: 8px; margin-top: 12px; flex: 1 1 auto; min-height: calc-size(max-content, min(size, 104px)); overflow: auto; }
+.item-list { display: grid; align-content: start; gap: 8px; margin-top: 12px; min-height: 0; overflow: auto; }
 /* Use the queue padding for the paired gutters instead of narrowing the cards. */
 .item-list { margin-inline: calc(-1 * min(var(--scrollbar-size, 0px), var(--work-queue-padding))); }
 .scroll-gutters { scrollbar-gutter: stable both-edges; }
@@ -354,7 +357,6 @@ aside > .list-group:not(:has(> details[open])) { flex-grow: 0; }
 .project-tickets .completed a { color: var(--mint); }
 aside details, .work-context, .git-activity, #chat-info-mcp li > details,
 .chat-request-details, .chat-prompt-preview, .chat-plan, .evidence-inputs { border-top: 1px solid var(--line); padding-top: 16px; }
-aside > details + details, aside > .list-group + details { margin-top: 16px; }
 .list-group { position: relative; }
 .add-work { position: absolute; top: 13px; right: 0; display: grid; place-items: center; width: 26px; height: 26px; padding: 0; border: 1px solid var(--button-border); border-radius: 7px; background: transparent; font-size: 18px; line-height: 1; }
 .add-work:hover, .dialog-close:where(:not(#git-panel *)):hover { border-color: var(--pink); color: var(--pink); }
