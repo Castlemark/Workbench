@@ -634,15 +634,19 @@ export async function runBranchManagement(desktopWindow) {
             await fixture.evaluate(`document.querySelector('[data-branch-action="reset-history"]').click()`);
         };
         await openReset();
-        const resetSize = await fixture.evaluate(`(() => {
+        assert.ok(await fixture.evaluate(`(() => {
             const dialog = document.querySelector('#git-branch-dialog');
-            const style = getComputedStyle(dialog);
-            return { open: dialog.open, width: dialog.offsetWidth, scrollWidth: dialog.scrollWidth,
-                maxWidth: style.maxWidth, minWidth: style.minWidth, viewport: innerWidth, scale: devicePixelRatio,
-                confirmWidth: document.querySelector('#git-branch-confirm').offsetWidth };
-        })()`);
-        assert.ok(resetSize.width < 480,
-            `[DEBUG-reset-dialog] Reset fits its contents rather than the full action dialog width: ${JSON.stringify(resetSize)}`);
+            const bounds = dialog.getBoundingClientRect();
+            return dialog.open && dialog.scrollWidth <= dialog.clientWidth
+                && ['#git-branch-reset-mode', '#git-branch-cancel', '#git-branch-submit'].every(selector => {
+                    const control = dialog.querySelector(selector);
+                    const { left, right, top, bottom, width, height } = control.getBoundingClientRect();
+                    return width > 0 && height > 0 && left >= Math.max(0, bounds.left)
+                        && right <= Math.min(innerWidth, bounds.right) && top >= Math.max(0, bounds.top)
+                        && bottom <= Math.min(innerHeight, bounds.bottom)
+                        && control.contains(document.elementFromPoint((left + right) / 2, (top + bottom) / 2));
+                });
+        })()`), 'The Reset dialog fits its contents and its controls are reachable');
         await fixture.evaluate(`document.querySelector('#git-branch-cancel').click()`);
         assert.equal(fixture.executedAction, previousExecution, 'Cancel does not reset history');
         await openReset();

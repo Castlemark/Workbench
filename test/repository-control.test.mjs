@@ -1,4 +1,4 @@
-import test from 'node:test';
+import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { createServer } from 'node:http';
@@ -9,6 +9,18 @@ import { promisify } from 'node:util';
 import { pathToFileURL } from 'node:url';
 import { createWorkbench } from '../src/store.mjs';
 import { serveWorkbench } from '../src/server.mjs';
+
+if (process.env.WORKBENCH_REPOSITORY_TEST_TRACE) {
+    after(() => {
+        setTimeout(() => {
+            const active = process.getActiveResourcesInfo();
+            const libuv = process.report.getReport().libuv
+                .filter(handle => handle.is_active && handle.is_referenced)
+                .map(handle => handle.type);
+            process.stderr.write(`[DEBUG-repository-resources] ${JSON.stringify({ active, libuv })}\n`);
+        }, 5000).unref();
+    });
+}
 
 async function repositoryFixture(t, options = {}) {
     const root = await mkdtemp(path.join(os.tmpdir(), 'workbench-git-actions-'));

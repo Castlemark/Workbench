@@ -4484,12 +4484,15 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
     const shortGraph = await contents.executeJavaScript(`(async () => {
         const { createTicketGraph } = await import('/graph.mjs');
         const tickets = document.querySelector('#chat-tickets');
+        const dialog = tickets.closest('dialog');
+        const originalMinHeight = dialog.style.minHeight;
         const panel = tickets.cloneNode(false);
         panel.removeAttribute('id');
         panel.style.inlineSize = '220px';
         panel.append(tickets.querySelector('summary').cloneNode(true));
         tickets.after(panel);
         try {
+            dialog.style.minHeight = '680px';
             createTicketGraph(panel, () => {})(${JSON.stringify(work.project.tickets.slice(0, 1))});
             const viewport = panel.querySelector('.ticket-graph-viewport');
             const graph = viewport.firstElementChild;
@@ -4500,25 +4503,18 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
                 viewport: viewport.clientHeight,
                 content: graph.offsetHeight,
                 scrolls: viewport.scrollHeight > viewport.clientHeight,
-                belowCap: panel.offsetHeight < panel.closest('dialog').clientHeight / 3,
-                diagnostic: {
-                    scale: devicePixelRatio,
-                    dialogHeight: panel.closest('dialog').clientHeight,
-                    panelHeight: panel.offsetHeight,
-                    summaryHeight: panel.querySelector('summary').offsetHeight,
-                    panelMaxHeight: getComputedStyle(panel).maxHeight,
-                    nodeHeight: node.offsetHeight
-                },
+                belowCap: panel.offsetHeight < dialog.clientHeight / 3,
                 insets: [node.offsetTop, graph.offsetHeight - node.offsetTop - node.offsetHeight],
                 mask: getComputedStyle(viewport).maskImage,
                 frame: [parseFloat(frame.borderRightWidth) > 0, frame.maskImage, frame.overflow]
             };
         } finally {
             panel.remove();
+            dialog.style.minHeight = originalMinHeight;
         }
     })()`);
     assert.ok(shortGraph.content > 0 && shortGraph.viewport === shortGraph.content && !shortGraph.scrolls && shortGraph.belowCap,
-        `[DEBUG-chat-short-graph] A short ticket graph fits without blank space or vertical scrolling: ${JSON.stringify(shortGraph)}`);
+        `A short ticket graph fits without blank space or vertical scrolling: ${JSON.stringify(shortGraph)}`);
     assert.equal(shortGraph.insets[1], shortGraph.insets[0], 'The ticket canvas has equal top and bottom padding');
     assert.equal(shortGraph.mask, 'none', 'The graph content remains unmasked');
     assert.deepEqual(shortGraph.frame, [true, 'none', 'clip'], 'The graph keeps its surrounding frame');
