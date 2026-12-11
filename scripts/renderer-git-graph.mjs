@@ -128,6 +128,14 @@ try {
         { key: 'ArrowDown', bubbles: true, cancelable: true }))`);
     assert.equal(await evaluate(`document.activeElement.dataset.commit`), 'topic');
     assert.equal(await evaluate(`document.activeElement.getAttribute('aria-selected')`), 'true');
+    const focusSnapshot = () => evaluate(`({
+        activeTag: document.activeElement?.tagName,
+        activeCommit: document.activeElement?.dataset.commit,
+        selectedCommit: document.querySelector('#graph [aria-selected="true"]')?.dataset.commit,
+        topicMounted: Boolean(document.querySelector('#graph [data-commit="topic"]')),
+        scrollTop: document.querySelector('#graph').scrollTop,
+        hasFocus: document.hasFocus()
+    })`);
     const inlineDetail = await evaluate(`(async () => {
         const previouslyFocused = document.activeElement;
         const element = document.createElement('div');
@@ -186,6 +194,7 @@ try {
         focused: true, expanded: 'true', sameNodes: true, shifts: [72, 72, 72],
         collapsedShift: 36, collapsing: true, reset: true, detailHeightReads: 0
     });
+    const focusAfterDetail = await focusSnapshot();
     const batchedUpdate = await evaluate(`new Promise(resolve => {
         const element = document.createElement('div');
         document.body.append(element);
@@ -221,11 +230,13 @@ try {
     assert.equal(batchedUpdate.selected, 'older');
     assert.equal(batchedUpdate.selectedLabel, 'Selected commit (selected); heads/main, HEAD: main');
     assert.equal(batchedUpdate.working, '-1');
+    const focusAfterBatch = await focusSnapshot();
     await evaluate(`graph.append([
         { id: 'octopus', parents: ['p', 'q', 's'], subject: 'Independent octopus' },
         { id: 'p', parents: ['ancestor'], subject: 'First side' }
     ])`);
     const octopusBefore = await positions();
+    const focusBeforePage = await focusSnapshot();
     await evaluate(`graph.append([
         { id: 'q', parents: ['ancestor'], subject: 'Second side' },
         { id: 's', parents: ['ancestor'], subject: 'Third side' },
@@ -233,7 +244,9 @@ try {
     ])`);
     const octopusAfter = await positions();
     assert.deepEqual(octopusAfter.slice(0, 4), octopusBefore.slice(0, 4), 'The original history stays in place');
-    assert.equal(await evaluate(`document.activeElement.dataset.commit`), 'topic', 'Append preserves selection and focus');
+    const focusAfterPage = await focusSnapshot();
+    assert.equal(focusAfterPage.activeCommit, 'topic', `Append preserves selection and focus [DEBUG-graph-focus] ${
+        JSON.stringify({ focusAfterDetail, focusAfterBatch, focusBeforePage, focusAfterPage })}`);
     assert.deepEqual(octopusAfter.slice(4).map(([id, , y]) => [id, y]), [
         ['octopus', '108'], ['p', '132'], ['q', '156'], ['s', '180'], ['ancestor', '204']
     ]);

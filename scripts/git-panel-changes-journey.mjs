@@ -136,7 +136,24 @@ export async function runChangesActions(desktopWindow) {
                 return { x: left + 8, y: top + height / 2 };
             })()`);
             await fixture.contents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point });
-            await fixture.until(`getComputedStyle(document.querySelector(${selector})).opacity === '1'`);
+            try {
+                await fixture.until(`getComputedStyle(document.querySelector(${selector})).opacity === '1'`);
+            } catch (error) {
+                const hover = await fixture.evaluate(`(() => {
+                    const summary = document.querySelector('#git-${scope}-group > summary');
+                    const button = document.querySelector(${selector});
+                    const hit = document.elementFromPoint(${point.x}, ${point.y});
+                    return { summary: summary?.getBoundingClientRect().toJSON(),
+                        summaryHovered: summary?.matches(':hover'), summaryHit: summary?.contains(hit),
+                        hitTag: hit?.tagName, hitId: hit?.id, disabled: button?.disabled,
+                        visible: button?.checkVisibility(), opacity: button && getComputedStyle(button).opacity,
+                        unstagedRows: document.querySelectorAll('#git-unstaged [data-git-diff]').length,
+                        stagedRows: document.querySelectorAll('#git-staged [data-git-diff]').length,
+                        devicePixelRatio: window.devicePixelRatio };
+                })()`);
+                console.error('[DEBUG-stash-hover]', JSON.stringify({ scope, point, hover }));
+                throw error;
+            }
             assert.ok(await fixture.evaluate(`(() => {
                 const button = document.querySelector(${selector});
                 const box = button.getBoundingClientRect();

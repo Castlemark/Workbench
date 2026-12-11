@@ -4038,13 +4038,22 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
     emit('workbench.plan', { requestId: 'long-plan', summary: 'Plan detail.\n\n'.repeat(30), actions: [] });
     await pendingPage('plan', '');
     await requestSettled();
-    assert.ok(await contents.executeJavaScript(`(() => {
+    const requestScroll = await contents.executeJavaScript(`(() => {
         const panel = document.querySelector('#chat-pending-requests');
         const dialog = panel.closest('dialog');
+        const frame = panel.closest('.chat-pending-frame');
         panel.scrollTop = panel.scrollHeight;
-        return panel.scrollTop > 0
-            && Math.abs(panel.offsetHeight - Math.min(dialog.clientHeight * 0.4, 320)) < 2;
-    })()`), 'Oversized requests still scroll at the existing height cap');
+        return {
+            scrollTop: panel.scrollTop, scrollHeight: panel.scrollHeight,
+            panelHeight: panel.offsetHeight, panelClientHeight: panel.clientHeight,
+            dialogHeight: dialog.clientHeight, frameHeight: frame?.getBoundingClientRect().height,
+            frameMaxHeight: frame && getComputedStyle(frame).maxBlockSize,
+            devicePixelRatio: window.devicePixelRatio
+        };
+    })()`);
+    assert.ok(requestScroll.scrollTop > 0
+        && Math.abs(requestScroll.panelHeight - Math.min(requestScroll.dialogHeight * 0.4, 320)) < 2,
+    `Oversized requests still scroll at the existing height cap [DEBUG-chat-cap] ${JSON.stringify(requestScroll)}`);
     const dismissedRequests = `[...document.querySelectorAll('#chat-log .chat-request-outcome')].filter(node => node.textContent === 'Dismissed').length`;
     const beforeDismiss = await contents.executeJavaScript(dismissedRequests);
     emit('workbench.resolved', { requestId: 'long-plan', kind: 'plan', dismissed: true });
