@@ -153,9 +153,10 @@ export function installGitPanel(request, { onError }) {
         snapshot = next;
         const branchViewStale = branches.update(snapshot);
         const available = next.state === 'available';
+        const operationStatus = submission.update(next);
         details.hidden = !available;
         status.textContent = !available ? next.message : branchViewStale
-            ? 'Repository changed. Select a current graph target and try again.' : 'Repository ready.';
+            ? 'Repository changed. Select a current graph target and try again.' : operationStatus ?? 'Repository ready.';
         if (available) {
             const { head } = next;
             const labels = {
@@ -173,7 +174,6 @@ export function installGitPanel(request, { onError }) {
             const branch = head.branch ?? 'Detached HEAD';
             if (branchName.textContent !== branch) branchName.textContent = branch;
         }
-        submission.update(next);
         changes.updateSubmission(submission.busy, submission.feedback);
         changes.update(snapshot, { loading });
         history.refresh(snapshot);

@@ -44,9 +44,6 @@ export function createGitPanelSubmission(request, { canStart, isVisible, invalid
     let progress;
     let accepted;
     const dispatched = new Map();
-    const dismissed = new Map();
-    const pendingDismissals = new Map();
-    const reported = new Map();
 
     function closeProgress() {
         if (!progress) return;
@@ -57,11 +54,7 @@ export function createGitPanelSubmission(request, { canStart, isVisible, invalid
     function dismiss() {
         preparing = undefined;
         const sent = dispatched.get(snapshot?.checkout);
-        if (sent) {
-            sent.detached = true;
-            if (sent.operation) dismissed.set(sent.checkout, sent.operation.id);
-        }
-        if (accepted) dismissed.set(accepted.checkout, accepted.operation.id);
+        if (sent) sent.detached = true;
         accepted = undefined;
         closeProgress();
     }
@@ -72,32 +65,26 @@ export function createGitPanelSubmission(request, { canStart, isVisible, invalid
             || next.operation?.state === 'running')) preparing = undefined;
         snapshot = next;
         const operation = next?.operation;
-        const sent = dispatched.get(next?.checkout);
-        const unacknowledged = sent && !sent.operation && operation && operation.id !== sent.previousOperationId;
-        const pending = next?.state === 'available' ? pendingDismissals.get(next.checkout) : undefined;
-        if (pending) pendingDismissals.delete(next.checkout);
-        if ((unacknowledged && (sent.detached || sent.lostReply))
-            || (pending && operation && operation.id !== pending.previousOperationId)) {
-            // Do not turn an unattributed snapshot record into feedback for the old request.
-            dismissed.set(next.checkout, operation.id);
-        }
-        if (accepted && operation?.id === accepted.operation.id && operation.state !== 'running') accepted = undefined;
         if (progress?.operation) {
             if (operation?.id === progress.operation.id) {
                 if (operation.state !== 'running') closeProgress();
-            }
-            else if (next.state !== 'available' || !operation) {
+            } else if (next.state !== 'available' || operation?.state !== 'running') {
+                accepted = undefined;
                 closeProgress();
                 showError('Could not verify Git operation', 'Refresh and check Git status before retrying.');
-            } else return; // An unrelated operation cannot resolve this progress dialog.
+            }
         }
-        if (operation?.state === 'failed' || operation?.state === 'uncertain') {
-            const { checkout } = next;
-            if (unacknowledged) return;
-            if (dismissed.get(checkout) === operation.id || reported.get(checkout) === operation.id) return;
-            reported.set(checkout, operation.id);
+        if (operation?.state !== 'failed' && operation?.state !== 'uncertain') return;
+        const label = labels[operation.action] ?? operation.action;
+        const outcome = operation.state === 'failed' ? 'failed' : 'has an uncertain outcome';
+        // Snapshot-only observations cannot be attributed to a request in this view.
+        if (!accepted || operation.id !== accepted.operation.id) {
+            return `Latest repository operation (${label}) ${outcome}.`;
+        }
+        if (!accepted.reported) {
+            accepted.reported = true;
             const target = operation.target ? ` (${operation.target})` : '';
-            showError(`${labels[operation.action] ?? operation.action}${target}: ${operation.state === 'failed' ? 'failed' : 'outcome uncertain'}`,
+            showError(`${label}${target}: ${operation.state === 'failed' ? 'failed' : 'outcome uncertain'}`,
                 operation.message ?? 'Check Git status before retrying.');
         }
     }
@@ -111,8 +98,7 @@ export function createGitPanelSubmission(request, { canStart, isVisible, invalid
         const { checkout, version } = snapshot;
         const { action, paths } = input;
         const label = labels[action] ?? action;
-        const current = { checkout, version, action, paths, scope: paths ? 'files' : 'all', started: false,
-            previousOperationId: snapshot.operation?.id };
+        const current = { checkout, version, action, paths, scope: paths ? 'files' : 'all', started: false };
         const canDispatch = () => preparing === current && visible(checkout) && snapshot.version === version;
         const canReport = () => !current.detached && visible(checkout);
         preparing = current;
@@ -124,6 +110,7 @@ export function createGitPanelSubmission(request, { canStart, isVisible, invalid
             if (confirm && (!await confirm(prepared) || !canDispatch())) return;
 
             preparing = undefined;
+            accepted = undefined;
             current.started = true;
             dispatched.set(checkout, current);
             const response = request('repository/execute', {
@@ -142,7 +129,6 @@ export function createGitPanelSubmission(request, { canStart, isVisible, invalid
                 throw new Error('The server did not return a usable Git operation.');
             }
             current.operation = operation;
-            if (current.detached) dismissed.set(checkout, current.operation.id);
             if (visible(checkout)) {
                 if (!current.detached) accepted = current;
                 if (action === 'commit') onCommitAccepted(current.operation.id, input.message);
@@ -156,9 +142,7 @@ export function createGitPanelSubmission(request, { canStart, isVisible, invalid
                 return;
             }
             if (!rejections.has(error.code)) {
-                current.lostReply = true;
                 const fresh = visible(checkout) ? await reconcile() : undefined;
-                if (current.detached && fresh?.checkout !== checkout) pendingDismissals.set(checkout, current);
                 if (canReport()) {
                     closeProgress();
                     const stagedPaths = action === 'stage' && paths?.length && fresh?.checkout === checkout

@@ -199,17 +199,24 @@ export async function runChangesReconciliation(desktopWindow) {
             && !document.querySelector('#git-error-message').textContent.includes('Unrelated fetch failed')`),
         'An unreadable reply stays uncertain even when a different operation has the same action name');
         await fixture.evaluate(`document.querySelector('#git-error-close').click()`);
+        assert.ok(await fixture.evaluate(`document.querySelector('#git-status').textContent
+            === 'Latest repository operation (Fetch remotes) failed.' && !document.querySelector('dialog[open]')`),
+        'The unrelated failure remains visible as repository status, not as the request outcome');
 
         const dismissedFetch = Promise.withResolvers();
         execution = Promise.withResolvers();
         fixture.executionGate = { started: dismissedFetch.resolve, result: execution.promise };
         const repliesBeforeDismissal = await fixture.evaluate(`window.gitExecuteResponses`);
+        fixture.response = { ...fixture.response, operation: undefined };
+        const beforeDismissedFetch = fixture.response;
         await fixture.evaluate(`window.loseExecuteReply = 'network';
             document.querySelector('#git-fetch-remotes').click()`);
         await dismissedFetch.promise;
         await fixture.until(`document.querySelector('#git-progress-dialog').open`);
         await fixture.evaluate(`document.querySelector('#git-close').click()`);
         fixture.completeAction('Old fetch failed while the panel was closed');
+        const delayedFailure = fixture.response;
+        fixture.response = beforeDismissedFetch;
         execution.resolve();
         execution = undefined;
         await fixture.until(`window.gitExecuteResponses === ${repliesBeforeDismissal + 1}
@@ -219,7 +226,13 @@ export async function runChangesReconciliation(desktopWindow) {
         await fixture.until(`window.repositoryRequests > ${readsBeforeReopen}
             && !document.querySelector('#git-fetch-remotes').disabled`);
         assert.ok(await fixture.evaluate(`window.gitExecuteRequests === 6 && !document.querySelector('dialog[open]')`),
-            'Reopening after a lost reply reads the checkout without restoring the dismissed failure');
+            'Reopening after a lost reply can read a snapshot that does not yet show the operation');
+        fixture.response = { ...delayedFailure, head: { kind: 'branch', branch: 'after-dismissed-fetch', oid: 'other' } };
+        await fixture.evaluate(`document.querySelector('#git-refresh').click()`);
+        await fixture.until(`document.querySelector('#git-head').textContent === 'after-dismissed-fetch'
+            && !document.querySelector('#git-panel').hasAttribute('aria-busy')`);
+        assert.ok(await fixture.evaluate(`window.gitExecuteRequests === 6 && !document.querySelector('dialog[open]')`),
+            'A failed operation observed after an unchanged reopen does not restore the dismissed dialog');
 
         fixture.executeError = new WorkbenchError('STALE_REPOSITORY', 'The fixture rejected a stale action.');
         await fixture.evaluate(`document.querySelector('#git-staged [data-git-action="unstage"]').click()`);

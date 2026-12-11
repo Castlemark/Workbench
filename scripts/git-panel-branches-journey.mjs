@@ -315,6 +315,18 @@ export async function runBranchManagement(desktopWindow) {
             && !document.querySelector('#git-progress-dialog[open]')
             && !document.querySelector('#git-fetch-remotes').disabled`);
         await fixture.evaluate(`document.querySelector('#git-error-close').click()`);
+        await fixture.evaluate(`document.querySelector('#git-fetch-remotes').click()`);
+        await fixture.until(`document.querySelector('#git-progress-dialog[open]')
+            && !document.querySelector('#git-refresh').disabled`);
+        fixture.response = { ...fixture.response, version: 'unrelated-terminal',
+            operation: { id: 'unrelated-terminal', action: 'commit', state: 'failed', message: 'Unrelated commit failed' } };
+        await fixture.until(`!document.querySelector('#git-progress-dialog').open
+            && !document.querySelector('#git-fetch-remotes').disabled
+            && document.querySelector('#git-error-dialog[open] #git-error-title')?.textContent === 'Could not verify Git operation'`);
+        assert.ok(await fixture.evaluate(`document.querySelector('#git-status').textContent.includes('Latest repository operation (Commit) failed')
+            && !document.querySelector('#git-error-message').textContent.includes('Unrelated commit failed')`),
+        'An unrelated terminal failure is repository status; it cannot resolve the fetch');
+        await fixture.evaluate(`document.querySelector('#git-error-close').click()`);
         fixture.executeError = new Error('Remote fetch timed out before it could be confirmed.');
         await fixture.evaluate(`document.querySelector('#git-fetch-remotes').click()`);
         await fixture.until(`!document.querySelector('#git-progress-dialog[open]')

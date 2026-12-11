@@ -137,11 +137,13 @@ restoring the old dialog. A lost reply never causes a resend: a snapshot may
 show the requested repository state, but it does not identify the request
 without a matching operation ID.
 Changes owns its commit draft and inline indicators.
-The panel does not show an inline operation status message. History actions
-show a shared, non-dismissible progress dialog after confirmation, through the
-matching repository operation's terminal state (or until the archive request
-returns). Failures close progress and open the dismissible Git error dialog.
-Changes actions retain their own progress indicators.
+History and Fetch Remotes show a shared, non-dismissible progress dialog after
+dispatch. It closes when the matching operation settles, or as unverifiable
+when the snapshot does not match and operation polling cannot continue.
+Archive progress lasts until its request returns. A matching repository
+failure opens the dismissible Git error dialog only in the view that received
+the operation ID. Snapshot-only failures appear in the existing repository
+status, not as request outcomes. Changes retains its own progress indicators.
 Files and preview retain their own generation checks for independent reads.
 Shared status predicates describe Git semantics in both the renderer and
 repository control; they do not replace server input validation.
