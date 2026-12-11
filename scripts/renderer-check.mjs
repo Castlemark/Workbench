@@ -5918,11 +5918,19 @@ async function checkWayfinderParallel(contents) {
         const pending = document.querySelector('#chat-pending-reveal');
         const wasHidden = intent.hidden;
         const subagentsWereHidden = subagents.hidden;
+        const intentParent = intent.parentNode;
+        const intentNext = intent.nextSibling;
         const finishWasOpen = finish.getAttribute('data-open');
         const pendingWasOpen = pending.getAttribute('data-open');
         dialog.style.height = '800px';
         intent.hidden = false;
         const intentBackground = getComputedStyle(intent).backgroundColor;
+        const delegatedSummary = subagents.querySelector('summary');
+        subagents.hidden = false;
+        document.querySelector('#chat-delegated-count').before(intent);
+        const delegatedBackground = getComputedStyle(delegatedSummary).backgroundColor;
+        intentParent.insertBefore(intent, intentNext);
+        subagents.hidden = subagentsWereHidden;
         const graph = rect('#chat-tickets .ticket-graph-frame');
         const radius = selector => parseFloat(getComputedStyle(document.querySelector(selector)).borderTopLeftRadius);
         const top = graph.bottom - rect('#chat-log').top;
@@ -5947,11 +5955,13 @@ async function checkWayfinderParallel(contents) {
         intent.hidden = wasHidden;
         subagents.hidden = subagentsWereHidden;
         dialog.style.removeProperty('height');
-        return { top, activity, bottom, request, coversGraphCorner, coversFinishCorner, coversRequestCorner, intentBackground };
+        return { top, activity, bottom, request, coversGraphCorner, coversFinishCorner, coversRequestCorner,
+            intentBackground, delegatedBackground };
     })()`);
     assert.ok(transcriptEdges.coversGraphCorner, `The transcript reaches behind the graph corner: ${transcriptEdges.top}px`);
     assert.ok(transcriptEdges.activity > 0, 'The transcript extends behind the visible activity row');
     assert.equal(transcriptEdges.intentBackground, 'rgba(0, 0, 0, 0)', 'Analyzing does not cover the transcript with a background');
+    assert.equal(transcriptEdges.delegatedBackground, 'rgba(0, 0, 0, 0)', 'Analyzing stays transparent inside the delegated tasks summary');
     assert.ok(transcriptEdges.coversFinishCorner, `The transcript reaches behind the finish panel corner: ${transcriptEdges.bottom}px`);
     assert.ok(transcriptEdges.coversRequestCorner, `The transcript reaches behind the pending requests panel corner: ${transcriptEdges.request}px`);
     const coveredTail = await contents.executeJavaScript(`(async () => {

@@ -371,7 +371,6 @@ dialog.completion-dialog:has(.completion-progress:not([hidden])) { height: min(5
 }
 .chat-activity:not(:has(.chat-intent:not([hidden]), .chat-subagents:not([hidden]))) { display: none; }
 .chat-activity :is(.chat-intent, .chat-subagents > summary) { width: fit-content; max-width: 100%; }
-.chat-activity .chat-subagents > summary { background: var(--popover-surface); }
 .chat-activity .chat-subagents > :is(summary, ul) { pointer-events: auto; }
 .chat-subagents > summary { display: flex; align-items: center; gap: 8px; width: fit-content; max-width: 100%; list-style: none; }
 #chat-dialog:has(> .chat-tickets[open]:not([hidden]), > #chat-wayfinder-recovery[open]:not([hidden])) { overflow-y: auto; }

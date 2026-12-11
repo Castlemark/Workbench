@@ -956,8 +956,9 @@ reader's anchor separately.
   Questions and permission prompts share the pending-request panel.
   In a crowded chat, attached panels scroll internally before taking the
   transcript's remaining space, including during their reveal animations.
-  Analyzing floats above the transcript without a background. Delegated tasks
-  also float above the transcript; trailing scroll
+  Analyzing floats above the transcript without a background, including when
+  it shares the transparent delegated-task summary. The expanded task list
+  keeps its own background; trailing scroll
   space keeps the latest message reachable when the delegated list is open.
   The transcript has no fade.
   Ticket links preview their source document. The status can preview a matching
