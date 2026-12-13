@@ -31,9 +31,10 @@ npm run test:renderer
 ```
 
 The Node suite covers the store, HTTP interface, agent hub, and project list.
-The Electron suite runs independent journeys with fresh processes and stubbed
-Copilot sessions. Desktop updates and computer-use acquisition checks live
-in [renderer-release-journeys.mjs](scripts/renderer-release-journeys.mjs)
+The Electron suite runs each journey with a fresh process, a temporary
+Chromium profile, and stubbed Copilot sessions. The runner removes the profile
+after each journey, including on failure. Desktop updates and computer-use
+acquisition checks live in [renderer-release-journeys.mjs](scripts/renderer-release-journeys.mjs)
 and use the same dashboard harness as the other journeys.
 Run one journey with `npm run test:renderer -- chat`, for example.
 On failure, the runner prints the journey's replay command. Electron also
@@ -80,17 +81,19 @@ changes manually unless a specific user-visible regression warrants a test.
 See [UI motion](architecture.md#ui-motion) for what belongs in a dedicated
 motion test.
 
-For chat transition profiling, set `WORKBENCH_CHAT_STREAM_PROBE=transitions`
-and run `npm run test:renderer -- chat`. The fixture reports frame gaps and
+The default renderer suite (including Windows CI) runs two dedicated Chat
+regressions. Replay them with
+`npm run test:renderer -- chat-transitions chat-summary-layout`.
+The transition fixture reports frame gaps and
 style/layout work separately for file-edit summary bursts, question
 open/close, and keyboard toggling of grouped tool summaries, in both full
 and reduced motion. It checks that a tool burst doesn't restyle most of the
 transcript, that summary toggles don't repeatedly lay it out, and that adding
-output to an open group doesn't replay its reveal. Set
-`WORKBENCH_CHAT_STREAM_PROBE=summary-layout` with the same command to check
-mixed-summary badge and preview geometry in narrow desktop and side-tab views.
-Set `WORKBENCH_CHAT_STREAM_PROBE=1` with the same command to measure streaming
-frame gaps and layout work in a long transcript, check that a Markdown append
+output to an open group doesn't replay its reveal. Frame gaps are diagnostic,
+not pass/fail thresholds. The summary layout journey checks mixed-summary
+badge and preview geometry in narrow desktop and side-tab views.
+Set `WORKBENCH_CHAT_STREAM_PROBE=1` and run `npm run test:renderer -- chat` to
+measure streaming frame gaps and layout work in a long transcript, check that a Markdown append
 doesn't restyle the entire transcript, and verify bottom pinning and scroll-up
 behavior.
 

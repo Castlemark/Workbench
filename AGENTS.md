@@ -21,6 +21,10 @@ reuse an existing animation or add one when motion clarifies a state change.
 For chevrons, inspect similar controls first and follow the
 [pattern for that interaction](architecture.md#chevrons).
 
+**Renderer traces:** When diagnosing renderer jank or analyzing a Chromium
+DevTools capture, follow the [local trace analysis instructions](docs/performance-audit.md#guardrails-and-references)
+and keep raw captures local.
+
 ## Runtime parity
 
 When adding or changing features, follow [runtime parity](architecture.md#runtime-parity).

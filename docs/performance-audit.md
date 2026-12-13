@@ -331,6 +331,20 @@ Remove-Item Env:\WORKBENCH_CHAT_STREAM_PROBE
 
 ## Guardrails and references
 
+Analyze a local Chromium DevTools export without sharing the trace:
+
+```sh
+node scripts/analyze-renderer-trace.mjs path-to-capture.json.gz
+```
+
+Use the original, one-event-per-line DevTools export (`.json` or `.json.gz`).
+The command prints numeric aggregates per renderer main thread, not raw
+event payloads. Layout and restyle totals count overlapping intervals once;
+task and callback durations can include that same work and are not additive.
+For each frame and interaction ID, the report takes the largest recorded
+input-to-presentation duration and the longest single event-processing span
+independently. These are not a breakdown that sums to the presentation time.
+
 - Measure a visible, foreground renderer for frame delivery; record p50/p95
   interaction timings, longest gaps, style/layout/paint, idle CPU normalized
   to one core, and heap/RSS after repeated open-close cycles. Separate renderer,
