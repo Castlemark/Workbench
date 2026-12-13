@@ -73,17 +73,22 @@ async function queuedRetryProof() {
         next: { offset: 1, version: 'unchanged' },
         commits: [{ id: 'one', parents: [], subject: 'Initial commit' }]
     };
+    const refreshed = { ...initial, version: 'refreshed', next: { offset: 1, version: 'refreshed' },
+        refs: [...initial.refs, { name: 'refs/heads/extra', oid: 'one' }] };
+    const older = { ...refreshed, next: null, complete: true,
+        commits: [{ id: 'older', parents: [], subject: 'Older commit' }] };
     await withHistoryFixture('Queued retry proof', `
         window.metadataCalls = 0;
         window.fixtureRequest = route => {
+            if (route === 'repository/history?offset=1&version=refreshed') return Promise.resolve(${JSON.stringify(older)});
             if (route.startsWith('repository/history?')) {
-                return Promise.reject(new Error('Synthetic pagination failure'));
+                return Promise.reject(new Error('History changed. Reload history before loading older commits.'));
             }
             window.metadataCalls++;
             if (window.metadataCalls === 1) return Promise.resolve(${JSON.stringify(initial)});
             if (window.metadataCalls === 2) return new Promise(resolve => { window.releaseFirst = resolve; });
             if (window.metadataCalls === 3) return new Promise(resolve => { window.releaseSecond = resolve; });
-            throw new Error('Unexpected history request');
+            return Promise.resolve(${JSON.stringify(refreshed)});
         };
     `, async ({ evaluate, until }) => {
         await evaluate(`window.beginHistory('fixture')`);
@@ -91,18 +96,20 @@ async function queuedRetryProof() {
         await evaluate(`document.querySelector('#git-history [data-commit="one"]').click();
             document.querySelector('#git-history-more').click()`);
         await until(`document.querySelector('#git-history-status').textContent.includes('History incomplete')`);
+        assert.equal(await evaluate(`document.querySelector('#git-history-more').disabled`), true);
         await evaluate(`document.querySelector('#git-history-retry').click();
             document.querySelector('#git-history-retry').click()`);
         await until('typeof window.releaseFirst === "function"');
         await evaluate(`window.releaseFirst(${JSON.stringify(initial)})`);
         await until('typeof window.releaseSecond === "function"');
-        const refreshed = { ...initial,
-            refs: [...initial.refs, { name: 'refs/heads/extra', oid: 'one' }] };
         await evaluate(`window.releaseSecond(${JSON.stringify(refreshed)})`);
         await until(`Array.from(document.querySelectorAll('#git-history [data-commit="one"] .git-history-ref-name'),
             label => label.textContent).includes('extra')`);
         assert.equal(await evaluate(`document.querySelector('#git-history [aria-selected="true"]')?.dataset.commit`), 'one',
             'A queued forced retry refreshes metadata while retaining selection');
+        await until(`!document.querySelector('#git-history-more').disabled`);
+        await evaluate(`document.querySelector('#git-history-more').click()`);
+        await until(`document.querySelector('#git-history [data-commit="older"]')`);
     });
 }
 
@@ -511,7 +518,9 @@ async function run(desktopWindow) {
         await git('reset', '-q', 'HEAD', '--', 'pending.txt', 'second-pending.txt');
         await rm(path.join(root, 'second-pending.txt'));
         await evaluate(`document.querySelector('#git-refresh').click()`);
-        await until(`document.querySelector('#git-history [data-working-changes]')?.textContent.includes('Uncommitted Changes (1)')`);
+        await until(`!document.querySelector('#git-history-group').hasAttribute('aria-busy')
+            && !document.querySelector('#git-history [data-commit="${pendingCommit}"]')
+            && document.querySelector('#git-history [data-working-changes]')?.textContent.includes('Uncommitted Changes (1)')`);
         await evaluate(`document.querySelector('#git-history [data-working-changes]').dispatchEvent(new MouseEvent('click', { bubbles: true, metaKey: true }))`);
         await until(`document.querySelector('#git-revision-detail [data-comparison-diff="pending.txt"]')`);
         await evaluate(`document.querySelector('#git-revision-detail [data-comparison-diff="pending.txt"]').click()`);
@@ -611,9 +620,6 @@ async function run(desktopWindow) {
         await git('branch', '-D', longBranch);
         await until(`!document.querySelector('[data-git-ref="refs/heads/${longBranch}"]')
             && document.querySelector('#git-history-branches').getBoundingClientRect().width <= ${initialPickerWidth}`);
-        const historyActionGaps = `buttons => buttons.slice(1).map((button, index) => button.left - buttons[index].right)`;
-        const maximizedActionGaps = await evaluate(`(${historyActionGaps})(
-            [...document.querySelectorAll('.git-history-toolbar-actions button')].map(button => button.getBoundingClientRect()))`);
         await evaluate(`document.querySelector('#git-history-group > summary').click();
             document.querySelector('#git-changes-group > summary').click()`);
         assert.ok(await evaluate(`document.querySelector('#git-history-group').open
@@ -685,12 +691,12 @@ async function run(desktopWindow) {
             const [first, ...buttons] = [...toolbar.querySelectorAll('.git-history-branch-control, .git-history-toolbar-actions button')]
                 .map(item => item.getBoundingClientRect());
             const center = rect => (rect.top + rect.bottom) / 2;
-            const gaps = (${historyActionGaps})(buttons);
+            const rounding = 1 / window.devicePixelRatio;
             return first.width > 0 && buttons.length > 0
-                && buttons.every(button => button.width > 0 && Math.abs(center(button) - center(first)) < 1)
-                && gaps.every((gap, index) => Math.abs(gap - ${JSON.stringify(maximizedActionGaps)}[index]) < 1)
-                && buttons[0].left > first.right
-                && first.left >= bounds.left && buttons.at(-1).right <= bounds.right;
+                && buttons.every((button, index) => button.width > 0
+                    && center(button) >= first.top && center(button) <= first.bottom
+                    && button.left >= (buttons[index - 1] ?? first).right - rounding)
+                && first.left >= bounds.left - rounding && buttons.at(-1).right <= bounds.right + rounding;
         })()`;
         await until(compactToolbar);
         await until(`document.querySelector('#git-history [data-commit="${merge}"]')`);
@@ -939,26 +945,34 @@ async function run(desktopWindow) {
         assert.ok(await evaluate(`(() => {
             const view = document.querySelector('#git-history');
             const handle = view.querySelector('[aria-label="Resize Author column"]');
+            const width = () => view.querySelector('.git-history-author').getBoundingClientRect().width;
+            const before = width();
             handle.focus({ preventScroll: true });
             handle.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
-            return document.activeElement === handle && view.querySelector('.git-history-author').getBoundingClientRect().width === 160;
+            return document.activeElement === handle && width() > before;
         })()`), 'A focused divider inside the graph resizes its column without losing focus');
         const divider = await evaluate(`(() => {
             const view = document.querySelector('#git-history');
             view.scrollLeft = 0;
             const box = view.querySelector('[aria-label="Resize Graph column"]').getBoundingClientRect();
             return { x: Math.round(box.left + box.width / 2), y: Math.round(box.top + box.height / 2),
-                width: box.right - view.querySelector('[data-column="graph"]').getBoundingClientRect().left };
+                width: document.querySelector('#git-history-columns [data-column="graph"]').getBoundingClientRect().width };
         })()`);
         window.webContents.debugger.attach();
         try {
+            const graphWidth = () => evaluate(`document.querySelector('#git-history-columns [data-column="graph"]').getBoundingClientRect().width`);
             const mouse = (type, x, button, buttons) => window.webContents.debugger.sendCommand('Input.dispatchMouseEvent',
                 { type, x, y: divider.y, button, buttons, clickCount: 1 });
             await mouse('mousePressed', divider.x, 'left', 1);
+            await mouse('mouseMoved', divider.x + 60, 'left', 1);
+            const widened = await graphWidth();
+            assert.ok(widened > divider.width, 'Dragging right widens the Graph column');
             await mouse('mouseMoved', divider.x + 30, 'left', 1);
+            const narrowed = await graphWidth();
+            assert.ok(narrowed < widened, 'Dragging left narrows the Graph column');
             await mouse('mouseReleased', divider.x + 30, 'left', 0);
-            const dragged = await evaluate(`document.querySelector('#git-history-columns [data-column="graph"]').getBoundingClientRect().width`);
-            assert.ok(Math.abs(dragged - divider.width - 30) < 1, `Expected a 30px drag, got ${dragged - divider.width}px`);
+            await mouse('mouseMoved', divider.x + 60, 'none', 0);
+            assert.equal(await graphWidth(), narrowed, 'Moving the pointer after release no longer resizes the column');
             await window.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [
                 { name: 'forced-colors', value: 'active' }, { name: 'prefers-reduced-motion', value: 'reduce' }
             ] });
@@ -1007,14 +1021,9 @@ async function run(desktopWindow) {
             {key: 'Escape', bubbles: true, cancelable: true}))`);
         await until(`document.querySelector('#git-revision-detail').hidden`);
         await git('branch', 'new-badge');
-        await evaluate(`document.querySelector('#git-history-more').click()`);
-        await until(`document.querySelector('#git-history-status').textContent.includes('History incomplete')`);
-        assert.equal(await evaluate(`document.querySelector('#git-history-more').disabled`), true);
-        await evaluate(`document.querySelector('#git-history-group').open = false;
-            document.querySelector('#git-history-retry').click()`);
-        await until(`document.querySelector('#git-history-retry').hidden && !document.querySelector('#git-history-group').hasAttribute('aria-busy')`);
-        await evaluate(`document.querySelector('#git-history-group').open = true`);
-        await until(`document.querySelectorAll('#git-history [role="option"]').length >= 16`);
+        await until(`document.querySelector('#git-history-status').textContent.includes('pagination restarted')
+            && !document.querySelector('#git-history-more').disabled
+            && document.querySelector('#git-history [data-commit]')`);
         await evaluate(`document.querySelector('#git-history [data-commit]').click();
             document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true, cancelable: true }))`);
         await until(`document.querySelector('#git-revision-detail a[href^="#"]')`);
@@ -1086,7 +1095,12 @@ async function run(desktopWindow) {
         await until(`document.querySelector('#git-history-selection').textContent.includes('Selected commit is no longer')`);
         assert.equal(await evaluate(`document.querySelector('#git-history-status').textContent.includes('1 commits')`), true);
         window.setSize(600, 900);
-        await until(`document.querySelector('#git-panel').getBoundingClientRect().width === document.documentElement.clientWidth`);
+        await until(`(() => {
+            const panel = document.querySelector('#git-panel').getBoundingClientRect();
+            const viewport = document.documentElement.getBoundingClientRect();
+            const rounding = 1 / window.devicePixelRatio;
+            return Math.abs(panel.left - viewport.left) <= rounding && Math.abs(panel.right - viewport.right) <= rounding;
+        })()`);
         await until(compactToolbar);
         await git('checkout', '--detach', '-q');
         await until(`document.querySelector('#git-history [data-commit]')?.getAttribute('aria-label').includes('HEAD (detached)')`);

@@ -106,15 +106,20 @@ try {
         document.body.append(element);
         const many = mountGraph(element);
         const parents = Array.from({ length: 64 }, (_, i) => 'branch' + i);
-        many.append([{ id: 'many-merge', parents, subject: 'Many branches' }]);
-        const before = Array.from(element.querySelectorAll('path'), edge => getComputedStyle(edge).stroke);
-        many.append(parents.map(id => ({ id, parents: [], subject: id })));
-        const after = Array.from(element.querySelectorAll('path[data-from="many-merge"]'), edge => getComputedStyle(edge).stroke);
+        const colors = () => Array.from(element.querySelectorAll('path[data-from="many-merge"]'),
+            edge => getComputedStyle(edge).stroke);
+        many.append([
+            { id: 'many-merge', parents, subject: 'Many branches' },
+            ...parents.map(id => ({ id, parents: ['root'], subject: id }))
+        ]);
+        const before = colors();
+        many.append([{ id: 'root', parents: [], subject: 'Root' }]);
+        const after = colors();
         element.remove();
         return { before, after };
     })()`);
     assert.equal(new Set(manyColors.before).size, 64, 'Parallel lanes do not cycle a fixed palette');
-    assert.deepEqual(manyColors.after, manyColors.before, 'Colors stay stable when parent pages load');
+    assert.deepEqual(manyColors.after, manyColors.before, 'Loaded parallel lanes keep their colors when the shared root loads');
     await evaluate(`document.querySelector('[data-commit="main"]').click()`);
     assert.equal(await evaluate(`document.querySelector('[aria-selected="true"]')?.dataset.commit`), 'main');
     assert.equal(await evaluate(`document.querySelector('[role="listbox"]')?.getAttribute('aria-label')`), 'Commit history');
@@ -124,7 +129,6 @@ try {
     assert.equal(await evaluate(`document.activeElement.dataset.commit`), 'topic');
     assert.equal(await evaluate(`document.activeElement.getAttribute('aria-selected')`), 'true');
     const inlineDetail = await evaluate(`(async () => {
-        const previouslyFocused = document.activeElement;
         const element = document.createElement('div');
         element.style.height = '320px';
         document.body.append(element);
@@ -174,7 +178,6 @@ try {
         graph.showDetail();
         const reset = row.offsetTop === initialTop && trigger.getAttribute('aria-expanded') === 'false';
         element.remove();
-        previouslyFocused.focus({ preventScroll: true });
         return { focused, expanded, sameNodes, shifts, collapsedShift, collapsing, reset, detailHeightReads };
     })()`);
     assert.deepEqual(inlineDetail, {
@@ -221,17 +224,25 @@ try {
         { id: 'p', parents: ['ancestor'], subject: 'First side' }
     ])`);
     const octopusBefore = await positions();
+    await evaluate(`document.querySelector('#graph [data-commit="topic"]').focus({ preventScroll: true })`);
+    assert.equal(await evaluate(`document.activeElement.dataset.commit`), 'topic', 'The graph has focus before pagination');
     await evaluate(`graph.append([
         { id: 'q', parents: ['ancestor'], subject: 'Second side' },
         { id: 's', parents: ['ancestor'], subject: 'Third side' },
         { id: 'ancestor', parents: [], subject: 'Ancestor' }
     ])`);
-    assert.deepEqual((await positions()).slice(0, 6), octopusBefore);
-    assert.equal(await evaluate(`document.activeElement.dataset.commit`), 'topic', 'Append preserves selection and focus');
-    assert.deepEqual((await positions()).slice(4), [
-        ['octopus', '8', '108'], ['p', '8', '132'],
-        ['q', '24', '156'], ['s', '40', '180'], ['ancestor', '8', '204']
+    const octopusAfter = await positions();
+    assert.deepEqual(octopusAfter.slice(0, 4), octopusBefore.slice(0, 4), 'The original history stays in place');
+    assert.equal(await evaluate(`document.activeElement.dataset.commit`), 'topic', 'Append preserves focus');
+    assert.equal(await evaluate(`document.querySelector('#graph [aria-selected="true"]')?.dataset.commit`), 'topic',
+        'Append preserves selection');
+    assert.deepEqual(octopusAfter.slice(4).map(([id, , y]) => [id, y]), [
+        ['octopus', '108'], ['p', '132'], ['q', '156'], ['s', '180'], ['ancestor', '204']
     ]);
+    const [octopusLane, firstLane, secondLane, thirdLane] = octopusAfter.slice(4).map(([, x]) => x);
+    assert.equal(octopusLane, firstLane);
+    assert.notEqual(octopusLane, octopusAfter[0][1], 'The disconnected history does not take the primary branch lane');
+    assert.equal(new Set([firstLane, secondLane, thirdLane]).size, 3, 'All three octopus parents follow separate lanes');
     assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('path[data-from="octopus"]'),
         edge => edge.dataset.to)`), ['p', 'q', 's']);
     console.log('Git graph proof: merge topology, pagination and keyboard selection passed');

@@ -12,7 +12,9 @@ for (const name of journeys) {
 for (const name of journeys) {
     const script = ['wayfinder-research', 'wayfinder-finish', 'git-graph', 'git-panel', 'git-history'].includes(name)
         ? `./renderer-${name}.mjs` : './renderer-check.mjs';
-    const result = spawnSync(electron, [fileURLToPath(new URL(script, import.meta.url)), name], { stdio: 'inherit' });
+    const result = spawnSync(electron, [
+        fileURLToPath(new URL(script, import.meta.url)), name, '--force-device-scale-factor=1'
+    ], { stdio: 'inherit' });
     if (result.error) throw result.error;
     if (result.status !== 0) process.exitCode = result.status ?? 1;
 }

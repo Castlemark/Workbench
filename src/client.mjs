@@ -1039,6 +1039,7 @@ async function loadRoadmapItems() {
     } catch {
         response = null;
     }
+    // Closing is checked here; reopening already starts a new request synchronously.
     if (requestId !== roadmapRequestId || !$('#new-work-dialog').open) return;
     const items = response ? response.items : [];
     roadmap = response ? { status: 'ready', restriction: response.restriction } : { status: 'unavailable', restriction: null };
@@ -1068,7 +1069,6 @@ function openNewWork() {
 
 $('#new-work-button').onclick = openNewWork;
 $('#new-work-close').onclick = () => { $('#new-work-dialog').close(); };
-$('#new-work-dialog').addEventListener('close', () => { roadmapRequestId++; });
 $('#new-work-dialog').addEventListener('keydown', event => {
     if (event.key === 'Escape' && !event.defaultPrevented && !event.target.matches('select:open, select:open option')) {
         event.preventDefault();

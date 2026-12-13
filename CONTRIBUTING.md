@@ -8,6 +8,23 @@ Repository conventions for coding agents are in [AGENTS.md](AGENTS.md).
 
 ## Validate changes
 
+To reproduce a [CI verification job](.github/workflows/verify.yml), start
+from a clean checkout of the same commit, activate the exact Node version in
+[`.nvmrc`](.nvmrc) with your version manager, and run the matching command.
+On Windows, keep the checkout path short so tests have room for nested
+fixture paths.
+
+```sh
+npm run verify -- node
+npm run verify -- renderer
+```
+
+These are the commands GitHub Actions runs. Each prints the Node and Git
+versions, OS, and runner image (when available), then runs `npm ci` before
+its selected suite. The renderer runner uses one fixed display scale (100%);
+journeys can still exercise app zoom. For quick iteration with dependencies
+already installed, run either suite directly:
+
 ```sh
 npm test
 npm run test:renderer
@@ -19,6 +36,9 @@ Copilot sessions. Desktop updates and computer-use acquisition checks live
 in [renderer-release-journeys.mjs](scripts/renderer-release-journeys.mjs)
 and use the same dashboard harness as the other journeys.
 Run one journey with `npm run test:renderer -- chat`, for example.
+The standard Chat journey starts at an Electron content size of 728 × 678
+device-independent pixels on both local and hosted runs. It still exercises
+its scripted resizes and zoom changes without changing desktop resolution.
 Use `npm run test:renderer -- dashboard roadmap` for desktop dashboard
 checks and the roadmap picker in both desktop and side-tab modes.
 Use `npm run test:renderer -- links` for link behavior in both desktop and
@@ -27,8 +47,11 @@ a temporary local page in the system default browser and verifies it arrives.
 Both suites use fixtures instead of real agent requests. On Windows, the two
 file symlink cases report a skip if the OS denies symlink creation. Use
 Developer Mode or an elevated test shell if permitted. The
-[pull request check](.github/workflows/verify.yml) runs Node tests on Windows
-and Linux, requires file symlinks on Linux, and runs Electron on Windows.
+pull request check runs Node tests on Windows and Linux and runs Electron on
+Windows. The shared Node verification command requires file symlinks on Linux.
+The standard verification jobs have a 15-minute timeout, including during
+release runs. The Windows and Linux Node jobs finish independently so one
+platform's failure doesn't hide the other's result.
 
 The bundled TypeScript language adapter uses the JavaScript language-service
 API. Dependabot holds TypeScript 7 and later because their default export no
