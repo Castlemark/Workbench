@@ -42,7 +42,7 @@ let fixtureBranch;
 let projectWorkflows = [];
 let roadmapItems = [];
 let roadmapRestriction = null;
-const roadmapRestrictionReads = [];
+let roadmapItemsGate;
 let createWorkCalls = 0;
 let rejectRoadmapCreation = false;
 let rejectRoadmapDashboardRevision = false;
@@ -148,9 +148,11 @@ const board = {
         await dashboardRefreshGate?.promise;
         return getState();
     },
-    async getRoadmapItems() { return roadmapItems; },
+    async getRoadmapItems() {
+        if (roadmapItemsGate) await roadmapItemsGate.promise;
+        return roadmapItems;
+    },
     async roadmapCreationRestriction() {
-        roadmapRestrictionReads.push(Boolean(roadmapRestriction));
         return roadmapRestriction;
     },
     listProjectFiles: async () => ['docs/notes.txt'],
@@ -1937,6 +1939,22 @@ async function checkRoadmapPicker(contents) {
     })()`);
     await until(`document.querySelector('#new-work-dialog').matches(':modal')
         && document.querySelectorAll('#roadmap-items .roadmap-item').length === 2`);
+    const reopened = Promise.withResolvers();
+    roadmapItemsGate = reopened;
+    try {
+        await contents.executeJavaScript(`new Promise(resolve => {
+            const dialog = document.querySelector('#new-work-dialog');
+            dialog.addEventListener('close', () => resolve(), { once: true });
+            document.querySelector('#new-work-close').click();
+            document.querySelector('#new-work-button').click();
+        })`);
+    } finally {
+        reopened.resolve();
+        roadmapItemsGate = undefined;
+    }
+    await until(`document.querySelector('#new-work-dialog').matches(':modal')
+        && document.querySelector('#roadmap-status').textContent.includes('detached')
+        && document.querySelectorAll('#roadmap-items .roadmap-item').length === 2`);
     await checkRoadmapFold(contents);
     await checkRoadmapScrollFades(contents);
     const previewPanel = `document.querySelector('.roadmap-preview-panel')`;
@@ -2087,21 +2105,8 @@ async function checkRoadmapPicker(contents) {
         'Previewing the selected item again does not overwrite the edited draft');
 
     roadmapRestriction = 'Cannot create from the roadmap on a detached or unnamed Git branch. Create the work item manually.';
-    roadmapRestrictionReads.length = 0;
     await contents.executeJavaScript(`document.querySelector('#roadmap-refresh').click()`);
-    try {
-        await until(`document.querySelector('#roadmap-status').textContent.includes('detached')`, 400);
-    } catch (error) {
-        const status = await contents.executeJavaScript(`(() => {
-            const status = document.querySelector('#roadmap-status');
-            const refresh = document.querySelector('#roadmap-refresh');
-            return { status: status.textContent, hidden: status.hidden, refreshDisabled: refresh.disabled,
-                itemCount: document.querySelectorAll('#roadmap-items .roadmap-item').length,
-                submitDisabled: document.querySelector('#create-submit').disabled };
-        })()`);
-        console.error('[DEBUG-roadmap-detached]', JSON.stringify({ restrictionReads: roadmapRestrictionReads, ...status }));
-        throw error;
-    }
+    await until(`document.querySelector('#roadmap-status').textContent.includes('detached')`, 400);
     assert.ok(await contents.executeJavaScript(`document.querySelector('#create-submit').disabled
         && !document.querySelector('#roadmap-clear').hidden`),
     'A previously selected item cannot be submitted after the branch becomes unavailable');
