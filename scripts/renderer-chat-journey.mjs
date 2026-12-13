@@ -5,7 +5,7 @@ import { arrowEndLengths, inputControls, motionProfile, sampleMotion } from './r
 export async function checkChat(contents, fixture) {
     const { until, window, chatFixture, chatCatalog, firstHistoryPage, historyRequests, chatSnapshot } = fixture;
     const mode = process.env.WORKBENCH_CHAT_STREAM_PROBE;
-    if (mode === '1' || mode === 'permission' || mode === 'idle' || mode === 'scroll' || mode === 'transitions') {
+    if (['1', 'permission', 'idle', 'scroll', 'transitions', 'summary-layout'].includes(mode)) {
         chatFixture.attached = true;
         chatFixture.sessionStatus = 'busy';
         chatCatalog.resolve();
@@ -24,6 +24,7 @@ export async function checkChat(contents, fixture) {
         await until(`document.querySelector('#chat-log .assistant') && !document.querySelector('#chat-send').disabled`);
         await until(`getComputedStyle(document.querySelector('#chat-dialog')).transform === 'none'`);
         const emit = (type, data, timestamp = new Date().toISOString()) => chatFixture.publish({ type, data, timestamp });
+        if (mode === 'summary-layout') return checkSummaryLayout(contents, { emit, until, window });
         if (mode === 'permission') return checkPermissionFitting(contents, { emit, until, resize: (...size) => window.setContentSize(...size) });
         if (mode === 'idle') return profileIdleChat(contents, { emit, until });
         if (mode === 'transitions') return profileChatTransitions(contents, { emit, until });
@@ -82,9 +83,85 @@ export async function checkChat(contents, fixture) {
     return checkChatTranscript(contents, { open, transcript, chatPopupGaps, pointer, clickAt, escape }, fixture);
 }
 
+async function checkSummaryLayout(contents, { emit, until, window }) {
+    window.setContentSize(420, 700);
+    emit('assistant.message', { messageId: 'narrow-summary', content: 'Narrow summary fixture' });
+    for (const toolName of ['rg', 'view', 'ls']) {
+        emit('tool.execution_start', { toolCallId: `narrow-${toolName}`, toolName, title: toolName, summary: 'long-preview-'.repeat(20) });
+        emit('tool.execution_complete', { toolCallId: `narrow-${toolName}`, success: true, result: toolName });
+    }
+    const summary = `document.querySelector('#chat-log .chat-summary-stack:last-of-type .chat-mixed-lookups > summary')`;
+    await until(`${summary}?.querySelectorAll('.chat-lookup-segment').length === 3`);
+    const result = await contents.executeJavaScript(`(() => {
+        const summary = ${summary};
+        const title = summary.querySelector('.chat-tool-title');
+        const preview = summary.querySelector('.chat-tool-summary');
+        const titleBox = title.getBoundingClientRect();
+        const summaryBox = summary.getBoundingClientRect();
+        const fits = (inside, outside) => inside.left >= outside.left - 1 && inside.right <= outside.right + 1
+            && inside.top >= outside.top - 1 && inside.bottom <= outside.bottom + 1;
+        const runs = [...title.querySelectorAll('.chat-lookup-segment')].map(segment => {
+            const badge = segment.querySelector('.chat-group-count');
+            return [badge.textContent, fits(badge.getBoundingClientRect(), segment.getBoundingClientRect()),
+                fits(segment.getBoundingClientRect(), titleBox)];
+        });
+        return { desktop: document.querySelector('body > header').classList.contains('desktop-titlebar'),
+            viewport: innerWidth, runs, previewClipped: preview.scrollWidth > preview.clientWidth,
+            titleFits: fits(titleBox, summaryBox) };
+    })()`);
+    console.log('Narrow mixed summary:', JSON.stringify(result));
+    assert.ok(result.viewport <= 420 && result.previewClipped && result.titleFits);
+    assert.deepEqual(result.runs, Array.from({ length: 3 }, () => ['\u00d71', true, true]),
+        'All counts fit with their labels before the preview is truncated');
+}
+
 async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, pointer, clickAt, escape }, fixture) {
     const { until, window, chatFixture, projectFixture, event, rows, sent, responses, resumeAck, chatImageFixture,
         firstHistoryPage, olderHistoryPage, historyRequests, work, queue, stepStarts } = fixture;
+    const shellSummary = () => contents.executeJavaScript(`(() => {
+        const rows = [...document.querySelectorAll('#chat-log .chat-summary-stack > .chat-tool')];
+        return rows.flatMap(row => row.matches('.chat-group') ? [...row.lastElementChild.children] : [row])
+            .filter(row => ['Shell fixture command', 'Reading shell fixture output']
+                .includes(row.querySelector(':scope > summary .chat-tool-title')?.textContent)).map(row => [
+            row.querySelector(':scope > .chat-tool-body > .chat-tool-result').textContent,
+            [...(row.querySelector(':scope > .chat-tool-body > .chat-shell-reads')?.children ?? [])]
+                .map(read => read.querySelector('.chat-tool-result').textContent)
+        ]);
+    })()`);
+    const shellRows = [['shell-a', ['read-a1', 'read-a2', 'read-a3']], ['shell-b', ['read-b1']],
+        ['read-a4', []], ['read-b2', []], ['read-b3 failed', []]];
+    assert.deepEqual(await shellSummary(), shellRows, 'Direct shell links take precedence over same-type summary groups');
+    const groupedTitles = ['Shell fixture commands', 'Reading shell fixture output', 'Fetching web content'];
+    assert.deepEqual(await contents.executeJavaScript(`(() => {
+        const titles = ${JSON.stringify(groupedTitles)};
+        return [...document.querySelectorAll('#chat-log .chat-group > summary')]
+            .filter(summary => titles.includes(summary.querySelector('.chat-tool-title').textContent))
+            .map(summary => [summary.querySelector('.chat-tool-title').textContent,
+                summary.querySelector('.chat-group-count:not([hidden])')?.textContent]);
+    })()`), groupedTitles.map(title => [title, '\u00d72']),
+    'Adjacent matching actions use the same grouping rule across tool types');
+    const lookupSummary = () => contents.executeJavaScript(`(() => {
+        const group = document.querySelector('#chat-log .chat-mixed-lookups');
+        if (!group) return null;
+        const heading = row => row.querySelector(':scope > summary .chat-tool-title').textContent;
+        const items = [...group.lastElementChild.children].map(row => [heading(row), row.children[1].textContent]);
+        const badges = [...group.querySelectorAll(':scope > summary .chat-group-count:not([hidden])')].map(badge => badge.textContent);
+        return [heading(group), badges, items, group.nextElementSibling?.matches('.failed'),
+            group.nextElementSibling?.nextElementSibling?.children[1].textContent];
+    })()`);
+    const lookupRows = ['Search \u00d72 + View \u00d71', ['\u00d72', '\u00d71'], [
+        ['Searching files', 'lookup-search'], ['Viewing file', 'lookup-view'], ['Finding files', 'lookup-glob']
+    ], true, 'lookup-after'];
+    assert.deepEqual(await lookupSummary(), lookupRows, 'Mixed lookups retain transcript order and do not fold failures');
+    assert.ok(await contents.executeJavaScript(`(() => {
+        const rows = [...document.querySelectorAll('#chat-log .chat-tool')];
+        const read = rows.find(row => row.querySelector(':scope > .chat-tool-body > .chat-tool-result')?.textContent === 'late-shell-read');
+        const command = rows.find(row => row.querySelector(':scope > .chat-tool-body > .chat-tool-result')?.textContent === 'late-shell');
+        return !!read?.closest('.chat-pair-group') && command && !command.querySelector('.chat-shell-reads');
+    })()`), 'Late permission resolution takes precedence and removes an empty shell read list');
+    assert.equal(await contents.executeJavaScript(
+        `document.querySelector('#chat-log .chat-pair-group .chat-shell-reads .chat-tool-result')?.textContent`),
+    'read-permitted-shell', 'A shell read can group without removing the command’s permission pairing');
     await contents.executeJavaScript(`document.querySelector('#chat-log').scrollTop = document.querySelector('#chat-log').scrollHeight`);
     assert.ok(await contents.executeJavaScript(`['#chat-log', '#chat-pending-requests']
         .every(selector => getComputedStyle(document.querySelector(selector)).maskImage === 'none')`),
@@ -214,6 +291,8 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
     })()`);
     const dependentActions = {
         groups: [
+            { closed: true, count: null, heading: ['shell', 'Read shell output permission', '+', 'shell', 'Reading shell fixture output'],
+                tint: 'action', rows: [['Read shell output permission', null], ['Reading shell fixture output', 'Get-Location']] },
             { closed: true, count: null, heading: ['shell', 'Run shell command', '+', 'shell', 'Running command'],
                 tint: 'action', rows: [['Run shell command', 'npm test'], ['Running command', 'npm test']] },
             { closed: true, count: '\u00d72', heading: ['fileEdit', 'Edit files', '+', 'edit', 'Applying patch'],
@@ -230,6 +309,7 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
                 tint: 'request', rows: [['Read path', 'delta.md'], ['Reading file', 'delta.md']] }
         ],
         branches: [
+            ['Reading shell fixture output', true, true, true],
             ['Running command', true, true, true],
             ['Applying patch', true, true, true],
             ['Applying patch', true, true, true],
@@ -272,6 +352,8 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
     await contents.executeJavaScript(`document.querySelector('#chat-close').click()`);
     await open();
     assert.deepEqual(await transcript(), streamed);
+    assert.deepEqual(await shellSummary(), shellRows, 'Reopening preserves shell output grouping');
+    assert.deepEqual(await lookupSummary(), lookupRows, 'Reopening preserves mixed lookup summaries');
     console.log('Fixture chat timings (ms):', await contents.executeJavaScript(`({
         firstMessageBeforeCatalog: Math.round(performance.getEntriesByName('workbench.chat.authoritative.dom')[0].duration),
         reopenedTranscript: Math.round(performance.getEntriesByName('workbench.chat.authoritative.dom').at(-1).duration),
@@ -279,6 +361,17 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
         replayEvents: performance.getEntriesByName('workbench.chat.snapshot.replay').at(-1).detail.count
     })`));
     assert.deepEqual(await checkDependentActions(), dependentActions);
+    for (const next of [
+        event('tool.execution_start', { toolCallId: 'live-shell', toolName: 'powershell', title: 'Shell fixture command' }),
+        event('tool.execution_complete', { toolCallId: 'live-shell', success: true, shellCommand: true, result: 'live-shell' }),
+        event('tool.execution_start', { toolCallId: 'live-read', toolName: 'read_powershell',
+            title: 'Reading shell fixture output', shellCommandCallId: 'live-shell' }),
+        event('tool.execution_complete', { toolCallId: 'live-read', success: true, result: 'live-read' })
+    ]) chatFixture.publish(next);
+    await until(`[...document.querySelectorAll('#chat-log .chat-shell-reads .chat-tool-result')]
+        .some(result => result.textContent === 'live-read')`);
+    assert.deepEqual(await shellSummary(), [...shellRows, ['live-shell', ['live-read']]],
+        'Live tool batches group output with its originating command');
     const [chatX, chatY, logY, outsideY] = await contents.executeJavaScript(`(() => {
         document.body.style.minHeight = '200vh';
         window.scrollTo(0, 0);

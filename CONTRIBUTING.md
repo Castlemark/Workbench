@@ -85,7 +85,10 @@ and run `npm run test:renderer -- chat`. The fixture reports frame gaps and
 style/layout work separately for file-edit summary bursts, question
 open/close, and keyboard toggling of grouped tool summaries, in both full
 and reduced motion. It checks that a tool burst doesn't restyle most of the
-transcript and that summary toggles don't repeatedly lay it out.
+transcript, that summary toggles don't repeatedly lay it out, and that adding
+output to an open group doesn't replay its reveal. Set
+`WORKBENCH_CHAT_STREAM_PROBE=summary-layout` with the same command to check
+mixed-summary badge and preview geometry in narrow desktop and side-tab views.
 Set `WORKBENCH_CHAT_STREAM_PROBE=1` with the same command to measure streaming
 frame gaps and layout work in a long transcript, check that a Markdown append
 doesn't restyle the entire transcript, and verify bottom pinning and scroll-up

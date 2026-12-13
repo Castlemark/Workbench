@@ -474,22 +474,16 @@ details[open] > summary > .picker-section-chevron,
 @container workbench-motion style(--motion: full) {
     details > summary::before, .picker-section-chevron { transition: transform var(--fold-duration) var(--fold-easing); }
     .foldable-reveal { transition: grid-template-rows var(--fold-duration) var(--fold-easing); }
-    .chat-log details[open]:is(.chat-tool, .chat-reasoning) > :not(summary) {
-        --surface-hidden-transform: translateY(4px);
-        animation: surface-reveal var(--fold-duration) ease-out;
-    }
     @supports (interpolate-size: allow-keywords) and selector(details::details-content) {
         details:not([data-fold-layout])::details-content {
             display: flow-root;
             overflow: clip;
-        }
-        details:not([data-fold-layout], .chat-log :is(.chat-tool, .chat-reasoning))::details-content {
             block-size: 0;
             interpolate-size: allow-keywords;
             transition: block-size var(--fold-duration) var(--fold-easing),
                 content-visibility var(--fold-duration) allow-discrete;
         }
-        details[open]:not([data-fold-layout], .chat-log :is(.chat-tool, .chat-reasoning))::details-content { block-size: auto; }
+        details[open]:not([data-fold-layout])::details-content { block-size: auto; }
     }
 }
 label { display: block; color: var(--muted); font-size: 12px; margin: 16px 0 7px; }

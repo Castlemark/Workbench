@@ -296,9 +296,11 @@ artwork, so the continuous motion does not reflow the drawing on every frame.
 In chat, observe visibility only for running tool summaries and active
 subagents. Completed rows in the transcript have no motion to pause.
 Tool and reasoning disclosures inside transcripts take their final size
-immediately. Opening reuses the surface fade and slide for the contents;
-closing hides them immediately, and the chevron animates both ways. Animating
-the content's block size would lay out the long transcript on every frame.
+immediately. Opening reuses the surface fade and slide on one stable body,
+so adding output to an open disclosure doesn't replay the reveal. Closing
+hides the body immediately, and the chevron animates both ways. Live tool
+batches update the transcript without stack-height animation and coalesce
+bottom following per transcript.
 
 Run general renderer journeys with reduced motion by default and assert
 observable behavior: Git actions show and clear a busy state, closing a diff
@@ -925,9 +927,12 @@ reader's anchor separately.
 - Consecutive summary rows share a `.chat-summary-stack` with dividers. Within
   a stack, completed rows with the same tool kind, title, and outcome tone can
   group. The parent shows a count and a combined preview; each child still
-  opens independently. A child shows its preview instead of repeating the
-  icon and title, but keeps the title if it has no preview. Scroll-to-item
-  alignment leaves space for bubble tails within the transcript.
+  opens independently. Successful local lookups can also share a heading with
+  a count badge for each action type. Mixed groups keep each child's icon and
+  title; other groups omit the title when there is a preview. Matching
+  permission links take precedence over shell execution links, which take
+  precedence over adjacent grouping. Scroll-to-item alignment leaves space
+  for bubble tails within the transcript.
 - Pending requests share a full-width panel attached above the composer, outside
   the scrolling transcript. The panel slides open for the first request and
   closed after the last; paging or resolving an intermediate request does not

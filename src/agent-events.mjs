@@ -261,25 +261,37 @@ export function eventNormalizer(fusionRoutingIds, media) {
     const commands = new Map();
     const calls = new Map();
     const agentReads = new Map();
+    let commandOrder = 0;
+    const claimShell = (key, command) => {
+        if (key && (commands.get(key)?.order ?? -1) < command.order) commands.set(key, command);
+    };
     return event => {
         const normalized = normalizeEvent(event, fusionRoutingIds);
         const { type, data } = event;
+        const shellKey = shellId => typeof shellId === 'string' && shellId && shellId.length <= 240
+            ? JSON.stringify([event.agentId ?? data.parentToolCallId ?? '', shellId]) : null;
         if (type === 'tool.execution_start') {
             const { toolName, toolCallId, arguments: args } = data;
             if (toolName === 'powershell' && typeof args?.command === 'string') {
-                const command = clip(args.command.trimStart().split(/\r?\n/, 1)[0].trimEnd(), 240);
+                const summary = clip(args.command.trimStart().split(/\r?\n/, 1)[0].trimEnd(), 240);
+                const key = shellKey(args.shellId);
+                const command = { toolCallId, summary, key, order: commandOrder++ };
                 calls.set(toolCallId, command);
-                if (typeof args.shellId === 'string') commands.set(args.shellId, command);
+                claimShell(key, command);
             } else if (normalized && toolName === 'read_powershell') {
-                normalized.data.summary = commands.get(args?.shellId) ?? '';
+                const command = commands.get(shellKey(args?.shellId));
+                normalized.data.summary = command?.summary ?? '';
+                if (command) normalized.data.shellCommandCallId = command.toolCallId;
             } else if (!event.agentId && !data.parentToolCallId && toolName === 'read_agent'
                 && typeof args?.agent_id === 'string' && Number.isFinite(Date.parse(event.timestamp))) {
                 agentReads.set(toolCallId, { agentId: args.agent_id, requestedAt: event.timestamp });
             }
         } else if (type === 'tool.execution_complete') {
-            if (calls.has(data.toolCallId)) {
-                const shellId = data.result?.structuredContent?.shellId;
-                if (typeof shellId === 'string') commands.set(shellId, calls.get(data.toolCallId));
+            const command = calls.get(data.toolCallId);
+            if (command) {
+                const key = shellKey(data.result?.structuredContent?.shellId);
+                claimShell(key, command);
+                if (normalized && (key || command.key)) normalized.data.shellCommand = true;
                 calls.delete(data.toolCallId);
             }
             const read = !event.agentId && !data.parentToolCallId && agentReads.get(data.toolCallId);

@@ -318,6 +318,39 @@ rows.push(
     event('tool.execution_start', { toolCallId: 'search', toolName: 'powershell', title: 'Search files', summary: 'needle' }),
     event('tool.execution_complete', { toolCallId: 'search', success: true, result: 'One match' })
 );
+const shellStart = toolCallId => event('tool.execution_start',
+    { toolCallId, toolName: 'powershell', title: 'Shell fixture command', summary: 'Get-Location' });
+const shellRead = (toolCallId, shellCommandCallId) => event('tool.execution_start',
+    { toolCallId, shellCommandCallId, toolName: 'read_powershell', title: 'Reading shell fixture output', summary: 'Get-Location' });
+const toolDone = (toolCallId, data = {}) => event('tool.execution_complete',
+    { toolCallId, success: true, result: toolCallId, ...data });
+if (journey === 'chat') rows.push(
+    shellStart('shell-a'), toolDone('shell-a', { shellCommand: true }),
+    shellRead('read-a1', 'shell-a'), shellRead('read-a2', 'shell-a'), shellRead('read-a3', 'shell-a'),
+    toolDone('read-a3'), toolDone('read-a2'), toolDone('read-a1'),
+    shellStart('shell-b'), toolDone('shell-b', { shellCommand: true }),
+    shellRead('read-b1', 'shell-b'), toolDone('read-b1'),
+    shellRead('read-a4', 'shell-a'), toolDone('read-a4'),
+    shellRead('read-b2', 'shell-b'), toolDone('read-b2'),
+    shellRead('read-b3', 'shell-b'), toolDone('read-b3', { success: false, error: 'read-b3 failed' })
+);
+if (journey === 'chat') {
+    const lookup = (toolCallId, toolName, title) => event('tool.execution_start', { toolCallId, toolName, title, summary: toolCallId });
+    rows.push(
+        lookup('web-one', 'web_fetch', 'Fetching web content'), toolDone('web-one'),
+        lookup('web-two', 'web_fetch', 'Fetching web content'), toolDone('web-two'),
+        lookup('late-shell', 'powershell', 'Late permission command'), toolDone('late-shell', { shellCommand: true }),
+        shellRead('late-shell-read', 'late-shell'), toolDone('late-shell-read'),
+        event('permission.requested', { requestId: 'late-shell-access', toolCallId: 'late-shell-read',
+            kind: 'shell', title: 'Read shell output permission' }),
+        event('permission.completed', { requestId: 'late-shell-access', result: 'approve-once' }),
+        lookup('lookup-search', 'rg', 'Searching files'), lookup('lookup-view', 'view', 'Viewing file'),
+        toolDone('lookup-view'), toolDone('lookup-search'),
+        lookup('lookup-glob', 'glob', 'Finding files'), toolDone('lookup-glob'),
+        lookup('lookup-failed', 'view', 'Viewing file'), toolDone('lookup-failed', { success: false }),
+        lookup('lookup-after', 'view', 'Viewing file'), toolDone('lookup-after')
+    );
+}
 rows.push(event('assistant.message', {
     messageId: 'answer', content: '### Results\n\nFinished checking the files.\n\n> See [details](.scratch/fixture/issues/01-first.md) in `example.md` or [read the source](src/example.mjs#L103-L104).'
         + ' [Markdown heading](README.md#setup) [Website](https://example.com/fixture) [Tracker heading](.scratch/fixture/issues/heading.md#setup)'
@@ -346,7 +379,9 @@ rows.push(
     event('tool.execution_start', { toolCallId: 'shell', toolName: 'powershell', title: 'Running command', summary: 'npm test' }),
     event('permission.requested', { requestId: 'shell-access', toolCallId: 'shell', kind: 'shell', title: 'Run shell command', detail: 'npm test' }),
     event('permission.completed', { requestId: 'shell-access', result: 'approve-once' }),
-    event('tool.execution_complete', { toolCallId: 'shell', success: true, result: 'Tests passed' }),
+    event('tool.execution_complete', { toolCallId: 'shell', success: true, result: 'Tests passed',
+        ...(journey === 'chat' && { shellCommand: true }) }),
+    ...(journey === 'chat' ? [shellRead('read-permitted-shell', 'shell'), toolDone('read-permitted-shell')] : []),
     ...patchPair('patch', ['a.md', 'b.md']),
     ...patchPair('patch-other', ['c.md', 'd.md']),
     event('tool.execution_start', { toolCallId: 'read-first', toolName: 'view', title: 'Reading file', summary: 'first.md' }),
@@ -2989,7 +3024,8 @@ app.whenReady().then(async () => {
                 await rm(directory, { recursive: true, force: true });
             }
         }
-    } else if (['roadmap', 'update-notifications', 'freestyle', 'links', 'wayfinder-single', 'wayfinder-parallel'].includes(journey)) {
+    } else if (['roadmap', 'update-notifications', 'freestyle', 'links', 'wayfinder-single', 'wayfinder-parallel'].includes(journey)
+        || (journey === 'chat' && process.env.WORKBENCH_CHAT_STREAM_PROBE === 'summary-layout')) {
         app.on('window-all-closed', () => {});
         const surfaces = journey === 'roadmap' ? [true, false] : [false, true];
         const initialWork = structuredClone(work);

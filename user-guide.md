@@ -627,8 +627,16 @@ file reads and edits, shell commands, URLs, MCP tools, and memory; failed
 summaries retain a red X.
 Plain tool and permission output and skill request previews wrap long lines;
 diffs keep horizontal scrolling to preserve code alignment. A PowerShell output
-read previews the first line of the associated command, when known. A grouped row
-without preview text shows its tool title. Only consecutive matching finished
+read previews the first line of the associated command, when known.
+Consecutive successful reads from the same PowerShell execution appear
+inside the command's expanded summary. Other reads can still fold with
+adjacent reads of the same type and outcome without implying a shared
+command. Failed reads never fold into successful command summaries. A grouped
+row without preview text shows its tool title. Consecutive successful local
+searches, listings, and file views can share a summary such as
+**Search ×2 + View ×1**, with a count badge for each type. Expand it
+to see the original actions in transcript order. This is a count, not a claim
+that a view used a particular search result. Only consecutive matching finished
 summaries group. The transcript order, not the order they finish, determines
 which rows group and how they appear when expanded. Consecutive edit permission
 requests with the same outcome group as **Edit files**, with each path retained

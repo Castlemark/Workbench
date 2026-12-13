@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { setTimeout as delay } from 'node:timers/promises';
 
 const p95 = values => values.toSorted((a, b) => a - b)[Math.ceil(values.length * .95) - 1];
+const isFullLayout = event => event.name === 'Layout' && event.ph === 'X' && event.args.beginData?.partialLayout === false;
 
 async function traceChat(contents, action, record) {
     const cdp = (method, params) => contents.debugger.sendCommand(method, params);
@@ -119,7 +120,7 @@ export async function profileChatTransitions(contents, { emit, until }) {
         const minute = 2 + index;
         const measureSummary = () => measure(`${value} summary`, () => {
             for (let row = 0; row < 12; row++) emitTool(row, label, minute);
-        }, `[...${log}.querySelectorAll('.chat-tool.succeeded > .chat-file-changes')].length === ${(index + 1) * 12}`);
+        }, `${log}.querySelectorAll('.chat-tool.succeeded > .chat-tool-body > .chat-file-changes').length === ${(index + 1) * 12}`);
         let summary;
         if (index === 0) {
             const historyElements = await js(`${log}.querySelectorAll('*').length`);
@@ -179,8 +180,7 @@ export async function profileChatTransitions(contents, { emit, until }) {
                 contents.sendInputEvent({ type: 'keyDown', keyCode: 'Space' });
                 contents.sendInputEvent({ type: 'keyUp', keyCode: 'Space' });
             }, `${tool}.open === ${opening}`), event => {
-                const { name, ph, args } = event;
-                if (name === 'Layout' && ph === 'X' && args.beginData?.partialLayout === false) fullLayouts++;
+                if (isFullLayout(event)) fullLayouts++;
             });
             console.log('Tool disclosure rendering:', JSON.stringify({ label, fullLayouts }));
             assert.ok(await js(`(() => {
@@ -202,6 +202,46 @@ export async function profileChatTransitions(contents, { emit, until }) {
         assert.deepEqual(reveals, motion === 'no-preference' ? ['surface-reveal'] : [],
             'Only opening a disclosure in full motion animates its contents');
     }
+
+    await cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
+    emit('assistant.message', { messageId: 'live-group-boundary', content: 'Live grouping fixture boundary' });
+    emit('tool.execution_start', { toolCallId: 'live-shell', toolName: 'powershell', title: 'Live shell fixture' });
+    emit('tool.execution_complete', { toolCallId: 'live-shell', shellCommand: true, success: true, result: 'Shell ready' });
+    const shell = `${log}.lastElementChild.querySelector('details')`;
+    await until(`${shell}?.textContent.includes('Shell ready')`);
+    await js(`${shell}.open = true`);
+    await delay(400);
+    let liveLayouts = 0;
+    await js(`(() => {
+        const probe = window.shellRevealProbe = { count: 0, record: event => {
+            if (event.animationName === 'surface-reveal') probe.count++;
+        } };
+        ${shell}.addEventListener('animationstart', probe.record);
+    })()`);
+    await traceChat(contents, () => measure('open shell and mixed lookup burst', () => {
+        emit('tool.execution_start', { toolCallId: 'live-read', toolName: 'read_powershell',
+            title: 'Read shell output', shellCommandCallId: 'live-shell' });
+        emit('tool.execution_complete', { toolCallId: 'live-read', success: true, result: 'Live shell output' });
+        for (let index = 0; index < 60; index++) {
+            const toolCallId = `mixed-lookup-${index}`;
+            emit('tool.execution_start', { toolCallId, toolName: index % 2 ? 'rg' : 'view',
+                title: index % 2 ? 'Searching files' : 'Viewing file', summary: `Fixture ${index}` });
+            emit('tool.execution_complete', { toolCallId, success: true, result: 'Lookup result' });
+        }
+    }, `${log}.lastElementChild.querySelector('.chat-mixed-lookups .chat-group-items')?.childElementCount === 60`), event => {
+        if (isFullLayout(event)) liveLayouts++;
+    });
+    const reveals = await js(`(() => {
+        const { count, record } = window.shellRevealProbe;
+        ${shell}.removeEventListener('animationstart', record);
+        delete window.shellRevealProbe;
+        return count;
+    })()`);
+    console.log('Live summary grouping:', JSON.stringify({ liveLayouts, reveals }));
+    assert.ok(await js(`${shell}.open && ${shell}.querySelector('.chat-shell-reads')?.textContent.includes('Live shell output')`),
+        'The open command still exposes its newly grouped output');
+    assert.equal(reveals, 0, 'Adding output to an open disclosure does not replay its reveal');
+    assert.ok(liveLayouts <= 8, `Live grouping exceeded the layout budget: ${liveLayouts} full passes`);
 }
 
 export function prepareChatScroll(contents) {
