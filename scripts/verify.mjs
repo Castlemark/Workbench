@@ -33,6 +33,7 @@ run('git', ['--version']);
 run(process.execPath, [npm, 'ci']);
 
 if (suite === 'node') {
+    run(process.execPath, [npm, 'run', 'check:session-state']);
     run(process.execPath, [npm, 'test'], {
         ...process.env,
         WORKBENCH_REQUIRE_FILE_SYMLINKS: process.platform === 'linux' ? '1' : '0'

@@ -718,24 +718,34 @@ export function createRepositoryControl(projectRoot, reportError) {
                 ...(prepared.plan && !pendingAction ? { target: prepared.input.target } : prepared.action !== 'commit'
                     && { scope: prepared.scope, paths: prepared.scope === 'files' ? prepared.paths : [] }) };
             operations.set(current.checkout, record);
+            const settle = async (execute, reconcile) => {
+                try {
+                    Object.assign(record, await execute());
+                } catch (error) {
+                    try {
+                        Object.assign(record, await reconcile(error));
+                    } catch (reconcileError) {
+                        Object.assign(record, { state: 'uncertain', message: 'Inspect the repository before retrying.' });
+                        reportError?.(reconcileError);
+                    }
+                } finally {
+                    lease.release();
+                }
+            };
             if (prepared.plan?.branchNetwork) {
-                void executeBranchNetwork(current.checkout, prepared.plan.branchNetwork, readSnapshot, record)
-                    .then(outcome => Object.assign(record, outcome))
-                    .catch(() => Object.assign(record, { state: 'uncertain',
-                        message: `${record.message ? `${record.message} ` : ''}Inspect the checkout and branch refs before retrying.` }))
-                    .finally(() => lease.release());
+                void settle(() => executeBranchNetwork(current.checkout, prepared.plan.branchNetwork, readSnapshot, record),
+                    () => ({ state: 'uncertain',
+                        message: `${record.message ? `${record.message} ` : ''}Inspect the checkout and branch refs before retrying.` }));
                 return { ...record };
             }
             if (prepared.plan?.remoteFetch) {
-                void executeRemoteFetch(current.checkout, prepared.plan.remoteFetch).then(result => Object.assign(record, result))
-                    .catch(() => Object.assign(record, { state: 'uncertain', message: 'Inspect remote configuration and local refs before retrying.' }))
-                    .finally(() => lease.release());
+                void settle(() => executeRemoteFetch(current.checkout, prepared.plan.remoteFetch),
+                    () => ({ state: 'uncertain', message: 'Inspect remote configuration and local refs before retrying.' }));
                 return { ...record };
             }
             if (prepared.plan?.push) {
-                void executePush(current.checkout, prepared.plan.push, record).then(result => Object.assign(record, result))
-                    .catch(() => Object.assign(record, { state: 'uncertain', message: 'Push outcome could not be verified. Inspect the remote before retrying.' }))
-                    .finally(() => lease.release());
+                void settle(() => executePush(current.checkout, prepared.plan.push, record),
+                    () => ({ state: 'uncertain', message: 'Push outcome could not be verified. Inspect the remote before retrying.' }));
                 return { ...record };
             }
             if (prepared.action === 'commit') commitDrafts.set(current.checkout, prepared.message);
@@ -755,16 +765,15 @@ export function createRepositoryControl(projectRoot, reportError) {
                     ...(prepared.plan?.todo && { WORKBENCH_REBASE_TODO: prepared.plan.todo }),
                     ...(prepared.plan && { GIT_NO_LAZY_FETCH: '1' }) }
             });
-            const execution = prepared.plan?.unstagedStash
-                ? saveUnstagedStash(current.checkout, prepared.plan.unstagedStash,
-                    () => assertUnchanged(current, 'Repository changed before saving unstaged changes. Refresh and retry.'))
-                : run(args);
-            void execution.then(async () => {
+            void settle(async () => {
+                if (prepared.plan?.unstagedStash) {
+                    await saveUnstagedStash(current.checkout, prepared.plan.unstagedStash,
+                        () => assertUnchanged(current, 'Repository changed before saving unstaged changes. Refresh and retry.'));
+                } else await run(args);
                 if (prepared.plan?.deleteTagRemotely) {
                     const result = await executePush(current.checkout, prepared.plan.deleteTagRemotely, record)
                         .catch(() => ({ state: 'uncertain', message: 'Remote deletion could not be verified.' }));
-                    Object.assign(record, { state: result.state, message: `Deleted the local tag. ${result.message}` });
-                    return;
+                    return { state: result.state, message: `Deleted the local tag. ${result.message}` };
                 }
                 if (prepared.plan?.pushCreatedTag) {
                     const { ref, destinations } = prepared.plan.pushCreatedTag;
@@ -772,15 +781,13 @@ export function createRepositoryControl(projectRoot, reportError) {
                     try {
                         oid = await readCreatedTag(current.checkout, prepared.plan.pushCreatedTag);
                     } catch {
-                        Object.assign(record, { state: 'failed',
-                            message: `Created ${ref} locally, but did not push it because the tag could not be verified. Inspect it before retrying.` });
-                        return;
+                        return { state: 'failed',
+                            message: `Created ${ref} locally, but did not push it because the tag could not be verified. Inspect it before retrying.` };
                     }
                     const result = await executePush(current.checkout, { target: ref, oid, destinations, tag: true }, record)
                         .catch(() => ({ state: 'uncertain', message: 'Push outcome could not be verified.' }));
-                    Object.assign(record, { state: result.state,
-                        message: `Created ${ref} locally. ${result.message}${result.state === 'succeeded' ? '' : ' Inspect the remote before retrying with Push Tag.'}` });
-                    return;
+                    return { state: result.state,
+                        message: `Created ${ref} locally. ${result.message}${result.state === 'succeeded' ? '' : ' Inspect the remote before retrying with Push Tag.'}` };
                 }
                 if (prepared.plan?.stashRestore) await run(prepared.plan.stashRestore);
                 if (prepared.plan?.stashDrop) {
@@ -816,9 +823,8 @@ export function createRepositoryControl(projectRoot, reportError) {
                     'Git did not clear all selected changes. Refresh and inspect the remaining files.');
                 }
                 if (prepared.action === 'commit') commitDrafts.delete(current.checkout);
-                record.state = 'succeeded';
-                record.message = `${prepared.action} completed.`;
-            }).catch(async error => {
+                return { state: 'succeeded', message: `${prepared.action} completed.` };
+            }, async error => {
                 let outcome = error.cause?.killed || error.cause?.signal || error.cause?.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER'
                     ? 'uncertain' : 'failed';
                 if (prepared.plan?.remoteDeletion) {
@@ -826,9 +832,8 @@ export function createRepositoryControl(projectRoot, reportError) {
                         state: 'uncertain',
                         message: 'Remote deletion could not be reconciled. Check remote access and fetch or inspect the remote before retrying.'
                     }));
-                    Object.assign(record, result);
                     if (result.state !== 'succeeded') reportError?.(new Error(result.message));
-                    return;
+                    return result;
                 }
                 if (prepared.plan || prepared.action === 'commit') {
                     try {
@@ -840,22 +845,22 @@ export function createRepositoryControl(projectRoot, reportError) {
                         if (prepared.plan?.stashEffect !== undefined && after.state === 'available') {
                             const retained = JSON.stringify(after.stashes) === JSON.stringify(current.stashes);
                             const conflicts = after.changes.some(conflicted);
-                            record.message = `${error.message.slice(0, 3000)} ${retained && prepared.input.target
+                            const message = `${error.message.slice(0, 3000)} ${retained && prepared.input.target
                                 ? 'The saved stash is still present.' : 'Inspect the stash list before retrying.'}${conflicts
                                 ? ' Resolve the files in Changes; Git has no stash Continue or Abort command.' : ''}`;
-                            record.state = retained && (conflicts || outcome === 'failed' && !prepared.input.target) ? outcome : 'uncertain';
                             reportError?.(error);
-                            return;
+                            return { state: retained && (conflicts || outcome === 'failed' && !prepared.input.target)
+                                ? outcome : 'uncertain', message };
                         }
                     } catch (reconcileError) {
                         outcome = 'uncertain';
                         reportError?.(reconcileError);
                     }
                 }
-                record.message = `${error.message.slice(0, 4000)} Check Git status before retrying; do not retry an uncertain outcome blindly.`;
-                record.state = outcome;
                 reportError?.(error);
-            }).finally(() => lease.release());
+                return { state: outcome,
+                    message: `${error.message.slice(0, 4000)} Check Git status before retrying; do not retry an uncertain outcome blindly.` };
+            });
             return { ...record };
         },
         snapshot({ background = false } = {}) {

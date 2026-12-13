@@ -109,7 +109,6 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
-      pull-requests: write
     env:
       VERSION: ${{ inputs.version }}
     steps:
@@ -154,12 +153,35 @@ jobs:
           gh release create "v$VERSION" release-assets/* --verify-tag --draft \
             --title "$title" --notes-file "$RUNNER_TEMP/workbench-release-notes.md"
           gh release edit "v$VERSION" --draft=false
+          printf 'Published [Workbench v%s](%s/%s/releases/tag/v%s).\n' \
+            "$VERSION" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$VERSION" >> "$GITHUB_STEP_SUMMARY"
+
+  version-bump:
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: refs/tags/v${{ inputs.version }}
       - name: Open the version-bump pull request
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           branch="release/v$VERSION"
-          git push origin "refs/tags/v$VERSION:refs/heads/$branch"
+          recovery="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/main...$branch?expand=1"
+          trap 'printf "Release is already published; the version bump still needs attention. [Open or inspect the PR](%s).\n" "$recovery" >> "$GITHUB_STEP_SUMMARY"' ERR
+          existing="$(gh pr list --base main --head "$branch" --state all --json state,url \
+            --jq '[.[] | select(.state == "OPEN" or .state == "MERGED")][0].url // empty')"
+          if [[ -n "$existing" ]]; then
+            printf 'Version bump already has a [pull request](%s).\n' "$existing" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          git push origin "HEAD:refs/heads/$branch"
           gh pr create --base main --head "$branch" \
             --title "Release Workbench v$VERSION" \
             --body "Record the version of the already published [desktop release]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/v$VERSION)."

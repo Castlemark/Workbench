@@ -1,3 +1,13 @@
+export function dismissOnHostClose(panel, dismiss) {
+    document.addEventListener('close', ({ target }) => {
+        if (target instanceof Element && !target.matches('dialog[open]') && target.contains(panel)) dismiss();
+    }, true);
+    document.addEventListener('toggle', ({ target, newState }) => {
+        if (newState === 'closed' && target instanceof Element && target !== panel
+            && !target.matches(':popover-open') && target.contains(panel)) dismiss();
+    }, true);
+}
+
 export function positionOverlay(panel, anchor, { sides, gap = 8, offset = 14, inset = 24, fitHeight = false, align = 'start' }) {
     const target = anchor.getBoundingClientRect();
     const viewportWidth = document.documentElement.clientWidth;

@@ -14,7 +14,6 @@ const largerResultLimit = 500;
 const cursorLifetime = 5 * 60_000;
 const maxPageOffset = 2 ** 31 - 1 - largerResultLimit;
 const resultLists = ['diagnostics', 'omittedFiles', 'omittedProjects', 'definitions', 'references', 'symbols', 'localReferenceIssues'];
-const roslynPageLists = ['diagnostics', 'definitions', 'references', 'symbols', 'localReferenceIssues'];
 
 export function languageResult(outcome, { scope = null, diagnostics = [], omittedFiles = [], omittedProjects = [],
     truncated = false, partial = false, reason, ...details } = {}, { offset = 0, limit = resultLimit, prePaged = [] } = {}) {
@@ -140,8 +139,8 @@ export function createLanguageTool({ repo, languageAdapters = async () => ({}), 
                 if (settings.dotnet !== true) return languageResult('unavailable', { reason: 'Enable the .NET adapter in Settings.' });
                 const position = positionOperations.has(operation) ? { line, column } : {};
                 return await analyzeDotnet(await discoverLanguages(repo),
-                    { operation, file, ...position }, roslynDirectory, (outcome, details) => languageResult(outcome, details, build
-                        ? undefined : { offset, limit, prePaged: roslynPageLists }), {
+                    { operation, file, ...position }, roslynDirectory, (outcome, details, prePaged) => languageResult(outcome, details, build
+                        ? undefined : { offset, limit, prePaged }), {
                         resultLimit: limit,
                         resultOffset: offset,
                         loadScope: () => loadDotnetScope(dotnetScopeFile),

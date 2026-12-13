@@ -205,6 +205,7 @@ async function analyzeWithRoslyn(tooling, directory, root, candidate, target, { 
 export async function analyzeDotnet(discovery, { operation, file, line, column }, directory, result,
     { resultLimit, resultOffset, loadScope, saveScope, chooseScope, signal, host, download, log = console.warn }) {
     const { root, candidates } = discovery;
+    const hostPageLists = ['diagnostics', 'definitions', 'references', 'symbols', 'localReferenceIssues'];
     const noSource = () => result('unavailable', { reason: 'No saved C# source file at that path in the active project.' });
     const unavailable = reason => result('unavailable', { omittedProjects: candidates, reason });
     let target = file === undefined ? null : await savedSource(root, file);
@@ -228,7 +229,7 @@ export async function analyzeDotnet(discovery, { operation, file, line, column }
     const missingFiles = (covered = new Set(), additional = []) =>
         [...new Set(requested.filter(name => !covered.has(name)).concat(additional, target ? [] : undiscovered))].sort();
     const unavailableInScope = (reason, omittedProjects = [candidate], omittedFiles = missingFiles(), truncated = false, details) =>
-        result('unavailable', { omittedProjects, omittedFiles, truncated, reason, ...details });
+        result('unavailable', { omittedProjects, omittedFiles, truncated, reason, ...details }, hostPageLists);
     const scope = path.dirname(path.join(root, candidate));
     let tooling;
     try {
@@ -262,5 +263,5 @@ export async function analyzeDotnet(discovery, { operation, file, line, column }
             fileCount: operation === 'diagnostics' ? requested.filter(name => covered.has(name)).length : covered.size },
         diagnostics, omittedFiles, omittedProjects, truncated: analysis.truncated, partial: analysis.partial,
         ...navigation, ...referenceDetails, reason: analysis.reason ?? navigation?.reason
-    });
+    }, hostPageLists);
 }

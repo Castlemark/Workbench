@@ -8,6 +8,7 @@
     "package": "electron-builder --config electron-builder.cjs --publish never",
     "verify": "node scripts/verify.mjs",
     "test": "node scripts/node-test.mjs",
+    "check:session-state": "tsc --allowJs --checkJs --noEmit --strict --skipLibCheck --module nodenext src/session-status.mjs",
     "test:renderer": "node scripts/renderer-suite.mjs",
     "test:browser-smoke": "electron scripts/browser-smoke.mjs"
   },

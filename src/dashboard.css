@@ -28,16 +28,15 @@
 .summary-facts p { margin: 4px 0; font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
 .summary-label { color: var(--muted); }
 .summary-facts a { color: var(--info); font-weight: 600; }
-.item-preview { position: fixed; z-index: 15; display: flex; flex-direction: column; width: min(520px, calc(100vw - 16px)); max-height: calc(100vh - 16px); border-top: 3px solid var(--accent); }
-.item-preview[hidden], #create-form :is(label, textarea)[hidden], .roadmap-browser [hidden], .roadmap-actions [hidden] { display: none; }
+:is(.item-preview, .workflow-preview) { position: fixed; z-index: 15; width: min(var(--dashboard-preview-width), calc(100vw - 16px)); max-height: calc(100vh - 16px); border-top: 3px solid var(--accent); }
+:is(.item-preview, .workflow-preview)[hidden], #create-form :is(label, textarea)[hidden], .roadmap-browser [hidden], .roadmap-actions [hidden] { display: none; }
+.item-preview { --dashboard-preview-width: 520px; display: flex; flex-direction: column; }
 .item-preview-body { padding: 12px 14px 0; }
 .item-preview[data-wedge="top"] { --bubble-bg: var(--accent); --bubble-border: var(--accent); --wedge-border: 3px; }
-.item-preview .eyebrow { margin: 0; color: var(--accent); }
+:is(.item-preview, .workflow-preview) .eyebrow { margin: 0; color: var(--accent); }
 .item-preview h3 { margin: 4px 0 10px; font-size: 15px; overflow-wrap: anywhere; }
 .item-preview .work-summary { margin: 0 0 12px; }
-.workflow-preview { position: fixed; z-index: 15; width: min(calc(var(--preview-graph-width) + 32px), calc(100vw - 16px)); max-height: calc(100vh - 16px); padding: 12px 14px; border-top: 3px solid var(--accent); }
-.workflow-preview[hidden] { display: none; }
-.workflow-preview .eyebrow { margin: 0; color: var(--accent); }
+.workflow-preview { --dashboard-preview-width: calc(var(--preview-graph-width) + 32px); padding: 12px 14px; }
 .workflow-preview .graph-viewport { max-height: calc(100vh - 80px); overflow: auto; margin: 8px 0 0; }
 .workflow-preview[data-wedge="top"] { --wedge-border: 3px; }
 .workflow-preview[data-wedge="top"]::before, .workflow-preview[data-wedge="top"]::after { background: var(--accent); }

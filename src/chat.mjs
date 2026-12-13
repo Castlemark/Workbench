@@ -1457,9 +1457,11 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
         const card = element('div', undefined, 'chat-card plan');
         const heading = element('div', undefined, 'chat-request-heading');
         heading.append(element('p', 'PLAN READY', 'eyebrow'));
-        card.append(heading, element('div', undefined, 'markdown-body'));
-        markdown(card.lastChild, data.summary);
+        const summary = element('div', undefined, 'markdown-body');
+        card.append(heading, summary);
+        markdown(summary, data.summary);
         if (data.plan) {
+            summary.classList.add('chat-plan-summary');
             const details = element('details', undefined, 'chat-plan');
             details.append(element('summary', 'Full plan'), element('div', undefined, 'markdown-body'));
             markdown(details.lastChild, data.plan);
@@ -2206,7 +2208,7 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
         bubble.append(skill, status);
         stampMessage(bubble, Date.now());
         withMotion(() => append(bubble));
-        return { bubble, status };
+        return { bubble, status, remove: () => bubble.remove() };
     }
 
     function showPendingMessage(clientTurnId, message, files, resume) {
@@ -2218,7 +2220,7 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
         bubble.append(status);
         stampMessage(bubble, Date.now());
         withMotion(() => append(bubble));
-        return { bubble, status };
+        return { bubble, status, remove: () => bubble.remove() };
     }
 
     function showSkillStartError(opening, pending, error, clearSubmittedDraft) {

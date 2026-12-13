@@ -533,22 +533,18 @@
     #git-maximize svg { transition: opacity var(--fold-duration) var(--fold-easing), transform var(--fold-duration) var(--fold-easing); }
     #git-commit[data-git-progress]::before { animation: spin .9s linear infinite; }
     #git-changes [data-git-progress] > .symbol-icon { animation: git-stage-progress .8s ease-in-out infinite; }
-    #git-changes [data-git-progress] > .symbol-minus { animation-name: git-unstage-progress; }
-    #git-push[data-git-progress] svg { animation: git-push-progress .8s ease-in-out infinite; }
-    :is(#git-pull, .git-stash-scope)[data-git-progress] svg { animation: git-pull-progress .8s ease-in-out infinite; }
+    #git-changes [data-git-progress] > .symbol-minus { animation-delay: -.4s; }
+    :is(#git-push, #git-pull, .git-stash-scope)[data-git-progress] svg { animation: git-transfer-progress .8s ease-in-out infinite; }
+    #git-push[data-git-progress] svg { --git-transfer-distance: -3px; }
     #git-progress-dialog[open] svg { animation: spin .9s linear infinite; }
 }
-@keyframes git-push-progress { 50% { transform: translateY(-3px); } }
-@keyframes git-pull-progress { 50% { transform: translateY(3px); } }
+@keyframes git-transfer-progress { 50% { transform: translateY(var(--git-transfer-distance, 3px)); } }
 @keyframes git-stage-progress {
     0%, 100% { transform: scale(1); opacity: 1; }
     50% { transform: scale(.55); opacity: .5; }
 }
-@keyframes git-unstage-progress {
-    0%, 100% { transform: scale(.55); opacity: .5; }
-    50% { transform: scale(1); opacity: 1; }
-}
-@media (max-width: 999px) {
+@media (width < 1000px) {
+    #git-panel { --git-compact-layout: 1; }
     #dashboard[data-git-open] { padding-inline-end: 16px; }
     #git-panel:not([hidden]) { --git-panel-block-padding: 6px; }
     #git-panel[data-git-browse] :is(#git-changes, #git-history-group) { display: none; }

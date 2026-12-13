@@ -493,13 +493,27 @@ export async function rejectedWayfinderClaimTarget(root, project, claim) {
     return { file: target.file, source: claim.source, before: current, after: claim.originalContents };
 }
 
-export async function restoreRejectedWayfinderClaim(root, project, claim) {
+export async function restoreRejectedWayfinderClaim(root, project, claim, saveDashboard) {
     const change = await rejectedWayfinderClaimTarget(root, project, claim);
     if (!change) throw new WorkbenchError('TRACKER_CONFLICT', 'The rejected claim cannot be verified; leave it for manual recovery.');
     await writeWayfinderChanges(root, project.folder, [change], {
         deferJournalCleanup: true, failure: 'Rejected claim could not be restored safely'
     });
-    return change;
+    let saved = false;
+    try {
+        await saveDashboard(() => { saved = true; });
+    } catch (error) {
+        if (!saved) {
+            try {
+                await replaceFileAtomically(change.file, change.before, { expectedContents: change.after });
+                await clearWayfinderJournal(root, project.folder);
+            } catch (rollback) {
+                throw new AggregateError([error, rollback], `${error.message} Claim recovery rollback failed: ${rollback.message}`);
+            }
+        }
+        throw error;
+    }
+    await clearWayfinderJournal(root, project.folder);
 }
 
 export async function claimWayfinderResearchTicket(root, project, ticketSource, owner) {

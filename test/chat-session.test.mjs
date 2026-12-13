@@ -70,7 +70,7 @@ test('a reconnect transcript confirms an uncertain delivery and clears its draft
     stream.send(snapshot());
     const updates = [];
     const delivery = await session.deliver('turn', {
-        bubble: { remove: () => updates.push('removed') },
+        remove: () => updates.push('removed'),
         clearDraft: () => updates.push('cleared')
     }, async () => { throw new Error('Connection interrupted'); });
     assert.equal(delivery.state, 'uncertain');
@@ -92,7 +92,7 @@ test('closing a chat ignores recovery and send results from the previous draft',
     session.requireRecovery(() => result.promise);
     const recovery = session.recover();
     const send = session.submit(false, () =>
-        session.deliver('turn', { bubble: { remove: assert.fail }, clearDraft: assert.fail }, () => result.promise));
+        session.deliver('turn', { remove: assert.fail, clearDraft: assert.fail }, () => result.promise));
     session.reset();
     const next = Promise.withResolvers();
     const current = session.submit(false, () => next.promise);
@@ -126,7 +126,7 @@ test('conversation recovery retries only the operation that failed and never sen
     });
     await session.retryConversation();
     await session.deliver('turn', {
-        bubble: { remove: () => calls.push('remove') }, clearDraft: assert.fail
+        remove: () => calls.push('remove'), clearDraft: assert.fail
     }, async () => {
         calls.push('send');
         throw fail('NETWORK_ERROR');

@@ -1202,27 +1202,13 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
                 && work.wayfinderClaim?.owner === input.owner && !work.wayfinderResult,
             'The claim changed or may still be active; leave it for manual recovery.', 'TRACKER_CONFLICT');
             await requireWorkflowCheckout(work);
-            await withWayfinderLock(projectRoot, work.trackerFolder, async project => {
-                const change = await restoreRejectedWayfinderClaim(projectRoot, project, work.wayfinderClaim);
-                let saved = false;
-                try {
+            await withWayfinderLock(projectRoot, work.trackerFolder, project =>
+                restoreRejectedWayfinderClaim(projectRoot, project, work.wayfinderClaim, async onSaved => {
                     delete work.wayfinderClaim;
                     work.error = null;
                     work.updatedAt = new Date().toISOString();
-                    await commit(state, () => { saved = true; });
-                } catch (error) {
-                    if (!saved) {
-                        try {
-                            await replaceFileAtomically(change.file, change.before, { expectedContents: change.after });
-                            await clearWayfinderJournal(projectRoot, project.folder);
-                        } catch (rollback) {
-                            throw new AggregateError([error, rollback], `${error.message} Claim recovery rollback failed: ${rollback.message}`);
-                        }
-                    }
-                    throw error;
-                }
-                await clearWayfinderJournal(projectRoot, project.folder);
-            });
+                    await commit(state, onSaved);
+                }));
             return getState();
         }));
     }

@@ -194,6 +194,17 @@ export function createTranscriptRenderer({ log, summaryIcon, delegation, loadMed
 
     function syncStackTime(stack) {
         if (!stack?.matches('.chat-summary-stack')) return;
+        const first = stack.firstElementChild;
+        if (!first || (!first.nextElementSibling && first.matches('.chat-timestamp'))) {
+            stack.remove();
+        } else if (transcriptBatch) {
+            transcriptBatch.stacks.add(stack);
+        } else {
+            renderStackTime(stack);
+        }
+    }
+
+    function renderStackTime(stack) {
         const finished = stack.querySelectorAll('[data-finished-at]:not([hidden])');
         let latest = -Infinity;
         for (const row of finished) latest = Math.max(latest, Number(row.dataset.finishedAt));
@@ -201,7 +212,6 @@ export function createTranscriptRenderer({ log, summaryIcon, delegation, loadMed
             stampMessage(stack, latest);
         } else {
             stack.querySelector(':scope > .chat-timestamp')?.remove();
-            if (!stack.childElementCount) stack.remove();
         }
     }
 
@@ -243,7 +253,7 @@ export function createTranscriptRenderer({ log, summaryIcon, delegation, loadMed
     }
 
     function track(node, target = node?.closest('.chat-log'), entering = false) {
-        if (!changes || !target || !node) return;
+        if (!changes || transcriptBatch?.animate === false || !target || !node) return;
         let item = node;
         if (!entering) {
             while (item && item.parentElement !== target) item = item.parentElement;
@@ -360,7 +370,7 @@ export function createTranscriptRenderer({ log, summaryIcon, delegation, loadMed
         let state = transcriptBatch.targets.get(target);
         if (!state) {
             state = { stick: target.scrollHeight - target.scrollTop - target.clientHeight < 80,
-                visible: motionAllowed() && target.checkVisibility(), scroll: false };
+                visible: transcriptBatch.animate && motionAllowed() && target.checkVisibility(), scroll: false };
             transcriptBatch.targets.set(target, state);
         }
         return state;
@@ -378,19 +388,23 @@ export function createTranscriptRenderer({ log, summaryIcon, delegation, loadMed
         target.scrollTop = target.scrollHeight;
     }
 
-    function withTranscriptBatch(update) {
+    function withTranscriptBatch(update, { animate = true } = {}) {
         if (transcriptBatch || replaying) return update();
-        const batch = transcriptBatch = { targets: new Map(), previews: new Set(), groups: new Map() };
-        try {
-            return withMotion(() => {
-                try {
-                    return update();
-                } finally {
-                    for (const [group, render] of batch.groups) {
-                        if (group.parentElement?.matches('.chat-summary-stack')) render(group);
-                    }
+        const batch = transcriptBatch = { animate, targets: new Map(), previews: new Set(), groups: new Map(), stacks: new Set() };
+        const renderBatch = () => {
+            try {
+                return update();
+            } finally {
+                for (const [group, render] of batch.groups) {
+                    if (group.parentElement?.matches('.chat-summary-stack')) render(group);
                 }
-            });
+                for (const stack of batch.stacks) {
+                    if (stack.parentElement) renderStackTime(stack);
+                }
+            }
+        };
+        try {
+            return animate ? withMotion(renderBatch) : renderBatch();
         } finally {
             transcriptBatch = undefined;
             for (const agent of batch.previews) subagentPreview.refresh(agent);
@@ -491,7 +505,7 @@ export function createTranscriptRenderer({ log, summaryIcon, delegation, loadMed
             const { before } = precedingSummary(next ? next.previousElementSibling : target.lastElementChild);
             if (before?.classList.contains('chat-summary-stack')) track(before, target);
         }
-        track(node, target, true);
+        if (!node.hidden) track(node, target, true);
         target.insertBefore(node, next);
         if (summary) stackSummary(node);
     }
@@ -598,7 +612,7 @@ export function createTranscriptRenderer({ log, summaryIcon, delegation, loadMed
                 anchor.hidden = true;
                 requests.set(data.requestId, { kind, data, card, anchor });
                 if (kind === 'input') mergeInputTool(data.requestId);
-                append(anchor, target);
+                insertRow(anchor, target);
                 return card;
             },
             resolveRequest(requestId, { outcome, toolCallId, timestamp, releaseCard } = {}) {
@@ -607,7 +621,12 @@ export function createTranscriptRenderer({ log, summaryIcon, delegation, loadMed
                 const { kind, data, card, anchor } = request;
                 const delegated = data.delegated || delegatedInputs.has(requestId);
                 if (anchor) {
-                    track(anchor);
+                    if (changes && anchor.parentElement !== target) track(anchor, target);
+                    else if (changes && !delegated) {
+                        const { before } = precedingSummary(anchor.previousElementSibling);
+                        const adjacent = before?.matches('.chat-summary-stack') ? before : anchor.nextElementSibling;
+                        if (adjacent?.matches('.chat-summary-stack')) track(adjacent, target);
+                    }
                     releaseCard?.(card);
                     if (delegated) anchor.remove();
                     else anchor.replaceWith(card);
@@ -1227,7 +1246,7 @@ export function createTranscriptRenderer({ log, summaryIcon, delegation, loadMed
     function renderReasoning(block, target, deferBody = false) {
         const text = block.dataset.text;
         const collapsed = deferBody && !block.open;
-        const stick = collapsed && nearBottom(target);
+        const stick = (collapsed || transcriptBatch) && nearBottom(target);
         track(block, target);
         const summary = block.firstElementChild;
         const preview = summary.querySelector('.chat-tool-summary');
@@ -1245,7 +1264,7 @@ export function createTranscriptRenderer({ log, summaryIcon, delegation, loadMed
             deferredReasoningBodies.delete(block);
             markdown(block.lastElementChild, text, target);
         }
-        if (stick) scrollToBottom(target);
+        if (collapsed && stick) scrollToBottom(target);
     }
 
     function updateReasoning(block, text, target, streaming = false) {
@@ -1593,7 +1612,7 @@ export function createTranscriptRenderer({ log, summaryIcon, delegation, loadMed
                 const agent = transcriptAgents.get(target);
                 if (agent) refreshSubagentPreview(agent);
             }
-        });
+        }, { animate: false });
     }
 
     function queueTranscriptRender(node, target) {

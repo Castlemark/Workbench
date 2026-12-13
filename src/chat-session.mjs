@@ -171,7 +171,7 @@ export function createChatSession(token, onChange, EventStream) {
         const message = pending.get(id);
         if (!message) return;
         pending.delete(id);
-        message.bubble.remove();
+        message.remove();
         if (delivered) clearPendingDraft(message);
         if (conversation?.sessionId && conversation.turnId === id) {
             conversation = { ...conversation, turnId: undefined };

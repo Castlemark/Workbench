@@ -2,6 +2,48 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { createGitPanelFixture } from './git-panel-fixture.mjs';
 
+async function checkExpansionLayout(fixture) {
+    const cdp = fixture.contents.debugger;
+    const settle = `new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(resolve))))`;
+    const metrics = async () => Object.fromEntries((await cdp.sendCommand('Performance.getMetrics')).metrics
+        .map(({ name, value }) => [name, value]));
+    const results = [];
+    await fixture.until(`document.querySelectorAll('#git-history [data-commit]').length >= 10`);
+    cdp.attach();
+    try {
+        await cdp.sendCommand('Performance.enable');
+        await fixture.evaluate(settle);
+        for (let i = 0; i < 3; i++) {
+            for (const expanded of [true, false]) {
+                const before = await metrics();
+                const keptRow = await fixture.evaluate(`(async () => {
+                    const row = document.querySelector('#git-history [data-commit="abc123"]');
+                    const toggle = document.querySelector('#git-maximize');
+                    toggle.click();
+                    await ${settle};
+                    if (toggle.getAttribute('aria-pressed') !== '${expanded}') throw new Error('Git panel did not toggle');
+                    return row === document.querySelector('#git-history [data-commit="abc123"]');
+                })()`);
+                const after = await metrics();
+                results.push({
+                    expanded, keptRow,
+                    layouts: after.LayoutCount - before.LayoutCount,
+                    styles: after.RecalcStyleCount - before.RecalcStyleCount,
+                    renderingMs: Math.round(1000 * (after.LayoutDuration - before.LayoutDuration
+                        + after.RecalcStyleDuration - before.RecalcStyleDuration))
+                });
+            }
+        }
+    } finally {
+        cdp.detach();
+    }
+    console.log(`Git expansion rendering: ${JSON.stringify(results)}`);
+    assert.ok(results.filter(result => !result.expanded).every(result => result.keptRow),
+        'Restoring the panel reuses commit rows that still cover the viewport');
+    assert.ok(results.every(result => result.layouts <= 3 && result.styles <= 5),
+        'Expansion and restore avoid repeated forced style and layout passes');
+}
+
 async function checkScrollbarPointerBatch(fixture) {
     const result = await fixture.evaluate(`(async () => {
         const scroll = document.createElement('div');
@@ -41,7 +83,13 @@ async function checkScrollbarPointerBatch(fixture) {
 export async function runLayoutMotionAccessibility(desktopWindow) {
     const fixture = await createGitPanelFixture(desktopWindow);
     try {
+        const commitCount = 600;
+        const commitId = index => index === 0 ? fixture.response.head.oid : `fixture-${index}`;
+        fixture.historyCommits = Array.from({ length: commitCount }, (_, index) => ({
+            id: commitId(index), subject: `Commit ${index}`, parents: index + 1 < commitCount ? [commitId(index + 1)] : []
+        }));
         await fixture.openPanel();
+        await checkExpansionLayout(fixture);
         fixture.contents.debugger.attach();
         const hoverStyles = [];
         for (const selector of ['#git-refresh', '#git-close', '#git-commit']) {

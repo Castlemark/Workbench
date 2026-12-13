@@ -286,8 +286,8 @@ dialog.completion-dialog:has(.completion-progress:not([hidden])) { height: min(5
 .chat-card .markdown-body { padding: 8px 0; font-size: 13px; }
 .chat-summary-detail.markdown-body, .chat-summary-detail .markdown-body { font-size: 12px; line-height: 1.6; }
 .chat-card.resolved > .chat-plan { margin-block-start: 6px; }
-.chat-card.resolved > .markdown-body:has(+ .chat-plan) { padding-block-end: 0; }
-.chat-card.resolved > .markdown-body:has(+ .chat-plan) > :last-child { margin-block-end: 0; }
+.chat-card.resolved > .chat-plan-summary { padding-block-end: 0; }
+.chat-card.resolved > .chat-plan-summary > :last-child { margin-block-end: 0; }
 .chat-card.resolved > .chat-plan > .markdown-body { margin-block-start: 6px; padding-block: 0; }
 .chat-summary-detail.permission pre { max-height: none; overflow: visible; overflow-wrap: anywhere; padding-inline: 0; }
 .chat-summary-detail :is(.chat-question-choices, .chat-plan) > summary { font-weight: 700; line-height: 1.6; }

@@ -9,7 +9,7 @@ export function installGitPanelLayout({ onRestore }) {
     const maximize = document.querySelector('#git-maximize');
     const browseToggle = document.querySelector('#git-browse-toggle');
     const scroll = document.querySelector('#git-scroll');
-    const narrow = matchMedia('(max-width: 999px)');
+    const compactLayout = () => getComputedStyle(panel).getPropertyValue('--git-compact-layout').trim() === '1';
     const columns = Object.fromEntries([
         ['changes', '#git-changes'], ['browse', '#git-browse-view'],
         ['preview', '#git-file-preview'], ['history', '#git-history-group']
@@ -31,29 +31,48 @@ export function installGitPanelLayout({ onRestore }) {
     function applyWidths() {
         const names = activeColumns();
         const saved = widthsByColumns.get(names.join(':'));
-        const minimum = getComputedStyle(panel).getPropertyValue('--git-column-min').trim();
         const changesWidth = names.length === 2 ? '480px' : names.length === 4 ? '280px' : '360px';
         const defaults = { changes: changesWidth, browse: state.preview ? '330px' : '390px', preview: '1fr', history: '1fr' };
         scroll.style.gridTemplateColumns = wide ? names.map((name, index) =>
-            `[${name}] minmax(${saved ? minimum : '0px'}, ${saved ? `${Math.max(1, saved[index])}fr` : defaults[name]})`).join(' ') : '';
+            `[${name}] minmax(${saved ? 'var(--git-column-min)' : '0px'}, ${saved ? `${Math.max(1, saved[index])}fr` : defaults[name]})`).join(' ') : '';
         for (const { name, element } of separators) {
             const index = names.indexOf(name);
             element.hidden = !wide || !state.available || index < 0 || index === names.length - 1;
+            if (!element.hidden) element.style.gridColumn = name;
+        }
+    }
+
+    const measuredWidths = new Map();
+    const observeWidths = new ResizeObserver(entries => {
+        let changed = false;
+        for (const { target, borderBoxSize: [{ inlineSize }] } of entries) {
+            if (measuredWidths.get(target) === inlineSize) continue;
+            measuredWidths.set(target, inlineSize);
+            changed = true;
+        }
+        if (!changed || !wide || !state.available) return;
+        const names = activeColumns();
+        const minimum = parseFloat(getComputedStyle(panel).getPropertyValue('--git-column-min'));
+        for (const { name, element } of separators) {
             if (element.hidden) continue;
-            const left = columns[name].getBoundingClientRect().width;
-            const right = columns[names[index + 1]].getBoundingClientRect().width;
-            const min = Math.min(parseFloat(minimum), (left + right) / 2);
+            const left = measuredWidths.get(columns[name]);
+            const right = measuredWidths.get(columns[names[names.indexOf(name) + 1]]);
+            if (left === undefined || right === undefined) continue;
+            const min = Math.min(minimum, (left + right) / 2);
             element.setAttribute('aria-valuemin', String(Math.round(min)));
             element.setAttribute('aria-valuemax', String(Math.round(left + right - min)));
             element.setAttribute('aria-valuenow', String(Math.round(left)));
             element.setAttribute('aria-valuetext', `${Math.round(left)} pixels`);
-            element.style.gridColumn = name;
         }
+    });
+    for (const element of [...Object.values(columns), ...separators.map(separator => separator.element)]) {
+        observeWidths.observe(element, { box: 'border-box' });
     }
 
+    let compact = compactLayout();
     function apply() {
         const open = state.visibility !== 'closed';
-        const full = open && (state.expansion !== 'side' || narrow.matches);
+        const full = open && (state.expansion !== 'side' || compact);
         panel.hidden = !open;
         panel.toggleAttribute('data-leaving', state.visibility === 'closing');
         dashboard.toggleAttribute('data-git-open', open);
@@ -65,7 +84,7 @@ export function installGitPanelLayout({ onRestore }) {
         browseToggle.setAttribute('aria-pressed', String(state.browsing));
         trigger.setAttribute('aria-expanded', String(open));
         trigger.setAttribute('aria-label', open ? 'Close Git panel' : 'Open Git panel');
-        const nextWide = full && !narrow.matches;
+        const nextWide = full && !compact;
         if (wide !== nextWide) {
             wide = nextWide;
             if (wide) savedDisclosures = groups.map(group => group.open);
@@ -78,7 +97,7 @@ export function installGitPanelLayout({ onRestore }) {
                 }
             });
         }
-        maximize.hidden = narrow.matches;
+        maximize.hidden = compact;
         const expanded = state.expansion !== 'side';
         maximize.setAttribute('aria-label', expanded ? 'Restore' : 'Maximize');
         maximize.title = expanded ? 'Restore' : 'Maximize';
@@ -115,14 +134,12 @@ export function installGitPanelLayout({ onRestore }) {
             restartSurfaceReveal(target, { fade: true });
         }
     });
-    narrow.addEventListener('change', apply);
-    let inlineSize;
-    new ResizeObserver(([entry]) => {
-        const nextSize = entry.contentBoxSize[0].inlineSize;
-        if (nextSize === inlineSize) return;
-        inlineSize = nextSize;
-        applyWidths();
-    }).observe(scroll);
+    window.addEventListener('resize', () => {
+        const next = compactLayout();
+        if (next === compact) return;
+        compact = next;
+        apply();
+    });
 
     return {
         get isOpen() { return state.visibility === 'open'; },
@@ -154,7 +171,7 @@ export function installGitPanelLayout({ onRestore }) {
             state.preview = true;
             if (state.expansion === 'side') state.expansion = 'preview';
             apply();
-            if (narrow.matches) document.querySelector('#git-file-close').focus({ preventScroll: true });
+            if (compact) document.querySelector('#git-file-close').focus({ preventScroll: true });
         },
         hidePreview(returnFocus) {
             state.preview = false;

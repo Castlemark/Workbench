@@ -1,5 +1,5 @@
 import { documentKind, scrollToCitation } from './document-content.mjs';
-import { positionOverlay } from './overlay-position.mjs';
+import { dismissOnHostClose, positionOverlay } from './overlay-position.mjs';
 import { linkTarget } from './link-target.mjs';
 import { describeLinkOutcome } from './link-outcome.mjs';
 
@@ -124,12 +124,7 @@ export function createAnchoredPreview(panel, { onHide, closeDelay } = {}) {
     document.addEventListener('focusout', leave);
     document.addEventListener('pointerdown', event => { if (!owns(event.target)) hide(); });
     document.addEventListener('workbench:navigate', hide);
-    document.addEventListener('close', event => {
-        if (event.target.contains(panel)) hide();
-    }, true);
-    document.addEventListener('toggle', event => {
-        if (event.newState === 'closed' && event.target !== panel && event.target.contains(panel)) hide();
-    }, true);
+    dismissOnHostClose(panel, hide);
     return {
         get anchor() { return anchor; },
         setAnchor(next) {

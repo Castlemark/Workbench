@@ -116,6 +116,8 @@ It derives active columns, default tracks, resize handles, focus return, and
 disclosure behavior together. Column widths are session-only; only panel
 visibility is saved per project. Panel-local CSS tokens define geometry,
 and shared heading, surface, and action-group styles keep columns aligned.
+CSS resolves compact mode; the layout module reads that mode to synchronize
+focus, disclosure state, and accessible resize handles.
 The outer frame never scrolls; each content region owns its scroll position.
 History tags use the shared ref badge with a blue tag icon segment and the
 unprefixed tag name. The menu matches annotated tags by their peeled commit,
@@ -136,6 +138,9 @@ keyboard focus. Primary and selected buttons retain their base color under the
 highlight; Git dialogs keep their own button styles.
 
 The refresh module owns repository-read invalidation and operation polling.
+Repository control settles prepared Git actions and releases their lease in
+one path. Action-specific code verifies outcomes and reconciles failures;
+it does not release the lease.
 Background display reads share one in-flight snapshot per project. They still
 read Git status, refs, and operation state, but unchanged index and changed-path
 metadata can reuse the last exact version for up to 30 seconds. Opening the
@@ -304,10 +309,11 @@ motion applies state changes immediately and that interrupted transitions leave
 controls usable, restore focus where expected, and settle into the correct
 final state. Review purely cosmetic motion manually.
 
-The Git history graph keeps its mounted rows and SVG elements while the inline
-detail changes height, as long as they still cover the visible range. It updates
-their positions from the detail's observed border-box size, without rebuilding
-the graph or measuring the detail again on the next animation frame.
+The Git history graph keeps its mounted rows and SVG elements across viewport
+resizes and inline detail height changes, as long as they still cover the
+visible range. It updates their positions from the detail's observed border-box
+size. The Git panel and graph use observed column sizes for resize handle
+values, rather than forcing layout after changing widths.
 
 The workflow graph pauses looping motion outside the visible scroll area and
 resumes the same animation when it returns. Both ticket views pair status text
@@ -320,12 +326,22 @@ These pauses affect presentation, not agent activity. Transcript
 resize animation transactions measure their rows before starting the animations.
 Consecutive live tool updates share a frame transaction across main chat,
 subagent previews, and completion observers; other stream events flush that
-batch first to preserve event order. Each transcript independently samples
-bottom-follow intent before mutation and follows once after the updates.
+batch first to preserve event order. Group previews and stack timestamps
+refresh once per affected group or stack in that transaction. Each transcript
+independently samples bottom-follow intent before mutation and follows once
+after the updates. Pending requests measure affected transcript rows before
+changing the panel. They inspect the slide after the live card has moved into
+the transcript, and skip animation inspection entirely in reduced motion.
 Live reply and reasoning chunks accumulate immediately and batch rendering by
-animation frame on every transcript. Collapsed reasoning updates its summary
-but defers Markdown for the body until it opens. Final events and turn end
-flush pending content without waiting for a frame. Closing or rebuilding a
+animation frame on every transcript. Streamed text grows without block-size
+animation; each batch samples scroll intent once and pins to the bottom once
+after the update, without per-frame animation scroll-follow. Discrete changes
+such as tool summaries and pending requests still animate. Plan summaries
+with a full-plan disclosure mark that spacing state on the summary itself;
+using `:has()` to style its last child caused transcript-wide style invalidation
+on unrelated Markdown appends. Collapsed reasoning updates its summary but
+defers Markdown for the body until it opens. Final events and turn end flush
+pending content without waiting for a frame. Closing or rebuilding a
 transcript does not discard another feed's queued renders. History replay
 remains synchronous. New transcript performance optimizations belong in the
 shared renderer and must be tested across chat variants, not added as

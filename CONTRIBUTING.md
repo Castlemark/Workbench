@@ -76,6 +76,15 @@ changes manually unless a specific user-visible regression warrants a test.
 See [UI motion](architecture.md#ui-motion) for what belongs in a dedicated
 motion test.
 
+For chat transition profiling, set `WORKBENCH_CHAT_STREAM_PROBE=transitions`
+and run `npm run test:renderer -- chat`. The fixture reports frame gaps and
+style/layout work separately for summary bursts and question open/close, in
+both full and reduced motion.
+Set `WORKBENCH_CHAT_STREAM_PROBE=1` with the same command to measure streaming
+frame gaps and layout work in a long transcript, check that a Markdown append
+doesn't restyle the entire transcript, and verify bottom pinning and scroll-up
+behavior.
+
 For manual testing, use the optional
 [testing grounds repository](user-guide.md#testing-grounds) instead of a real
 project. The browser favicon, desktop window, and Windows and Linux packages
@@ -114,7 +123,7 @@ Routine internal changes are omitted as described in the commit convention.
 
 Windows packages are unsigned and macOS packages are ad-hoc signed, not
 Developer ID signed or notarized. OS trust warnings may apply.
-After publishing, the workflow opens a PR from `release/v<version>` into
+After publishing, the separate `version-bump` job opens a PR from `release/v<version>` into
 `main` with the manifest and lockfile bump. Merge it before starting the next
 release.
 
@@ -126,7 +135,7 @@ The workflow never pushes to `main` and needs no bypass for it.
 
 If publishing fails after the tag is pushed, use the build artifacts to
 finish the draft or publish from the existing tag. If the release is live but
-the PR step fails, create the release branch from the existing tag if needed
+the version-bump job fails, use its recovery link or create the release branch from the existing tag if needed
 and open the version-bump PR manually. Do not create a second tag or release.
 
 To package locally without publishing, run `npm ci` and then `npm run package`

@@ -1,4 +1,4 @@
-import { positionOverlay } from './overlay-position.mjs';
+import { dismissOnHostClose, positionOverlay } from './overlay-position.mjs';
 
 let tip;
 let anchor;
@@ -13,12 +13,7 @@ export function showTip(target) {
         tip.className = 'progress-tip speech-bubble';
         tip.popover = 'manual';
         tip.setAttribute('role', 'tooltip');
-        document.addEventListener('close', event => {
-            if (event.target.contains(tip)) hideTip();
-        }, true);
-        document.addEventListener('toggle', event => {
-            if (event.newState === 'closed' && event.target !== tip && event.target.contains(tip)) hideTip();
-        }, true);
+        dismissOnHostClose(tip, hideTip);
         document.addEventListener('keydown', event => {
             if (event.key === 'Escape') {
                 hideTip();
