@@ -73,17 +73,22 @@ async function queuedRetryProof() {
         next: { offset: 1, version: 'unchanged' },
         commits: [{ id: 'one', parents: [], subject: 'Initial commit' }]
     };
+    const refreshed = { ...initial, version: 'refreshed', next: { offset: 1, version: 'refreshed' },
+        refs: [...initial.refs, { name: 'refs/heads/extra', oid: 'one' }] };
+    const older = { ...refreshed, next: null, complete: true,
+        commits: [{ id: 'older', parents: [], subject: 'Older commit' }] };
     await withHistoryFixture('Queued retry proof', `
         window.metadataCalls = 0;
         window.fixtureRequest = route => {
+            if (route === 'repository/history?offset=1&version=refreshed') return Promise.resolve(${JSON.stringify(older)});
             if (route.startsWith('repository/history?')) {
-                return Promise.reject(new Error('Synthetic pagination failure'));
+                return Promise.reject(new Error('History changed. Reload history before loading older commits.'));
             }
             window.metadataCalls++;
             if (window.metadataCalls === 1) return Promise.resolve(${JSON.stringify(initial)});
             if (window.metadataCalls === 2) return new Promise(resolve => { window.releaseFirst = resolve; });
             if (window.metadataCalls === 3) return new Promise(resolve => { window.releaseSecond = resolve; });
-            throw new Error('Unexpected history request');
+            return Promise.resolve(${JSON.stringify(refreshed)});
         };
     `, async ({ evaluate, until }) => {
         await evaluate(`window.beginHistory('fixture')`);
@@ -91,18 +96,20 @@ async function queuedRetryProof() {
         await evaluate(`document.querySelector('#git-history [data-commit="one"]').click();
             document.querySelector('#git-history-more').click()`);
         await until(`document.querySelector('#git-history-status').textContent.includes('History incomplete')`);
+        assert.equal(await evaluate(`document.querySelector('#git-history-more').disabled`), true);
         await evaluate(`document.querySelector('#git-history-retry').click();
             document.querySelector('#git-history-retry').click()`);
         await until('typeof window.releaseFirst === "function"');
         await evaluate(`window.releaseFirst(${JSON.stringify(initial)})`);
         await until('typeof window.releaseSecond === "function"');
-        const refreshed = { ...initial,
-            refs: [...initial.refs, { name: 'refs/heads/extra', oid: 'one' }] };
         await evaluate(`window.releaseSecond(${JSON.stringify(refreshed)})`);
         await until(`Array.from(document.querySelectorAll('#git-history [data-commit="one"] .git-history-ref-name'),
             label => label.textContent).includes('extra')`);
         assert.equal(await evaluate(`document.querySelector('#git-history [aria-selected="true"]')?.dataset.commit`), 'one',
             'A queued forced retry refreshes metadata while retaining selection');
+        await until(`!document.querySelector('#git-history-more').disabled`);
+        await evaluate(`document.querySelector('#git-history-more').click()`);
+        await until(`document.querySelector('#git-history [data-commit="older"]')`);
     });
 }
 
@@ -1014,14 +1021,9 @@ async function run(desktopWindow) {
             {key: 'Escape', bubbles: true, cancelable: true}))`);
         await until(`document.querySelector('#git-revision-detail').hidden`);
         await git('branch', 'new-badge');
-        await evaluate(`document.querySelector('#git-history-more').click()`);
-        await until(`document.querySelector('#git-history-status').textContent.includes('History incomplete')`);
-        assert.equal(await evaluate(`document.querySelector('#git-history-more').disabled`), true);
-        await evaluate(`document.querySelector('#git-history-group').open = false;
-            document.querySelector('#git-history-retry').click()`);
-        await until(`document.querySelector('#git-history-retry').hidden && !document.querySelector('#git-history-group').hasAttribute('aria-busy')`);
-        await evaluate(`document.querySelector('#git-history-group').open = true`);
-        await until(`document.querySelectorAll('#git-history [role="option"]').length >= 16`);
+        await until(`document.querySelector('#git-history-status').textContent.includes('pagination restarted')
+            && !document.querySelector('#git-history-more').disabled
+            && document.querySelector('#git-history [data-commit]')`);
         await evaluate(`document.querySelector('#git-history [data-commit]').click();
             document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true, cancelable: true }))`);
         await until(`document.querySelector('#git-revision-detail a[href^="#"]')`);
