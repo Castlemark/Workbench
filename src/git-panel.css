@@ -445,6 +445,14 @@
 @media (min-width: 1000px) {
     #dashboard[data-git-expanded] #git-scroll {
         display: grid; grid-template-rows: minmax(0, 1fr) auto; column-gap: var(--git-divider-size);
+        grid-template-columns: [changes] minmax(0, var(--git-changes-width, 480px))
+            var(--git-browse-track,) var(--git-preview-track,) [history] minmax(0, 1fr);
+    }
+    #git-panel[data-git-browse] { --git-changes-width: 360px; --git-browse-track: [browse] minmax(0, 390px); }
+    #git-panel[data-git-preview] { --git-changes-width: 360px; --git-preview-track: [preview] minmax(0, 1fr); }
+    #git-panel[data-git-browse][data-git-preview] {
+        --git-changes-width: 280px;
+        --git-browse-track: [browse] minmax(0, 330px);
     }
     #dashboard[data-git-expanded] :is(#git-changes, #git-browse-view) {
         grid-column: changes; grid-row: 1; min-inline-size: 0; min-block-size: 0; overflow: auto;

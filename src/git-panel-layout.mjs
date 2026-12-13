@@ -31,10 +31,8 @@ export function installGitPanelLayout({ onRestore }) {
     function applyWidths() {
         const names = activeColumns();
         const saved = widthsByColumns.get(names.join(':'));
-        const changesWidth = names.length === 2 ? '480px' : names.length === 4 ? '280px' : '360px';
-        const defaults = { changes: changesWidth, browse: state.preview ? '330px' : '390px', preview: '1fr', history: '1fr' };
-        scroll.style.gridTemplateColumns = wide ? names.map((name, index) =>
-            `[${name}] minmax(${saved ? 'var(--git-column-min)' : '0px'}, ${saved ? `${Math.max(1, saved[index])}fr` : defaults[name]})`).join(' ') : '';
+        scroll.style.gridTemplateColumns = wide && saved ? names.map((name, index) =>
+            `[${name}] minmax(var(--git-column-min), ${Math.max(1, saved[index])}fr)`).join(' ') : '';
         for (const { name, element } of separators) {
             const index = names.indexOf(name);
             element.hidden = !wide || !state.available || index < 0 || index === names.length - 1;

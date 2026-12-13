@@ -347,8 +347,28 @@ export function createTranscriptRenderer({ log, summaryIcon, delegation, loadMed
         }
     }
 
-    function distanceFromBottom(height = log.clientHeight) {
-        return log.scrollHeight - log.scrollTop - height;
+    function distanceFromBottom(target = log, height = target.clientHeight) {
+        return target.scrollHeight - target.scrollTop - height;
+    }
+
+    function preserveScrollAnchor(anchor, update) {
+        const top = anchor?.getBoundingClientRect().top;
+        const active = following.get(log);
+        if (active) {
+            cancelAnimationFrame(active.frame);
+            following.delete(log);
+        }
+        try {
+            return update();
+        } finally {
+            if (anchor?.isConnected) log.scrollTop += anchor.getBoundingClientRect().top - top;
+        }
+    }
+
+    function keepBottomPinned(update) {
+        const pinned = distanceFromBottom() <= 1;
+        update();
+        if (pinned) scrollToBottom(log);
     }
 
     let replaying = false;
@@ -363,13 +383,13 @@ export function createTranscriptRenderer({ log, summaryIcon, delegation, loadMed
 
     function nearBottom(target = log) {
         if (transcriptBatch) return batchTarget(target).stick;
-        return !replaying && target.scrollHeight - target.scrollTop - target.clientHeight < 80;
+        return !replaying && distanceFromBottom(target) < 80;
     }
 
     function batchTarget(target) {
         let state = transcriptBatch.targets.get(target);
         if (!state) {
-            state = { stick: target.scrollHeight - target.scrollTop - target.clientHeight < 80,
+            state = { stick: distanceFromBottom(target) < 80,
                 visible: transcriptBatch.animate && motionAllowed() && target.checkVisibility(), scroll: false };
             transcriptBatch.targets.set(target, state);
         }
@@ -456,7 +476,7 @@ export function createTranscriptRenderer({ log, summaryIcon, delegation, loadMed
     new ResizeObserver(() => {
         const height = log.clientHeight;
         // Keep a pinned transcript at the bottom as the finish panel takes up space.
-        if (height > 0 && height < transcriptHeight && distanceFromBottom(transcriptHeight) <= 1) {
+        if (height > 0 && height < transcriptHeight && distanceFromBottom(log, transcriptHeight) <= 1) {
             scrollToBottom(log);
         }
         transcriptHeight = height;
@@ -1691,7 +1711,7 @@ export function createTranscriptRenderer({ log, summaryIcon, delegation, loadMed
         return true;
     }
 
-    return { append, markdown, nearBottom, scrollToBottom, duringReplay, isReplaying: () => replaying, createTranscript,
+    return { append, markdown, nearBottom, scrollToBottom, preserveScrollAnchor, keepBottomPinned, duringReplay, isReplaying: () => replaying, createTranscript,
         withMotion, createEventQueue, appendMessageAttachments, appendResumed, showProgress, clearProgress, stampMessage, renderTurnDiff,
         attachTicketPreview, syncDelegation, suspendDelegation, resetDelegation,
         hideSubagentPreview: subagentPreview?.hide, placeSubagentPreview: subagentPreview?.place,

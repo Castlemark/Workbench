@@ -2,6 +2,8 @@ import { dismissOnHostClose, positionOverlay } from './overlay-position.mjs';
 
 let tip;
 let anchor;
+const nativePlacement = globalThis.CSS?.supports('position-area: top span-all')
+    && CSS.supports('container-type: anchored');
 
 export function showTip(target) {
     if (!target.dataset.tip) {
@@ -11,6 +13,7 @@ export function showTip(target) {
         tip = document.createElement('div');
         tip.id = 'workbench-tooltip';
         tip.className = 'progress-tip speech-bubble';
+        tip.toggleAttribute('data-native-anchor', nativePlacement);
         tip.popover = 'manual';
         tip.setAttribute('role', 'tooltip');
         dismissOnHostClose(tip, hideTip);
@@ -35,7 +38,7 @@ export function showTip(target) {
     tip.textContent = target.dataset.tip;
     tip.hidden = false;
     tip.showPopover({ source: target });
-    positionOverlay(tip, target, { sides: ['above', 'below'], offset: 13, inset: 18, align: 'center' });
+    if (!nativePlacement) positionOverlay(tip, target, { sides: ['above', 'below'], offset: 13, inset: 18, align: 'center' });
 }
 
 export function hideTip(target = anchor) {

@@ -287,6 +287,11 @@ export function createChatSession(token, onChange, EventStream) {
         },
         trackPending,
         acknowledge,
+        observeTranscript(event) {
+            if (event.type === 'user.message' && !event.agentId && !event.data?.parentToolCallId) {
+                acknowledge(event.data?.clientTurnId);
+            }
+        },
         async deliver(id, message, send, firstTurn) {
             const expected = scope;
             trackPending(id, message);

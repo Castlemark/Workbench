@@ -1,7 +1,7 @@
 import { mountGraph } from './git-history-graph.mjs';
 import { webUrl } from './link-target.mjs';
 import { openGitFile } from './git-open-file.mjs';
-import { animateBlockCollapse, animateBlockSize, restartSurfaceReveal } from './motion.mjs';
+import { animateBlockCollapse, animateBlockSize, restartSurfaceReveal, settleMotion } from './motion.mjs';
 import { addGitFileIcon, appendGitFileLabel, appendGitFileRow, styleGitFileAction } from './git-file-icons.mjs';
 import { gitFileStatus } from './git-status.mjs';
 import { historyColumns, historyDisplay } from './git-history-display.mjs';
@@ -137,16 +137,11 @@ export function installGitHistory(request) {
             return;
         }
         node.inert = true;
-        let finished = false;
-        const finish = () => {
-            if (finished) return;
-            finished = true;
+        return settleMotion(animation, () => {
             animation.cancel();
             node.inert = false;
             remove();
-        };
-        void animation.finished.then(finish, finish);
-        return finish;
+        });
     }
 
     function resetDetail({ animate = false } = {}) {

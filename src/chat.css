@@ -311,7 +311,7 @@ dialog.completion-dialog:has(.completion-progress:not([hidden])) { height: min(5
 /* Keep room for the request actions once the reveal has settled. */
 .chat-pending-reveal[data-open="true"]:not([data-sliding]) { min-block-size: 60px; }
 .chat-pending-frame { display: flex; flex-direction: column; max-block-size: min(100%, 40cqb, 320px); overflow: clip; }
-.chat-pending-requests { min-block-size: 0; overflow: auto; overscroll-behavior: contain; }
+.chat-pending-requests { container: pending-requests / inline-size; min-block-size: 0; overflow: auto; overscroll-behavior: contain; }
 .chat-pending-reveal[data-sliding] .chat-pending-requests { scrollbar-width: none; }
 .chat-pending-requests > .chat-card { padding: 7px 12px; border: 0; background: none; animation: none; }
 .chat-pending-requests textarea {
@@ -334,8 +334,8 @@ dialog.completion-dialog:has(.completion-progress:not([hidden])) { height: min(5
 .permission-row pre { flex: 1 1 12ch; min-inline-size: min(100%, 12ch); margin: 0; overflow-wrap: anywhere; }
 .permission-row .dialog-actions { flex: none; max-inline-size: 100%; margin: 0 0 0 auto; }
 .chat-pending-frame { --pending-request-surface: color-mix(in srgb, var(--accent) 7%, var(--work-surface)); }
-.chat-pending-requests .permission[data-pin-actions] > .permission-row { display: contents; }
-.chat-pending-requests .permission[data-pin-actions] .dialog-actions {
+.chat-pending-requests .permission > .permission-row { display: contents; }
+.chat-pending-requests .permission .dialog-actions {
     position: sticky;
     inset-block-end: 0;
     justify-content: flex-end;
@@ -344,7 +344,22 @@ dialog.completion-dialog:has(.completion-progress:not([hidden])) { height: min(5
     padding-block: 4px;
     background: var(--pending-request-surface);
 }
-.permission-row[data-stacked] > .dialog-actions { flex-direction: column; }
+@container pending-requests (min-width: 470px) {
+    .chat-pending-requests .permission:has(.permission-row > pre) {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) max-content;
+        column-gap: 12px;
+    }
+    .chat-pending-requests .permission:has(.permission-row > pre) > * { grid-column: 1 / -1; }
+    .chat-pending-requests .permission .permission-row > pre { grid-column: 1; margin: 0; overflow-wrap: anywhere; }
+    .chat-pending-requests .permission .permission-row:has(> pre) > .dialog-actions {
+        grid-column: 2;
+        align-self: end;
+    }
+    .chat-pending-requests .permission .permission-row:has(> pre) > .dialog-actions:has(> button:nth-child(3)) {
+        flex-direction: column;
+    }
+}
 .chat-card.resolved { margin-top: 4px; border-left-color: var(--muted-status); animation: none; }
 /* Trim the first and last content branches without changing spacing between blocks. */
 .chat-summary-stack .chat-summary-detail :first-child:not(:where(.chat-summary-detail :not(:first-child) *)),

@@ -1,5 +1,15 @@
 import assert from 'node:assert/strict';
 import { setTimeout as delay } from 'node:timers/promises';
+
+export function rendererWaiter(contents, { attempts = 150 } = {}) {
+    return async (expression, limit = attempts) => {
+        for (let attempt = 0; attempt < limit; attempt++) {
+            if (await contents.executeJavaScript(`Boolean(${expression})`)) return;
+            await delay(50);
+        }
+        throw new Error(`Renderer condition failed: ${expression}`);
+    };
+}
 import { app } from 'electron';
 
 export const motionProfile = process.env.WORKBENCH_MOTION_PROFILE === '1';

@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { WorkbenchError, requireValue } from './errors.mjs';
 import { repositoryReads } from './repository-http.mjs';
+import { agentReads } from './agent-http.mjs';
 import { openBrowser } from './open-browser.mjs';
 import { createNemotronDictation, maxDictationBytes } from './nemotron-dictation.mjs';
 import { createComputerUseRelease } from './computer-use-release.mjs';
@@ -499,23 +500,8 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
             const queryReads = board ? {
                 ...repositoryReads(board, url, background, gitPanelVisibility),
                 '/api/freestyle/conversation': () => board.freestyleConversation(parameter('workId', 'Provide exactly one work item.')),
-                '/api/agent/catalog': () => hub.catalog({ includePricing: url.searchParams.get('pricing') !== 'deferred' }),
+                ...agentReads(hub, board, url.searchParams, readSession),
                 '/api/settings/workflow-delivery': async () => ({ mode: await board.workflowDeliveryMode?.() ?? 'pr' }),
-                '/api/agent/history': async () => hub.olderHistory(await readSession(), url.searchParams.get('before')),
-                '/api/agent/skills': async () => hub.listSkills(url.searchParams.has('sessionId') ? await readSession() : undefined),
-                '/api/agent/commands': async () => hub.listCommands(await readSession()),
-                '/api/agent/info': async () => hub.sessionInfo(await readSession()),
-                '/api/agent/mcp': async () => hub.mcpInfo(await readSession()),
-                '/api/agent/activity': async () => {
-                    if (url.searchParams.has('sessionId')) {
-                        const sessionId = await readSession();
-                        const status = await hub.activityFor(sessionId);
-                        return status ? { [sessionId]: status } : {};
-                    }
-                    const entries = Object.entries(hub.activity());
-                    const owned = await Promise.all(entries.map(([sessionId]) => board.ownsSession(sessionId)));
-                    return Object.fromEntries(entries.filter((_, index) => owned[index]));
-                },
                 '/api/project-files': () => board.listProjectFiles(),
                 '/api/ticket': readDocument, '/api/document': readDocument,
                 '/api/git': () => board.getGitActivity({ workId: parameter('workId', 'Provide exactly one work item.') })

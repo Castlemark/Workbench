@@ -765,7 +765,9 @@ turns so a long individual turn stays intact. The newest page targets roughly
 session ownership checks and prepended without replaying the live view.
 After the first render, chat fetches one older page and keeps fetching one at
 a time when the reader is within five viewport heights of the oldest loaded
-messages. The visible transcript stays anchored; failures offer a manual retry.
+messages. The transcript renderer owns scroll writes for prepend, live output,
+and viewport resizing. Prepending preserves the visible anchor and cancels any
+in-flight follow animation; failures offer a manual retry.
 Completion observers still receive full snapshots. Paging reduces transfer
 and renderer work; initial SDK attach still reads and normalizes history.
 Renderer User Timing entries prefixed `workbench.chat` expose DOM timings and

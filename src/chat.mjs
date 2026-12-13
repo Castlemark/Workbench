@@ -223,7 +223,7 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
     intent.prepend(pickaxe('busy'));
     const turnDiff = $('#chat-turn-diff');
     const { append: appendToTranscript, markdown, nearBottom: transcriptNearBottom, duringReplay, isReplaying, createTranscript, withMotion,
-        scrollToBottom, createEventQueue,
+        scrollToBottom, preserveScrollAnchor, keepBottomPinned, createEventQueue,
         appendMessageAttachments, appendResumed, showProgress, clearProgress, stampMessage, renderTurnDiff,
         attachTicketPreview, syncDelegation, suspendDelegation, resetDelegation, hideSubagentPreview, placeSubagentPreview,
         dropQueuedTranscriptRenders, flushQueuedTranscriptRenders } =
@@ -232,9 +232,7 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
             loadMedia: ({ sessionId, id }) => request(`agent/media?${new URLSearchParams({ sessionId, id })}`, undefined, { blob: true })
         });
     new ResizeObserver(([entry]) => {
-        const stick = log.scrollHeight - log.scrollTop - log.clientHeight <= 1;
-        log.style.setProperty('--chat-activity-space', `${entry.borderBoxSize[0].blockSize}px`);
-        if (stick) scrollToBottom(log);
+        keepBottomPinned(() => log.style.setProperty('--chat-activity-space', `${entry.borderBoxSize[0].blockSize}px`));
     }).observe($('#chat-activity'), { box: 'border-box' });
     const ticketPanel = $('#chat-tickets');
     const renderTickets = createTicketGraph(ticketPanel, attachTicketPreview, sessionId => {
@@ -1342,9 +1340,7 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
     }
 
     function renderMainTranscriptEvent(event, options) {
-        if (event.type === 'user.message' && !view.isDelegated(event)) {
-            session.acknowledge(event.data.clientTurnId);
-        }
+        session.observeTranscript(event);
         view.renderEvent(event, options);
         const timing = submittedTurnTiming(event);
         if (timing && !timing.rendered) {
@@ -1795,12 +1791,7 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
             for (const id of history.pending) resolveCard(id, null, undefined, undefined, history);
             history.cancelRunningSubagents(events.at(-1)?.timestamp);
         });
-        const anchor = control.nextElementSibling;
-        const top = anchor?.getBoundingClientRect().top;
         control.after(...older.childNodes);
-        return () => {
-            if (anchor) log.scrollTop += anchor.getBoundingClientRect().top - top;
-        };
     }
 
     function showHistoryPager(sessionId, before) {
@@ -1848,12 +1839,13 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
             try {
                 const page = await request(`agent/history?${new URLSearchParams({ sessionId, before })}`);
                 if (!active()) return;
-                const restoreScroll = prependHistory(page.events, control);
-                before = page.before;
-                status.textContent = before ? '' : 'No more history available';
-                if (document.activeElement === button) log.focus({ preventScroll: true });
-                button.hidden = true;
-                restoreScroll();
+                preserveScrollAnchor(control.nextElementSibling, () => {
+                    prependHistory(page.events, control);
+                    before = page.before;
+                    status.textContent = before ? '' : 'No more history available';
+                    if (document.activeElement === button) log.focus({ preventScroll: true });
+                    button.hidden = true;
+                });
                 if (!before) stop();
             } catch (error) {
                 if (!active()) return;

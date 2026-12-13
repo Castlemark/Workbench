@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { rendererWaiter } from './renderer-journey-helpers.mjs';
 import { promisify } from 'node:util';
 import { app, BrowserWindow } from 'electron';
 import { destroyRendererWindow, reportRendererFailure } from './renderer-diagnostics.mjs';
@@ -78,13 +79,7 @@ async function run(desktopWindow, mode) {
             { desktopWindow, checkSetup: async () => ({ ready: true, authenticated: true, missingSkills: [] }) });
         window = new BrowserWindow({ show: false, width: 1200, height: 900, webPreferences: { backgroundThrottling: false } });
         const contents = window.webContents;
-        const until = async expression => {
-            for (let attempt = 0; attempt < 150; attempt++) {
-                if (await contents.executeJavaScript(`Boolean(${expression})`)) return;
-                await delay(50);
-            }
-            throw new Error(`Renderer condition failed: ${expression}`);
-        };
+        const until = rendererWaiter(contents);
         await window.loadURL(server.url);
         await until(`document.querySelector('[data-work-id="${workId}"] .item-select')`);
         assert.equal(await contents.executeJavaScript(`document.querySelector('[data-work-id="${workId}"] .experimental-badge').textContent`), 'Experimental');
@@ -195,13 +190,7 @@ async function runChartFallback(desktopWindow) {
             { desktopWindow, checkSetup: async () => ({ ready: true, authenticated: true, missingSkills: [] }) });
         window = new BrowserWindow({ show: false, width: 1200, height: 900, webPreferences: { backgroundThrottling: false } });
         const contents = window.webContents;
-        const until = async expression => {
-            for (let attempt = 0; attempt < 150; attempt++) {
-                if (await contents.executeJavaScript(`Boolean(${expression})`)) return;
-                await delay(50);
-            }
-            throw new Error(`Renderer condition failed: ${expression}`);
-        };
+        const until = rendererWaiter(contents);
         await window.loadURL(server.url);
         await until(`document.querySelector('[data-work-id="${workId}"] .item-select')`);
         await contents.executeJavaScript(`document.querySelector('[data-work-id="${workId}"] .item-select').click()`);

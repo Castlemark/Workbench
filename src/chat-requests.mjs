@@ -1,4 +1,4 @@
-import { animateBlockSize, measureBlockSize, motionAllowed } from './motion.mjs';
+import { animateBlockSize, measureBlockSize, motionAllowed, settleMotion } from './motion.mjs';
 
 export function createPendingRequests(reveal, list, { getView, isLoading, afterSwitch }) {
     let resize;
@@ -25,33 +25,6 @@ export function createPendingRequests(reveal, list, { getView, isLoading, afterS
     });
     pager.append(previous, position, next);
 
-    function fitPermissionActions() {
-        const row = list.querySelector('.permission-row');
-        if (!row) return;
-        const card = row.parentElement;
-        card.removeAttribute('data-pin-actions');
-        const preview = row.querySelector('pre');
-        if (preview) {
-            row.removeAttribute('data-stacked');
-            const horizontalHeight = row.getBoundingClientRect().height;
-            const horizontalWidth = preview.getBoundingClientRect().width;
-            row.setAttribute('data-stacked', '');
-            const stackedHeight = row.getBoundingClientRect().height;
-            const stackedWidth = preview.getBoundingClientRect().width;
-            row.toggleAttribute('data-stacked', stackedHeight < horizontalHeight
-                || (stackedHeight === horizontalHeight && stackedWidth > horizontalWidth));
-        }
-        card.toggleAttribute('data-pin-actions', card.offsetHeight > list.clientHeight);
-    }
-
-    let listInlineSize;
-    new ResizeObserver(([entry]) => {
-        const inlineSize = entry.contentBoxSize[0].inlineSize;
-        const widthChanged = inlineSize !== listInlineSize;
-        listInlineSize = inlineSize;
-        if (!reveal.inert && (!slide || widthChanged)) fitPermissionActions();
-    }).observe(list);
-
     function watchSlide(leaving) {
         const current = slide = {};
         reveal.setAttribute('data-sliding', '');
@@ -62,15 +35,13 @@ export function createPendingRequests(reveal, list, { getView, isLoading, afterS
                 if (slide !== current) return;
                 slide = undefined;
                 reveal.removeAttribute('data-sliding');
-                if (!reveal.inert) fitPermissionActions();
             };
             if (slide !== current) {
                 leaving?.remove();
                 return;
             }
             const transition = reveal.getAnimations().find(animation => animation.transitionProperty === 'grid-template-rows');
-            if (transition) void transition.finished.then(settle, settle);
-            else settle();
+            settleMotion(transition, settle);
         });
     }
 
@@ -111,7 +82,6 @@ export function createPendingRequests(reveal, list, { getView, isLoading, afterS
             const heading = card.firstElementChild;
             if (pager.parentElement !== heading) heading.append(pager);
         }
-        if (card && replacing) fitPermissionActions();
         if (replacing) resize = animateBlockSize(reveal, from);
         if (card && replacing && hadContent) list.scrollTop = 0;
         if (animate && wasOpen !== Boolean(card)) {

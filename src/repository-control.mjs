@@ -165,6 +165,17 @@ async function boundedGitText(root, args, limit, label, env) {
 export function createRepositoryControl(projectRoot, reportError) {
     const preparations = new Map();
     let displayVersion, pendingDisplay;
+    function planAction(input, current, paths) {
+        const { action } = input;
+        if (Object.hasOwn(integrationFields, action)) return planIntegration(input, current, revisionId);
+        if (Object.hasOwn(tagFields, action)) return planTag(input, current, revisionId);
+        if (branchActions.has(action)) return planBranchAction(input, current, revisionId);
+        if (Object.hasOwn(pendingEffects, action)) return planPending(input, current, paths);
+        if (action === 'push') return planPush(input, current);
+        if (action === 'remote-fetch') return planRemoteFetch(current);
+        if (Object.hasOwn(branchNetworkFields, action)) return planBranchNetwork(input, current);
+    }
+
     const control = {
         async revision(input) {
             requireValue(input && Object.keys(input).every(key => ['oid', 'view'].includes(key))
@@ -662,11 +673,7 @@ export function createRepositoryControl(projectRoot, reportError) {
                     'Finish the active Git operation and resolve conflicts before committing.');
                 requireValue(current.changes.some(staged), 'Stage changes before committing.');
             }
-            const plan = integrationAction ? await planIntegration(input, current, revisionId)
-                : tagAction ? await planTag(input, current, revisionId)
-                : branchAction ? await planBranchAction(input, current, revisionId)
-                : pendingAction ? await planPending(input, current, paths) : push ? await planPush(input, current)
-                : remoteAction ? planRemoteFetch(current) : branchNetwork ? await planBranchNetwork(input, current) : undefined;
+            const plan = await planAction(input, current, paths);
             if (plan) await assertUnchanged(current, 'Repository changed while preparing the action. Refresh and retry.');
             if (input.action === 'rebase-preview') {
                 return { commits: plan.commits };
@@ -697,13 +704,7 @@ export function createRepositoryControl(projectRoot, reportError) {
                 requireValue(current.version === prepared.version && current.commonDirectory === lease.identity,
                     'Repository changed. Refresh and retry.', 'STALE_REPOSITORY');
                 if (prepared.plan) {
-                    const plan = Object.hasOwn(pendingEffects, prepared.action) ? await planPending(prepared.input, current, prepared.paths)
-                        : Object.hasOwn(tagFields, prepared.action) ? await planTag(prepared.input, current, revisionId)
-                        : branchActions.has(prepared.action) ? await planBranchAction(prepared.input, current, revisionId)
-                        : prepared.plan.push ? await planPush(prepared.input, current)
-                        : prepared.plan.remoteFetch ? planRemoteFetch(current)
-                        : prepared.plan.branchNetwork ? await planBranchNetwork(prepared.input, current)
-                        : await planIntegration(prepared.input, current, revisionId);
+                    const plan = await planAction(prepared.input, current, prepared.paths);
                     requireValue(JSON.stringify(plan) === JSON.stringify(prepared.plan),
                         'Action target changed. Refresh and retry.', 'STALE_REPOSITORY');
                     await assertUnchanged(current, 'Repository changed while validating the action. Refresh and retry.');

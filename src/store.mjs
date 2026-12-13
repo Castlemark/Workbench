@@ -6,7 +6,7 @@ export { WorkbenchError } from './errors.mjs';
 import { acceptsStepSkillInput, catalogWorkflowFor, hasWorkflowSteps, isFreestyle, workflowFor, workflowCatalog, skillPrompt, transitionsFor } from './workflows.mjs';
 import { hasStepDelivery, isStepDeliveryRejected, needsDeliveryVerification, restorableChat } from './step-state.mjs';
 import { claimWayfinderTicket, claimWayfinderResearchTicket, eligibleWayfinderTickets, clearWayfinderJournal, closeProjectWorkflow, completionSummaryTarget, createWayfinderHandoff, inspectWayfinderJournal, readCompletionSummary, rejectedWayfinderClaimTarget, resolveWayfinderTicket, restoreRejectedWayfinderClaim,
-    readProjectDocument, recordWayfinderResearchResult, failWayfinderResearch, scanProjectWorkflows, createProjectWorkflowScanner, withWayfinderLock } from './project-workflows.mjs';
+    readProjectDocument, recordWayfinderResearchResult, failWayfinderResearch, finishWayfinderWrite, scanProjectWorkflows, createProjectWorkflowScanner, withWayfinderLock } from './project-workflows.mjs';
 import { dashboardItems, isTrackerFolder, linkProjects } from './dashboard-projection.mjs';
 import { createDashboardStorage } from './dashboard-storage.mjs';
 import { createRepositoryControl } from './repository-control.mjs';
@@ -195,7 +195,7 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
     const scanForDisplay = createProjectWorkflowScanner(projectRoot);
     const decisionEvents = trackDecisionEvents(recordParallelEvent, reportError);
     const decisions = createDecisionLifecycle({
-        scan, commit, clearJournal: folder => clearWayfinderJournal(projectRoot, folder),
+        scan, commit, finishWrite: (folder, persist) => finishWayfinderWrite(projectRoot, folder, persist),
         commitDecision: commitWayfinderDecision,
         withTracker: (folder, operation) => withWayfinderLock(projectRoot, folder, operation),
         claimTicket: (project, source, owner, validateTicket) => claimWayfinderTicket(projectRoot, project, source, owner, validateTicket),
@@ -980,24 +980,24 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
             work.updatedAt = new Date().toISOString();
         }, { delivering: true });
         if (singleDecision) {
-            let warning;
-            try {
-                warning = await locked(async () => {
-                    const state = await read();
-                    const work = state.items.find(item => item.id === input.workId);
-                    const result = await commitWayfinderDecision(work, singleDecision);
-                    if (result) {
-                        work.error = result.slice(0, 2000);
-                        await commit(state);
-                    }
-                    return result;
-                });
-            } catch (error) {
-                throw new WorkbenchError('TRACKER_CONFLICT',
-                    `Decision ${singleDecision.ticketSource} was saved, but its Git commit status or warning could not be recorded. Check Git history and inspect ${wayfinderProject.folder}/.workbench-wayfinder-recovery.json before recovery. ${error.message}`);
-            }
+            const warning = await finishWayfinderWrite(projectRoot, wayfinderProject.folder, async () => {
+                try {
+                    return await locked(async () => {
+                        const state = await read();
+                        const work = state.items.find(item => item.id === input.workId);
+                        const result = await commitWayfinderDecision(work, singleDecision);
+                        if (result) {
+                            work.error = result.slice(0, 2000);
+                            await commit(state);
+                        }
+                        return result;
+                    });
+                } catch (error) {
+                    throw new WorkbenchError('TRACKER_CONFLICT',
+                        `Decision ${singleDecision.ticketSource} was saved, but its Git commit status or warning could not be recorded. Check Git history and inspect ${wayfinderProject.folder}/.workbench-wayfinder-recovery.json before recovery. ${error.message}`);
+                }
+            });
             if (warning) commitWarnings.push(warning);
-            await clearWayfinderJournal(projectRoot, wayfinderProject.folder);
         }
         if (partialError) throw new WorkbenchError('PARALLEL_INCOMPLETE', partialError);
         if (sessionId) {

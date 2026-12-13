@@ -125,8 +125,9 @@ Routine internal changes are omitted as described in the commit convention.
 Windows packages are unsigned and macOS packages are ad-hoc signed, not
 Developer ID signed or notarized. OS trust warnings may apply.
 After publishing, the separate `version-bump` job opens a PR from `release/v<version>` into
-`main` with the manifest and lockfile bump. Merge it before starting the next
-release.
+`main` with the manifest and lockfile bump. The job delegates to
+[`open-version-bump-pr.sh`](scripts/open-version-bump-pr.sh). Merge the PR
+before starting the next release.
 
 Enable **Settings > Actions > General > Allow GitHub Actions to create and
 approve pull requests**. The workflow creates the PR but does not approve or

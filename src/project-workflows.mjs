@@ -799,6 +799,12 @@ export async function clearWayfinderJournal(root, folder) {
     }
 }
 
+export async function finishWayfinderWrite(root, folder, persistOutcome) {
+    const outcome = await persistOutcome();
+    await clearWayfinderJournal(root, folder);
+    return outcome;
+}
+
 export async function completionSummaryTarget(root, source) {
     const { file } = await trackerFile(root, source);
     const directory = path.join(path.dirname(file), 'issues');

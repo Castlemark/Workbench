@@ -6,6 +6,18 @@ export function motionAllowed() {
 
 const surfaceReveals = new WeakMap();
 
+export function settleMotion(animation, finish) {
+    let settled = false;
+    const settle = () => {
+        if (settled) return;
+        settled = true;
+        finish();
+    };
+    if (animation) void animation.finished.then(settle, settle);
+    else settle();
+    return settle;
+}
+
 export function restartSurfaceReveal(node, { fade = false } = {}) {
     surfaceReveals.get(node)?.();
     node.classList.remove('surface-reveal', 'surface-fade');
@@ -20,8 +32,7 @@ export function restartSurfaceReveal(node, { fade = false } = {}) {
     node.classList.toggle('surface-fade', fade);
     surfaceReveals.set(node, cleanup);
     const animation = node.getAnimations().find(animation => animation.animationName === 'surface-reveal');
-    if (animation) void animation.finished.then(cleanup, cleanup);
-    else cleanup();
+    settleMotion(animation, cleanup);
 }
 
 export function setMotionPreference(mode) {

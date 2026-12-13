@@ -171,17 +171,4 @@ jobs:
       - name: Open the version-bump pull request
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          branch="release/v$VERSION"
-          recovery="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/main...$branch?expand=1"
-          trap 'printf "Release is already published; the version bump still needs attention. [Open or inspect the PR](%s).\n" "$recovery" >> "$GITHUB_STEP_SUMMARY"' ERR
-          existing="$(gh pr list --base main --head "$branch" --state all --json state,url \
-            --jq '[.[] | select(.state == "OPEN" or .state == "MERGED")][0].url // empty')"
-          if [[ -n "$existing" ]]; then
-            printf 'Version bump already has a [pull request](%s).\n' "$existing" >> "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
-          git push origin "HEAD:refs/heads/$branch"
-          gh pr create --base main --head "$branch" \
-            --title "Release Workbench v$VERSION" \
-            --body "Record the version of the already published [desktop release]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/v$VERSION)."
+        run: bash scripts/open-version-bump-pr.sh
