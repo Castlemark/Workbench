@@ -61,6 +61,10 @@ worker is still running and can process timers, it reports the last test
 started, types of open resources, and a file-level `npm test -- <file>` replay
 command before exiting with a failure. The outer CI timeout still covers
 blocked event loops.
+Renderer verification runs journeys serially and gives each Electron process
+six minutes by default. A timeout names the journey and prints its replay
+command. Set `WORKBENCH_RENDERER_JOURNEY_TIMEOUT_MS` to override the local
+deadline.
 
 The bundled TypeScript language adapter uses the JavaScript language-service
 API. Dependabot holds TypeScript 7 and later because their default export no

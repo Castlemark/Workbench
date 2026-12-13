@@ -278,7 +278,7 @@ export function createChatSession(token, onChange, EventStream) {
                 if (recovery !== attempt) return;
                 let result;
                 try {
-                    result = await attempt.check();
+                    result = await attempt.check(() => recovery === attempt);
                 } catch (error) {
                     if (recovery !== attempt) return;
                     if (!attempt.failed) throw error;

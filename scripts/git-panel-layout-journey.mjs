@@ -82,7 +82,7 @@ async function checkScrollbarPointerBatch(fixture) {
 
 export async function runLayoutMotionAccessibility(desktopWindow) {
     const fixture = await createGitPanelFixture(desktopWindow);
-    try {
+    await fixture.run(async () => {
         const commitCount = 600;
         const commitId = index => index === 0 ? fixture.response.head.oid : `fixture-${index}`;
         fixture.historyCommits = Array.from({ length: commitCount }, (_, index) => ({
@@ -311,7 +311,5 @@ export async function runLayoutMotionAccessibility(desktopWindow) {
         await fixture.until(`!document.querySelector('#git-panel').hidden`);
         await fixture.evaluate(`document.querySelector('#git-close').click()`);
         await fixture.until(`document.querySelector('#git-panel').hidden`);
-    } finally {
-        await fixture.close();
-    }
+    });
 }

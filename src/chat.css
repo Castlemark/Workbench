@@ -118,7 +118,8 @@ dialog.completion-dialog:has(.completion-progress:not([hidden])) { height: min(5
 .completion-dialog .chat-heading h2 { white-space: normal; }
 .completion-dialog[closedby="none"] .dialog-close,
 .completion-dialog :is(.completion-badge, .dialog-actions)[hidden] { display: none; }
-.completion-dialog form { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow: auto; }
+.completion-dialog form { flex: 1; }
+.completion-body { display: flex; flex-direction: column; }
 #complete-workflow-description { margin: 0; padding: 16px 20px; color: var(--muted); font-size: 13px; }
 #finish-roadmap-option { margin: 0 20px 12px; }
 #finish-roadmap-review { padding: 0 20px 12px; }

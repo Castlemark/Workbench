@@ -3,7 +3,7 @@ import { createGitPanelFixture } from './git-panel-fixture.mjs';
 
 export async function runChangesActions(desktopWindow) {
     const fixture = await createGitPanelFixture(desktopWindow);
-    try {
+    await fixture.run(async () => {
         const initialResponse = fixture.response;
         fixture.response = { ...initialResponse, changes: [{ index: '?', worktree: '?', path: 'new.txt' }] };
         await fixture.openPanel();
@@ -466,7 +466,5 @@ export async function runChangesActions(desktopWindow) {
             && !document.querySelector('#git-refresh').disabled`);
         assert.equal(await fixture.evaluate(`document.querySelector('#git-message').value`), 'New draft',
             'The matching successful commit does not clear a draft that no longer matches');
-    } finally {
-        await fixture.close();
-    }
+    });
 }

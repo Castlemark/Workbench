@@ -15,7 +15,7 @@ async function run(desktopWindow) {
     const root = path.resolve('.scratch', `renderer-wayfinder-research-${randomUUID()}`);
     const folder = path.join(root, '.scratch', 'route');
     const { client, sessions } = createWayfinderSessions(['wayfinder', 'research']);
-    let board, hub, server, window, unsubscribe;
+    let board, hub, server, window, unsubscribe, failure;
     try {
         await mkdir(path.join(folder, 'issues'), { recursive: true });
         await writeFile(path.join(folder, 'map.md'),
@@ -103,8 +103,11 @@ async function run(desktopWindow) {
             && document.querySelector('#chat-log')?.textContent.includes('Research was stopped by the user')`);
         assert.match(await readFile(path.join(folder, 'map.md'), 'utf8'), /findings\/01-source.md/);
         assert.equal((await board.getState()).items.find(work => work.id === workId).status, 'awaiting-confirmation');
+    } catch (error) {
+        failure = error;
+        throw error;
     } finally {
-        await disposeRendererFixture({ window, unsubscribe, server, hub, root });
+        await disposeRendererFixture({ window, unsubscribe, server, hub, root }, failure);
     }
 }
 

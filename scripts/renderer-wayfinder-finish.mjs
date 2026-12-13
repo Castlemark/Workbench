@@ -18,7 +18,7 @@ async function run(desktopWindow, mode) {
     const root = path.resolve('.scratch', `renderer-wayfinder-finish-${randomUUID()}`);
     const folder = path.join(root, '.scratch', 'route');
     const { client, sessions } = createWayfinderSessions(['wayfinder']);
-    let board, hub, server, window;
+    let board, hub, server, window, failure;
     let proposals = 0;
     try {
         await mkdir(path.join(folder, 'issues'), { recursive: true });
@@ -160,8 +160,11 @@ async function run(desktopWindow, mode) {
         assert.ok(links.some(link => new URLSearchParams(link.split('#')[1]).get('source')?.endsWith('/findings/evidence source.md')), JSON.stringify(links));
         await contents.executeJavaScript(`Array.from(document.querySelectorAll('.workflow-completion-summary a')).find(a => new URLSearchParams(a.getAttribute('href').split('#')[1]).get('source')?.endsWith('/findings/evidence source.md')).click()`);
         await until(`document.querySelector('#ticket-contents')?.textContent.includes('Verified local research')`);
+    } catch (error) {
+        failure = error;
+        throw error;
     } finally {
-        await disposeRendererFixture({ window, server, hub, root });
+        await disposeRendererFixture({ window, server, hub, root }, failure);
     }
 }
 
@@ -169,7 +172,7 @@ async function runChartFallback(desktopWindow) {
     const root = path.resolve('.scratch', `renderer-wayfinder-chart-${randomUUID()}`);
     const folder = path.join(root, '.scratch', 'route');
     const { client, sessions } = createWayfinderSessions(['wayfinder']);
-    let board, hub, server, window;
+    let board, hub, server, window, failure;
     try {
         await mkdir(path.join(folder, 'issues'), { recursive: true });
         await writeFile(path.join(folder, 'map.md'), '# Route\nWorkflow: wayfinder\nStatus: in progress\n\n## Destination\nDecide.\n\n## Notes\n\n## Decisions so far\n\n## Out of scope\nDelivery.\n');
@@ -238,8 +241,11 @@ async function runChartFallback(desktopWindow) {
             /no map or decision tickets are needed/);
         assert.equal(await contents.executeJavaScript(`document.querySelector('#finish-workflow-only').textContent`),
             'Finish without a map');
+    } catch (error) {
+        failure = error;
+        throw error;
     } finally {
-        await disposeRendererFixture({ window, server, hub, root });
+        await disposeRendererFixture({ window, server, hub, root }, failure);
     }
 }
 

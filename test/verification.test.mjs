@@ -30,3 +30,15 @@ test('Node verification reports the last test and open resources when teardown h
     assert.match(result.stderr, /Open resource types:.*TCPServerWrap/);
     assert.match(result.stderr, /npm test -- .*teardown\.test\.mjs/);
 });
+
+test('renderer verification names the journey that exceeded its deadline', () => {
+    const result = spawnSync(process.execPath, ['scripts/renderer-suite.mjs', 'links'], {
+        encoding: 'utf8',
+        env: { ...process.env, WORKBENCH_RENDERER_JOURNEY_TIMEOUT_MS: '1' },
+        timeout: 10000
+    });
+    assert.ifError(result.error);
+    assert.equal(result.status, 1, result.stdout + result.stderr);
+    assert.match(result.stderr, /Renderer journey timed out after 1 ms: links/);
+    assert.match(result.stderr, /npm run test:renderer -- links/);
+});

@@ -72,7 +72,7 @@ export function createNavigation(browser, { load, openWeb, render, fail, restore
             if (target.kind === 'home') return travel(depth(), 'home');
             if (target.kind === 'blocked' || target.kind === 'unsupported') {
                 pending = null;
-                return fail({ status: target.kind, reason: target.reason });
+                return fail({ status: target.kind, reason: target.reason }, context);
             }
             if (target.kind === 'web') {
                 return run(async () => {
@@ -81,10 +81,10 @@ export function createNavigation(browser, { load, openWeb, render, fail, restore
                     } catch (error) {
                         return { status: 'browser', message: error.message };
                     }
-                }, outcome => { if (outcome) fail(outcome); }, context);
+                }, outcome => { if (outcome) fail(outcome, context); }, context);
             }
             return run(() => load(target), result => {
-                if (result.status !== 'ready') return fail(result);
+                if (result.status !== 'ready') return fail(result, context);
                 const url = new URL(targetHref(target), browser.location.href);
                 if (route.target.kind === 'home') origin = context;
                 if (url.href !== browser.location.href) browser.history.pushState(state(depth() + 1), '', url.href);

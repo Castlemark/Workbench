@@ -23,18 +23,21 @@ export function destroyRendererWindow(window) {
     window.destroy();
 }
 
-export async function disposeRendererFixture({ window, unsubscribe, server, hub, root }) {
+export async function disposeRendererFixture({ window, unsubscribe, server, hub, root }, primaryError) {
     const errors = [];
     for (const dispose of [() => destroyRendererWindow(window), () => unsubscribe?.(),
         () => server?.close(), () => hub?.stop(),
-        () => rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })]) {
+        () => root && rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })]) {
         try {
             await dispose();
         } catch (error) {
             errors.push(error);
         }
     }
-    if (errors.length) throw new AggregateError(errors, 'Renderer fixture cleanup failed');
+    if (!errors.length) return;
+    const failure = new AggregateError(errors, 'Renderer fixture cleanup failed');
+    if (!primaryError) throw failure;
+    console.error(failure);
 }
 
 export function reportRendererFailure(error) {

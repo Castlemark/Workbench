@@ -12,7 +12,7 @@ import { branchActions, planBranchAction, reconcileRemoteDeletion } from './repo
 import { integrationFields, planIntegration, recoveryFor } from './repository-integration.mjs';
 import { protectLocalFiles } from './repository-rewrite.mjs';
 import { readStashes, saveUnstagedStash, verifyStash } from './repository-stash.mjs';
-import { executePush, planPush, readPushOptions } from './repository-push.mjs';
+import { executePush, planPush, readPushOptions, samePushTarget } from './repository-push.mjs';
 import { planTag, readCreatedTag, tagFields } from './repository-tags.mjs';
 import { branchNetworkFields, executeBranchNetwork, executeRemoteFetch, planBranchNetwork, planRemoteFetch, readRemoteVersion, sameRemoteFetchTarget } from './repository-remotes.mjs';
 import { fileStamp } from './file-stamp.mjs';
@@ -162,6 +162,12 @@ async function boundedGitText(root, args, limit, label, env) {
     }
 }
 
+const explicitPlanFamilies = new Map([
+    ['push', { plan: planPush, fresh: (before, after) => samePushTarget(before.push, after.push) }],
+    ['remote-fetch', { plan: (_input, snapshot) => planRemoteFetch(snapshot),
+        fresh: (before, after) => sameRemoteFetchTarget(before.remoteFetch, after.remoteFetch) }]
+]);
+
 export function createRepositoryControl(projectRoot, reportError) {
     const preparations = new Map();
     let displayVersion, pendingDisplay;
@@ -171,8 +177,8 @@ export function createRepositoryControl(projectRoot, reportError) {
         if (Object.hasOwn(tagFields, action)) return planTag(input, current, revisionId);
         if (branchActions.has(action)) return planBranchAction(input, current, revisionId);
         if (Object.hasOwn(pendingEffects, action)) return planPending(input, current, paths);
-        if (action === 'push') return planPush(input, current);
-        if (action === 'remote-fetch') return planRemoteFetch(current);
+        const family = explicitPlanFamilies.get(action);
+        if (family) return family.plan(input, current);
         if (Object.hasOwn(branchNetworkFields, action)) return planBranchNetwork(input, current);
     }
 
@@ -705,9 +711,9 @@ export function createRepositoryControl(projectRoot, reportError) {
                     'Repository changed. Refresh and retry.', 'STALE_REPOSITORY');
                 if (prepared.plan) {
                     const plan = await planAction(prepared.input, current, prepared.paths);
-                    const sameTarget = prepared.plan.remoteFetch
-                        ? sameRemoteFetchTarget(prepared.plan.remoteFetch, plan.remoteFetch)
-                        : JSON.stringify(plan) === JSON.stringify(prepared.plan);
+                    const family = explicitPlanFamilies.get(prepared.action);
+                    const sameTarget = family ? plan.confirmation === prepared.plan.confirmation
+                        && family.fresh(prepared.plan, plan) : JSON.stringify(plan) === JSON.stringify(prepared.plan);
                     requireValue(sameTarget,
                         'Action target changed. Refresh and retry.', 'STALE_REPOSITORY');
                     await assertUnchanged(current, 'Repository changed while validating the action. Refresh and retry.');

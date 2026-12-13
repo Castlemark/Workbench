@@ -91,7 +91,12 @@ test('a reconnect transcript confirms an uncertain delivery and clears its draft
 test('closing a chat ignores recovery and send results from the previous draft', async () => {
     const session = createChatSession('token', () => {}, EventStream);
     const result = Promise.withResolvers();
-    session.requireRecovery(() => result.promise, assert.fail, assert.fail);
+    let published = false;
+    session.requireRecovery(async isCurrent => {
+        const found = await result.promise;
+        if (isCurrent()) published = true;
+        return found;
+    }, assert.fail, assert.fail);
     const recovery = session.recover();
     assert.equal(session.recover(), recovery, 'Repeated checks share the outstanding lookup');
     await Promise.resolve();
@@ -102,6 +107,7 @@ test('closing a chat ignores recovery and send results from the previous draft',
     const current = session.submit(false, () => next.promise);
     result.resolve({ sessionId: 'old' });
     assert.equal(await recovery, undefined);
+    assert.equal(published, false, 'A stale lookup cannot publish its dashboard snapshot');
     assert.equal(await send, undefined);
     assert.equal(session.submitting, true);
     next.resolve();

@@ -1622,6 +1622,15 @@ async function checkLinkOpening(contents) {
         && document.querySelector('#link-open-issue').checkVisibility()`);
     await escape();
     await until(`!document.querySelector('#link-error-dialog').open && document.activeElement.id === 'ticket-title'`);
+    for (const dismiss of [
+        () => contents.executeJavaScript(`document.querySelector('#link-error-close').click()`),
+        () => clickAt(2, 2)
+    ]) {
+        await window.loadURL(new URL('/ticket.html#file=README.md&line=4&endLine=2', live.url).href);
+        await until(`document.querySelector('#link-error-dialog').matches(':modal')`);
+        await dismiss();
+        await until(`!document.querySelector('#link-error-dialog').open && document.activeElement.id === 'ticket-title'`);
+    }
     await contents.executeJavaScript(`document.querySelector('#document-back').click()`);
     await until(`location.pathname === '/' && !document.querySelector('#dashboard').hidden`);
     await window.loadURL(new URL('/ticket.html#file=..%2FREADME.md', live.url).href);
@@ -1704,6 +1713,26 @@ async function checkCompletion(contents) {
     await contents.executeJavaScript(`document.querySelector('button.graph-end').click()`);
     const completionDialog = '#complete-workflow-dialog';
     await until(`document.querySelector('${completionDialog}').open`);
+    const completionSize = window.getContentSize();
+    window.setContentSize(460, 350);
+    try {
+        await until(`(() => {
+            const dialog = document.querySelector('${completionDialog}');
+            const body = dialog.querySelector('.surface-scroll-body');
+            const actions = dialog.querySelector('.dialog-actions');
+            const filler = document.createElement('div');
+            filler.style.cssText = 'flex: none; block-size: 800px';
+            body.append(filler);
+            const before = actions.getBoundingClientRect();
+            body.scrollTop = body.scrollHeight;
+            const after = actions.getBoundingClientRect();
+            const passed = body.scrollTop > 0 && before.top === after.top && after.bottom <= innerHeight;
+            filler.remove();
+            return passed;
+        })()`);
+    } finally {
+        window.setContentSize(...completionSize);
+    }
     await until(`document.activeElement.id === 'finish-and-deliver'`);
     await until(`(() => {
         const icon = document.querySelector('#finish-and-deliver .git-branch-icon');

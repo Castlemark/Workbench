@@ -468,6 +468,17 @@ function recoveryFor(work) {
     };
 }
 
+function checkStartSession(select, missing, { refresh = false } = {}) {
+    return async isCurrent => {
+        const next = await request('state');
+        if (!isCurrent()) return;
+        if (refresh) applySnapshot(next);
+        const match = select(refresh ? state : next);
+        if (!match) throw new Error(missing);
+        return match;
+    };
+}
+
 function openStepChat(work, step, workflow, beforeStart) {
     void chat.openStart({
         work, step, workflow, prompt: skillPrompt(work, step, state.artifact),
@@ -491,15 +502,12 @@ function openStepChat(work, step, workflow, beforeStart) {
                 throw error;
             }
         },
-        checkSession: async () => {
-            applySnapshot(await request('state'));
-            const latest = liveWork(work);
-            if (latest?.currentStepId !== step.id || !latest.sessionId
-                || !hasStepDelivery(latest.status)) {
-                throw new Error('There is no session to check yet. Refresh and check the workflow before trying again.');
+        checkSession: checkStartSession(snapshot => {
+            const latest = snapshot.items.find(item => item.id === work.id);
+            if (latest?.currentStepId === step.id && latest.sessionId && hasStepDelivery(latest.status)) {
+                return { sessionId: latest.sessionId, finish: finishFor(latest, step, workflow) };
             }
-            return { sessionId: latest.sessionId, finish: finishFor(latest, step, workflow) };
-        }
+        }, 'There is no session to check yet. Refresh and check the workflow before trying again.', { refresh: true })
     });
 }
 
@@ -781,11 +789,9 @@ function showProjectSetup() {
                     throw error;
                 }
             },
-            checkSession: async () => {
-                const setup = (await request('state')).skillSetup;
-                if (!setup?.sessionId) throw new Error('No setup session was found. Reload Workbench to retry.');
-                return { sessionId: setup.sessionId, finish };
-            }
+            checkSession: checkStartSession(({ skillSetup }) => skillSetup?.sessionId
+                ? { sessionId: skillSetup.sessionId, finish } : undefined,
+            'No setup session was found. Reload Workbench to retry.')
     });
 }
 

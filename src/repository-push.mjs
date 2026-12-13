@@ -109,6 +109,16 @@ export async function planPush(input, snapshot) {
     return { push: { target, oid: source.oid, setUpstream, withoutLease, destinations }, confirmation };
 }
 
+export function samePushTarget(before, after) {
+    return before.target === after.target && before.oid === after.oid
+        && before.setUpstream === after.setUpstream && before.withoutLease === after.withoutLease
+        && before.destinations.length === after.destinations.length
+        && before.destinations.every(({ remote, ref, destination, expected }, index) => {
+            const next = after.destinations[index];
+            return remote === next.remote && ref === next.ref && destination === next.destination && expected === next.expected;
+        });
+}
+
 export async function executePush(root, { target, oid, setUpstream, withoutLease, destinations, tag, removing }, record) {
     const results = [];
     for (const { remote, ref, destination, expected } of destinations) {
