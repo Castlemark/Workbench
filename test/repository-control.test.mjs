@@ -1,10 +1,12 @@
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { mkdtemp, mkdir, readFile, realpath, rename, rm, symlink, truncate, utimes, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { pathToFileURL } from 'node:url';
 import { createWorkbench } from '../src/store.mjs';
@@ -151,6 +153,55 @@ test('exact Git snapshots report current changes without rewriting the index', a
         cwd: root, env: { ...process.env, GIT_OPTIONAL_LOCKS: '1' }
     });
     assert.ok(!before.equals(await readFile(index)), 'Plain git status should refresh the stale index in this fixture');
+});
+
+test('repository snapshots recover when Git config briefly cannot be read', {
+    skip: process.platform !== 'win32' && 'Requires a Windows file sharing lock'
+}, async t => {
+    const { root, git, request, live, token } = await repositoryFixture(t);
+    await git('commit', '--allow-empty', '-qm', 'Initial');
+    const head = await git('rev-parse', 'HEAD');
+    const config = path.join(root, '.git', 'config');
+    const trace = path.join(root, '.git', 'snapshot-trace.jsonl');
+    const holder = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `
+        $ErrorActionPreference = 'Stop'
+        $handle = [IO.File]::Open($env:WORKBENCH_TEST_FILE, 'Open', 'Read', 'None')
+        try { [Console]::WriteLine('locked'); $null = [Console]::ReadLine() } finally { $handle.Dispose() }
+    `], { env: { ...process.env, WORKBENCH_TEST_FILE: config }, stdio: ['pipe', 'pipe', 'inherit'] });
+    const closed = once(holder, 'close');
+    const previousTrace = process.env.GIT_TRACE2_EVENT;
+    let pending;
+    try {
+        assert.equal(await Promise.race([once(holder.stdout, 'data').then(([chunk]) => chunk.toString().trim()), closed]), 'locked');
+        const blocked = await fetch(new URL('api/repository', live.url), { headers: { 'X-Workbench-Token': token } });
+        assert.equal(blocked.status, 500);
+        assert.match((await blocked.json()).error, /unable to access '\.git\/config': Permission denied/);
+
+        process.env.GIT_TRACE2_EVENT = trace;
+        pending = request().then(snapshot => ({ snapshot }), error => ({ error }));
+        let sawDenied = false;
+        const deadline = Date.now() + 5000;
+        while (!sawDenied && Date.now() < deadline) {
+            const data = await readFile(trace, 'utf8').catch(error => {
+                if (error.code !== 'ENOENT') throw error;
+                return '';
+            });
+            sawDenied = data.includes("unable to access '.git/config': Permission denied");
+            if (!sawDenied) await delay(10);
+        }
+        assert.ok(sawDenied, 'The snapshot must attempt a Git read before the lock is released');
+        holder.stdin.end();
+        await closed;
+        const { snapshot, error } = await pending;
+        if (error) throw error;
+        assert.equal(snapshot.head.oid, head);
+    } finally {
+        holder.stdin.end();
+        await closed;
+        await pending;
+        if (previousTrace === undefined) delete process.env.GIT_TRACE2_EVENT;
+        else process.env.GIT_TRACE2_EVENT = previousTrace;
+    }
 });
 
 test('background Git snapshots share a read and never replace exact action checks', async t => {

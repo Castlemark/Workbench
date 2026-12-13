@@ -131,6 +131,9 @@ read Git status, refs, and operation state, but unchanged index and changed-path
 metadata can reuse the last exact version for up to 30 seconds. Opening the
 panel, manual refresh, operation polling, bounded reads, and action preparation
 and execution do not use that cache.
+Observed snapshots briefly retry Git's specific `.git/config` permission
+error, which can occur during config replacement. Persistent errors are
+reported normally; mutations are never retried by this read path.
 The private submission module owns preparation, confirmation, dispatch
 freshness, and reconciliation for Changes, History, and Fetch Remotes.
 Closing before dispatch invalidates the action; closing after dispatch only

@@ -3,6 +3,7 @@ import { constants } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { createPatch } from 'diff';
 import { acquireGitOperation, runGit } from './git.mjs';
 import { requireValue } from './errors.mjs';
@@ -19,6 +20,20 @@ import { fileStamp } from './file-stamp.mjs';
 const operations = new Map();
 const commitDrafts = new Map();
 const backgroundRecheckMs = 30_000;
+const configReadRetryDelays = [25, 50, 100, 200];
+
+async function retrySnapshotConfigRead(read) {
+    for (let attempt = 0; ; attempt++) {
+        try {
+            return await read();
+        } catch (error) {
+            if (attempt >= configReadRetryDelays.length || error.cause?.code !== 128
+                || !/^warning: unable to access '\.git\/config': Permission denied\r?$/m.test(error.message)) throw error;
+            await delay(configReadRetryDelays[attempt]);
+        }
+    }
+}
+
 const pendingEffects = {
     'discard-worktree': 'Restore working files from the index; keep staged changes.',
     'reset-pending': 'Reset the selected index entries and working files to HEAD; lose staged and unstaged changes.',
@@ -853,11 +868,13 @@ export function createRepositoryControl(projectRoot, reportError) {
     async function readObservedSnapshot(background) {
         // A terminal result must not be paired with Git state sampled before it finished.
         const before = new Map([...operations].map(([checkout, operation]) => [checkout, `${operation.id}:${operation.state}`]));
-        let snapshot = await readSnapshot(background);
+        let snapshot = await retrySnapshotConfigRead(() => readSnapshot(background));
         if (snapshot.state === 'available') {
             const operation = operations.get(snapshot.checkout);
             if (operation && operation.state !== 'running'
-                && before.get(snapshot.checkout) !== `${operation.id}:${operation.state}`) snapshot = await readSnapshot();
+                && before.get(snapshot.checkout) !== `${operation.id}:${operation.state}`) {
+                snapshot = await retrySnapshotConfigRead(() => readSnapshot());
+            }
         }
         return snapshot.state === 'available' ? { ...snapshot, operation: operations.get(snapshot.checkout) ?? null,
             commitDraft: commitDrafts.get(snapshot.checkout) ?? '' } : snapshot;
