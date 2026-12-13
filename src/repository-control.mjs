@@ -14,7 +14,7 @@ import { protectLocalFiles } from './repository-rewrite.mjs';
 import { readStashes, saveUnstagedStash, verifyStash } from './repository-stash.mjs';
 import { executePush, planPush, readPushOptions } from './repository-push.mjs';
 import { planTag, readCreatedTag, tagFields } from './repository-tags.mjs';
-import { branchNetworkFields, executeBranchNetwork, executeRemoteFetch, planBranchNetwork, planRemoteFetch, readRemoteVersion } from './repository-remotes.mjs';
+import { branchNetworkFields, executeBranchNetwork, executeRemoteFetch, planBranchNetwork, planRemoteFetch, readRemoteVersion, sameRemoteFetchTarget } from './repository-remotes.mjs';
 import { fileStamp } from './file-stamp.mjs';
 
 const operations = new Map();
@@ -705,7 +705,10 @@ export function createRepositoryControl(projectRoot, reportError) {
                     'Repository changed. Refresh and retry.', 'STALE_REPOSITORY');
                 if (prepared.plan) {
                     const plan = await planAction(prepared.input, current, prepared.paths);
-                    requireValue(JSON.stringify(plan) === JSON.stringify(prepared.plan),
+                    const sameTarget = prepared.plan.remoteFetch
+                        ? sameRemoteFetchTarget(prepared.plan.remoteFetch, plan.remoteFetch)
+                        : JSON.stringify(plan) === JSON.stringify(prepared.plan);
+                    requireValue(sameTarget,
                         'Action target changed. Refresh and retry.', 'STALE_REPOSITORY');
                     await assertUnchanged(current, 'Repository changed while validating the action. Refresh and retry.');
                     if (plan.protectedTrees) await protectLocalFiles(current.checkout, plan.protectedTrees);

@@ -6,6 +6,28 @@ export function motionAllowed() {
 
 const surfaceReveals = new WeakMap();
 
+export function createSurfaceExit() {
+    let cancel;
+    function invalidate() {
+        cancel?.(false);
+        cancel = undefined;
+    }
+    return {
+        invalidate,
+        wait(animations) {
+            invalidate();
+            return new Promise(resolve => {
+                cancel = resolve;
+                void Promise.allSettled(animations.map(animation => animation.finished)).then(() => {
+                    if (cancel !== resolve) return;
+                    cancel = undefined;
+                    resolve(true);
+                });
+            });
+        }
+    };
+}
+
 export function settleMotion(animation, finish) {
     let settled = false;
     const settle = () => {

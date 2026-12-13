@@ -26,15 +26,9 @@
     inline-size: max-content;
     margin: 13px 0;
 }
-.progress-tip[data-native-anchor]::before, .progress-tip[data-native-anchor]::after {
-    --wedge-offset: calc(var(--wedge-layer) - var(--wedge-height));
-    display: block;
-    inset-inline-start: calc(50% - var(--wedge-width) / 2);
-    bottom: var(--wedge-offset);
-    transform: rotate(180deg);
-}
 @container anchored(fallback: flip-block) {
-    .progress-tip[data-native-anchor]::before, .progress-tip[data-native-anchor]::after {
+    .speech-bubble.flip-wedge[data-wedge="bottom"]::before,
+    .speech-bubble.flip-wedge[data-wedge="bottom"]::after {
         top: calc(var(--wedge-offset) + 1px - var(--wedge-border, 1px));
         bottom: auto;
         transform: none;

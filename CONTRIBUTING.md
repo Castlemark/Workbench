@@ -128,6 +128,8 @@ After publishing, the separate `version-bump` job opens a PR from `release/v<ver
 `main` with the manifest and lockfile bump. The job delegates to
 [`open-version-bump-pr.sh`](scripts/open-version-bump-pr.sh). Merge the PR
 before starting the next release.
+Run `bash scripts/test-version-bump-pr.sh` to exercise the follow-up locally
+without pushing or publishing anything.
 
 Enable **Settings > Actions > General > Allow GitHub Actions to create and
 approve pull requests**. The workflow creates the PR but does not approve or

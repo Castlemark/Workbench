@@ -759,10 +759,12 @@ function showProjectSetup() {
             dashboardRefresh.invalidate();
             try {
                 const next = await request('project-skill-setup/finish', {});
-                await chat.leaveSetup();
+                const finishedExit = await chat.leaveSetup();
                 applySnapshot(next);
-                activeContent.classList.add('surface-reveal');
-                $('#new-work-button').focus({ preventScroll: true });
+                if (finishedExit) {
+                    activeContent.classList.add('surface-reveal');
+                    $('#new-work-button').focus({ preventScroll: true });
+                }
             } finally {
                 busy = false;
             }

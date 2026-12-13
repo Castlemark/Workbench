@@ -33,6 +33,7 @@ run('git', ['--version']);
 run(process.execPath, [npm, 'ci']);
 
 if (suite === 'node') {
+    if (process.platform === 'linux') run('bash', ['scripts/test-version-bump-pr.sh']);
     run(process.execPath, [npm, 'run', 'check:session-state']);
     run(process.execPath, [npm, 'test'], {
         ...process.env,

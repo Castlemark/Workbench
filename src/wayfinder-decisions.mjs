@@ -40,7 +40,7 @@ export function recordDecisionSessionEvent(work, sessionId, event) {
     return true;
 }
 
-export function createDecisionLifecycle({ scan, resolve, commit, commitDecision, finishWrite, withTracker, claimTicket }) {
+export function createDecisionLifecycle({ scan, resolve, commit, commitDecision, withTracker, claimTicket }) {
     function validateInputs(input, claims) {
         requireValue(typeof input !== 'string' || claims.length === 1,
             'Use a source-keyed input map for a parallel batch.', 'INVALID_INPUT');
@@ -126,7 +126,7 @@ export function createDecisionLifecycle({ scan, resolve, commit, commitDecision,
                 }
                 work.wayfinderParallelClaims = work.wayfinderParallelClaims.filter(item => item.source !== claim.source);
                 delete work.wayfinderParallelResults[claim.source];
-                await finishWrite(project.folder, async () => {
+                await saved.finish(async () => {
                     await commit(state);
                     const warning = await commitDecision(work, saved);
                     if (warning) {

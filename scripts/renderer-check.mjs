@@ -13,7 +13,7 @@ import { serveWorkbench } from '../src/server.mjs';
 import { workflowCatalog, workflows } from '../src/workflows.mjs';
 import { createComputerUseFixture } from './fixtures/computer-use-acquisition.mjs';
 import { releaseUrl, releaseZip, validSigner } from './fixtures/computer-use-release.mjs';
-import { assertWorkflowLabelsClear, inputControls, resolveCssColor } from './renderer-journey-helpers.mjs';
+import { assertWorkflowLabelsClear, inputControls, rendererWaiter, resolveCssColor } from './renderer-journey-helpers.mjs';
 import { checkDashboard, checkDashboardFit, checkHeaderSettings, checkWorkflowPicker, checkWorkflowQueueLayout } from './renderer-dashboard-journey.mjs';
 import { checkChat } from './renderer-chat-journey.mjs';
 import { checkComputerUseDownload, checkComputerUseRelease, checkUpdateNotifications } from './renderer-release-journeys.mjs';
@@ -554,12 +554,7 @@ const hub = {
 };
 
 async function until(expression, attempts = 100) {
-    for (let attempt = 0; attempt < attempts; attempt += 1) {
-        const result = await window.webContents.executeJavaScript(expression);
-        if (result) return result;
-        await delay(30);
-    }
-    throw new Error(`Timed out: ${expression}`);
+    return rendererWaiter(window.webContents, { attempts, interval: 30 })(expression);
 }
 
 let computerUseFixture;

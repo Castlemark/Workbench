@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { setTimeout as delay } from 'node:timers/promises';
 
-export function rendererWaiter(contents, { attempts = 150 } = {}) {
+export function rendererWaiter(contents, { attempts = 150, interval = 50 } = {}) {
     return async (expression, limit = attempts) => {
         for (let attempt = 0; attempt < limit; attempt++) {
-            if (await contents.executeJavaScript(`Boolean(${expression})`)) return;
-            await delay(50);
+            const result = await contents.executeJavaScript(expression);
+            if (result) return result;
+            await delay(interval);
         }
         throw new Error(`Renderer condition failed: ${expression}`);
     };

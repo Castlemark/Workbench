@@ -394,12 +394,13 @@ export async function profileChatStream(contents, { emit, until }) {
     const metrics = async () => Object.fromEntries((await cdp('Performance.getMetrics')).metrics
         .map(({ name, value }) => [name, value]));
     await cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
-    for (let index = 0; index < 3; index++) {
+    const historyRows = 18;
+    for (let index = 0; index < historyRows; index++) {
         emit('assistant.message', { messageId: `stream-history-${index}`,
             content: `Earlier reply ${index}\n\n${'- **Example** with \`code\` and [link](#section)\n'.repeat(480)}` });
     }
     const log = `document.querySelector('#chat-log')`;
-    await until(`${log}.querySelectorAll('.assistant li').length >= 1440`);
+    await until(`${log}.querySelectorAll('.assistant li').length >= ${480 * historyRows}`, 300);
     await cdp('Emulation.setEmulatedMedia', {
         features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }]
     });
@@ -511,4 +512,27 @@ export async function profileChatStream(contents, { emit, until }) {
         }
         return actual.innerHTML === expected.innerHTML && ${log}.scrollTop === 0;
     })()`), 'A final fence and late link definition produce exact Markdown without moving the reader');
+
+    await cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+    await js(`(() => {
+        const log = ${log};
+        const get = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollHeight').get;
+        log.scrollTop = log.scrollHeight;
+        window.finalReplyScrollReads = 0;
+        Object.defineProperty(log, 'scrollHeight', { configurable: true, get() {
+            window.finalReplyScrollReads++;
+            return get.call(this);
+        } });
+    })()`);
+    emit('assistant.message', { messageId: 'final-with-reasoning', content: 'Final reply with reasoning',
+        reasoningText: 'Final reasoning fixture' });
+    await until(`${log}.querySelector('.assistant[data-text="Final reply with reasoning"] > p')
+        && ${log}.querySelector('.chat-reasoning[data-text="Final reasoning fixture"] .chat-tool-summary')`);
+    const reads = await js(`(() => {
+        delete ${log}.scrollHeight;
+        return window.finalReplyScrollReads;
+    })()`);
+    console.log('Final reply scroll-height reads:', reads);
+    assert.ok(reads <= 2, 'A final reply with reasoning samples scroll intent and pins only once');
+    assert.ok(await js(pinned), 'The final reply with reasoning keeps a pinned transcript at the bottom');
 }

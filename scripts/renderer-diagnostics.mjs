@@ -1,4 +1,5 @@
 import { app, BrowserWindow, screen } from 'electron';
+import { rm } from 'node:fs/promises';
 
 let lastClosedGeometry;
 
@@ -20,6 +21,20 @@ export function destroyRendererWindow(window) {
     if (!window || window.isDestroyed()) return;
     lastClosedGeometry = geometry(window);
     window.destroy();
+}
+
+export async function disposeRendererFixture({ window, unsubscribe, server, hub, root }) {
+    const errors = [];
+    for (const dispose of [() => destroyRendererWindow(window), () => unsubscribe?.(),
+        () => server?.close(), () => hub?.stop(),
+        () => rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })]) {
+        try {
+            await dispose();
+        } catch (error) {
+            errors.push(error);
+        }
+    }
+    if (errors.length) throw new AggregateError(errors, 'Renderer fixture cleanup failed');
 }
 
 export function reportRendererFailure(error) {

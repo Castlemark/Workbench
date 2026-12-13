@@ -345,18 +345,18 @@ dialog.completion-dialog:has(.completion-progress:not([hidden])) { height: min(5
     background: var(--pending-request-surface);
 }
 @container pending-requests (min-width: 470px) {
-    .chat-pending-requests .permission:has(.permission-row > pre) {
+    .chat-pending-requests .permission-with-detail {
         display: grid;
         grid-template-columns: minmax(0, 1fr) max-content;
         column-gap: 12px;
     }
-    .chat-pending-requests .permission:has(.permission-row > pre) > * { grid-column: 1 / -1; }
+    .chat-pending-requests .permission-with-detail > * { grid-column: 1 / -1; }
     .chat-pending-requests .permission .permission-row > pre { grid-column: 1; margin: 0; overflow-wrap: anywhere; }
-    .chat-pending-requests .permission .permission-row:has(> pre) > .dialog-actions {
+    .chat-pending-requests .permission-with-detail .permission-row > .dialog-actions {
         grid-column: 2;
         align-self: end;
     }
-    .chat-pending-requests .permission .permission-row:has(> pre) > .dialog-actions:has(> button:nth-child(3)) {
+    .chat-pending-requests .permission-with-detail .permission-row > .dialog-actions:has(> button:nth-child(3)) {
         flex-direction: column;
     }
 }
@@ -504,10 +504,6 @@ dialog.completion-dialog:has(.completion-progress:not([hidden])) { height: min(5
 .chat-skill-menu { --wedge-at: 24px; container-type: anchored; position-anchor: --chat-draft; position-area: top span-right; position-try-fallbacks: flip-block; justify-self: start; inset: auto; width: min(640px, anchor-size(width)); max-height: min(184px, 22dvh, 100%); margin: var(--wedge-height) 0; padding: var(--scrollbar-size, 12px) 0; overflow: visible; color: var(--text); font-size: 12px; }
 .chat-skill-menu:popover-open { display: flex; flex-direction: column; }
 .chat-skill-menu-body { min-height: 0; overflow: auto; overscroll-behavior: contain; }
-@container anchored(fallback: flip-block) {
-    .chat-skill-menu.speech-bubble[data-wedge]::before,
-    .chat-skill-menu.speech-bubble[data-wedge]::after { top: var(--wedge-offset); bottom: auto; transform: none; }
-}
 .chat-skill-menu p { margin: 0; padding: 4px 8px; color: var(--muted); }
 .chat-skill-menu ul { margin: 0; padding: 0; list-style: none; }
 .chat-skill-menu .chat-skill-group-label { font-weight: 600; }

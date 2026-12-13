@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { rendererWaiter } from './renderer-journey-helpers.mjs';
 import { promisify } from 'node:util';
 import { app, BrowserWindow } from 'electron';
-import { destroyRendererWindow, reportRendererFailure } from './renderer-diagnostics.mjs';
+import { disposeRendererFixture, reportRendererFailure } from './renderer-diagnostics.mjs';
 import { createWorkbench } from '../src/store.mjs';
 import { WorkbenchError } from '../src/errors.mjs';
 import { createAgentHub } from '../src/agent-hub.mjs';
@@ -161,10 +161,7 @@ async function run(desktopWindow, mode) {
         await contents.executeJavaScript(`Array.from(document.querySelectorAll('.workflow-completion-summary a')).find(a => new URLSearchParams(a.getAttribute('href').split('#')[1]).get('source')?.endsWith('/findings/evidence source.md')).click()`);
         await until(`document.querySelector('#ticket-contents')?.textContent.includes('Verified local research')`);
     } finally {
-        destroyRendererWindow(window);
-        await server?.close();
-        await hub?.stop();
-        await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+        await disposeRendererFixture({ window, server, hub, root });
     }
 }
 
@@ -242,10 +239,7 @@ async function runChartFallback(desktopWindow) {
         assert.equal(await contents.executeJavaScript(`document.querySelector('#finish-workflow-only').textContent`),
             'Finish without a map');
     } finally {
-        destroyRendererWindow(window);
-        await server?.close();
-        await hub?.stop();
-        await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+        await disposeRendererFixture({ window, server, hub, root });
     }
 }
 

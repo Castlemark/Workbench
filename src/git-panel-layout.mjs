@@ -1,4 +1,4 @@
-import { motionAllowed, restartSurfaceReveal } from './motion.mjs';
+import { createSurfaceExit, motionAllowed, restartSurfaceReveal } from './motion.mjs';
 
 export function installGitPanelLayout({ onRestore }) {
     const panel = document.querySelector('#git-panel');
@@ -22,7 +22,7 @@ export function installGitPanelLayout({ onRestore }) {
     let wide = false;
     let savedDisclosures;
     let previewReturnFocus;
-    let transition = 0;
+    const exit = createSurfaceExit();
 
     function activeColumns() {
         return ['changes', ...(state.browsing ? ['browse'] : []), ...(state.preview ? ['preview'] : []), 'history'];
@@ -142,19 +142,19 @@ export function installGitPanelLayout({ onRestore }) {
     return {
         get isOpen() { return state.visibility === 'open'; },
         open({ focus = true } = {}) {
-            transition++;
+            exit.invalidate();
             state.visibility = 'open';
             apply();
             if (focus) heading.focus({ preventScroll: true });
         },
         close({ focus = true } = {}) {
-            const id = ++transition;
+            exit.invalidate();
             if (focus) trigger.focus({ preventScroll: true });
             const animate = motionAllowed() && state.visibility !== 'closed';
             state.visibility = animate ? 'closing' : 'closed';
             apply();
-            if (animate) void Promise.allSettled(panel.getAnimations().map(animation => animation.finished)).then(() => {
-                if (id !== transition) return;
+            if (animate) void exit.wait(panel.getAnimations()).then(current => {
+                if (!current || state.visibility !== 'closing') return;
                 state.visibility = 'closed';
                 apply();
             });

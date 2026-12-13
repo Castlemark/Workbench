@@ -339,11 +339,15 @@ after the update, without per-frame animation scroll-follow. Discrete changes
 such as tool summaries and pending requests still animate. Plan summaries
 with a full-plan disclosure mark that spacing state on the summary itself;
 using `:has()` to style its last child caused transcript-wide style invalidation
-on unrelated Markdown appends. Assistant replies mark their first and last
+on unrelated Markdown appends. Pending permission cards also mark whether
+they have details directly, so their responsive grid does not invalidate
+unrelated transcript elements. Assistant replies mark their first and last
 Markdown branches for margin trimming rather than using descendant position
 selectors, which could restyle historical replies during tool updates.
 Collapsed reasoning updates its summary but
-defers Markdown for the body until it opens. Final events and turn end flush
+defers Markdown for the body until it opens. Final reply and reasoning events
+render immediately in a transcript batch so one event samples and applies
+bottom pinning once per transcript. Final events and turn end flush
 pending content without waiting for a frame. Closing or rebuilding a
 transcript does not discard another feed's queued renders. History replay
 remains synchronous. New transcript performance optimizations belong in the
@@ -565,6 +569,8 @@ active dialog or popover. Use the same approach for anchored overlays that
 must extend beyond a scrollable modal or popover: merely appending a fixed
 element to that surface can still clip it. Keep ownership, focus restoration,
 Escape handling and cleanup tied to the originating surface.
+Document preview placement stays in JavaScript: when neither side fits,
+it chooses the side with more room and caps the preview height to fit.
 See [Popup styling](#popup-styling) for shared dismissal and motion rules.
 Dismissing or reanchoring a document preview
 invalidates both its pending content and any pending fullscreen open. The

@@ -23,6 +23,11 @@ export function planRemoteFetch(snapshot) {
     return { remoteFetch: { remotes, version: snapshot.remoteVersion } };
 }
 
+export function sameRemoteFetchTarget(before, after) {
+    return before.version === after.version && before.remotes.length === after.remotes.length
+        && before.remotes.every((name, index) => name === after.remotes[index]);
+}
+
 export const branchNetworkFields = {
     'fetch-branch': ['target', 'destination', 'force'],
     pull: ['target', 'destination', 'checkout', 'mode']

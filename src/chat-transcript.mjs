@@ -462,7 +462,11 @@ export function createTranscriptRenderer({ log, summaryIcon, delegation, loadMed
                     frame ??= requestAnimationFrame(flush);
                 } else {
                     flush();
-                    withMotion(() => render(event));
+                    if (event.type === 'assistant.message' || event.type === 'assistant.reasoning') {
+                        withTranscriptBatch(() => render(event));
+                    } else {
+                        withMotion(() => render(event));
+                    }
                 }
             }
         };

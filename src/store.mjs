@@ -6,7 +6,7 @@ export { WorkbenchError } from './errors.mjs';
 import { acceptsStepSkillInput, catalogWorkflowFor, hasWorkflowSteps, isFreestyle, workflowFor, workflowCatalog, skillPrompt, transitionsFor } from './workflows.mjs';
 import { hasStepDelivery, isStepDeliveryRejected, needsDeliveryVerification, restorableChat } from './step-state.mjs';
 import { claimWayfinderTicket, claimWayfinderResearchTicket, eligibleWayfinderTickets, clearWayfinderJournal, closeProjectWorkflow, completionSummaryTarget, createWayfinderHandoff, inspectWayfinderJournal, readCompletionSummary, rejectedWayfinderClaimTarget, resolveWayfinderTicket, restoreRejectedWayfinderClaim,
-    readProjectDocument, recordWayfinderResearchResult, failWayfinderResearch, finishWayfinderWrite, scanProjectWorkflows, createProjectWorkflowScanner, withWayfinderLock } from './project-workflows.mjs';
+    readProjectDocument, recordWayfinderResearchResult, failWayfinderResearch, scanProjectWorkflows, createProjectWorkflowScanner, withWayfinderLock } from './project-workflows.mjs';
 import { dashboardItems, isTrackerFolder, linkProjects } from './dashboard-projection.mjs';
 import { createDashboardStorage } from './dashboard-storage.mjs';
 import { createRepositoryControl } from './repository-control.mjs';
@@ -195,13 +195,12 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
     const scanForDisplay = createProjectWorkflowScanner(projectRoot);
     const decisionEvents = trackDecisionEvents(recordParallelEvent, reportError);
     const decisions = createDecisionLifecycle({
-        scan, commit, finishWrite: (folder, persist) => finishWayfinderWrite(projectRoot, folder, persist),
+        scan, commit,
         commitDecision: commitWayfinderDecision,
         withTracker: (folder, operation) => withWayfinderLock(projectRoot, folder, operation),
         claimTicket: (project, source, owner, validateTicket) => claimWayfinderTicket(projectRoot, project, source, owner, validateTicket),
         resolve: (project, claim, result, humanInputs) => resolveWayfinderTicket(projectRoot, project, claim.source, result.answer, {
-            ...result, owner: claim.owner, expectedContents: claim.contents, humanInputs,
-            deferJournalCleanup: true
+            ...result, owner: claim.owner, expectedContents: claim.contents, humanInputs
         })
     });
 
@@ -980,7 +979,7 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
             work.updatedAt = new Date().toISOString();
         }, { delivering: true });
         if (singleDecision) {
-            const warning = await finishWayfinderWrite(projectRoot, wayfinderProject.folder, async () => {
+            const warning = await singleDecision.finish(async () => {
                 try {
                     return await locked(async () => {
                         const state = await read();

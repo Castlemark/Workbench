@@ -14,6 +14,10 @@ export function showTip(target) {
         tip.id = 'workbench-tooltip';
         tip.className = 'progress-tip speech-bubble';
         tip.toggleAttribute('data-native-anchor', nativePlacement);
+        if (nativePlacement) {
+            tip.classList.add('flip-wedge');
+            tip.dataset.wedge = 'bottom';
+        }
         tip.popover = 'manual';
         tip.setAttribute('role', 'tooltip');
         dismissOnHostClose(tip, hideTip);

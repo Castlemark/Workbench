@@ -102,9 +102,10 @@ fixtures can stand in for remote repositories.
 **Shipped:** Repository control owns terminal record updates and lease
 cleanup, and uses the same planner for preparation and revalidation.
 
-**Remaining:** Evaluate whether individual action plans can express their
-freshness evidence more directly than serializing and comparing whole plans.
-Preserve the distinct outcomes and reconciliation rules.
+Remote fetch now compares the configuration fingerprint and ordered remote
+names explicitly. For other action families, keep whole-plan comparison
+until their own freshness evidence is covered. Preserve distinct outcomes
+and reconciliation rules.
 
 **Deletion test:** Removing the action runners would push real Git behavior
 into dispatch. Removing repeated settlement plumbing makes dispatch simpler

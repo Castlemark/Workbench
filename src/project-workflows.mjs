@@ -416,7 +416,7 @@ function decisionLink(ticket, folder) {
     return `[${String(ticket.number ?? 0).padStart(2, '0')}: ${ticket.title}](${markdownPath(relative)})`;
 }
 
-async function writeWayfinderChanges(root, folder, changes, { deferJournalCleanup = false, failure } = {}) {
+async function writeWayfinderChanges(root, folder, changes, failure) {
     const journal = wayfinderJournalPath(root, folder);
     await writeFile(journal, JSON.stringify({ version: 1, changes }), { flag: 'wx' });
     const written = [];
@@ -443,7 +443,11 @@ async function writeWayfinderChanges(root, folder, changes, { deferJournalCleanu
             `${failure}: ${error.message}.${rollbackErrors.length
                 ? ` Inspect ${journal}; rollback needs attention: ${rollbackErrors.join('; ')}` : ' Written changes were rolled back.'}`);
     }
-    if (!deferJournalCleanup) await clearWayfinderJournal(root, folder);
+    return async (persistOutcome = () => {}) => {
+        const outcome = await persistOutcome();
+        await clearWayfinderJournal(root, folder);
+        return outcome;
+    };
 }
 
 export async function claimWayfinderTicket(root, project, ticketSource, owner, validateTicket = () => {}) {
@@ -496,9 +500,7 @@ export async function rejectedWayfinderClaimTarget(root, project, claim) {
 export async function restoreRejectedWayfinderClaim(root, project, claim, saveDashboard) {
     const change = await rejectedWayfinderClaimTarget(root, project, claim);
     if (!change) throw new WorkbenchError('TRACKER_CONFLICT', 'The rejected claim cannot be verified; leave it for manual recovery.');
-    await writeWayfinderChanges(root, project.folder, [change], {
-        deferJournalCleanup: true, failure: 'Rejected claim could not be restored safely'
-    });
+    const finish = await writeWayfinderChanges(root, project.folder, [change], 'Rejected claim could not be restored safely');
     let saved = false;
     try {
         await saveDashboard(() => { saved = true; });
@@ -506,7 +508,7 @@ export async function restoreRejectedWayfinderClaim(root, project, claim, saveDa
         if (!saved) {
             try {
                 await replaceFileAtomically(change.file, change.before, { expectedContents: change.after });
-                await clearWayfinderJournal(root, project.folder);
+                await finish();
             } catch (rollback) {
                 throw new AggregateError([error, rollback], `${error.message} Claim recovery rollback failed: ${rollback.message}`);
             }
@@ -601,7 +603,8 @@ export async function recordWayfinderResearchResult(root, folder, ticketSource, 
             { file: mapTarget.file, source: project.source, before: mapBefore, after: mapAfter },
             { file: target.file, source: ticketSource, before, after: ticketAfter }
         ];
-        await writeWayfinderChanges(root, folder, changes, { failure: 'Research result could not be indexed safely' });
+        const finish = await writeWayfinderChanges(root, folder, changes, 'Research result could not be indexed safely');
+        await finish();
         return { ticketSource, status: 'completed', artifactPath };
     });
 }
@@ -703,10 +706,8 @@ export async function resolveWayfinderTicket(root, project, ticketSource, answer
         { file: mapTarget.file, source: mapSource, before: mapBefore, after: mapAfter },
         { file: ticketTarget.file, source: ticketSource, before: ticketBefore, after: ticketAfter }
     ];
-    await writeWayfinderChanges(root, project.folder, changes, {
-        deferJournalCleanup: options.deferJournalCleanup, failure: 'Tracker update failed'
-    });
-    return { ticketSource, answer: answer.trim(), files: changes.map(change => change.source) };
+    const finish = await writeWayfinderChanges(root, project.folder, changes, 'Tracker update failed');
+    return { ticketSource, answer: answer.trim(), files: changes.map(change => change.source), finish };
 }
 
 export async function createWayfinderHandoff(root, project, title) {
@@ -797,12 +798,6 @@ export async function clearWayfinderJournal(root, folder) {
     } catch (error) {
         throw new WorkbenchError('TRACKER_CONFLICT', `Update was written but recovery journal could not be removed: ${error.message}. Inspect ${journal} before retrying.`);
     }
-}
-
-export async function finishWayfinderWrite(root, folder, persistOutcome) {
-    const outcome = await persistOutcome();
-    await clearWayfinderJournal(root, folder);
-    return outcome;
 }
 
 export async function completionSummaryTarget(root, source) {
