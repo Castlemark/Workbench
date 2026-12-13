@@ -595,22 +595,29 @@ export async function checkDashboard(contents, {
     await until(`!document.querySelector('#dashboard').hasAttribute('data-scrolling')`);
     await delay(200);
     assert.equal(await thumbPosition(), null, 'The scrollbar dims again after scrolling');
+    const scrollBeforeDrag = await contents.executeJavaScript(`(() => {
+        const page = document.querySelector('#dashboard');
+        page.scrollTop = (page.scrollHeight - page.clientHeight) / 2;
+        return page.scrollTop;
+    })()`);
+    assert.ok(scrollBeforeDrag > 0, 'The drag starts with room to scroll toward the top');
     await pointer('mouseMoved', rail.x, rail.top);
     await until(`(() => {
         const page = document.querySelector('#dashboard');
         return page.hasAttribute('data-scrollbar-hover');
     })()`);
     const thumbTop = await waitForPaintedThumb('Hovering the scrollbar track reveals the thumb');
-    const scrollBeforeDrag = await contents.executeJavaScript(`document.querySelector('#dashboard').scrollTop`);
-    await pointer('mouseMoved', rail.x, thumbTop + 8);
-    await pointer('mousePressed', rail.x, thumbTop + 8, { button: 'left', buttons: 1, clickCount: 1 });
-    await delay(50);
-    await pointer('mouseMoved', rail.x, thumbTop + 48, { button: 'left', buttons: 1 });
-    await until(`document.querySelector('#dashboard').scrollTop !== ${scrollBeforeDrag}`);
+    const grabY = thumbTop + 2;
+    const dragY = Math.max(rail.top, grabY - 40);
+    assert.ok(dragY < grabY, 'The painted thumb starts below the top of the track');
+    await pointer('mouseMoved', rail.x, grabY);
+    await pointer('mousePressed', rail.x, grabY, { button: 'left', buttons: 1, clickCount: 1 });
+    await pointer('mouseMoved', rail.x, dragY, { button: 'left', buttons: 1 });
+    await until(`document.querySelector('#dashboard').scrollTop < ${scrollBeforeDrag}`);
     await until(`!document.querySelector('#dashboard').hasAttribute('data-scrolling')`);
     await delay(200);
     assert.notEqual(await thumbPosition(), null, 'The scrollbar stays visible while held during a drag');
-    await pointer('mouseReleased', rail.x, thumbTop + 48, { button: 'left', clickCount: 1 });
+    await pointer('mouseReleased', rail.x, dragY, { button: 'left', clickCount: 1 });
     await pointer('mouseMoved', 200, rail.top + 10);
     await until(`!document.querySelector('#dashboard').matches('[data-scrolling], [data-scrollbar-hover]')`);
     await delay(200);

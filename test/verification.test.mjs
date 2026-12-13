@@ -1,9 +1,29 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+test('default Node verification discovers only files in the test directory', async t => {
+    const directory = await mkdtemp(join(tmpdir(), 'workbench-test-discovery-'));
+    t.after(() => rm(directory, { recursive: true, force: true }));
+    await mkdir(join(directory, 'test'));
+    await mkdir(join(directory, 'scripts'));
+    await writeFile(join(directory, 'scripts', 'node-test.mjs'), 'throw new Error("Discovered the launcher");');
+    await writeFile(join(directory, 'test', 'example.test.mjs'), `
+        import test from 'node:test';
+        test('runs the intended test', () => {});
+    `);
+    const runner = fileURLToPath(new URL('../scripts/node-test.mjs', import.meta.url));
+    const result = spawnSync(process.execPath, [runner], {
+        cwd: directory, encoding: 'utf8', timeout: 10000
+    });
+    assert.ifError(result.error);
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    assert.match(result.stdout, /runs the intended test/);
+});
 
 test('Node verification reports the last test and open resources when teardown hangs', async t => {
     const directory = await mkdtemp(join(tmpdir(), 'workbench-watchdog-'));
