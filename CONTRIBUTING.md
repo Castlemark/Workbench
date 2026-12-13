@@ -78,8 +78,9 @@ motion test.
 
 For chat transition profiling, set `WORKBENCH_CHAT_STREAM_PROBE=transitions`
 and run `npm run test:renderer -- chat`. The fixture reports frame gaps and
-style/layout work separately for summary bursts and question open/close, in
-both full and reduced motion.
+style/layout work separately for file-edit summary bursts and question
+open/close, in both full and reduced motion. It also checks that a tool burst
+doesn't restyle most of the transcript.
 Set `WORKBENCH_CHAT_STREAM_PROBE=1` with the same command to measure streaming
 frame gaps and layout work in a long transcript, check that a Markdown append
 doesn't restyle the entire transcript, and verify bottom pinning and scroll-up

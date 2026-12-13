@@ -3,6 +3,35 @@ import { setTimeout as delay } from 'node:timers/promises';
 
 const p95 = values => values.toSorted((a, b) => a - b)[Math.ceil(values.length * .95) - 1];
 
+async function measureStyleScope(contents, action, matches) {
+    const cdp = (method, params) => contents.debugger.sendCommand(method, params);
+    const counts = [];
+    const complete = Promise.withResolvers();
+    const collect = (_event, method, params) => {
+        if (method === 'Tracing.dataCollected') {
+            for (const event of params.value) {
+                if (event.name === 'UpdateLayoutTree' && event.ph === 'X' && matches(event.args.beginData?.stackTrace ?? [])) {
+                    counts.push(event.args.elementCount);
+                }
+            }
+        }
+        if (method === 'Tracing.tracingComplete') complete.resolve();
+    };
+    contents.debugger.on('message', collect);
+    try {
+        await cdp('Tracing.start', { categories: 'devtools.timeline,disabled-by-default-devtools.timeline.stack' });
+        try {
+            await action();
+        } finally {
+            await cdp('Tracing.end');
+            await complete.promise;
+        }
+    } finally {
+        contents.debugger.removeListener('message', collect);
+    }
+    return Math.max(0, ...counts);
+}
+
 export async function profileChatTransitions(contents, { emit, until }) {
     const js = code => contents.executeJavaScript(code);
     const cdp = (method, params) => contents.debugger.sendCommand(method, params);
@@ -14,8 +43,9 @@ export async function profileChatTransitions(contents, { emit, until }) {
     const toolTimestamp = (index, minute) => new Date(start + (minute * 60 + index) * 1000).toISOString();
     const emitTool = (index, label, minute = 0) => {
         const toolCallId = `${label}-${index}`;
-        emit('tool.execution_start', { toolCallId, toolName: 'view', title: label, summary: `Fixture ${index}.md` });
-        emit('tool.execution_complete', { toolCallId, success: true, result: label }, toolTimestamp(index, minute));
+        emit('tool.execution_start', { toolCallId, toolName: minute ? 'edit' : 'view', title: label, summary: `Fixture ${index}.md` });
+        emit('tool.execution_complete', { toolCallId, success: true, result: label,
+            ...(minute && { modifiedFiles: [`Fixture ${index}.md`] }) }, toolTimestamp(index, minute));
     };
     await cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
     for (let index = 0; index < 3; index++) {
@@ -82,10 +112,20 @@ export async function profileChatTransitions(contents, { emit, until }) {
         const answer = `Answer ${index}`;
         const requestId = `transition-question-${index}`;
         const minute = 2 + index;
-        const summary = await measure(`${value} summary`, () => {
+        const measureSummary = () => measure(`${value} summary`, () => {
             for (let row = 0; row < 12; row++) emitTool(row, label, minute);
-        }, `[...${log}.querySelectorAll('.chat-tool.succeeded .chat-tool-result')]
-            .filter(node => node.textContent === ${JSON.stringify(label)}).length === 12`);
+        }, `[...${log}.querySelectorAll('.chat-tool.succeeded > .chat-file-changes')].length === ${(index + 1) * 12}`);
+        let summary;
+        if (index === 0) {
+            const historyElements = await js(`${log}.querySelectorAll('*').length`);
+            const restyled = await measureStyleScope(contents, async () => {
+                summary = await measureSummary();
+            }, stack => stack.some(frame => frame.url?.endsWith('/chat-transcript.mjs')));
+            console.log('Tool summary style scope:', JSON.stringify({ historyElements, restyled }));
+            assert.ok(restyled > 0 && restyled < historyElements / 2, 'A tool burst must not restyle most of the transcript');
+        } else {
+            summary = await measureSummary();
+        }
         assert.ok(summary.timestamps > 0 && summary.timestamps <= 3, 'Summary bursts coalesce timestamp updates');
         assert.equal(await js(`${log}.lastElementChild.querySelector('time')?.dateTime`), toolTimestamp(11, minute));
         const open = await measure(`${value} question open`, () => emit('workbench.input', {
@@ -390,38 +430,25 @@ export async function profileChatStream(contents, { emit, until }) {
     const size = 500;
     const blocks = Array.from({ length: size }, (_, i) =>
         `\n### Probe section ${i}\n\n- A **sample** line ${i ? '[ref](#reference)' : '[ref][workbench-probe]'}\n- More output with \`code\`\n\n\`\`\`text\nline one\nline two\n\`\`\`\n`);
-    const restyledCounts = [];
-    const trace = Promise.withResolvers();
-    const collectStyles = (_event, method, params) => {
-        if (method === 'Tracing.dataCollected') {
-            for (const event of params.value) {
-                if (event.name === 'UpdateLayoutTree' && event.ph === 'X' &&
-                    event.args.beginData?.stackTrace?.[0]?.functionName === 'scrollToBottom') {
-                    restyledCounts.push(event.args.elementCount);
-                }
-            }
-        }
-        if (method === 'Tracing.tracingComplete') trace.resolve();
-    };
-    contents.debugger.on('message', collectStyles);
     const historyElements = await js(`${log}.querySelectorAll('*').length`);
-    const scopedReply = `${log}.querySelector('.assistant[data-text^="Style scope fixture"]')`;
-    emit('assistant.message_delta', { messageId: 'style-scope', delta: 'Style scope fixture' });
-    await until(`${scopedReply}?.querySelector('p')?.textContent === 'Style scope fixture' && ${pinned}`);
-    await cdp('Tracing.start', { categories: 'devtools.timeline,disabled-by-default-devtools.timeline.stack' });
-    try {
+    const scopedReply = `${log}.querySelector('.assistant[data-text^="> Style scope fixture"]')`;
+    emit('assistant.message_delta', { messageId: 'style-scope', delta: '> Style scope fixture' });
+    await until(`${scopedReply}?.querySelector('blockquote p')?.textContent === 'Style scope fixture' && ${pinned}`);
+    assert.equal(await js(`getComputedStyle(${scopedReply}.querySelector('blockquote p')).marginBlockEnd`), '0px');
+    const restyled = await measureStyleScope(contents, async () => {
         emit('assistant.message_delta', { messageId: 'style-scope', delta: '\n\n- **New** block' });
         await until(`${scopedReply}?.querySelector('strong')?.textContent === 'New'`);
-    } finally {
-        await cdp('Tracing.end');
-        await trace.promise;
-        contents.debugger.removeListener('message', collectStyles);
-    }
-    assert.ok(restyledCounts.length, 'The Markdown append records a style recalculation during bottom pinning');
-    const restyled = Math.max(...restyledCounts);
+    }, stack => stack[0]?.functionName === 'scrollToBottom');
+    assert.ok(restyled > 0, 'The Markdown append records a style recalculation during bottom pinning');
     console.log('Chat streaming style scope:', JSON.stringify({ historyElements, restyled }));
     assert.ok(restyled < historyElements / 2,
         'Appending one Markdown block must not restyle most of the transcript');
+    assert.ok(await js(`(() => {
+        const reply = ${scopedReply};
+        const quote = getComputedStyle(reply.querySelector('blockquote p'));
+        return quote.marginBlockStart === '0px' && parseFloat(quote.marginBlockEnd) > 0
+            && getComputedStyle(reply.querySelector('ul')).marginBlockEnd === '0px';
+    })()`), 'Nested leading and trailing margins stay trimmed only at the reply edges');
     await js(`${log}.scrollTop = ${log}.scrollHeight`);
     const before = await metrics();
     for (let i = 0; i < 60; i++) {
@@ -478,6 +505,10 @@ export async function profileChatStream(contents, { emit, until }) {
         expected.innerHTML = renderMarkdown(${JSON.stringify(final)}, undefined, { hideHandoff: true, sourceLinks: true });
         const actual = ${row}.cloneNode(true);
         actual.querySelector('.chat-timestamp')?.remove();
+        for (const node of actual.querySelectorAll('[data-chat-first-block], [data-chat-last-block]')) {
+            node.removeAttribute('data-chat-first-block');
+            node.removeAttribute('data-chat-last-block');
+        }
         return actual.innerHTML === expected.innerHTML && ${log}.scrollTop === 0;
     })()`), 'A final fence and late link definition produce exact Markdown without moving the reader');
 }

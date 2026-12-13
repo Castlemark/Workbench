@@ -150,12 +150,8 @@ dialog.completion-dialog:has(.completion-progress:not([hidden])) { height: min(5
 .chat-card.question.resolved > .markdown-body p:not(:last-child) { margin-bottom: .5em; }
 .chat-message.assistant p + *,
 .chat-card.question.resolved > .markdown-body p + * { margin-top: .5em; }
-.chat-message.assistant :nth-child(1 of :not(.chat-timestamp)):not(:where(
-    .chat-message.assistant :not(:nth-child(1 of :not(.chat-timestamp))) *
-)) { margin-block-start: 0; }
-.chat-message.assistant :nth-last-child(1 of :not(.chat-timestamp)):not(:where(
-    .chat-message.assistant :not(:nth-last-child(1 of :not(.chat-timestamp))) *
-)) { margin-block-end: 0; }
+.chat-message.assistant [data-chat-first-block] { margin-block-start: 0; }
+.chat-message.assistant [data-chat-last-block] { margin-block-end: 0; }
 .chat-reasoning, .chat-tool, .chat-question-choices, .chat-card.resolved > .chat-plan { border-top: 0; padding-top: 0; }
 .chat-summary-stack { flex: none; align-self: flex-start; width: var(--chat-bubble-width); border-radius: 14px 14px 14px 0; background: var(--chat-stack-surface); }
 .chat-summary-stack > details { --chat-stack-edge: color-mix(in srgb, var(--tool-tint, var(--line)) 60%, var(--line)); border-inline: 1px solid var(--chat-stack-edge); }

@@ -546,6 +546,7 @@ export function createTranscriptRenderer({ log, summaryIcon, delegation, loadMed
     function replaceMarkdownSuffix(node, html, timestamp) {
         const template = document.createElement('template');
         template.innerHTML = html;
+        markReplyEdges(node, false);
         // Compare rendered blocks, since a later definition can change earlier Markdown.
         let current = timestamp ? timestamp.nextSibling : node.firstChild;
         while (current && current.isEqualNode(template.content.firstChild)) {
@@ -560,7 +561,7 @@ export function createTranscriptRenderer({ log, summaryIcon, delegation, loadMed
         node.append(template.content);
     }
 
-    function markdown(node, text, target = log, { reusePrefix = false } = {}) {
+    function markdown(node, text, target = log, { reusePrefix = false, reply = false } = {}) {
         const stick = nearBottom(target);
         track(node, target);
         const time = node.querySelector(':scope > .chat-timestamp');
@@ -573,6 +574,7 @@ export function createTranscriptRenderer({ log, summaryIcon, delegation, loadMed
             if (time) node.prepend(time);
             if (timeFocused) time.focus({ preventScroll: true });
         }
+        if (reply) markReplyEdges(node, true);
         if (stick) {
             scrollToBottom(target);
         }
@@ -1569,9 +1571,22 @@ export function createTranscriptRenderer({ log, summaryIcon, delegation, loadMed
 
     const batchesMessages = () => !replaying;
 
+    function markReplyEdges(node, marked) {
+        const first = node.firstElementChild;
+        const last = node.lastElementChild;
+        for (let child = first?.matches('.chat-timestamp') ? first.nextElementSibling : first;
+            child; child = child.firstElementChild) {
+            child.toggleAttribute('data-chat-first-block', marked);
+        }
+        for (let child = last?.matches('.chat-timestamp') ? last.previousElementSibling : last;
+            child; child = child.lastElementChild) {
+            child.toggleAttribute('data-chat-last-block', marked);
+        }
+    }
+
     function renderReply(node, target) {
         const text = node.dataset.text;
-        markdown(node, text, target, { reusePrefix: !replaying && text.length >= 8 * 1024 });
+        markdown(node, text, target, { reusePrefix: !replaying && text.length >= 8 * 1024, reply: true });
         node.hidden = ![...node.childNodes].some(child => !child.matches?.('.chat-timestamp'));
     }
 

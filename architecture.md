@@ -339,7 +339,10 @@ after the update, without per-frame animation scroll-follow. Discrete changes
 such as tool summaries and pending requests still animate. Plan summaries
 with a full-plan disclosure mark that spacing state on the summary itself;
 using `:has()` to style its last child caused transcript-wide style invalidation
-on unrelated Markdown appends. Collapsed reasoning updates its summary but
+on unrelated Markdown appends. Assistant replies mark their first and last
+Markdown branches for margin trimming rather than using descendant position
+selectors, which could restyle historical replies during tool updates.
+Collapsed reasoning updates its summary but
 defers Markdown for the body until it opens. Final events and turn end flush
 pending content without waiting for a frame. Closing or rebuilding a
 transcript does not discard another feed's queued renders. History replay
