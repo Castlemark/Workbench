@@ -295,6 +295,10 @@ The ready and idle pickaxe effects animate HTML layers containing static SVG
 artwork, so the continuous motion does not reflow the drawing on every frame.
 In chat, observe visibility only for running tool summaries and active
 subagents. Completed rows in the transcript have no motion to pause.
+Tool and reasoning disclosures inside transcripts take their final size
+immediately. Opening reuses the surface fade and slide for the contents;
+closing hides them immediately, and the chevron animates both ways. Animating
+the content's block size would lay out the long transcript on every frame.
 
 Run general renderer journeys with reduced motion by default and assert
 observable behavior: Git actions show and clear a busy state, closing a diff

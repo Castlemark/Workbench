@@ -3,17 +3,12 @@ import { setTimeout as delay } from 'node:timers/promises';
 
 const p95 = values => values.toSorted((a, b) => a - b)[Math.ceil(values.length * .95) - 1];
 
-async function measureStyleScope(contents, action, matches) {
+async function traceChat(contents, action, record) {
     const cdp = (method, params) => contents.debugger.sendCommand(method, params);
-    const counts = [];
     const complete = Promise.withResolvers();
     const collect = (_event, method, params) => {
         if (method === 'Tracing.dataCollected') {
-            for (const event of params.value) {
-                if (event.name === 'UpdateLayoutTree' && event.ph === 'X' && matches(event.args.beginData?.stackTrace ?? [])) {
-                    counts.push(event.args.elementCount);
-                }
-            }
+            for (const event of params.value) record(event);
         }
         if (method === 'Tracing.tracingComplete') complete.resolve();
     };
@@ -29,7 +24,16 @@ async function measureStyleScope(contents, action, matches) {
     } finally {
         contents.debugger.removeListener('message', collect);
     }
-    return Math.max(0, ...counts);
+}
+
+async function measureStyleScope(contents, action, matches) {
+    let max = 0;
+    await traceChat(contents, action, event => {
+        if (event.name === 'UpdateLayoutTree' && event.ph === 'X' && matches(event.args.beginData?.stackTrace ?? [])) {
+            max = Math.max(max, event.args.elementCount);
+        }
+    });
+    return max;
 }
 
 export async function profileChatTransitions(contents, { emit, until }) {
@@ -93,8 +97,9 @@ export async function profileChatTransitions(contents, { emit, until }) {
             delete window.transitionProbe;
             return { maxFrameMs: Math.round(Math.max(...gaps)), timestamps, panelAnimationReads, earlyCloseReads };
         })()`);
+        const layouts = after.LayoutCount - before.LayoutCount;
         console.log('Chat transition:', JSON.stringify({ label, ...result, nodes: after.Nodes,
-            layouts: after.LayoutCount - before.LayoutCount, styles: after.RecalcStyleCount - before.RecalcStyleCount,
+            layouts, styles: after.RecalcStyleCount - before.RecalcStyleCount,
             layoutMs: Math.round((after.LayoutDuration - before.LayoutDuration) * 1000),
             styleMs: Math.round((after.RecalcStyleDuration - before.RecalcStyleDuration) * 1000) }));
         return result;
@@ -143,6 +148,59 @@ export async function profileChatTransitions(contents, { emit, until }) {
             assert.equal(open.panelAnimationReads + close.panelAnimationReads, 0,
                 'Reduced motion does not force style to inspect pending request animations');
         }
+    }
+
+    const tool = `${log}.querySelector('.chat-summary-stack > details.chat-group')`;
+    for (const motion of ['no-preference', 'reduce']) {
+        await cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: motion }] });
+        const top = await js(`(() => {
+            const tool = ${tool};
+            const summary = tool.querySelector(':scope > summary');
+            summary.scrollIntoView({ block: 'center' });
+            summary.focus({ preventScroll: true });
+            const probe = window.summaryTransitionProbe = {
+                runs: [],
+                reveals: [],
+                record: event => probe.runs.push([event.pseudoElement, event.propertyName]),
+                recordReveal: event => {
+                    if (event.target.parentElement === tool && event.target !== summary && !event.pseudoElement) {
+                        probe.reveals.push(event.animationName);
+                    }
+                }
+            };
+            tool.addEventListener('transitionrun', probe.record);
+            tool.addEventListener('animationstart', probe.recordReveal);
+            return summary.getBoundingClientRect().top;
+        })()`);
+        for (const opening of [true, false]) {
+            let fullLayouts = 0;
+            const label = `${motion} tool disclosure ${opening ? 'open' : 'close'}`;
+            await traceChat(contents, () => measure(label, () => {
+                contents.sendInputEvent({ type: 'keyDown', keyCode: 'Space' });
+                contents.sendInputEvent({ type: 'keyUp', keyCode: 'Space' });
+            }, `${tool}.open === ${opening}`), event => {
+                const { name, ph, args } = event;
+                if (name === 'Layout' && ph === 'X' && args.beginData?.partialLayout === false) fullLayouts++;
+            });
+            console.log('Tool disclosure rendering:', JSON.stringify({ label, fullLayouts }));
+            assert.ok(await js(`(() => {
+                const summary = ${tool}.firstElementChild;
+                return document.activeElement === summary && Math.abs(summary.getBoundingClientRect().top - ${top}) <= 1;
+            })()`), 'Toggling with the keyboard keeps focus and the summary position');
+            assert.ok(fullLayouts <= 4,
+                `A disclosure toggle should not repeatedly lay out the transcript: ${fullLayouts} full passes`);
+        }
+        const { runs, reveals } = await js(`(() => {
+            const { runs, reveals, record, recordReveal } = window.summaryTransitionProbe;
+            ${tool}.removeEventListener('transitionrun', record);
+            ${tool}.removeEventListener('animationstart', recordReveal);
+            delete window.summaryTransitionProbe;
+            return { runs, reveals };
+        })()`);
+        assert.equal(runs.some(([pseudo, property]) => pseudo === '::before' && property === 'transform'),
+            motion === 'no-preference', 'The disclosure chevron follows the motion preference');
+        assert.deepEqual(reveals, motion === 'no-preference' ? ['surface-reveal'] : [],
+            'Only opening a disclosure in full motion animates its contents');
     }
 }
 
