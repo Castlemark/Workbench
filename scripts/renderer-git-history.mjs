@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { app, BrowserWindow } from 'electron';
+import { destroyRendererWindow, reportRendererFailure } from './renderer-diagnostics.mjs';
 import { createWorkbench } from '../src/store.mjs';
 import { serveWorkbench } from '../src/server.mjs';
 
@@ -61,7 +62,7 @@ async function withHistoryFixture(name, setup, run) {
         await until('window.ready');
         await run({ evaluate, until });
     } finally {
-        window?.destroy();
+        destroyRendererWindow(window);
         server.close();
     }
 }
@@ -1164,7 +1165,7 @@ async function run(desktopWindow) {
         assert.equal(errors.length, 0, errors.map(error => error.message).join('\n'));
         console.log(`Real Git history journey passed: ${desktopWindow ? 'desktop' : 'side tab'}`);
     } finally {
-        window?.destroy();
+        destroyRendererWindow(window);
         await server?.close();
         await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     }
@@ -1177,5 +1178,5 @@ app.whenReady().then(async () => {
     await run(true);
     await run(false);
 })
-    .catch(error => { console.error(error); process.exitCode = 1; })
+    .catch(reportRendererFailure)
     .finally(() => app.exit(process.exitCode ?? 0));

@@ -1,4 +1,5 @@
 import { app } from 'electron';
+import { reportRendererFailure } from './renderer-diagnostics.mjs';
 import { runPersistenceLifecycle } from './git-panel-persistence-journey.mjs';
 import { runFilesPreview } from './git-panel-files-journey.mjs';
 import { runChangesActions } from './git-panel-changes-journey.mjs';
@@ -23,7 +24,4 @@ app.whenReady().then(async () => {
             console.log(`Git panel ${name} journey passed: ${desktopWindow ? 'desktop' : 'side tab'}`);
         }
     }
-}).catch(error => {
-    console.error(error);
-    process.exitCode = 1;
-}).finally(() => app.exit(process.exitCode ?? 0));
+}).catch(reportRendererFailure).finally(() => app.exit(process.exitCode ?? 0));

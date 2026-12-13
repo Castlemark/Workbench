@@ -2,6 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { app, BrowserWindow } from 'electron';
+import { destroyRendererWindow } from './renderer-diagnostics.mjs';
 import { serveWorkbench } from '../src/server.mjs';
 import { workflowCatalog } from '../src/workflows.mjs';
 
@@ -226,7 +227,7 @@ export async function createGitPanelFixture(desktopWindow, { width = 1400, heigh
                 && document.querySelector('#git-checkout')?.textContent === ${JSON.stringify(root)}`);
         };
         fixture.close = async () => {
-            window?.destroy();
+            destroyRendererWindow(window);
             await server?.close();
             await rm(root, { recursive: true, force: true });
         };
@@ -234,7 +235,7 @@ export async function createGitPanelFixture(desktopWindow, { width = 1400, heigh
         await fixture.reload();
         return fixture;
     } catch (error) {
-        window?.destroy();
+        destroyRendererWindow(window);
         await server?.close();
         await rm(root, { recursive: true, force: true });
         throw error;

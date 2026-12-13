@@ -3,6 +3,7 @@ import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { once } from 'node:events';
 import { app, BrowserWindow } from 'electron';
+import { destroyRendererWindow, reportRendererFailure } from './renderer-diagnostics.mjs';
 
 app.commandLine.appendSwitch('enable-precise-memory-info');
 const server = createServer(async (request, response) => {
@@ -308,13 +309,10 @@ try {
         node: process.versions.node, platform: process.platform, arch: process.arch },
         native: { ...metrics, ...large, navigation } }));
 } finally {
-    window?.destroy();
+    destroyRendererWindow(window);
     server.close();
 }
 }
 
 app.on('window-all-closed', () => {});
-app.whenReady().then(run).catch(error => {
-    console.error(error);
-    process.exitCode = 1;
-}).finally(() => app.exit(process.exitCode ?? 0));
+app.whenReady().then(run).catch(reportRendererFailure).finally(() => app.exit(process.exitCode ?? 0));

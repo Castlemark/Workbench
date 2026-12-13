@@ -52,6 +52,16 @@ subscription that finishes opening after closure is still removed. The
 side-tab presence connection stays separate so it can track tab lifetime
 across project switches.
 
+### Verification parity
+
+Local, pull request, and release verification use the same test runners.
+The runners own failure diagnostics because they can capture state before
+teardown. Diagnostics should make failures replayable without changing
+assertions, retrying failed tests, or masking a nonzero exit.
+
+See [Validate changes](CONTRIBUTING.md#validate-changes) for verification
+commands and replay instructions.
+
 ### Keyboard focus
 
 Workbench uses one 1 px inset focus outline, including on the chat composer.

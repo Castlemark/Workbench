@@ -4,6 +4,7 @@ import { EventEmitter, once } from 'node:events';
 import { rm } from 'node:fs/promises';
 import path from 'node:path';
 import { app, BrowserWindow } from 'electron';
+import { destroyRendererWindow, reportRendererFailure } from './renderer-diagnostics.mjs';
 import { createDesktopUpdateNotifications } from '../src/desktop-update-notifications.mjs';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createAgentHub, validateSettings } from '../src/agent-hub.mjs';
@@ -6306,7 +6307,7 @@ app.whenReady().then(async () => {
             try {
                 await check(await openDashboard(desktopWindow));
             } finally {
-                window?.destroy();
+                destroyRendererWindow(window);
                 await live?.close();
                 window = live = undefined;
                 await rm(directory, { recursive: true, force: true });
@@ -6338,7 +6339,7 @@ app.whenReady().then(async () => {
             try {
                 await check(await openDashboard(desktopWindow));
             } finally {
-                window?.destroy();
+                destroyRendererWindow(window);
                 await live?.close();
                 window = live = undefined;
                 await rm(directory, { recursive: true, force: true });
@@ -6357,7 +6358,7 @@ app.whenReady().then(async () => {
             const contents = await openDashboard(desktopWindow);
             await until(`document.querySelector('.workflow-graph .step.current')`);
             await check(contents, desktopWindow);
-            window.destroy();
+            destroyRendererWindow(window);
             await live.close();
             window = live = undefined;
             openedReleases.length = 0;
@@ -6371,7 +6372,7 @@ app.whenReady().then(async () => {
         await check(contents);
         if (journey === 'dashboard') {
             app.on('window-all-closed', () => {});
-            window.destroy();
+            destroyRendererWindow(window);
             await live.close();
             window = live = undefined;
             const sideTab = await openDashboard(false);
@@ -6384,15 +6385,12 @@ app.whenReady().then(async () => {
         }
     }
     console.log(`Renderer journey passed: ${journey}`);
-}).catch(error => {
-    console.error(error);
-    process.exitCode = 1;
-}).finally(async () => {
+}).catch(reportRendererFailure).finally(async () => {
     firstHistoryPage.resolve();
     olderHistoryPage.resolve();
     chatSnapshot.resolve();
     chatCatalog.resolve();
-    window?.destroy();
+    destroyRendererWindow(window);
     await live?.close();
     app.exit(process.exitCode ?? 0);
 });

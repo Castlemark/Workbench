@@ -15,6 +15,10 @@ for (const name of journeys) {
     const result = spawnSync(electron, [
         fileURLToPath(new URL(script, import.meta.url)), name, '--force-device-scale-factor=1'
     ], { stdio: 'inherit' });
+    if (result.error || result.status !== 0) {
+        console.error(`Renderer journey failed: ${name}${result.signal ? ` (${result.signal})` : ''}`);
+        console.error(`Replay: npm run test:renderer -- ${name}`);
+    }
     if (result.error) throw result.error;
     if (result.status !== 0) process.exitCode = result.status ?? 1;
 }

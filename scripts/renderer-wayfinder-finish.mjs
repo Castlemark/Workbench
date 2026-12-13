@@ -6,6 +6,7 @@ import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { app, BrowserWindow } from 'electron';
+import { destroyRendererWindow, reportRendererFailure } from './renderer-diagnostics.mjs';
 import { createWorkbench } from '../src/store.mjs';
 import { WorkbenchError } from '../src/errors.mjs';
 import { createAgentHub } from '../src/agent-hub.mjs';
@@ -165,7 +166,7 @@ async function run(desktopWindow, mode) {
         await contents.executeJavaScript(`Array.from(document.querySelectorAll('.workflow-completion-summary a')).find(a => new URLSearchParams(a.getAttribute('href').split('#')[1]).get('source')?.endsWith('/findings/evidence source.md')).click()`);
         await until(`document.querySelector('#ticket-contents')?.textContent.includes('Verified local research')`);
     } finally {
-        window?.destroy();
+        destroyRendererWindow(window);
         await server?.close();
         await hub?.stop();
         await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
@@ -252,7 +253,7 @@ async function runChartFallback(desktopWindow) {
         assert.equal(await contents.executeJavaScript(`document.querySelector('#finish-workflow-only').textContent`),
             'Finish without a map');
     } finally {
-        window?.destroy();
+        destroyRendererWindow(window);
         await server?.close();
         await hub?.stop();
         await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
@@ -264,7 +265,4 @@ app.whenReady().then(async () => {
     for (const desktop of [true, false]) for (const mode of ['one', 'parallel']) await run(desktop, mode);
     for (const desktop of [true, false]) await runChartFallback(desktop);
     console.log('Renderer journey passed: Wayfinder finish (single and parallel, desktop and side tab)');
-}).catch(error => {
-    console.error(error);
-    process.exitCode = 1;
-}).finally(() => app.exit(process.exitCode ?? 0));
+}).catch(reportRendererFailure).finally(() => app.exit(process.exitCode ?? 0));

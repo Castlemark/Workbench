@@ -4,6 +4,7 @@ import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { app, BrowserWindow } from 'electron';
+import { destroyRendererWindow, reportRendererFailure } from './renderer-diagnostics.mjs';
 import { createWorkbench } from '../src/store.mjs';
 import { createAgentHub } from '../src/agent-hub.mjs';
 import { serveWorkbench } from '../src/server.mjs';
@@ -109,7 +110,7 @@ async function run(desktopWindow) {
         assert.match(await readFile(path.join(folder, 'map.md'), 'utf8'), /findings\/01-source.md/);
         assert.equal((await board.getState()).items.find(work => work.id === workId).status, 'awaiting-confirmation');
     } finally {
-        window?.destroy();
+        destroyRendererWindow(window);
         subscription?.close?.();
         await server?.close();
         await hub?.stop();
@@ -121,7 +122,4 @@ app.on('window-all-closed', () => {});
 app.whenReady().then(async () => {
     for (const desktop of [true, false]) await run(desktop);
     console.log('Renderer journey passed: wayfinder-research (desktop and side tab)');
-}).catch(error => {
-    console.error(error);
-    process.exitCode = 1;
-}).finally(() => app.exit(process.exitCode ?? 0));
+}).catch(reportRendererFailure).finally(() => app.exit(process.exitCode ?? 0));

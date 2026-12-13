@@ -36,6 +36,10 @@ Copilot sessions. Desktop updates and computer-use acquisition checks live
 in [renderer-release-journeys.mjs](scripts/renderer-release-journeys.mjs)
 and use the same dashboard harness as the other journeys.
 Run one journey with `npm run test:renderer -- chat`, for example.
+On failure, the runner prints the journey's replay command. Electron also
+reports the content size in device-independent pixels, display scale, and app
+zoom at failure (or just before the fixture closed its window). For geometry
+bugs, match these values at the failing step when replaying the journey.
 The standard Chat journey starts at an Electron content size of 728 × 678
 device-independent pixels on both local and hosted runs. It still exercises
 its scripted resizes and zoom changes without changing desktop resolution.
@@ -52,6 +56,11 @@ Windows. The shared Node verification command requires file symlinks on Linux.
 The standard verification jobs have a 15-minute timeout, including during
 release runs. The Windows and Linux Node jobs finish independently so one
 platform's failure doesn't hide the other's result.
+The Node runner gives its test workers a shared 12-minute deadline. If a
+worker is still running and can process timers, it reports the last test
+started, types of open resources, and a file-level `npm test -- <file>` replay
+command before exiting with a failure. The outer CI timeout still covers
+blocked event loops.
 
 The bundled TypeScript language adapter uses the JavaScript language-service
 API. Dependabot holds TypeScript 7 and later because their default export no
