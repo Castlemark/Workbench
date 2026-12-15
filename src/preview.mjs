@@ -265,7 +265,7 @@ export function installSubagentPreview(dialog, chatIntent, scrollToBottom) {
     body.className = 'subagent-preview-body';
     const intent = chatIntent.cloneNode(true);
     intent.removeAttribute('id');
-    const intentLabel = intent.querySelector('span');
+    const intentLabel = intent.querySelector('.chat-intent-label');
     const defaultIntent = intentLabel.textContent;
     const content = document.createElement('div');
     content.className = 'subagent-preview-content';

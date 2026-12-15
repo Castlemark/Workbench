@@ -557,8 +557,10 @@ export function ticketLayout(tickets) {
         return from ? [{ from, to }] : [];
     }));
     const routed = [];
+    const verticalSpan = ({ from, to }) => Math.abs(layout.positions.get(from).y - layout.positions.get(to).y);
     const edges = [...connections].sort((left, right) =>
-        Math.abs(columns.get(left.to) - columns.get(left.from)) - Math.abs(columns.get(right.to) - columns.get(right.from)))
+        Math.abs(columns.get(left.to) - columns.get(left.from)) - Math.abs(columns.get(right.to) - columns.get(right.from))
+        || verticalSpan(left) - verticalSpan(right))
         .map(({ from, to }) => {
         const a = layout.positions.get(from);
         const b = layout.positions.get(to);

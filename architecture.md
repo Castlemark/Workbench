@@ -446,8 +446,10 @@ Wayfinder's chart branches leave from the top and bottom; review paths leave
 decision cards on the left and return to the chart's top and bottom respectively.
 The switch paths connect the decision cards' bottom and top in separate lanes.
 Both finish paths leave the right side and turn once into the completion card.
-The ticket graph retains its layout across status-only
-updates and reroutes when ticket identities or dependencies change.
+Ticket connectors covering the same number of columns are routed in order of
+increasing vertical span, so short links can stay direct while longer links
+can use alternate card sides. The ticket graph retains its layout across
+status-only updates and reroutes when ticket identities or dependencies change.
 
 Delivery holds a per-work lock from checkpoint to acknowledgment. Each write
 takes the dashboard lock separately. The acknowledgment checks the checkpoint
@@ -477,6 +479,14 @@ validation and locking. The delivery lock is
 `state.json.delivery-<work-id hash>.lock`. Inspect the saved state directly when
 debugging. If repairing an artifact manually with Workbench closed, preserve its
 format marker, version, item identities, and revision.
+
+### Ticket implementation
+
+[Workbench's implementation prompts](src/workflows.mjs) own ticket scheduling
+and worktree policy for branch-backed workflows. Whole-spec runs reassess
+unblocked tickets as changes land and use separate worktrees for safe concurrent
+work. Single-ticket and sequential work use the workflow checkout. This is
+guidance sent to the implementing agent, not a Workbench scheduler.
 
 ### Workflow completion
 

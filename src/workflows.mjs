@@ -205,7 +205,15 @@ export function skillPrompt(work, current, artifact) {
             'No workflow branch is recorded. Report that as a blocker instead of committing on the current branch.'
         ] : []),
         ...(work.workflowBranch && ['implement', 'implement-spec'].includes(current.id) ? [
-            `Use ${JSON.stringify(work.workflowBranch)} as the workflow branch where implementation work must be merged. Before starting a ticket, set its Status: to claimed on that branch. Use the workflow checkout for sequential tickets; create separate worktrees only when tickets need to run in parallel. When practical, initialize SDK submodules and run builds in one integration checkout rather than in every ticket worktree. Save evidence needed for review or handoff outside disposable worktrees and record where it is saved.`,
+            `Use ${JSON.stringify(work.workflowBranch)} as the workflow branch where implementation work must be merged. Before starting a ticket, set its Status: to claimed on that branch.`,
+            current.id === 'implement-spec'
+                ? [
+                    "Workbench's scheduling policy overrides the skill's worktree-per-ticket rule.",
+                    'Before starting and after each merge, check which unresolved tickets are unblocked. If two or more ready tickets can run safely together, dispatch them concurrently in separate worktrees, one branch per ticket. Dispatch newly unblocked tickets in separate worktrees when they can safely join work already in flight.',
+                    'If only one ticket is ready, implement it in the workflow checkout once no other implementation is in flight. If multiple tickets are ready but parallel dispatch is unsafe or unavailable, explain the blocker before proceeding sequentially in the workflow checkout. Obtain any approvals required for the chosen path.'
+                ].join(' ')
+                : 'Implement the ticket in the workflow checkout.',
+            'When practical, initialize SDK submodules and run builds in one integration checkout rather than in every ticket worktree. Save evidence needed for review or handoff outside disposable worktrees and record where it is saved.',
             `Once a ticket's implementation has landed on ${JSON.stringify(work.workflowBranch)} and been verified there, set its Status: to resolved on that branch. If you cannot update that branch or lack approval to commit or merge, report the blocker rather than updating a different branch.`,
             'Before handoff, check that each temporary worktree you or your subagents created has its tip reachable from the workflow branch, has no tracked or untracked changes in the checkout or its submodules, and is not in use. Check ignored files for evidence or artifacts that need to be kept. Then run git worktree remove from another checkout. Do not delete the folder manually or force removal. If a check fails or Git refuses removal (for example, because of initialized submodules), report the exact path and reason as cleanup pending, separately from implementation verification. Ask for explicit approval before any cleanup that would discard local files.'
         ] : []),

@@ -3931,7 +3931,18 @@ test('the first skill creates a checked-out workflow branch and records its dest
     const workflow = workflows.find(workflow => workflow.id === work.workflow);
     for (const id of ['implement', 'implement-spec']) {
         const prompt = skillPrompt(started.items[0], workflow.steps.find(step => step.id === id), file);
-        assert.match(prompt, /"feature\/widget".*Status: to claimed.*workflow checkout for sequential tickets.*parallel/s);
+        assert.match(prompt, /"feature\/widget".*Status: to claimed/);
+        if (id === 'implement-spec') {
+            assert.match(prompt, /overrides the skill's worktree-per-ticket rule/);
+            assert.match(prompt, /Before starting and after each merge, check which unresolved tickets are unblocked/);
+            assert.match(prompt, /If two or more ready tickets can run safely together, dispatch them concurrently in separate worktrees/);
+            assert.match(prompt, /If only one ticket is ready, implement it in the workflow checkout/);
+            assert.match(prompt, /explain the blocker before proceeding sequentially/);
+        } else {
+            assert.match(prompt, /Implement exactly one ready, unblocked ticket/);
+            assert.match(prompt, /Implement the ticket in the workflow checkout/);
+            assert.doesNotMatch(prompt, /dispatch them concurrently/);
+        }
         assert.match(prompt, /"feature\/widget" and been verified there, set its Status: to resolved/);
         assert.match(prompt, /evidence needed for review or handoff outside disposable worktrees/);
         assert.match(prompt, /tip reachable from the workflow branch.*checkout or its submodules.*not in use.*ignored files.*git worktree remove.*cleanup pending.*explicit approval/);
