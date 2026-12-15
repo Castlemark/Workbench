@@ -588,8 +588,8 @@ const hub = {
     }
 };
 
-async function until(expression, attempts = 100) {
-    return rendererWaiter(window.webContents, { attempts, interval: 30 })(expression);
+async function until(expression, attempts = 100, snapshot) {
+    return rendererWaiter(window.webContents, { attempts, interval: 30 })(expression, attempts, snapshot);
 }
 
 let computerUseFixture;

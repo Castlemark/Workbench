@@ -41,6 +41,9 @@ On failure, the runner prints the journey's replay command. Electron also
 reports the content size in device-independent pixels, display scale, and app
 zoom at failure (or just before the fixture closed its window). For geometry
 bugs, match these values at the failing step when replaying the journey.
+For geometry waits that need more context, attach a numeric snapshot to
+the wait. Collect it only on failure and report the measured values alongside
+the failed condition, rather than dumping the DOM or taking a screenshot.
 The standard Chat journey starts at an Electron content size of 728 × 678
 device-independent pixels on both local and hosted runs. It still exercises
 its scripted resizes and zoom changes without changing desktop resolution.
@@ -112,6 +115,22 @@ independent of mutations performed by earlier scenarios; use observable focus,
 visibility, scrolling, and non-overlap checks rather than incidental CSS values.
 History retains its real-Git integration journey and the graph has a bounded
 10,000-commit rendering/performance check.
+
+### Verification preflight
+
+Before pushing changes to the verification runner, diagnostics, or CI
+wiring, activate the Node version in [`.nvmrc`](.nvmrc) and run
+`npm run verify -- preflight` with dependencies already installed. This runs
+only the verification regression tests; run the affected suite separately
+when changing a journey or its fixture.
+
+## Pull request fallback
+
+Before starting PR creation, check for a write-capable GitHub tool or an
+authenticated `gh` CLI. A successful Git push does not establish either.
+If PR creation is unavailable, provide the compare link against the intended
+base and include the title and full Markdown description as copyable text
+in the same response. Say explicitly that the PR was not created.
 
 ## Release the desktop app
 

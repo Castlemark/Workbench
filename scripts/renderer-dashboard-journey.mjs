@@ -613,7 +613,13 @@ export async function checkDashboard(contents, {
     await pointer('mouseMoved', rail.x, grabY);
     await pointer('mousePressed', rail.x, grabY, { button: 'left', buttons: 1, clickCount: 1 });
     await pointer('mouseMoved', rail.x, dragY, { button: 'left', buttons: 1 });
-    await until(`document.querySelector('#dashboard').scrollTop < ${scrollBeforeDrag}`);
+    await until(`document.querySelector('#dashboard').scrollTop < ${scrollBeforeDrag}`, undefined, () =>
+        contents.executeJavaScript(`(() => {
+            const page = document.querySelector('#dashboard');
+            return { scrollBeforeDrag: ${scrollBeforeDrag}, scrollTop: page.scrollTop,
+                scrollRange: page.scrollHeight - page.clientHeight, railX: ${rail.x},
+                thumbTop: ${thumbTop}, grabY: ${grabY}, dragY: ${dragY} };
+        })()`));
     await until(`!document.querySelector('#dashboard').hasAttribute('data-scrolling')`);
     await delay(200);
     assert.notEqual(await thumbPosition(), null, 'The scrollbar stays visible while held during a drag');

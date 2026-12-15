@@ -5,6 +5,27 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { rendererWaiter } from '../scripts/renderer-journey-helpers.mjs';
+
+test('renderer waits collect numeric values only when the condition fails', async () => {
+    let ready = true;
+    let snapshots = 0;
+    const until = rendererWaiter({ executeJavaScript: async () => ready }, { attempts: 1, interval: 0 });
+    const snapshot = async () => {
+        snapshots++;
+        return { scrollTop: 400, scrollRange: 800 };
+    };
+    assert.equal(await until('drag moved the thumb', undefined, snapshot), true);
+    assert.equal(snapshots, 0);
+    ready = false;
+    await assert.rejects(until('drag moved the thumb', undefined, snapshot), {
+        message: 'Renderer condition failed: drag moved the thumb\nRenderer wait values: {"scrollTop":400,"scrollRange":800}'
+    });
+    assert.equal(snapshots, 1);
+    await assert.rejects(until('drag moved the thumb', undefined, async () => ({ text: 'private fixture text' })), {
+        message: 'Renderer condition failed: drag moved the thumb\nRenderer wait values must be a record of finite numbers.'
+    });
+});
 
 test('default Node verification discovers only files in the test directory', async t => {
     const directory = await mkdtemp(join(tmpdir(), 'workbench-test-discovery-'));

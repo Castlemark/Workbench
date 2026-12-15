@@ -2,21 +2,32 @@ import assert from 'node:assert/strict';
 import { setTimeout as delay } from 'node:timers/promises';
 
 export function rendererWaiter(contents, { attempts = 150, interval = 50 } = {}) {
-    return async (expression, limit = attempts) => {
+    return async (expression, limit = attempts, snapshot) => {
         for (let attempt = 0; attempt < limit; attempt++) {
             const result = await contents.executeJavaScript(expression);
             if (result) return result;
             await delay(interval);
         }
-        throw new Error(`Renderer condition failed: ${expression}`);
+        const message = `Renderer condition failed: ${expression}`;
+        if (!snapshot) throw new Error(message);
+        let values;
+        try {
+            values = await snapshot();
+        } catch (cause) {
+            throw new Error(`${message}\nRenderer wait values could not be collected.`, { cause });
+        }
+        if (!values || Array.isArray(values) || typeof values !== 'object'
+            || !Object.entries(values).every(([key, value]) => /^[a-zA-Z][a-zA-Z0-9]*$/.test(key) && Number.isFinite(value))) {
+            throw new Error(`${message}\nRenderer wait values must be a record of finite numbers.`);
+        }
+        throw new Error(`${message}\nRenderer wait values: ${JSON.stringify(values)}`);
     };
 }
-import { app } from 'electron';
-
 export const motionProfile = process.env.WORKBENCH_MOTION_PROFILE === '1';
 
 export async function sampleMotion(label, workload = () => delay(9000)) {
     if (!motionProfile) return;
+    const { app } = await import('electron');
     const before = new Map(app.getAppMetrics().map(process => [process.pid, process.cpu.cumulativeCPUUsage]));
     const start = performance.now();
     const details = await workload();

@@ -36,6 +36,12 @@ to decide what belongs on the landing page and what to link out to.
 
 ## Commits
 
+**Verification changes:** Run the [verification preflight](CONTRIBUTING.md#verification-preflight)
+before pushing runner, diagnostics, or CI wiring changes.
+
+**Pull requests:** Check write access early and follow the
+[PR fallback](CONTRIBUTING.md#pull-request-fallback) if creation is unavailable.
+
 Use Conventional Commit headers in commit messages: `feat:`, `fix:`,
 `perf:`, or a recognized routine type such as `docs:`, `test:`, `refactor:`,
 `build:`, `ci:`, `chore:`, or `style:`. An optional scope is supported, for
