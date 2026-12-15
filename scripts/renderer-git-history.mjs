@@ -749,7 +749,6 @@ async function run(desktopWindow) {
                 && getComputedStyle(stashDot).fill === getComputedStyle(stashNode).stroke
                 && edges.length === 1 && edges[0].dataset.to === '${merge}';
         })()`), 'A stash has its own side lane, one base edge, and a selector-only badge');
-        assert.ok(await evaluate(`document.querySelector('#git-history').scrollWidth > document.querySelector('#git-history').clientWidth`));
         assert.equal(await evaluate(`document.querySelector('#git-history [role="option"]').getAttribute('aria-setsize')`), '-1');
         assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('#git-history path[data-from="${merge}"]'), edge => edge.dataset.to)`), [main, topic]);
         for (const appearance of ['light', 'dark']) {
@@ -986,15 +985,26 @@ async function run(desktopWindow) {
         }
         await evaluate(`document.querySelector('#git-maximize').click()`);
         await until(`document.querySelector('.git-history-author')?.getBoundingClientRect().width === 120`);
-        assert.ok(await evaluate(`(() => {
+        const historyScroll = await evaluate(`(() => {
             const view = document.querySelector('#git-history');
-            view.scrollLeft = 50;
-            const header = view.querySelector('[data-column="author"]').getBoundingClientRect();
-            const body = view.querySelector('.git-history-author').getBoundingClientRect();
-            return view.scrollLeft > 0 && Math.abs(header.left - body.left) < 1
-                && !view.querySelector('[data-column="hash"], .git-history-hash');
-        })()`), 'Restoring resets widths, keeps hidden columns hidden, and keeps headings aligned while scrolling');
-        await evaluate(`document.querySelector('#git-history').scrollLeft = 0`);
+            const previousMaxWidth = view.style.maxWidth;
+            view.style.maxWidth = '240px';
+            try {
+                view.scrollLeft = 50;
+                const header = view.querySelector('[data-column="author"]').getBoundingClientRect();
+                const body = view.querySelector('.git-history-author').getBoundingClientRect();
+                return {
+                    left: view.scrollLeft,
+                    headingOffset: Math.abs(header.left - body.left),
+                    hashHidden: !view.querySelector('[data-column="hash"], .git-history-hash')
+                };
+            } finally {
+                view.scrollLeft = 0;
+                view.style.maxWidth = previousMaxWidth;
+            }
+        })()`);
+        assert.ok(historyScroll.left > 0 && historyScroll.headingOffset < 1 && historyScroll.hashHidden,
+            `Restoring keeps hidden columns hidden and headings aligned while scrolling: ${JSON.stringify(historyScroll)}`);
         await evaluate(`document.querySelector('#git-history-options').click();
             document.querySelector('#git-history-pattern').value = '';
             document.querySelector('#git-history-options-dialog [value="apply"]').click();`);

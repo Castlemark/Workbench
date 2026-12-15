@@ -1748,9 +1748,16 @@ async function checkCompletion(contents) {
     await contents.executeJavaScript(`document.querySelector('button.graph-end').click()`);
     const completionDialog = '#complete-workflow-dialog';
     await until(`document.querySelector('${completionDialog}').open`);
-    const completionSize = window.getContentSize();
-    window.setContentSize(460, 350);
+    const zoom = contents.getZoomFactor();
+    const setViewport = async (width, height) => {
+        await contents.debugger.sendCommand('Emulation.setDeviceMetricsOverride', {
+            width, height, deviceScaleFactor: 0, mobile: false
+        });
+        await until(`Math.abs(innerWidth - ${width / zoom}) <= 1 && Math.abs(innerHeight - ${height / zoom}) <= 1`,
+            undefined, () => contents.executeJavaScript(`({ width: innerWidth, height: innerHeight })`));
+    };
     try {
+        await setViewport(460, 350);
         await until(`(() => {
             const dialog = document.querySelector('${completionDialog}');
             const body = dialog.querySelector('.surface-scroll-body');
@@ -1766,7 +1773,7 @@ async function checkCompletion(contents) {
             return passed;
         })()`);
     } finally {
-        window.setContentSize(...completionSize);
+        await contents.debugger.sendCommand('Emulation.clearDeviceMetricsOverride');
     }
     await until(`document.activeElement.id === 'finish-and-deliver'`);
     await until(`(() => {
@@ -1784,17 +1791,34 @@ async function checkCompletion(contents) {
             && getComputedStyle(dialog, '::backdrop').backgroundColor === getComputedStyle(chat, '::backdrop').backgroundColor
             && dialog.querySelector('.chat-header .dialog-close').checkVisibility();
     })()`), 'Completion confirmation uses the chat frame, header, and close control');
-    const confirmationSize = await contents.executeJavaScript(`(() => {
-        const dialog = document.querySelector('${completionDialog}');
-        const actions = dialog.querySelector('.dialog-actions');
-        return {
-            height: dialog.getBoundingClientRect().height,
-            spaceBelowActions: dialog.getBoundingClientRect().bottom - actions.getBoundingClientRect().bottom
-        };
-    })()`);
-    assert.ok(confirmationSize.height > 100 && confirmationSize.height < 250
-        && confirmationSize.spaceBelowActions >= 0 && confirmationSize.spaceBelowActions <= 2,
-    `Completion confirmation fits its content: ${JSON.stringify(confirmationSize)}`);
+    try {
+        await setViewport(460, 656);
+        const confirmationSize = await contents.executeJavaScript(`(() => {
+            const dialog = document.querySelector('${completionDialog}');
+            const body = dialog.querySelector('.surface-scroll-body');
+            const actions = dialog.querySelector('.dialog-actions');
+            const last = [...body.children].findLast(child => child.checkVisibility());
+            const contentBottom = last.getBoundingClientRect().bottom + body.scrollTop
+                + parseFloat(getComputedStyle(last).marginBlockEnd);
+            const bounds = dialog.getBoundingClientRect();
+            return {
+                top: bounds.top,
+                bottom: bounds.bottom,
+                height: bounds.height,
+                viewportHeight: innerHeight,
+                bodyOverflow: body.scrollHeight - body.clientHeight,
+                spaceBelowContent: body.getBoundingClientRect().bottom - contentBottom,
+                spaceBelowActions: bounds.bottom - actions.getBoundingClientRect().bottom
+            };
+        })()`);
+        assert.ok(confirmationSize.top >= 0 && confirmationSize.bottom <= confirmationSize.viewportHeight
+            && confirmationSize.bodyOverflow <= 1
+            && Math.abs(confirmationSize.spaceBelowContent) <= 2
+            && confirmationSize.spaceBelowActions >= 0 && confirmationSize.spaceBelowActions <= 2,
+        `Completion confirmation fits its content: ${JSON.stringify(confirmationSize)}`);
+    } finally {
+        await contents.debugger.sendCommand('Emulation.clearDeviceMetricsOverride');
+    }
     await escape();
     await until(`!document.querySelector('${completionDialog}').open`);
     const setCompletionMotion = async value => {
