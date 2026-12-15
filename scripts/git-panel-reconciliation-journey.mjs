@@ -5,7 +5,7 @@ import { createGitPanelFixture } from './git-panel-fixture.mjs';
 export async function runChangesReconciliation(desktopWindow) {
     const fixture = await createGitPanelFixture(desktopWindow);
     let preparation, execution, heldRead;
-    try {
+    await fixture.run(async () => {
         fixture.response = { ...fixture.response, version: 'reconciliation',
             changes: [{ index: ' ', worktree: 'M', path: 'reconcile.txt' }] };
         await fixture.openPanel();
@@ -282,10 +282,9 @@ export async function runChangesReconciliation(desktopWindow) {
             && !document.querySelector('#git-progress-dialog').open
             && document.querySelector('#git-error-dialog[open] #git-error-title')?.textContent === 'Fetch remotes: outcome uncertain'`),
         'A lost execute reply remains uncertain without resending when the repository read also fails');
-    } finally {
+    }, () => {
         preparation?.resolve();
         execution?.resolve();
         heldRead?.resolve(fixture.response);
-        await fixture.close();
-    }
+    });
 }

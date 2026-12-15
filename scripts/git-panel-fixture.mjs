@@ -1,8 +1,8 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { app, BrowserWindow } from 'electron';
-import { destroyRendererWindow } from './renderer-diagnostics.mjs';
+import { disposeRendererFixture } from './renderer-diagnostics.mjs';
 import { serveWorkbench } from '../src/server.mjs';
 import { workflowCatalog } from '../src/workflows.mjs';
 
@@ -226,18 +226,20 @@ export async function createGitPanelFixture(desktopWindow, { width = 1400, heigh
             await fixture.until(`!document.querySelector('#git-panel').hidden
                 && document.querySelector('#git-checkout')?.textContent === ${JSON.stringify(root)}`);
         };
-        fixture.close = async () => {
-            destroyRendererWindow(window);
-            await server?.close();
-            await rm(root, { recursive: true, force: true });
+        fixture.run = async (journey, release) => {
+            try {
+                await Promise.resolve().then(journey).finally(release);
+            } catch (error) {
+                await disposeRendererFixture({ window, server, root }, error);
+                throw error;
+            }
+            await disposeRendererFixture({ window, server, root });
         };
 
         await fixture.reload();
         return fixture;
     } catch (error) {
-        destroyRendererWindow(window);
-        await server?.close();
-        await rm(root, { recursive: true, force: true });
+        await disposeRendererFixture({ window, server, root }, error);
         throw error;
     }
 }

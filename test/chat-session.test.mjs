@@ -20,7 +20,7 @@ class EventStream {
     }
 }
 
-const row = id => ({ type: 'user.message', id, data: { content: id } });
+const row = id => ({ type: 'user.message', id, data: { content: id, clientTurnId: id } });
 const snapshot = (...events) => ({ type: 'workbench.snapshot', data: { events } });
 
 test('a summary observer ignores earlier history and fills a reconnect gap without duplicating live events', () => {
@@ -59,9 +59,9 @@ test('a reconnect transcript confirms an uncertain delivery and clears its draft
     const failures = [];
     const session = createChatSession('token', () => {}, EventStream);
     session.connect('active', {
-        mode: 'live', onEvent: event => session.acknowledge(event.id),
+        mode: 'live', onEvent: session.observeTranscript,
         onSnapshot(_, replay) {
-            replay(event => session.acknowledge(event.id));
+            replay(session.observeTranscript);
             session.replayPending(() => renders.push('pending'));
         },
         onError: (_, status) => failures.push(status)
@@ -70,10 +70,12 @@ test('a reconnect transcript confirms an uncertain delivery and clears its draft
     stream.send(snapshot());
     const updates = [];
     const delivery = await session.deliver('turn', {
-        bubble: { remove: () => updates.push('removed') },
+        remove: () => updates.push('removed'),
         clearDraft: () => updates.push('cleared')
     }, async () => { throw new Error('Connection interrupted'); });
     assert.equal(delivery.state, 'uncertain');
+    stream.send({ ...row('delegated'), agentId: 'child', data: { clientTurnId: 'turn' } });
+    assert.deepEqual(updates, [], 'A delegated message cannot confirm the parent delivery');
     stream.onerror();
     assert.equal(session.loading, true);
     assert.equal(session.hasSnapshot, false);
@@ -89,15 +91,23 @@ test('a reconnect transcript confirms an uncertain delivery and clears its draft
 test('closing a chat ignores recovery and send results from the previous draft', async () => {
     const session = createChatSession('token', () => {}, EventStream);
     const result = Promise.withResolvers();
-    session.requireRecovery(() => result.promise);
+    let published = false;
+    session.requireRecovery(async isCurrent => {
+        const found = await result.promise;
+        if (isCurrent()) published = true;
+        return found;
+    }, assert.fail, assert.fail);
     const recovery = session.recover();
+    assert.equal(session.recover(), recovery, 'Repeated checks share the outstanding lookup');
+    await Promise.resolve();
     const send = session.submit(false, () =>
-        session.deliver('turn', { bubble: { remove: assert.fail }, clearDraft: assert.fail }, () => result.promise));
+        session.deliver('turn', { remove: assert.fail, clearDraft: assert.fail }, () => result.promise));
     session.reset();
     const next = Promise.withResolvers();
     const current = session.submit(false, () => next.promise);
     result.resolve({ sessionId: 'old' });
     assert.equal(await recovery, undefined);
+    assert.equal(published, false, 'A stale lookup cannot publish its dashboard snapshot');
     assert.equal(await send, undefined);
     assert.equal(session.submitting, true);
     next.resolve();
@@ -126,7 +136,7 @@ test('conversation recovery retries only the operation that failed and never sen
     });
     await session.retryConversation();
     await session.deliver('turn', {
-        bubble: { remove: () => calls.push('remove') }, clearDraft: assert.fail
+        remove: () => calls.push('remove'), clearDraft: assert.fail
     }, async () => {
         calls.push('send');
         throw fail('NETWORK_ERROR');

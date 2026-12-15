@@ -1,5 +1,5 @@
 import { documentKind, scrollToCitation } from './document-content.mjs';
-import { positionOverlay } from './overlay-position.mjs';
+import { dismissOnHostClose, positionOverlay } from './overlay-position.mjs';
 import { linkTarget } from './link-target.mjs';
 import { describeLinkOutcome } from './link-outcome.mjs';
 
@@ -69,15 +69,12 @@ export function suppressPreviewFocus(anchor) {
 function installPreviewDismissal() {
     document.addEventListener('keydown', event => {
         if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return;
-        let surface = event.target instanceof Element && event.target.closest(':modal, :popover-open');
-        if (anchoredPreviews.has(surface)) surface = surface.parentElement?.closest(':modal, :popover-open');
+        const surface = event.target instanceof Element && event.target.closest(':modal, :popover-open');
         if (!surface && [...document.querySelectorAll(':modal, :popover-open')]
             .some(candidate => !anchoredPreviews.has(candidate) && candidate.getAttribute('role') !== 'tooltip')) return;
         for (const [panel, dismiss] of [...anchoredPreviews].reverse()) {
-            if (panel.hidden || panel.parentElement?.closest(':modal, :popover-open') !== (surface || null)) continue;
-            event.preventDefault();
-            dismiss();
-            break;
+            if (panel.hidden || (panel !== surface && panel.parentElement?.closest(':modal, :popover-open') !== (surface || null))) continue;
+            if (dismiss(event)) break;
         }
     }, true);
 }
@@ -90,52 +87,57 @@ export function originatingPreview(node) {
     return null;
 }
 
-export function createAnchoredPreview(panel, { onHide, closeDelay } = {}) {
+export function createAnchoredPreview(panel, { onHide, closeDelay, related, canDismiss,
+    restoreOnHide = false, trackOrigin = true } = {}) {
     if (!anchoredPreviews.size) installPreviewDismissal();
     let anchor = null;
     const timers = previewTimers(hide, closeDelay);
     function owns(node) {
-        if (panel.contains(node) || anchor?.contains(node)) return true;
+        if (panel.contains(node) || anchor?.contains(node) || related?.(node)) return true;
         return panel.contains(originatingPreview(node)?.anchor ?? null);
     }
-    function hide() {
+    function hide(restoreFocus = restoreOnHide) {
         timers.cancel();
         const previous = anchor;
+        if (!previous) return false;
+        const trigger = restoreFocus && panel.contains(document.activeElement) ? previous : null;
         anchor = null;
         previewOrigins.delete(panel);
         if (panel.matches(':popover-open')) panel.hidePopover();
         panel.hidden = true;
         onHide?.(previous);
-    }
-    const dismiss = () => {
-        const trigger = panel.contains(document.activeElement) && anchor;
-        hide();
-        const focus = trigger && (trigger.matches('a,button') ? trigger : trigger.querySelector('button'));
+        const focus = trigger?.matches('a,button,summary,[tabindex]') ? trigger : trigger?.querySelector('button');
         if (focus?.checkVisibility()) {
             suppressPreviewFocus(focus);
             focus.focus({ preventScroll: true });
         }
+        return true;
+    }
+    const dismiss = event => {
+        if (!anchor || (canDismiss && !canDismiss())) return false;
+        event.preventDefault();
+        return hide(true);
     };
     anchoredPreviews.set(panel, dismiss);
-    const leave = event => { if (owns(event.target) && !owns(event.relatedTarget)) timers.close(); };
+    const leave = event => {
+        if (!owns(event.target) || owns(event.relatedTarget)) return;
+        if (event.type === 'pointerout'
+            && (anchor?.contains(document.activeElement) || (restoreOnHide && panel.contains(document.activeElement)))) return;
+        timers.close();
+    };
     document.addEventListener('pointerover', event => { if (owns(event.target)) timers.cancelClose(); });
     document.addEventListener('pointerout', leave);
     document.addEventListener('focusin', event => { if (owns(event.target)) timers.cancelClose(); });
     document.addEventListener('focusout', leave);
     document.addEventListener('pointerdown', event => { if (!owns(event.target)) hide(); });
-    document.addEventListener('workbench:navigate', hide);
-    document.addEventListener('close', event => {
-        if (event.target.contains(panel)) hide();
-    }, true);
-    document.addEventListener('toggle', event => {
-        if (event.newState === 'closed' && event.target !== panel && event.target.contains(panel)) hide();
-    }, true);
+    document.addEventListener('workbench:navigate', () => hide(false));
+    dismissOnHostClose(panel, () => hide(false));
     return {
         get anchor() { return anchor; },
         setAnchor(next) {
             anchor = next;
             const origin = { anchor: next, active: () => !panel.hidden && previewOrigins.get(panel) === origin };
-            previewOrigins.set(panel, origin);
+            if (trackOrigin) previewOrigins.set(panel, origin);
             anchoredPreviews.delete(panel);
             anchoredPreviews.set(panel, dismiss);
             return origin;
@@ -258,6 +260,7 @@ export function installSubagentPreview(dialog, chatIntent, scrollToBottom) {
     const { panel, header, eyebrow, title, meta, body } = previewPanel('subagent-preview');
     panel.popover = 'manual';
     panel.classList.add('surface-fade');
+    panel.hidden = true;
     eyebrow.textContent = 'SUBAGENT CHAT';
     body.className = 'subagent-preview-body';
     const intent = chatIntent.cloneNode(true);
@@ -270,20 +273,18 @@ export function installSubagentPreview(dialog, chatIntent, scrollToBottom) {
     panel.append(content);
     dialog.append(panel);
     let active;
-    const timers = previewTimers(hide);
-
-    function hide() {
-        timers.cancel();
-        if (!active) return false;
-        const returnFocus = panel.contains(document.activeElement);
-        const { trigger } = active;
-        if (trigger.hasAttribute('aria-expanded')) trigger.setAttribute('aria-expanded', 'false');
-        active = undefined;
-        panel.hidePopover();
-        body.replaceChildren();
-        if (returnFocus && trigger.checkVisibility()) trigger.focus();
-        return true;
-    }
+    const preview = createAnchoredPreview(panel, {
+        trackOrigin: false,
+        restoreOnHide: true,
+        related: node => dialog.querySelector('#diff-preview:popover-open')?.contains(node),
+        canDismiss: () => !dialog.querySelector('[popover]:popover-open:not(#subagent-preview, #document-preview)'),
+        onHide(trigger) {
+            if (trigger.hasAttribute('aria-expanded')) trigger.setAttribute('aria-expanded', 'false');
+            active = undefined;
+            body.replaceChildren();
+        }
+    });
+    const { timers, hide } = preview;
 
     function place() {
         if (!active) return;
@@ -313,15 +314,13 @@ export function installSubagentPreview(dialog, chatIntent, scrollToBottom) {
         const follow = active?.agent !== agent;
         if (active?.trigger.hasAttribute('aria-expanded')) active.trigger.setAttribute('aria-expanded', 'false');
         active = { agent, trigger };
+        preview.setAnchor(trigger);
+        panel.hidden = false;
         if (follow) body.replaceChildren(agent.transcript.log);
         if (trigger.hasAttribute('aria-expanded')) trigger.setAttribute('aria-expanded', 'true');
         if (!panel.matches(':popover-open')) panel.showPopover({ source: trigger });
         refresh(agent);
         if (follow) scrollToBottom(agent.transcript.log);
-    }
-
-    function insidePreview(target) {
-        return panel.contains(target) || dialog.querySelector('#diff-preview:popover-open')?.contains(target);
     }
 
     function attach(agent, trigger, { activate = false, focusPreview = false } = {}) {
@@ -345,36 +344,22 @@ export function installSubagentPreview(dialog, chatIntent, scrollToBottom) {
             if (event.pointerType === 'touch') return;
             timers.open(reveal);
         });
-        if (focusPreview) trigger.addEventListener('focusin', () => timers.open(reveal));
-        trigger.addEventListener('pointerleave', event => {
-            if (!insidePreview(event.relatedTarget) && !insidePreview(document.activeElement)) timers.close();
+        if (focusPreview) trigger.addEventListener('focusin', () => {
+            if (trigger !== suppressedFocus) timers.open(reveal);
         });
-        trigger.addEventListener('focusout', event => {
-            if (!insidePreview(event.relatedTarget)) timers.close();
+        trigger.addEventListener('pointerleave', () => {
+            if (preview.anchor !== trigger) timers.cancelOpen();
+        });
+        if (focusPreview) trigger.addEventListener('focusout', () => {
+            if (preview.anchor !== trigger) timers.cancelOpen();
         });
     }
 
-    panel.addEventListener('pointerenter', timers.cancelClose);
-    panel.addEventListener('pointerleave', event => {
-        if (!active?.trigger.contains(event.relatedTarget) && !insidePreview(event.relatedTarget) && !insidePreview(document.activeElement)) timers.close();
-    });
-    panel.addEventListener('focusout', event => {
-        if (!insidePreview(event.relatedTarget) && !active?.trigger.contains(event.relatedTarget)) timers.close();
-    });
-    dialog.addEventListener('pointerdown', event => {
-        if (!insidePreview(event.target) && !active?.trigger.contains(event.target)) hide();
-    });
     dialog.addEventListener('toggle', event => {
         const trigger = active?.trigger;
         if (trigger && event.target instanceof HTMLDetailsElement && !event.target.open
             && event.target.contains(trigger) && trigger !== event.target.firstElementChild) hide();
     }, true);
-    dialog.addEventListener('keydown', event => {
-        if (event.key === 'Escape' && !event.defaultPrevented && active && !dialog.querySelector('[popover]:popover-open:not(#subagent-preview)')) {
-            event.preventDefault();
-            hide();
-        }
-    });
     dialog.addEventListener('scroll', event => { if (!panel.contains(event.target)) place(); }, true);
     addEventListener('resize', place);
     return { attach, hide, place, refresh };

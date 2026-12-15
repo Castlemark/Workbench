@@ -310,7 +310,7 @@
         <p id="git-error-message"></p>
         <div class="dialog-actions"><button id="git-error-close" class="primary" type="button" autofocus>OK</button></div>
     </dialog>
-    <dialog id="link-error-dialog" class="neutral-dialog surface-reveal" closedby="any" aria-labelledby="link-error-title" aria-describedby="link-error-message">
+    <dialog id="link-error-dialog" class="neutral-dialog surface-reveal bounded-dialog" closedby="any" aria-labelledby="link-error-title" aria-describedby="link-error-message">
         <div class="dialog-header">
             <div><p class="eyebrow">WORKBENCH / LINKS</p><h2 id="link-error-title"></h2></div>
         </div>
@@ -482,7 +482,7 @@
                 <div id="chat-skill-highlight" class="chat-skill-highlight" aria-hidden="true" hidden></div>
                 <textarea id="chat-input" rows="3" maxlength="12000" aria-autocomplete="list" aria-controls="chat-skill-options" placeholder="Add context for this step, paste a screenshot, or drop files…"></textarea>
             </div>
-            <div class="chat-skill-menu preview-panel speech-bubble surface-reveal" id="chat-skill-menu" popover="manual" data-wedge="bottom">
+            <div class="chat-skill-menu preview-panel speech-bubble flip-wedge surface-reveal" id="chat-skill-menu" popover="manual" data-wedge="bottom">
                 <div class="chat-skill-menu-body scroll-gutters">
                     <p id="chat-skill-status" role="status" hidden></p>
                     <ul id="chat-skill-options" role="listbox" aria-label="Slash suggestions: actions, Copilot commands, and skills"></ul>
@@ -614,23 +614,25 @@
             <span class="chat-status completion-badge" hidden></span>
             <button type="button" class="dialog-close" aria-label="Close confirmation"><span class="icon-plus icon-close" aria-hidden="true"></span></button>
         </div>
-        <form>
-            <p id="complete-workflow-description"></p>
-            <label id="finish-roadmap-option" class="native-switch settings-switch-row" hidden>
-                <input id="finish-roadmap-toggle" type="checkbox" role="switch">
-                <span class="native-switch-track" aria-hidden="true"></span>
-                <span>Propose roadmap entries <span class="settings-switch-hint">Review entries before adding them. The entire roadmap, including existing edits, will be committed.</span></span>
-            </label>
-            <div id="finish-roadmap-review" hidden>
-                <label for="finish-roadmap-entries">Review and edit proposed roadmap entries</label>
-                <textarea id="finish-roadmap-entries" rows="10" maxlength="50000"></textarea>
-                <p class="hint">Use a level-two Markdown heading for each item.</p>
+        <form class="bounded-dialog-frame">
+            <div class="surface-scroll-body completion-body">
+                <p id="complete-workflow-description"></p>
+                <label id="finish-roadmap-option" class="native-switch settings-switch-row" hidden>
+                    <input id="finish-roadmap-toggle" type="checkbox" role="switch">
+                    <span class="native-switch-track" aria-hidden="true"></span>
+                    <span>Propose roadmap entries <span class="settings-switch-hint">Review entries before adding them. The entire roadmap, including existing edits, will be committed.</span></span>
+                </label>
+                <div id="finish-roadmap-review" hidden>
+                    <label for="finish-roadmap-entries">Review and edit proposed roadmap entries</label>
+                    <textarea id="finish-roadmap-entries" rows="10" maxlength="50000"></textarea>
+                    <p class="hint">Use a level-two Markdown heading for each item.</p>
+                </div>
+                <div class="completion-progress" hidden>
+                    <p class="completion-status chat-start-progress" role="status" tabindex="-1"></p>
+                    <div class="chat-log" role="log" aria-label="Summary agent progress"></div>
+                </div>
+                <p class="completion-error chat-error" role="alert" hidden></p>
             </div>
-            <div class="completion-progress" hidden>
-                <p class="completion-status chat-start-progress" role="status" tabindex="-1"></p>
-                <div class="chat-log" role="log" aria-label="Summary agent progress"></div>
-            </div>
-            <p class="completion-error chat-error" role="alert" hidden></p>
             <div class="dialog-actions">
                 <button type="button" class="quiet" autofocus>Cancel</button>
                 <button type="submit" value="only" class="quiet" id="finish-workflow-only">Finish only</button>

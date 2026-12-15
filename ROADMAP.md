@@ -91,7 +91,7 @@ Keep tracker conventions and delivery rules unchanged in the first version.
 Making those configurable would be a separate decision because they affect
 how Workbench tracks progress and delivers completed work.
 
-## Deepen repository action execution
+## Verify prepared Git action plans with action-specific evidence
 
 **Survey recommendation:** Worth exploring. **Dependencies:** Local Git
 fixtures can stand in for remote repositories.
@@ -99,15 +99,12 @@ fixtures can stand in for remote repositories.
 **Files:** `src\repository-control.mjs:602-843`, `src\repository-remotes.mjs`,
 `src\repository-push.mjs`, and `test\repository-control.test.mjs:285,498,561`.
 
-**Before:** Prepared action dispatch branches into branch network, remote
-fetch, push, and general execution. Each promise chain owns terminal record
-updates and lease cleanup.
+**Shipped:** Repository control owns terminal record updates and lease
+cleanup, and uses the same planner for preparation and revalidation.
 
-**After:** Keep the existing repository-control seam. Give the operation
-lifetime one owner within repository control: publish the running record,
-hold the lease through verification, and settle once with action-specific
-evidence. Start with the three network paths; preserve each path's distinct
-outcome and reconciliation rules.
+Remote fetch and branch push now compare action-specific freshness evidence.
+Other families retain whole-plan comparison until their evidence is covered.
+Preserve distinct outcomes and reconciliation rules.
 
 **Deletion test:** Removing the action runners would push real Git behavior
 into dispatch. Removing repeated settlement plumbing makes dispatch simpler
@@ -120,64 +117,6 @@ success, stale remote configuration, and branch conflict recovery. Do not
 add another Git adapter, redesign action planning, or change freshness,
 confirmation, or archive policy.
 
-## Deepen saved chat turn replay
-
-**Survey recommendation:** Worth exploring. **Dependencies:** In-process
-event replay.
-
-**Files:** `src\agent-hub.mjs:44-60,739-740,2007-2009` and
-`test\agent-hub.test.mjs:4244`.
-
-**Before:** Reconnect and saved activity lookup both drive the shared fold
-over saved turn events. Reconnect also tracks the previous status for each
-applied event, while saved activity lookup needs the final status.
-
-**After:** Consolidate interpretation of ordered saved turn events: track
-turn identity and delegate cancellation, and derive consistent transitions
-and final activity. Keep reconnect deduplication and transcript presentation
-separate from turn-status policy.
-
-**Deletion test:** Removing the shared fold would duplicate transition rules,
-so it earns its keep. Deepen it only if callers can stop driving the same
-replay bookkeeping; do not extract the fold merely to test it. This improves
-transition locality and gives both callers leverage from one interpretation.
-
-**Verification and limits:** Test saved behavior through Agent Hub's
-reconnect recovery and saved activity paths. Check that shutdown followed by
-delegate cancellation does not corrupt saved status and that the next turn
-resets prior-turn flags. Do not change permission, live-session, or delivery
-semantics.
-
-## Deepen language result paging
-
-**Survey recommendation:** Worth exploring. **Dependencies:** The existing
-Roslyn and TypeScript language adapters.
-
-**Files:** `src\language-tool.mjs:12-29,71-108,139-164`,
-`src\roslyn-diagnostics.mjs:162-174,230-265`,
-`src\typescript-diagnostics.mjs`, and `test\agent-hub.test.mjs:2647,3005-3045`.
-
-**Before:** Roslyn pages selected lists at the host; TypeScript returns lists
-that the language tool slices. The language tool passes Roslyn its offsets and
-knows which Roslyn lists are already paged, so changing a pageable result
-requires understanding both conventions.
-
-**After:** Keep the existing language analysis seam and Roslyn's bounded host
-output. Give each adapter locality over which lists it already paged while
-retaining shared outcomes: distinguish omissions from truncation, and let
-callers continue within the same analysis scope.
-
-**Deletion test:** Removing shared result shaping would duplicate what
-partial and truncated mean. Move Roslyn-specific paging knowledge out of
-shared shaping without sacrificing the leverage of shared continuation.
-
-**Verification and limits:** Test through the language tool. Continued pages
-must not repeat findings, omissions must not imply truncation, and denial of a
-larger page must retain normal sizing. Preserve
-[editor-independent language analysis](docs/adr/0001-editor-independent-language-analysis.md),
-including saved-source analysis and separate restore, build, and download
-approvals. This is separate from the TypeScript 7 migration.
-
 ## Route Improve architecture findings through the roadmap
 
 After presenting the architecture report, ask the user which findings, if
@@ -187,3 +126,133 @@ create `ROADMAP.md` if the project does not already have a roadmap.
 Keep Improve architecture focused on surveying and shaping the design.
 Defer implementation of the findings to separate feature workflows started
 from the roadmap.
+
+## Make unchanged Dashboard refreshes actually no-op
+
+**Survey recommendation:** Strong · source evidence.
+
+**Files:** [Work queue rendering](src/client.mjs#L692),
+[active view retention](src/client.mjs#L798),
+[snapshot application](src/client.mjs#L1131),
+[background polling](src/client.mjs#L1195), and
+[Dashboard refresh module](src/dashboard-refresh.mjs#L1).
+
+**Before — writes survive row reuse:** 3 s poll → Apply snapshot → Queue and active view.
+
+**After — only changed work reaches views:** Dashboard refresh module:
+Freshness · changed work · publish.
+
+**Problem.** The Work queue already retains rows; the active view already
+retains graph/context. But accepted polls still update Chat tickets and walk
+the Dashboard, and the active view serializes comparison keys. Extending
+keyed-node reuse alone will not remove the unchanged work.
+
+**Solution.** Deepen the existing refresh module around meaningful changes.
+Start with no-op publication and independent changed regions; measure
+acquisition separately before adding any shared tracker projection cache.
+Do not treat the saved revision as a version of external tracker files or
+Git refs.
+
+**Depth test.** Delete the region-specific no-op rules once the refresh
+module owns them; the same checks should not reappear at the callers.
+Locality: one stale-update owner. Leverage: manual/background callers use
+the same acceptance rules, not the same UX.
+
+**Verify.** Count renders, DOM mutations and responses across repeats and
+external edits, branch changes, setup and draft protection; check both
+desktop and side tab. Keep manual feedback and faster session-activity
+updates distinct.
+
+## Retain Git Files branches, not just their expanded state
+
+**Survey recommendation:** Strong · source evidence, measure scale.
+
+**Files:** [Git Files tree](src/git-files.mjs#L18),
+[paging](src/git-files.mjs#L106), [focus recovery](src/git-files.mjs#L128),
+[listing refresh](src/git-files.mjs#L137),
+[Git Changes](src/git-changes.mjs#L70), and
+[Git History graph](src/git-history-graph.mjs#L268).
+
+**Before — discard and recover:** Changed version → Replace tree → Recover focus.
+
+**After — preserve identities:** Git Files tree module:
+Paths · disclosure · pages · focus.
+
+**Problem.** A new listing rebuilds the tree and recovers focus by scanning
+the replacement nodes. Paging also rebuilds siblings. Git Changes and the
+Work queue already keep stable rows.
+
+**Solution.** Transfer stable-key reconciliation to Git Files, within the
+existing checkout seam. Keep hierarchical directory/page state here. Share
+a keyed operation only if two implementations need the same ordering and
+removal semantics; do not share a virtual row renderer with History.
+
+**Depth test.** Focus should stay on the same node when its path and role
+survive; remove the compensating focus scan for retained nodes. Locality:
+intentional focus transfer remains with deletion, pagination and checkout
+changes.
+
+**Verify.** Synthetic 1k/10k paths, one changed file vs bulk rename, paged
+subtrees, node identity, preview selection and keyboard focus. Separate
+acquisition time from rendering time.
+
+## Coalesce pointer-driven Git column resizing at its existing seam
+
+**Survey recommendation:** Strong · source evidence.
+
+**Files:** [Git panel layout](src/git-panel-layout.mjs#L106),
+[shared resize binder](src/git-panel-layout.mjs#L188),
+[Git History graph](src/git-history-graph.mjs#L180), and
+[desktop scrollbar](src/desktop-scrollbar.mjs#L60).
+
+**Before — each pointer move:** Moves × N → Measure + write × N.
+
+**After — latest input each frame:** Column resize module:
+Pointer capture · frame work · final flush.
+
+**Problem.** One shared binder drives the panel and History, but calls
+resize on every captured pointer move; the panel immediately reads all
+active column widths and writes the result. Native scrollbar hover already
+coalesces pointer samples.
+
+**Solution.** Deepen the existing resize binder, not a global scheduler.
+Centralize frame and capture settlement; let the two callers keep their
+different min-width, delta and persistence rules.
+
+**Depth test.** Both callers gain batching without learning how to cancel
+or flush frames. Locality: release, cancel and disabled-layout handling
+tested at one interface.
+
+**Verify.** At most one read/write batch per frame while moving; last valid
+position applied on normal release; clamp/reverse, lost capture and layout
+changes; keyboard arrow and Home/End behavior unchanged.
+
+## Avoid repeating language discovery in one analysis request
+
+**Survey recommendation:** Strong · narrow scope, source evidence.
+
+**Files:** [Language tool](src/language-tool.mjs#L129-L142),
+[language discovery](src/language-discovery.mjs#L97-L122), and
+[ADR 0001](docs/adr/0001-editor-independent-language-analysis.md).
+
+**Before — one request, repeated walks:** Detect languages → Discover .NET scope again.
+
+**After — reuse only adequate results:** Language discovery module:
+Request-scoped · explicit completeness.
+
+**Problem.** Project-wide .NET analysis can do an initial language discovery
+followed by a second recursive walk. The fast languages-only result does
+not necessarily contain the complete Analysis scope.
+
+**Solution.** Reuse complete discovery where already obtained, or arrange
+one full walk when .NET is known and needed; keep the fast mixed-language
+check where it can end the request. No cross-request cache until
+invalidation and payoff are demonstrated.
+
+**Depth test.** Callers should not have to infer whether the earlier walk
+was complete. The two language adapters keep discovery and analysis
+semantics promised by ADR 0001; saved source and omissions remain explicit.
+
+**Verify.** Count walks for mixed/single/explicit language requests;
+compare project candidates, Analysis scope, partial results and
+authorization behavior.

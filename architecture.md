@@ -116,6 +116,8 @@ It derives active columns, default tracks, resize handles, focus return, and
 disclosure behavior together. Column widths are session-only; only panel
 visibility is saved per project. Panel-local CSS tokens define geometry,
 and shared heading, surface, and action-group styles keep columns aligned.
+CSS resolves compact mode; the layout module reads that mode to synchronize
+focus, disclosure state, and accessible resize handles.
 The outer frame never scrolls; each content region owns its scroll position.
 History tags use the shared ref badge with a blue tag icon segment and the
 unprefixed tag name. The menu matches annotated tags by their peeled commit,
@@ -136,6 +138,9 @@ keyboard focus. Primary and selected buttons retain their base color under the
 highlight; Git dialogs keep their own button styles.
 
 The refresh module owns repository-read invalidation and operation polling.
+Repository control settles prepared Git actions and releases their lease in
+one path. Action-specific code verifies outcomes and reconciles failures;
+it does not release the lease.
 Background display reads share one in-flight snapshot per project. They still
 read Git status, refs, and operation state, but unchanged index and changed-path
 metadata can reuse the last exact version for up to 30 seconds. Opening the
@@ -290,6 +295,12 @@ The ready and idle pickaxe effects animate HTML layers containing static SVG
 artwork, so the continuous motion does not reflow the drawing on every frame.
 In chat, observe visibility only for running tool summaries and active
 subagents. Completed rows in the transcript have no motion to pause.
+Tool and reasoning disclosures inside transcripts take their final size
+immediately. Opening reuses the surface fade and slide on one stable body,
+so adding output to an open disclosure doesn't replay the reveal. Closing
+hides the body immediately, and the chevron animates both ways. Live tool
+batches update the transcript without stack-height animation and coalesce
+bottom following per transcript.
 
 Run general renderer journeys with reduced motion by default and assert
 observable behavior: Git actions show and clear a busy state, closing a diff
@@ -304,10 +315,11 @@ motion applies state changes immediately and that interrupted transitions leave
 controls usable, restore focus where expected, and settle into the correct
 final state. Review purely cosmetic motion manually.
 
-The Git history graph keeps its mounted rows and SVG elements while the inline
-detail changes height, as long as they still cover the visible range. It updates
-their positions from the detail's observed border-box size, without rebuilding
-the graph or measuring the detail again on the next animation frame.
+The Git history graph keeps its mounted rows and SVG elements across viewport
+resizes and inline detail height changes, as long as they still cover the
+visible range. It updates their positions from the detail's observed border-box
+size. The Git panel and graph use observed column sizes for resize handle
+values, rather than forcing layout after changing widths.
 
 The workflow graph pauses looping motion outside the visible scroll area and
 resumes the same animation when it returns. Both ticket views pair status text
@@ -320,12 +332,29 @@ These pauses affect presentation, not agent activity. Transcript
 resize animation transactions measure their rows before starting the animations.
 Consecutive live tool updates share a frame transaction across main chat,
 subagent previews, and completion observers; other stream events flush that
-batch first to preserve event order. Each transcript independently samples
-bottom-follow intent before mutation and follows once after the updates.
+batch first to preserve event order. Group previews and stack timestamps
+refresh once per affected group or stack in that transaction. Each transcript
+independently samples bottom-follow intent before mutation and follows once
+after the updates. Pending requests measure affected transcript rows before
+changing the panel. They inspect the slide after the live card has moved into
+the transcript, and skip animation inspection entirely in reduced motion.
 Live reply and reasoning chunks accumulate immediately and batch rendering by
-animation frame on every transcript. Collapsed reasoning updates its summary
-but defers Markdown for the body until it opens. Final events and turn end
-flush pending content without waiting for a frame. Closing or rebuilding a
+animation frame on every transcript. Streamed text grows without block-size
+animation; each batch samples scroll intent once and pins to the bottom once
+after the update, without per-frame animation scroll-follow. Discrete changes
+such as tool summaries and pending requests still animate. Plan summaries
+with a full-plan disclosure mark that spacing state on the summary itself;
+using `:has()` to style its last child caused transcript-wide style invalidation
+on unrelated Markdown appends. Pending permission cards also mark whether
+they have details directly, so their responsive grid does not invalidate
+unrelated transcript elements. Assistant replies mark their first and last
+Markdown branches for margin trimming rather than using descendant position
+selectors, which could restyle historical replies during tool updates.
+Collapsed reasoning updates its summary but
+defers Markdown for the body until it opens. Final reply and reasoning events
+render immediately in a transcript batch so one event samples and applies
+bottom pinning once per transcript. Final events and turn end flush
+pending content without waiting for a frame. Closing or rebuilding a
 transcript does not discard another feed's queued renders. History replay
 remains synchronous. New transcript performance optimizations belong in the
 shared renderer and must be tested across chat variants, not added as
@@ -546,6 +575,8 @@ active dialog or popover. Use the same approach for anchored overlays that
 must extend beyond a scrollable modal or popover: merely appending a fixed
 element to that surface can still clip it. Keep ownership, focus restoration,
 Escape handling and cleanup tied to the originating surface.
+Document preview placement stays in JavaScript: when neither side fits,
+it chooses the side with more room and caps the preview height to fit.
 See [Popup styling](#popup-styling) for shared dismissal and motion rules.
 Dismissing or reanchoring a document preview
 invalidates both its pending content and any pending fullscreen open. The
@@ -746,7 +777,9 @@ turns so a long individual turn stays intact. The newest page targets roughly
 session ownership checks and prepended without replaying the live view.
 After the first render, chat fetches one older page and keeps fetching one at
 a time when the reader is within five viewport heights of the oldest loaded
-messages. The visible transcript stays anchored; failures offer a manual retry.
+messages. The transcript renderer owns scroll writes for prepend, live output,
+and viewport resizing. Prepending preserves the visible anchor and cancels any
+in-flight follow animation; failures offer a manual retry.
 Completion observers still receive full snapshots. Paging reduces transfer
 and renderer work; initial SDK attach still reads and normalizes history.
 Renderer User Timing entries prefixed `workbench.chat` expose DOM timings and
@@ -894,9 +927,12 @@ reader's anchor separately.
 - Consecutive summary rows share a `.chat-summary-stack` with dividers. Within
   a stack, completed rows with the same tool kind, title, and outcome tone can
   group. The parent shows a count and a combined preview; each child still
-  opens independently. A child shows its preview instead of repeating the
-  icon and title, but keeps the title if it has no preview. Scroll-to-item
-  alignment leaves space for bubble tails within the transcript.
+  opens independently. Successful local lookups can also share a heading with
+  a count badge for each action type. Mixed groups keep each child's icon and
+  title; other groups omit the title when there is a preview. Matching
+  permission links take precedence over shell execution links, which take
+  precedence over adjacent grouping. Scroll-to-item alignment leaves space
+  for bubble tails within the transcript.
 - Pending requests share a full-width panel attached above the composer, outside
   the scrolling transcript. The panel slides open for the first request and
   closed after the last; paging or resolving an intermediate request does not

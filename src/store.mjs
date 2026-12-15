@@ -195,13 +195,12 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
     const scanForDisplay = createProjectWorkflowScanner(projectRoot);
     const decisionEvents = trackDecisionEvents(recordParallelEvent, reportError);
     const decisions = createDecisionLifecycle({
-        scan, commit, clearJournal: folder => clearWayfinderJournal(projectRoot, folder),
+        scan, commit,
         commitDecision: commitWayfinderDecision,
         withTracker: (folder, operation) => withWayfinderLock(projectRoot, folder, operation),
         claimTicket: (project, source, owner, validateTicket) => claimWayfinderTicket(projectRoot, project, source, owner, validateTicket),
         resolve: (project, claim, result, humanInputs) => resolveWayfinderTicket(projectRoot, project, claim.source, result.answer, {
-            ...result, owner: claim.owner, expectedContents: claim.contents, humanInputs,
-            deferJournalCleanup: true
+            ...result, owner: claim.owner, expectedContents: claim.contents, humanInputs
         })
     });
 
@@ -980,24 +979,24 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
             work.updatedAt = new Date().toISOString();
         }, { delivering: true });
         if (singleDecision) {
-            let warning;
-            try {
-                warning = await locked(async () => {
-                    const state = await read();
-                    const work = state.items.find(item => item.id === input.workId);
-                    const result = await commitWayfinderDecision(work, singleDecision);
-                    if (result) {
-                        work.error = result.slice(0, 2000);
-                        await commit(state);
-                    }
-                    return result;
-                });
-            } catch (error) {
-                throw new WorkbenchError('TRACKER_CONFLICT',
-                    `Decision ${singleDecision.ticketSource} was saved, but its Git commit status or warning could not be recorded. Check Git history and inspect ${wayfinderProject.folder}/.workbench-wayfinder-recovery.json before recovery. ${error.message}`);
-            }
+            const warning = await singleDecision.finish(async () => {
+                try {
+                    return await locked(async () => {
+                        const state = await read();
+                        const work = state.items.find(item => item.id === input.workId);
+                        const result = await commitWayfinderDecision(work, singleDecision);
+                        if (result) {
+                            work.error = result.slice(0, 2000);
+                            await commit(state);
+                        }
+                        return result;
+                    });
+                } catch (error) {
+                    throw new WorkbenchError('TRACKER_CONFLICT',
+                        `Decision ${singleDecision.ticketSource} was saved, but its Git commit status or warning could not be recorded. Check Git history and inspect ${wayfinderProject.folder}/.workbench-wayfinder-recovery.json before recovery. ${error.message}`);
+                }
+            });
             if (warning) commitWarnings.push(warning);
-            await clearWayfinderJournal(projectRoot, wayfinderProject.folder);
         }
         if (partialError) throw new WorkbenchError('PARALLEL_INCOMPLETE', partialError);
         if (sessionId) {
@@ -1202,27 +1201,13 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
                 && work.wayfinderClaim?.owner === input.owner && !work.wayfinderResult,
             'The claim changed or may still be active; leave it for manual recovery.', 'TRACKER_CONFLICT');
             await requireWorkflowCheckout(work);
-            await withWayfinderLock(projectRoot, work.trackerFolder, async project => {
-                const change = await restoreRejectedWayfinderClaim(projectRoot, project, work.wayfinderClaim);
-                let saved = false;
-                try {
+            await withWayfinderLock(projectRoot, work.trackerFolder, project =>
+                restoreRejectedWayfinderClaim(projectRoot, project, work.wayfinderClaim, async onSaved => {
                     delete work.wayfinderClaim;
                     work.error = null;
                     work.updatedAt = new Date().toISOString();
-                    await commit(state, () => { saved = true; });
-                } catch (error) {
-                    if (!saved) {
-                        try {
-                            await replaceFileAtomically(change.file, change.before, { expectedContents: change.after });
-                            await clearWayfinderJournal(projectRoot, project.folder);
-                        } catch (rollback) {
-                            throw new AggregateError([error, rollback], `${error.message} Claim recovery rollback failed: ${rollback.message}`);
-                        }
-                    }
-                    throw error;
-                }
-                await clearWayfinderJournal(projectRoot, project.folder);
-            });
+                    await commit(state, onSaved);
+                }));
             return getState();
         }));
     }

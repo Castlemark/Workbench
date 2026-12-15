@@ -16,7 +16,7 @@ export async function runBranchManagement(desktopWindow) {
     const mainUpstream = { target: main, remote: 'origin', branch: 'main', localRef: mainRemote };
     const untracked = 'refs/heads/no-upstream';
     const confirmation = 'Delete topic from origin?';
-    try {
+    await fixture.run(async () => {
         const stash = { name: 'stash@{0}', oid: 'c'.repeat(40), subject: 'Saved changes' };
         fixture.historyCommits = [{ id: stash.oid, parents: [head], subject: stash.subject },
             { id: head, parents: [older], subject: 'Current' },
@@ -770,7 +770,5 @@ export async function runBranchManagement(desktopWindow) {
         await fixture.evaluate(`document.querySelector('[data-recovery="abort"]').click()`);
         assert.match(await fixture.evaluate(`document.querySelector('#git-branch-heading').textContent`), /Abort merge/);
         assert.deepEqual(await fixture.evaluate(branchPopupStyle), checkoutStyle, 'Recovery matches Create Branch styling');
-    } finally {
-        await fixture.close();
-    }
+    });
 }

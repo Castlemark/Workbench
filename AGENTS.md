@@ -21,6 +21,10 @@ reuse an existing animation or add one when motion clarifies a state change.
 For chevrons, inspect similar controls first and follow the
 [pattern for that interaction](architecture.md#chevrons).
 
+**Renderer traces:** When diagnosing renderer jank or analyzing a Chromium
+DevTools capture, follow the [local trace analysis instructions](docs/performance-audit.md#guardrails-and-references)
+and keep raw captures local.
+
 ## Runtime parity
 
 When adding or changing features, follow [runtime parity](architecture.md#runtime-parity).
@@ -31,6 +35,12 @@ When editing the README, use the [README goals](CONTRIBUTING.md#readme-goals)
 to decide what belongs on the landing page and what to link out to.
 
 ## Commits
+
+**Verification changes:** Run the [verification preflight](CONTRIBUTING.md#verification-preflight)
+before pushing runner, diagnostics, or CI wiring changes.
+
+**Pull requests:** Check write access early and follow the
+[PR fallback](CONTRIBUTING.md#pull-request-fallback) if creation is unavailable.
 
 Use Conventional Commit headers in commit messages: `feat:`, `fix:`,
 `perf:`, or a recognized routine type such as `docs:`, `test:`, `refactor:`,

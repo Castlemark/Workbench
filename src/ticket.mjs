@@ -12,9 +12,17 @@ function installLinkError(openWebLink) {
     const close = $('#link-error-close');
     const issue = $('#link-open-issue');
     let draft;
+    let returnTarget;
     close.onclick = () => dialog.close();
     document.addEventListener('workbench:navigate', () => {
+        returnTarget = undefined;
         if (dialog.open) dialog.close();
+    });
+    dialog.addEventListener('close', () => {
+        if (dialog.open) return;
+        const trigger = returnTarget?.();
+        returnTarget = undefined;
+        focusDocumentTrigger(trigger);
     });
     dialog.addEventListener('keydown', event => {
         if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return;
@@ -24,8 +32,9 @@ function installLinkError(openWebLink) {
     issue.onclick = () => {
         if (draft) void openWebLink(`https://github.com/Castlemark/Workbench/issues/new?${new URLSearchParams(draft)}`);
     };
-    return detail => {
+    return (detail, restore) => {
         draft = detail.draft;
+        returnTarget = restore;
         $('#link-error-title').textContent = detail.title;
         $('#link-error-message').textContent = detail.message;
         $('#link-issue-preview').hidden = !draft;
@@ -93,7 +102,7 @@ function documentViewer(showLinkError) {
             error.hidden = false;
         }
         title.focus({ preventScroll: true });
-        if (outcome.status === 'unsupported') showLinkError(detail);
+        if (outcome.status === 'unsupported') showLinkError(detail, () => title);
         scrollToCitation(scroll, outcome.scrollTarget, { center: true });
     };
 }
@@ -107,24 +116,28 @@ function activationOrigin(link) {
     const replacement = graphLinkReplacement(trigger);
     return {
         owner, popover,
-        returnTrigger: () => trigger.checkVisibility() ? trigger : replacement?.(),
+        returnTrigger: () => {
+            if ((owner && !owner.open) || (popover && !popover.matches(':popover-open'))) return;
+            return trigger.checkVisibility() ? trigger : replacement?.();
+        },
         active: () => (!preview || preview.active()) && trigger.checkVisibility() && (!owner || owner.open)
             && (!popover || popover.matches(':popover-open')) && (!link.isConnected || link.href === href)
     };
 }
 
+function focusDocumentTrigger(trigger) {
+    if (!trigger?.isConnected || !trigger.checkVisibility() || document.activeElement === trigger) return;
+    suppressPreviewFocus(trigger);
+    trigger.focus({ preventScroll: true });
+}
+
 export function installDocumentNavigation(requestDocument, load) {
     const showLinkError = installLinkError(url => navigation.open({ kind: 'web', url }, activationOrigin($('#link-open-issue'))));
     const navigation = createNavigation(window, {
-        load, fail: outcome => showLinkError(describeLinkOutcome(outcome)),
+        load, fail: (outcome, origin) => showLinkError(describeLinkOutcome(outcome),
+            () => origin?.returnTrigger()),
         render: documentViewer(showLinkError), openWeb: url => requestDocument('open-external', { url }),
-        restore(origin) {
-            const trigger = origin?.returnTrigger();
-            if (trigger?.checkVisibility() && document.activeElement !== trigger) {
-                suppressPreviewFocus(trigger);
-                trigger.focus({ preventScroll: true });
-            }
-        }
+        restore: origin => focusDocumentTrigger(origin?.returnTrigger())
     });
 
     $('#document-back').onclick = navigation.back;

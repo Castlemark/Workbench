@@ -6,6 +6,40 @@ export function motionAllowed() {
 
 const surfaceReveals = new WeakMap();
 
+export function createSurfaceExit() {
+    let cancel;
+    function invalidate() {
+        cancel?.(false);
+        cancel = undefined;
+    }
+    return {
+        invalidate,
+        wait(animations) {
+            invalidate();
+            return new Promise(resolve => {
+                cancel = resolve;
+                void Promise.allSettled(animations.map(animation => animation.finished)).then(() => {
+                    if (cancel !== resolve) return;
+                    cancel = undefined;
+                    resolve(true);
+                });
+            });
+        }
+    };
+}
+
+export function settleMotion(animation, finish) {
+    let settled = false;
+    const settle = () => {
+        if (settled) return;
+        settled = true;
+        finish();
+    };
+    if (animation) void animation.finished.then(settle, settle);
+    else settle();
+    return settle;
+}
+
 export function restartSurfaceReveal(node, { fade = false } = {}) {
     surfaceReveals.get(node)?.();
     node.classList.remove('surface-reveal', 'surface-fade');
@@ -20,8 +54,7 @@ export function restartSurfaceReveal(node, { fade = false } = {}) {
     node.classList.toggle('surface-fade', fade);
     surfaceReveals.set(node, cleanup);
     const animation = node.getAnimations().find(animation => animation.animationName === 'surface-reveal');
-    if (animation) void animation.finished.then(cleanup, cleanup);
-    else cleanup();
+    settleMotion(animation, cleanup);
 }
 
 export function setMotionPreference(mode) {

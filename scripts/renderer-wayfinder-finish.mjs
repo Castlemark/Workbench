@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { rendererWaiter } from './renderer-journey-helpers.mjs';
 import { promisify } from 'node:util';
 import { app, BrowserWindow } from 'electron';
-import { destroyRendererWindow, reportRendererFailure } from './renderer-diagnostics.mjs';
+import { disposeRendererFixture, reportRendererFailure } from './renderer-diagnostics.mjs';
 import { createWorkbench } from '../src/store.mjs';
 import { WorkbenchError } from '../src/errors.mjs';
 import { createAgentHub } from '../src/agent-hub.mjs';
@@ -17,7 +18,7 @@ async function run(desktopWindow, mode) {
     const root = path.resolve('.scratch', `renderer-wayfinder-finish-${randomUUID()}`);
     const folder = path.join(root, '.scratch', 'route');
     const { client, sessions } = createWayfinderSessions(['wayfinder']);
-    let board, hub, server, window;
+    let board, hub, server, window, failure;
     let proposals = 0;
     try {
         await mkdir(path.join(folder, 'issues'), { recursive: true });
@@ -78,13 +79,7 @@ async function run(desktopWindow, mode) {
             { desktopWindow, checkSetup: async () => ({ ready: true, authenticated: true, missingSkills: [] }) });
         window = new BrowserWindow({ show: false, width: 1200, height: 900, webPreferences: { backgroundThrottling: false } });
         const contents = window.webContents;
-        const until = async expression => {
-            for (let attempt = 0; attempt < 150; attempt++) {
-                if (await contents.executeJavaScript(`Boolean(${expression})`)) return;
-                await delay(50);
-            }
-            throw new Error(`Renderer condition failed: ${expression}`);
-        };
+        const until = rendererWaiter(contents);
         await window.loadURL(server.url);
         await until(`document.querySelector('[data-work-id="${workId}"] .item-select')`);
         assert.equal(await contents.executeJavaScript(`document.querySelector('[data-work-id="${workId}"] .experimental-badge').textContent`), 'Experimental');
@@ -165,11 +160,11 @@ async function run(desktopWindow, mode) {
         assert.ok(links.some(link => new URLSearchParams(link.split('#')[1]).get('source')?.endsWith('/findings/evidence source.md')), JSON.stringify(links));
         await contents.executeJavaScript(`Array.from(document.querySelectorAll('.workflow-completion-summary a')).find(a => new URLSearchParams(a.getAttribute('href').split('#')[1]).get('source')?.endsWith('/findings/evidence source.md')).click()`);
         await until(`document.querySelector('#ticket-contents')?.textContent.includes('Verified local research')`);
+    } catch (error) {
+        failure = error;
+        throw error;
     } finally {
-        destroyRendererWindow(window);
-        await server?.close();
-        await hub?.stop();
-        await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+        await disposeRendererFixture({ window, server, hub, root }, failure);
     }
 }
 
@@ -177,7 +172,7 @@ async function runChartFallback(desktopWindow) {
     const root = path.resolve('.scratch', `renderer-wayfinder-chart-${randomUUID()}`);
     const folder = path.join(root, '.scratch', 'route');
     const { client, sessions } = createWayfinderSessions(['wayfinder']);
-    let board, hub, server, window;
+    let board, hub, server, window, failure;
     try {
         await mkdir(path.join(folder, 'issues'), { recursive: true });
         await writeFile(path.join(folder, 'map.md'), '# Route\nWorkflow: wayfinder\nStatus: in progress\n\n## Destination\nDecide.\n\n## Notes\n\n## Decisions so far\n\n## Out of scope\nDelivery.\n');
@@ -195,13 +190,7 @@ async function runChartFallback(desktopWindow) {
             { desktopWindow, checkSetup: async () => ({ ready: true, authenticated: true, missingSkills: [] }) });
         window = new BrowserWindow({ show: false, width: 1200, height: 900, webPreferences: { backgroundThrottling: false } });
         const contents = window.webContents;
-        const until = async expression => {
-            for (let attempt = 0; attempt < 150; attempt++) {
-                if (await contents.executeJavaScript(`Boolean(${expression})`)) return;
-                await delay(50);
-            }
-            throw new Error(`Renderer condition failed: ${expression}`);
-        };
+        const until = rendererWaiter(contents);
         await window.loadURL(server.url);
         await until(`document.querySelector('[data-work-id="${workId}"] .item-select')`);
         await contents.executeJavaScript(`document.querySelector('[data-work-id="${workId}"] .item-select').click()`);
@@ -252,11 +241,11 @@ async function runChartFallback(desktopWindow) {
             /no map or decision tickets are needed/);
         assert.equal(await contents.executeJavaScript(`document.querySelector('#finish-workflow-only').textContent`),
             'Finish without a map');
+    } catch (error) {
+        failure = error;
+        throw error;
     } finally {
-        destroyRendererWindow(window);
-        await server?.close();
-        await hub?.stop();
-        await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+        await disposeRendererFixture({ window, server, hub, root }, failure);
     }
 }
 

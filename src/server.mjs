@@ -2,6 +2,8 @@ import http from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { WorkbenchError, requireValue } from './errors.mjs';
+import { repositoryReads } from './repository-http.mjs';
+import { agentReads } from './agent-http.mjs';
 import { openBrowser } from './open-browser.mjs';
 import { createNemotronDictation, maxDictationBytes } from './nemotron-dictation.mjs';
 import { createComputerUseRelease } from './computer-use-release.mjs';
@@ -496,67 +498,10 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
                 } } : {})
             };
             const queryReads = board ? {
-                '/api/repository/revision': () => {
-                    requireValue(url.searchParams.getAll('oid').length === 1
-                        && [...url.searchParams.keys()].every(key => ['oid', 'view'].includes(key)
-                            && url.searchParams.getAll(key).length === 1), 'Unsupported revision parameters.');
-                    return board.getRepositoryRevision(Object.fromEntries(url.searchParams));
-                },
-                '/api/repository/revision-content': () => {
-                    requireValue([...url.searchParams.keys()].every(key => ['oid', 'path'].includes(key)
-                        && url.searchParams.getAll(key).length === 1), 'Unsupported revision content parameters.');
-                    return board.getRepositoryRevisionContent(Object.fromEntries(url.searchParams));
-                },
-                '/api/repository/comparison': () => {
-                    requireValue([...url.searchParams.keys()].every(key => ['from', 'to', 'path'].includes(key)
-                        && url.searchParams.getAll(key).length === 1), 'Unsupported comparison parameters.');
-                    return board.getRepositoryComparison(Object.fromEntries(url.searchParams));
-                },
-                '/api/repository/content': () => board.getRepositoryContent({
-                    path: parameter('path', 'Provide exactly one repository file path.')
-                }),
-                '/api/repository/diff': () => {
-                    requireValue([...url.searchParams.keys()].every(key => ['path', 'side'].includes(key)
-                        && url.searchParams.getAll(key).length === 1), 'Unsupported diff parameters.');
-                    return board.getRepositoryDiff(Object.fromEntries(url.searchParams));
-                },
-                '/api/repository/files': () => {
-                    requireValue(!url.search, 'Repository file listings do not accept parameters.');
-                    return board.getRepositoryFiles();
-                },
-                ...(gitPanelVisibility?.loadGraph ? {
-                    '/api/git-history-display': async () => {
-                        const snapshot = await board.getRepositorySnapshot();
-                        return snapshot.state === 'available' ? { display: await gitPanelVisibility.loadGraph(snapshot.commonDirectory) } : {};
-                    }
-                } : {}),
-                '/api/repository/history': () => {
-                    requireValue([...url.searchParams.keys()].every(key => ['offset', 'version', 'branch', 'pattern', 'remotes'].includes(key)
-                        && url.searchParams.getAll(key).length === 1), 'Unsupported history parameters.');
-                    return board.getRepositoryHistory(Object.fromEntries(url.searchParams));
-                },
-                '/api/repository': () => {
-                    requireValue(!url.search, 'Repository snapshots do not accept parameters.');
-                    return board.getRepositorySnapshot({ background });
-                },
+                ...repositoryReads(board, url, background, gitPanelVisibility),
                 '/api/freestyle/conversation': () => board.freestyleConversation(parameter('workId', 'Provide exactly one work item.')),
-                '/api/agent/catalog': () => hub.catalog({ includePricing: url.searchParams.get('pricing') !== 'deferred' }),
+                ...agentReads(hub, board, url.searchParams, readSession),
                 '/api/settings/workflow-delivery': async () => ({ mode: await board.workflowDeliveryMode?.() ?? 'pr' }),
-                '/api/agent/history': async () => hub.olderHistory(await readSession(), url.searchParams.get('before')),
-                '/api/agent/skills': async () => hub.listSkills(url.searchParams.has('sessionId') ? await readSession() : undefined),
-                '/api/agent/commands': async () => hub.listCommands(await readSession()),
-                '/api/agent/info': async () => hub.sessionInfo(await readSession()),
-                '/api/agent/mcp': async () => hub.mcpInfo(await readSession()),
-                '/api/agent/activity': async () => {
-                    if (url.searchParams.has('sessionId')) {
-                        const sessionId = await readSession();
-                        const status = await hub.activityFor(sessionId);
-                        return status ? { [sessionId]: status } : {};
-                    }
-                    const entries = Object.entries(hub.activity());
-                    const owned = await Promise.all(entries.map(([sessionId]) => board.ownsSession(sessionId)));
-                    return Object.fromEntries(entries.filter((_, index) => owned[index]));
-                },
                 '/api/project-files': () => board.listProjectFiles(),
                 '/api/ticket': readDocument, '/api/document': readDocument,
                 '/api/git': () => board.getGitActivity({ workId: parameter('workId', 'Provide exactly one work item.') })

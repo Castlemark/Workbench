@@ -3,7 +3,7 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { stripVTControlCharacters } from 'node:util';
-import { sessionTurnStatus } from './session-status.mjs';
+import { replaySavedTurns, sessionTurnStatus } from './session-status.mjs';
 import { activitySummary, clip } from './agent-presentation.mjs';
 import { eventNormalizer, normalizeEvent, pickerModelId, replayable, replayNormalizer } from './agent-events.mjs';
 import { createTurnEdits } from './agent-turn-edits.mjs';
@@ -39,27 +39,6 @@ const planNames = {
 
 function sessionIdText(value) {
     return typeof value === 'string' && /^[\w.-]{1,200}$/.test(value);
-}
-
-function restoreTurn(state, event) {
-    const { type, data } = event;
-    if (type === 'subagent.completed' && data?.cancelled && state.turnEnded) {
-        state.delegatesCancelled = true;
-    }
-    if (event.agentId || data?.parentToolCallId) return;
-    if (type === 'assistant.turn_start' || type === 'session.shutdown') {
-        // Shutdown can end the owning turn before it cancels its delegates.
-        if (type === 'session.shutdown' && state.delegatesCancelled) state.status = 'stopped';
-        state.turnEnded = false;
-        state.delegatesCancelled = false;
-        state.startId = type === 'assistant.turn_start' ? event.id : undefined;
-    } else if (type === 'assistant.turn_end') {
-        state.turnEnded = true;
-        state.startId = undefined;
-    } else if (type === 'session.idle' || type === 'abort') {
-        state.startId = undefined;
-    }
-    state.status = sessionTurnStatus(state.status, type);
 }
 
 async function savedSessionHistory(sessionId) {
@@ -727,17 +706,11 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
             }
             requireValue(live.get(sessionId) === entry, 'The session was closed during attach.', 'SESSION_UNAVAILABLE');
             const pendingIds = new Set(permissions.value.items.map(item => item.requestId));
-            const seen = new Set();
             const restored = {};
-            const turn = { status: 'idle' };
             const normalizeSavedEvent = replayNormalizer(fusionRoutingIds, entry.normalize);
             const replayStartedAt = performance.now();
-            for (const event of history.value) {
-                if (event.id && seen.has(event.id)) continue;
-                if (event.id) seen.add(event.id);
+            const turn = replaySavedTurns(history.value, (event, previousStatus) => {
                 const normalized = normalizeSavedEvent(event);
-                const previousStatus = turn.status;
-                restoreTurn(turn, event);
                 if (normalized) {
                     if (normalized.type === 'permission.requested' && pendingIds.has(normalized.data.requestId)) {
                         const data = normalized.data;
@@ -753,7 +726,7 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
                         Object.assign(restored, normalized.data);
                     }
                 }
-            }
+            });
             if (turn.status === 'stopped') entry.status = turn.status;
             // An unfinished saved turn may have been interrupted. Only a matching live start confirms it.
             if (turn.startId && replaying.some(({ event }) => event.id === turn.startId)) entry.status = 'busy';
@@ -769,14 +742,14 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
             entry.events = entry.events.slice(-maxBufferedEvents);
             entry.replaying = null;
             for (const { event, runtime } of replaying) {
-                if (event.id && seen.has(event.id)) {
+                if (event.id && turn.seen.has(event.id)) {
                     if (event.type === 'permission.completed') {
                         const normalized = runtime ? entry.normalize(event) : event;
                         if (normalized) emit(entry, normalized, false);
                     }
                     continue;
                 }
-                if (event.id) seen.add(event.id);
+                if (event.id) turn.seen.add(event.id);
                 if (runtime) handle(entry, event);
                 else emit(entry, event);
             }
@@ -2004,8 +1977,7 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
         if (live.has(sessionId) && !attaching.has(sessionId)) return activity()[sessionId];
         if (!savedStatuses.has(sessionId)) {
             savedStatuses.set(sessionId, Promise.resolve().then(() => readSavedHistory(sessionId)).then(history => {
-                const turn = { status: 'idle' };
-                for (const event of history) restoreTurn(turn, event);
+                const turn = replaySavedTurns(history);
                 return turn.status === 'stopped' ? { status: 'stopped', summary: null } : null;
             }).catch(error => {
                 log(`Cannot read saved session status: ${error.message}`);

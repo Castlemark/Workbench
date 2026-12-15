@@ -171,7 +171,7 @@ export function createChatSession(token, onChange, EventStream) {
         const message = pending.get(id);
         if (!message) return;
         pending.delete(id);
-        message.bubble.remove();
+        message.remove();
         if (delivered) clearPendingDraft(message);
         if (conversation?.sessionId && conversation.turnId === id) {
             conversation = { ...conversation, turnId: undefined };
@@ -268,16 +268,29 @@ export function createChatSession(token, onChange, EventStream) {
                 }
             }
         },
-        requireRecovery(check) {
-            recovery = check;
+        requireRecovery(check, recovered, failed) {
+            recovery = { check, recovered, failed };
         },
-        async recover() {
-            const check = recovery;
-            const expected = scope;
-            const result = await check();
-            if (scope !== expected || recovery !== check) return;
-            recovery = undefined;
-            return result;
+        recover() {
+            const attempt = recovery;
+            if (!attempt) return;
+            attempt.running ??= Promise.resolve().then(async () => {
+                if (recovery !== attempt) return;
+                let result;
+                try {
+                    result = await attempt.check(() => recovery === attempt);
+                } catch (error) {
+                    if (recovery !== attempt) return;
+                    if (!attempt.failed) throw error;
+                    attempt.failed(error);
+                    return;
+                }
+                if (recovery !== attempt) return;
+                recovery = undefined;
+                attempt.recovered?.(result);
+                return result;
+            }).finally(() => { attempt.running = undefined; });
+            return attempt.running;
         },
         replayPending(render, { unconfirmedOnly = false } = {}) {
             if (unconfirmedOnly) {
@@ -287,6 +300,11 @@ export function createChatSession(token, onChange, EventStream) {
         },
         trackPending,
         acknowledge,
+        observeTranscript(event) {
+            if (event.type === 'user.message' && !event.agentId && !event.data?.parentToolCallId) {
+                acknowledge(event.data?.clientTurnId);
+            }
+        },
         async deliver(id, message, send, firstTurn) {
             const expected = scope;
             trackPending(id, message);

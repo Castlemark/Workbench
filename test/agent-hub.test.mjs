@@ -4577,20 +4577,31 @@ test('subagent dispatches identify a ticket only through an explicit tracker ref
     assert.equal(normalize(`Read ${source} before starting.`), undefined);
 });
 
-test('PowerShell output reads summarize the first line of the associated command', () => {
+test('PowerShell output reads identify the originating command across replay and live events', () => {
     const normalizeLive = eventNormalizer();
     const normalizeSaved = replayNormalizer(undefined, normalizeLive);
-    const start = (normalize, toolName, toolCallId, args) => normalize({
-        type: 'tool.execution_start', data: { toolName, toolCallId, arguments: args }
-    }).data.summary;
+    const start = (normalize, toolName, toolCallId, args, agentId) => normalize({
+        type: 'tool.execution_start', agentId, data: { toolName, toolCallId, arguments: args }
+    }).data;
     start(normalizeSaved, 'powershell', 'command-one', { command: 'Get-ChildItem\r\nGet-Date' });
-    normalizeSaved({ type: 'tool.execution_complete', data: { toolCallId: 'command-one', success: true,
+    assert.equal(normalizeSaved({ type: 'tool.execution_complete', data: { toolCallId: 'command-one', success: true,
         result: { content: 'Command is still running.', structuredContent: { shellId: 'session-one' } }
-    } });
+    } }).data.shellCommand, true);
     start(normalizeLive, 'powershell', 'command-two', { command: 'Get-Location\nGet-Date', shellId: 'session-two' });
-    assert.equal(start(normalizeLive, 'read_powershell', 'read-one', { shellId: 'session-one' }), 'Get-ChildItem');
-    assert.equal(start(normalizeLive, 'read_powershell', 'read-two', { shellId: 'session-two' }), 'Get-Location');
-    assert.equal(start(normalizeLive, 'read_powershell', 'unknown', { shellId: 'unknown-session' }), '');
+    start(normalizeLive, 'powershell', 'command-delegated', { command: 'Get-Date', shellId: 'session-one' }, 'child');
+    const read = (id, shellId, agentId) => {
+        const { summary, shellCommandCallId } = start(normalizeLive, 'read_powershell', id, { shellId }, agentId);
+        return [summary, shellCommandCallId];
+    };
+    assert.deepEqual(read('read-one', 'session-one'), ['Get-ChildItem', 'command-one']);
+    assert.deepEqual(read('read-two', 'session-two'), ['Get-Location', 'command-two']);
+    assert.deepEqual(read('read-child', 'session-one', 'child'), ['Get-Date', 'command-delegated']);
+    assert.deepEqual(read('unknown', 'unknown-session'), ['', undefined]);
+    start(normalizeLive, 'powershell', 'newer', { command: 'Get-Item', shellId: 'session-two' });
+    normalizeSaved({ type: 'tool.execution_complete', data: { toolCallId: 'command-two', success: true,
+        result: { structuredContent: { shellId: 'session-two' } }
+    } });
+    assert.deepEqual(read('read-after-late-result', 'session-two'), ['Get-Item', 'newer']);
 });
 
 test('subagent communication summaries retain the target and distinguish reads from writes', () => {

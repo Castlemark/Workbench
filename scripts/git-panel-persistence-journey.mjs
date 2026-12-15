@@ -3,7 +3,7 @@ import { createGitPanelFixture } from './git-panel-fixture.mjs';
 
 export async function runPersistenceLifecycle(desktopWindow) {
     const fixture = await createGitPanelFixture(desktopWindow);
-    try {
+    await fixture.run(async () => {
         assert.equal(await fixture.evaluate(`document.querySelector('#git-panel').hidden`), true);
         assert.ok(await fixture.evaluate(`(() => {
             const branch = document.querySelector('#project-branch');
@@ -70,7 +70,5 @@ export async function runPersistenceLifecycle(desktopWindow) {
             return group.open && !group.querySelector('li')
                 && Math.abs((summary.top - box.top) - (box.bottom - summary.bottom)) < 1;
         })`), 'Empty expanded change groups have balanced top and bottom spacing');
-    } finally {
-        await fixture.close();
-    }
+    });
 }

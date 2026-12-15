@@ -13,7 +13,7 @@ import { createComposerAttachments } from './chat-attachments.mjs';
 import { acceptsStepSkillInput } from './workflows.mjs';
 import { readHandoffDraft } from './markdown.mjs';
 import { loadProjectFile } from './renderer-request.mjs';
-import { createMotionVisibilityObserver, motionAllowed } from './motion.mjs';
+import { createMotionVisibilityObserver, createSurfaceExit, motionAllowed } from './motion.mjs';
 import { readyWayfinderTickets, workflowDisplayName } from './insights.mjs';
 import { configureWayfinderRecovery } from './wayfinder-recovery.mjs';
 
@@ -198,6 +198,7 @@ function observeChatMotion(...dialogs) {
 }
 
 export function createChat({ token, request, restoreChat, onDismissFreestyle }) {
+    const setupExit = createSurfaceExit();
     const dialog = $('#chat-dialog');
     observeChatMotion(dialog, $('#complete-workflow-dialog'));
     const log = $('#chat-log');
@@ -223,7 +224,7 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
     intent.prepend(pickaxe('busy'));
     const turnDiff = $('#chat-turn-diff');
     const { append: appendToTranscript, markdown, nearBottom: transcriptNearBottom, duringReplay, isReplaying, createTranscript, withMotion,
-        scrollToBottom, createEventQueue,
+        scrollToBottom, preserveScrollAnchor, keepBottomPinned, createEventQueue,
         appendMessageAttachments, appendResumed, showProgress, clearProgress, stampMessage, renderTurnDiff,
         attachTicketPreview, syncDelegation, suspendDelegation, resetDelegation, hideSubagentPreview, placeSubagentPreview,
         dropQueuedTranscriptRenders, flushQueuedTranscriptRenders } =
@@ -232,9 +233,7 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
             loadMedia: ({ sessionId, id }) => request(`agent/media?${new URLSearchParams({ sessionId, id })}`, undefined, { blob: true })
         });
     new ResizeObserver(([entry]) => {
-        const stick = log.scrollHeight - log.scrollTop - log.clientHeight <= 1;
-        log.style.setProperty('--chat-activity-space', `${entry.borderBoxSize[0].blockSize}px`);
-        if (stick) scrollToBottom(log);
+        keepBottomPinned(() => log.style.setProperty('--chat-activity-space', `${entry.borderBoxSize[0].blockSize}px`));
     }).observe($('#chat-activity'), { box: 'border-box' });
     const ticketPanel = $('#chat-tickets');
     const renderTickets = createTicketGraph(ticketPanel, attachTicketPreview, sessionId => {
@@ -1342,9 +1341,7 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
     }
 
     function renderMainTranscriptEvent(event, options) {
-        if (event.type === 'user.message' && !view.isDelegated(event)) {
-            session.acknowledge(event.data.clientTurnId);
-        }
+        session.observeTranscript(event);
         view.renderEvent(event, options);
         const timing = submittedTurnTiming(event);
         if (timing && !timing.rendered) {
@@ -1378,6 +1375,7 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
         }
         const row = element('div', undefined, 'permission-row');
         if (data.detail) {
+            card.classList.add('permission-with-detail');
             row.append(element('pre', data.detail));
         }
         card.append(row);
@@ -1457,9 +1455,11 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
         const card = element('div', undefined, 'chat-card plan');
         const heading = element('div', undefined, 'chat-request-heading');
         heading.append(element('p', 'PLAN READY', 'eyebrow'));
-        card.append(heading, element('div', undefined, 'markdown-body'));
-        markdown(card.lastChild, data.summary);
+        const summary = element('div', undefined, 'markdown-body');
+        card.append(heading, summary);
+        markdown(summary, data.summary);
         if (data.plan) {
+            summary.classList.add('chat-plan-summary');
             const details = element('details', undefined, 'chat-plan');
             details.append(element('summary', 'Full plan'), element('div', undefined, 'markdown-body'));
             markdown(details.lastChild, data.plan);
@@ -1793,12 +1793,7 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
             for (const id of history.pending) resolveCard(id, null, undefined, undefined, history);
             history.cancelRunningSubagents(events.at(-1)?.timestamp);
         });
-        const anchor = control.nextElementSibling;
-        const top = anchor?.getBoundingClientRect().top;
         control.after(...older.childNodes);
-        return () => {
-            if (anchor) log.scrollTop += anchor.getBoundingClientRect().top - top;
-        };
     }
 
     function showHistoryPager(sessionId, before) {
@@ -1846,12 +1841,13 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
             try {
                 const page = await request(`agent/history?${new URLSearchParams({ sessionId, before })}`);
                 if (!active()) return;
-                const restoreScroll = prependHistory(page.events, control);
-                before = page.before;
-                status.textContent = before ? '' : 'No more history available';
-                if (document.activeElement === button) log.focus({ preventScroll: true });
-                button.hidden = true;
-                restoreScroll();
+                preserveScrollAnchor(control.nextElementSibling, () => {
+                    prependHistory(page.events, control);
+                    before = page.before;
+                    status.textContent = before ? '' : 'No more history available';
+                    if (document.activeElement === button) log.focus({ preventScroll: true });
+                    button.hidden = true;
+                });
                 if (!before) stop();
             } catch (error) {
                 if (!active()) return;
@@ -1982,6 +1978,7 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
         dialog.className = `chat-dialog chat-frame ${workflow.accent}`;
         dialog.setAttribute('closedby', presentation === 'inline' ? 'none' : 'any');
         delete dialog.dataset.leaving;
+        setupExit.invalidate();
         attachments.clear();
         input.value = '';
         renderSkillHighlight();
@@ -2206,7 +2203,7 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
         bubble.append(skill, status);
         stampMessage(bubble, Date.now());
         withMotion(() => append(bubble));
-        return { bubble, status };
+        return { bubble, status, remove: () => bubble.remove() };
     }
 
     function showPendingMessage(clientTurnId, message, files, resume) {
@@ -2218,7 +2215,7 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
         bubble.append(status);
         stampMessage(bubble, Date.now());
         withMotion(() => append(bubble));
-        return { bubble, status };
+        return { bubble, status, remove: () => bubble.remove() };
     }
 
     function showSkillStartError(opening, pending, error, clearSubmittedDraft) {
@@ -2228,25 +2225,21 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
         pending.status.textContent = uncertain && error.code !== 'DELIVERY_FAILED'
             ? `Could not confirm skill delivery. ${error.message}` : error.message;
         if (!uncertain) return;
-        session.requireRecovery(opening.checkSession);
         const check = button('Check session', 'quiet', async () => {
             check.disabled = true;
-            try {
-                const recovered = await session.recover();
-                if (!recovered || context !== opening || !dialog.open) return;
-                finish = recovered.finish;
-                pending.status.className = 'chat-start-progress';
-                pending.status.setAttribute('role', 'status');
-                pending.status.textContent = 'Loading session\u2026';
-                check.remove();
-                connectStartedSession(recovered.sessionId, pending);
-                clearSubmittedDraft();
-            } catch (recoveryError) {
-                if (context === opening && dialog.open) {
-                    pending.status.textContent = recoveryError.message;
-                    check.disabled = false;
-                }
-            }
+            await session.recover();
+        });
+        session.requireRecovery(opening.checkSession, recovered => {
+            finish = recovered.finish;
+            pending.status.className = 'chat-start-progress';
+            pending.status.setAttribute('role', 'status');
+            pending.status.textContent = 'Loading session\u2026';
+            check.remove();
+            connectStartedSession(recovered.sessionId, pending);
+            clearSubmittedDraft();
+        }, recoveryError => {
+            pending.status.textContent = recoveryError.message;
+            check.disabled = false;
         });
         pending.bubble.append(check);
     }
@@ -2783,6 +2776,7 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
     function teardown() {
         if (chatTornDown) return;
         chatTornDown = true;
+        setupExit.invalidate();
         dropToolEvents();
         dropQueuedTranscriptRenders();
         stopHistoryPaging?.();
@@ -2982,9 +2976,11 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
         keepsSetupOpen: sessionId => dialog.open && context?.setup
             && (!sessionId || context.sessionId === sessionId || session.submitting || session.deliveryUncertain),
         async leaveSetup() {
+            if (!dialog.open || !context?.setup) return false;
+            const opening = context;
             dialog.dataset.leaving = '';
             const dismiss = dialog.getAnimations().find(animation => animation.animationName === 'surface-dismiss');
-            if (dismiss) await Promise.allSettled([dismiss.finished]);
+            return await setupExit.wait(dismiss ? [dismiss] : []) && context === opening && dialog.open;
         }
     };
 }

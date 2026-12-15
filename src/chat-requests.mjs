@@ -1,4 +1,4 @@
-import { animateBlockSize, measureBlockSize } from './motion.mjs';
+import { animateBlockSize, measureBlockSize, motionAllowed, settleMotion } from './motion.mjs';
 
 export function createPendingRequests(reveal, list, { getView, isLoading, afterSwitch }) {
     let resize;
@@ -25,32 +25,25 @@ export function createPendingRequests(reveal, list, { getView, isLoading, afterS
     });
     pager.append(previous, position, next);
 
-    function fitPermissionActions() {
-        const row = list.querySelector('.permission-row');
-        if (!row) return;
-        const card = row.parentElement;
-        card.removeAttribute('data-pin-actions');
-        const preview = row.querySelector('pre');
-        if (preview) {
-            row.removeAttribute('data-stacked');
-            const horizontalHeight = row.getBoundingClientRect().height;
-            const horizontalWidth = preview.getBoundingClientRect().width;
-            row.setAttribute('data-stacked', '');
-            const stackedHeight = row.getBoundingClientRect().height;
-            const stackedWidth = preview.getBoundingClientRect().width;
-            row.toggleAttribute('data-stacked', stackedHeight < horizontalHeight
-                || (stackedHeight === horizontalHeight && stackedWidth > horizontalWidth));
-        }
-        card.toggleAttribute('data-pin-actions', card.offsetHeight > list.clientHeight);
+    function watchSlide(leaving) {
+        const current = slide = {};
+        reveal.setAttribute('data-sliding', '');
+        // Let the transcript finish moving the live card before asking Chromium for layout.
+        queueMicrotask(() => {
+            const settle = () => {
+                leaving?.remove();
+                if (slide !== current) return;
+                slide = undefined;
+                reveal.removeAttribute('data-sliding');
+            };
+            if (slide !== current) {
+                leaving?.remove();
+                return;
+            }
+            const transition = reveal.getAnimations().find(animation => animation.transitionProperty === 'grid-template-rows');
+            settleMotion(transition, settle);
+        });
     }
-
-    let listInlineSize;
-    new ResizeObserver(([entry]) => {
-        const inlineSize = entry.contentBoxSize[0].inlineSize;
-        const widthChanged = inlineSize !== listInlineSize;
-        listInlineSize = inlineSize;
-        if (!reveal.inert && (!slide || widthChanged)) fitPermissionActions();
-    }).observe(list);
 
     function render(fallbackIndex = 0, closingCard) {
         const view = getView();
@@ -60,23 +53,22 @@ export function createPendingRequests(reveal, list, { getView, isLoading, afterS
         view.selectedRequestId = ids[index];
         const card = view.cards.get(view.selectedRequestId);
         const replacing = card?.parentElement !== list;
-        const from = replacing && card && closingCard?.parentElement === list && !isLoading()
-            && !reveal.getAnimations().some(animation => animation.transitionProperty === 'grid-template-rows')
+        const wasOpen = !reveal.inert;
+        const hadContent = list.firstElementChild !== null;
+        const animate = motionAllowed();
+        const from = animate && replacing && card && closingCard?.parentElement === list && !isLoading() && !slide
             ? measureBlockSize(reveal) : 0;
         if (replacing) resize?.cancel();
         reveal.inert = !card;
         reveal.dataset.open = String(Boolean(card));
+        let leaving;
         if (card && replacing) {
             list.replaceChildren(card);
-            list.scrollTop = 0;
         } else if (!card) {
-            if (closingCard?.parentElement === list) {
+            if (animate && closingCard?.parentElement === list) {
                 // The live card returns to the transcript; only its visual copy slides away.
-                const leaving = closingCard.cloneNode(true);
+                leaving = closingCard.cloneNode(true);
                 list.replaceChildren(leaving);
-                const slides = reveal.getAnimations();
-                if (slides.length) void Promise.allSettled(slides.map(slide => slide.finished)).then(() => leaving.remove());
-                else leaving.remove();
             } else {
                 list.replaceChildren();
             }
@@ -90,21 +82,13 @@ export function createPendingRequests(reveal, list, { getView, isLoading, afterS
             const heading = card.firstElementChild;
             if (pager.parentElement !== heading) heading.append(pager);
         }
-        if (card && replacing) fitPermissionActions();
         if (replacing) resize = animateBlockSize(reveal, from);
-        const nextSlide = reveal.getAnimations().find(animation => animation.transitionProperty === 'grid-template-rows');
-        if (slide !== nextSlide) {
-            slide = nextSlide;
-            reveal.toggleAttribute('data-sliding', Boolean(slide));
-            if (nextSlide) {
-                const settle = () => {
-                    if (slide !== nextSlide) return;
-                    slide = undefined;
-                    reveal.removeAttribute('data-sliding');
-                    if (!reveal.inert) fitPermissionActions();
-                };
-                void nextSlide.finished.then(settle, settle);
-            }
+        if (card && replacing && hadContent) list.scrollTop = 0;
+        if (animate && wasOpen !== Boolean(card)) {
+            watchSlide(leaving);
+        } else if (!animate && slide) {
+            slide = undefined;
+            reveal.removeAttribute('data-sliding');
         }
     }
 

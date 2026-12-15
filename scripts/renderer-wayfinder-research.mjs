@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { rendererWaiter } from './renderer-journey-helpers.mjs';
 import { app, BrowserWindow } from 'electron';
-import { destroyRendererWindow, reportRendererFailure } from './renderer-diagnostics.mjs';
+import { disposeRendererFixture, reportRendererFailure } from './renderer-diagnostics.mjs';
 import { createWorkbench } from '../src/store.mjs';
 import { createAgentHub } from '../src/agent-hub.mjs';
 import { serveWorkbench } from '../src/server.mjs';
@@ -14,7 +15,7 @@ async function run(desktopWindow) {
     const root = path.resolve('.scratch', `renderer-wayfinder-research-${randomUUID()}`);
     const folder = path.join(root, '.scratch', 'route');
     const { client, sessions } = createWayfinderSessions(['wayfinder', 'research']);
-    let board, hub, server, window, subscription;
+    let board, hub, server, window, unsubscribe, failure;
     try {
         await mkdir(path.join(folder, 'issues'), { recursive: true });
         await writeFile(path.join(folder, 'map.md'),
@@ -35,20 +36,13 @@ async function run(desktopWindow) {
         state = await board.startStep({ revision: state.revision, workId, stepId: 'chart' });
         const parentId = state.items.find(work => work.id === workId).sessionId;
         const events = [];
-        subscription = await hub.subscribe(parentId, event => events.push(event));
+        unsubscribe = await hub.subscribe(parentId, event => events.push(event));
         server = await serveWorkbench(board, error => { throw error; }, hub, undefined,
             { desktopWindow, checkSetup: async () => ({ ready: true, authenticated: true, missingSkills: [] }) });
         window = new BrowserWindow({ show: false, width: 1200, height: 900,
             webPreferences: { backgroundThrottling: false } });
         const contents = window.webContents;
-        const until = async expression => {
-            for (let attempt = 0; attempt < 150; attempt++) {
-                const result = await contents.executeJavaScript(`Boolean(${expression})`);
-                if (result) return;
-                await delay(50);
-            }
-            throw new Error(`Renderer condition failed: ${expression}`);
-        };
+        const until = rendererWaiter(contents);
         await window.loadURL(server.url);
         await until(`document.querySelector('[data-work-id="${workId}"] .item-select')`);
         await contents.executeJavaScript(`document.querySelector('[data-work-id="${workId}"] .item-select').click()`);
@@ -109,12 +103,11 @@ async function run(desktopWindow) {
             && document.querySelector('#chat-log')?.textContent.includes('Research was stopped by the user')`);
         assert.match(await readFile(path.join(folder, 'map.md'), 'utf8'), /findings\/01-source.md/);
         assert.equal((await board.getState()).items.find(work => work.id === workId).status, 'awaiting-confirmation');
+    } catch (error) {
+        failure = error;
+        throw error;
     } finally {
-        destroyRendererWindow(window);
-        subscription?.close?.();
-        await server?.close();
-        await hub?.stop();
-        await rm(root, { recursive: true, force: true });
+        await disposeRendererFixture({ window, unsubscribe, server, hub, root }, failure);
     }
 }
 

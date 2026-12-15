@@ -2,6 +2,247 @@ import assert from 'node:assert/strict';
 import { setTimeout as delay } from 'node:timers/promises';
 
 const p95 = values => values.toSorted((a, b) => a - b)[Math.ceil(values.length * .95) - 1];
+const isFullLayout = event => event.name === 'Layout' && event.ph === 'X' && event.args.beginData?.partialLayout === false;
+
+async function traceChat(contents, action, record) {
+    const cdp = (method, params) => contents.debugger.sendCommand(method, params);
+    const complete = Promise.withResolvers();
+    const collect = (_event, method, params) => {
+        if (method === 'Tracing.dataCollected') {
+            for (const event of params.value) record(event);
+        }
+        if (method === 'Tracing.tracingComplete') complete.resolve();
+    };
+    contents.debugger.on('message', collect);
+    try {
+        await cdp('Tracing.start', { categories: 'devtools.timeline,disabled-by-default-devtools.timeline.stack' });
+        try {
+            await action();
+        } finally {
+            await cdp('Tracing.end');
+            await complete.promise;
+        }
+    } finally {
+        contents.debugger.removeListener('message', collect);
+    }
+}
+
+async function measureStyleScope(contents, action, matches) {
+    let max = 0;
+    await traceChat(contents, action, event => {
+        if (event.name === 'UpdateLayoutTree' && event.ph === 'X' && matches(event.args.beginData?.stackTrace ?? [])) {
+            max = Math.max(max, event.args.elementCount);
+        }
+    });
+    return max;
+}
+
+export async function profileChatTransitions(contents, { emit, until }) {
+    const js = code => contents.executeJavaScript(code);
+    const cdp = (method, params) => contents.debugger.sendCommand(method, params);
+    const log = `document.querySelector('#chat-log')`;
+    const pending = `document.querySelector('#chat-pending-reveal')`;
+    const metrics = async () => Object.fromEntries((await cdp('Performance.getMetrics')).metrics
+        .map(({ name, value }) => [name, value]));
+    const start = Date.now();
+    const toolTimestamp = (index, minute) => new Date(start + (minute * 60 + index) * 1000).toISOString();
+    const emitTool = (index, label, minute = 0) => {
+        const toolCallId = `${label}-${index}`;
+        emit('tool.execution_start', { toolCallId, toolName: minute ? 'edit' : 'view', title: label, summary: `Fixture ${index}.md` });
+        emit('tool.execution_complete', { toolCallId, success: true, result: label,
+            ...(minute && { modifiedFiles: [`Fixture ${index}.md`] }) }, toolTimestamp(index, minute));
+    };
+    await cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+    for (let index = 0; index < 3; index++) {
+        const content = `Transition fixture ${index}\n\n${'- **Example** with \`code\` and [link](#section)\n'.repeat(480)}`;
+        emit('assistant.message', { messageId: `transition-history-${index}`, content });
+    }
+    for (let index = 0; index < 100; index++) emitTool(index, 'Historical summary');
+    await until(`${log}.querySelectorAll('.chat-tool.succeeded').length >= 100`);
+    await cdp('Performance.enable');
+    async function measure(label, action, complete, resolvedAnswer) {
+        await js(`new Promise(resolve => {
+            const gaps = [];
+            const probe = window.transitionProbe = { gaps, timestamps: 0, panelAnimationReads: 0, earlyCloseReads: 0 };
+            probe.observer = new MutationObserver(records => { probe.timestamps += records.length; });
+            probe.observer.observe(${log}, { subtree: true, attributeFilter: ['datetime'] });
+            const panel = ${pending};
+            const getAnimations = panel.getAnimations;
+            const answer = ${JSON.stringify(resolvedAnswer ?? '')};
+            panel.getAnimations = function (...args) {
+                probe.panelAnimationReads++;
+                if (answer && panel.inert && !${log}.querySelector('.chat-request-outcome[title="' + answer + '"]')) {
+                    probe.earlyCloseReads++;
+                }
+                return getAnimations.apply(this, args);
+            };
+            let previous;
+            const sample = now => {
+                if (previous !== undefined) gaps.push(now - previous);
+                else resolve();
+                previous = now;
+                probe.frame = requestAnimationFrame(sample);
+            };
+            requestAnimationFrame(sample);
+        })`);
+        const before = await metrics();
+        action();
+        await until(complete);
+        await delay(400);
+        const after = await metrics();
+        const result = await js(`(() => {
+            const { frame, gaps, observer, timestamps, panelAnimationReads, earlyCloseReads } = window.transitionProbe;
+            cancelAnimationFrame(frame);
+            observer.disconnect();
+            delete ${pending}.getAnimations;
+            delete window.transitionProbe;
+            return { maxFrameMs: Math.round(Math.max(...gaps)), timestamps, panelAnimationReads, earlyCloseReads };
+        })()`);
+        const layouts = after.LayoutCount - before.LayoutCount;
+        console.log('Chat transition:', JSON.stringify({ label, ...result, nodes: after.Nodes,
+            layouts, styles: after.RecalcStyleCount - before.RecalcStyleCount,
+            layoutMs: Math.round((after.LayoutDuration - before.LayoutDuration) * 1000),
+            styleMs: Math.round((after.RecalcStyleDuration - before.RecalcStyleDuration) * 1000) }));
+        return result;
+    }
+    for (const [index, value] of ['no-preference', 'reduce', 'no-preference'].entries()) {
+        await cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value }] });
+        await delay(300);
+        await js(`new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => {
+            ${log}.scrollTop = ${log}.scrollHeight;
+            resolve();
+        })))`);
+        await delay(300);
+        const label = `Live summary ${index}`;
+        const question = `Fixture question ${index}`;
+        const answer = `Answer ${index}`;
+        const requestId = `transition-question-${index}`;
+        const minute = 2 + index;
+        const measureSummary = () => measure(`${value} summary`, () => {
+            for (let row = 0; row < 12; row++) emitTool(row, label, minute);
+        }, `${log}.querySelectorAll('.chat-tool.succeeded > .chat-tool-body > .chat-file-changes').length === ${(index + 1) * 12}`);
+        let summary;
+        if (index === 0) {
+            const historyElements = await js(`${log}.querySelectorAll('*').length`);
+            const restyled = await measureStyleScope(contents, async () => {
+                summary = await measureSummary();
+            }, stack => stack.some(frame => frame.url?.endsWith('/chat-transcript.mjs')));
+            console.log('Tool summary style scope:', JSON.stringify({ historyElements, restyled }));
+            assert.ok(restyled > 0 && restyled < historyElements / 2, 'A tool burst must not restyle most of the transcript');
+        } else {
+            summary = await measureSummary();
+        }
+        assert.ok(summary.timestamps > 0 && summary.timestamps <= 3, 'Summary bursts coalesce timestamp updates');
+        assert.equal(await js(`${log}.lastElementChild.querySelector('time')?.dateTime`), toolTimestamp(11, minute));
+        const open = await measure(`${value} question open`, () => emit('workbench.input', {
+            requestId, question, choices: [answer, 'Other option'], allowFreeform: true
+        }), `!${pending}.inert && ${pending}.textContent.includes(${JSON.stringify(question)})`);
+        await js(`${pending}.querySelector('textarea').focus({ preventScroll: true })`);
+        const close = await measure(`${value} question close`, () => emit('workbench.resolved', {
+            requestId, kind: 'input', answer
+        }), `${pending}.inert && ${log}.querySelector('.chat-request-outcome[title="${answer}"]')`, answer);
+        assert.equal(close.earlyCloseReads, 0, 'Closing animation is inspected only after the resolved row is in the transcript');
+        await until(`!${pending}.querySelector('.chat-card') && !${pending}.hasAttribute('data-sliding')`);
+        assert.ok(await js(`Math.abs(${log}.scrollHeight - ${log}.clientHeight - ${log}.scrollTop) <= 1`),
+            'Resolving a focused question keeps the pinned transcript at the bottom');
+        if (value === 'reduce') {
+            assert.equal(open.panelAnimationReads + close.panelAnimationReads, 0,
+                'Reduced motion does not force style to inspect pending request animations');
+        }
+    }
+
+    const tool = `${log}.querySelector('.chat-summary-stack > details.chat-group')`;
+    for (const motion of ['no-preference', 'reduce']) {
+        await cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: motion }] });
+        const top = await js(`(() => {
+            const tool = ${tool};
+            const summary = tool.querySelector(':scope > summary');
+            summary.scrollIntoView({ block: 'center' });
+            summary.focus({ preventScroll: true });
+            const probe = window.summaryTransitionProbe = {
+                runs: [],
+                reveals: [],
+                record: event => probe.runs.push([event.pseudoElement, event.propertyName]),
+                recordReveal: event => {
+                    if (event.target.parentElement === tool && event.target !== summary && !event.pseudoElement) {
+                        probe.reveals.push(event.animationName);
+                    }
+                }
+            };
+            tool.addEventListener('transitionrun', probe.record);
+            tool.addEventListener('animationstart', probe.recordReveal);
+            return summary.getBoundingClientRect().top;
+        })()`);
+        for (const opening of [true, false]) {
+            let fullLayouts = 0;
+            const label = `${motion} tool disclosure ${opening ? 'open' : 'close'}`;
+            await traceChat(contents, () => measure(label, () => {
+                contents.sendInputEvent({ type: 'keyDown', keyCode: 'Space' });
+                contents.sendInputEvent({ type: 'keyUp', keyCode: 'Space' });
+            }, `${tool}.open === ${opening}`), event => {
+                if (isFullLayout(event)) fullLayouts++;
+            });
+            console.log('Tool disclosure rendering:', JSON.stringify({ label, fullLayouts }));
+            assert.ok(await js(`(() => {
+                const summary = ${tool}.firstElementChild;
+                return document.activeElement === summary && Math.abs(summary.getBoundingClientRect().top - ${top}) <= 1;
+            })()`), 'Toggling with the keyboard keeps focus and the summary position');
+            assert.ok(fullLayouts <= 4,
+                `A disclosure toggle should not repeatedly lay out the transcript: ${fullLayouts} full passes`);
+        }
+        const { runs, reveals } = await js(`(() => {
+            const { runs, reveals, record, recordReveal } = window.summaryTransitionProbe;
+            ${tool}.removeEventListener('transitionrun', record);
+            ${tool}.removeEventListener('animationstart', recordReveal);
+            delete window.summaryTransitionProbe;
+            return { runs, reveals };
+        })()`);
+        assert.equal(runs.some(([pseudo, property]) => pseudo === '::before' && property === 'transform'),
+            motion === 'no-preference', 'The disclosure chevron follows the motion preference');
+        assert.deepEqual(reveals, motion === 'no-preference' ? ['surface-reveal'] : [],
+            'Only opening a disclosure in full motion animates its contents');
+    }
+
+    await cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
+    emit('assistant.message', { messageId: 'live-group-boundary', content: 'Live grouping fixture boundary' });
+    emit('tool.execution_start', { toolCallId: 'live-shell', toolName: 'powershell', title: 'Live shell fixture' });
+    emit('tool.execution_complete', { toolCallId: 'live-shell', shellCommand: true, success: true, result: 'Shell ready' });
+    const shell = `${log}.lastElementChild.querySelector('details')`;
+    await until(`${shell}?.textContent.includes('Shell ready')`);
+    await js(`${shell}.open = true`);
+    await delay(400);
+    let liveLayouts = 0;
+    await js(`(() => {
+        const probe = window.shellRevealProbe = { count: 0, record: event => {
+            if (event.animationName === 'surface-reveal') probe.count++;
+        } };
+        ${shell}.addEventListener('animationstart', probe.record);
+    })()`);
+    await traceChat(contents, () => measure('open shell and mixed lookup burst', () => {
+        emit('tool.execution_start', { toolCallId: 'live-read', toolName: 'read_powershell',
+            title: 'Read shell output', shellCommandCallId: 'live-shell' });
+        emit('tool.execution_complete', { toolCallId: 'live-read', success: true, result: 'Live shell output' });
+        for (let index = 0; index < 60; index++) {
+            const toolCallId = `mixed-lookup-${index}`;
+            emit('tool.execution_start', { toolCallId, toolName: index % 2 ? 'rg' : 'view',
+                title: index % 2 ? 'Searching files' : 'Viewing file', summary: `Fixture ${index}` });
+            emit('tool.execution_complete', { toolCallId, success: true, result: 'Lookup result' });
+        }
+    }, `${log}.lastElementChild.querySelector('.chat-mixed-lookups .chat-group-items')?.childElementCount === 60`), event => {
+        if (isFullLayout(event)) liveLayouts++;
+    });
+    const reveals = await js(`(() => {
+        const { count, record } = window.shellRevealProbe;
+        ${shell}.removeEventListener('animationstart', record);
+        delete window.shellRevealProbe;
+        return count;
+    })()`);
+    console.log('Live summary grouping:', JSON.stringify({ liveLayouts, reveals }));
+    assert.ok(await js(`${shell}.open && ${shell}.querySelector('.chat-shell-reads')?.textContent.includes('Live shell output')`),
+        'The open command still exposes its newly grouped output');
+    assert.equal(reveals, 0, 'Adding output to an open disclosure does not replay its reveal');
+    assert.ok(liveLayouts <= 8, `Live grouping exceeded the layout budget: ${liveLayouts} full passes`);
+}
 
 export function prepareChatScroll(contents) {
     return contents.executeJavaScript(`(() => {
@@ -247,9 +488,24 @@ export async function checkPermissionFitting(contents, { emit, until, resize }) 
 
 export async function profileChatStream(contents, { emit, until }) {
     const js = code => contents.executeJavaScript(code);
-    await contents.debugger.sendCommand('Emulation.setEmulatedMedia', {
+    const cdp = (method, params) => contents.debugger.sendCommand(method, params);
+    const metrics = async () => Object.fromEntries((await cdp('Performance.getMetrics')).metrics
+        .map(({ name, value }) => [name, value]));
+    await cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+    const historyRows = 18;
+    for (let index = 0; index < historyRows; index++) {
+        emit('assistant.message', { messageId: `stream-history-${index}`,
+            content: `Earlier reply ${index}\n\n${'- **Example** with \`code\` and [link](#section)\n'.repeat(480)}` });
+    }
+    const log = `document.querySelector('#chat-log')`;
+    await until(`${log}.querySelectorAll('.assistant li').length >= ${480 * historyRows}`, 300);
+    await cdp('Emulation.setEmulatedMedia', {
         features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }]
     });
+    const pinned = `Math.abs(${log}.scrollHeight - ${log}.scrollTop - ${log}.clientHeight) <= 1`;
+    await js(`${log}.scrollTop = ${log}.scrollHeight`);
+    await until(pinned);
+    await cdp('Performance.enable');
     await js(`(() => {
         const probe = window.chatStreamProbe = { ticks: [], renders: [], animations: 0 };
         const reply = node => node.matches?.('.chat-message.assistant') && node.dataset.text?.startsWith('\\n### Probe section');
@@ -273,16 +529,34 @@ export async function profileChatStream(contents, { emit, until }) {
     const size = 500;
     const blocks = Array.from({ length: size }, (_, i) =>
         `\n### Probe section ${i}\n\n- A **sample** line ${i ? '[ref](#reference)' : '[ref][workbench-probe]'}\n- More output with \`code\`\n\n\`\`\`text\nline one\nline two\n\`\`\`\n`);
+    const historyElements = await js(`${log}.querySelectorAll('*').length`);
+    const scopedReply = `${log}.querySelector('.assistant[data-text^="> Style scope fixture"]')`;
+    emit('assistant.message_delta', { messageId: 'style-scope', delta: '> Style scope fixture' });
+    await until(`${scopedReply}?.querySelector('blockquote p')?.textContent === 'Style scope fixture' && ${pinned}`);
+    assert.equal(await js(`getComputedStyle(${scopedReply}.querySelector('blockquote p')).marginBlockEnd`), '0px');
+    const restyled = await measureStyleScope(contents, async () => {
+        emit('assistant.message_delta', { messageId: 'style-scope', delta: '\n\n- **New** block' });
+        await until(`${scopedReply}?.querySelector('strong')?.textContent === 'New'`);
+    }, stack => stack[0]?.functionName === 'scrollToBottom');
+    assert.ok(restyled > 0, 'The Markdown append records a style recalculation during bottom pinning');
+    console.log('Chat streaming style scope:', JSON.stringify({ historyElements, restyled }));
+    assert.ok(restyled < historyElements / 2,
+        'Appending one Markdown block must not restyle most of the transcript');
+    assert.ok(await js(`(() => {
+        const reply = ${scopedReply};
+        const quote = getComputedStyle(reply.querySelector('blockquote p'));
+        return quote.marginBlockStart === '0px' && parseFloat(quote.marginBlockEnd) > 0
+            && getComputedStyle(reply.querySelector('ul')).marginBlockEnd === '0px';
+    })()`), 'Nested leading and trailing margins stay trimmed only at the reply edges');
+    await js(`${log}.scrollTop = ${log}.scrollHeight`);
+    const before = await metrics();
     for (let i = 0; i < 60; i++) {
         emit('assistant.message_delta', { messageId: 'probe', delta: blocks.slice(Math.floor(i * size / 60), Math.floor((i + 1) * size / 60)).join('') });
         await delay(20);
     }
-    const content = `${blocks.join('')}\nFinalized reply.`;
-    emit('assistant.message', { messageId: 'probe', content });
-    await until(`Array.from(document.querySelectorAll('#chat-log .assistant')).some(node => node.dataset.text === ${JSON.stringify(content)}
-        && node.querySelectorAll('h3').length === ${size}
-        && [...node.querySelectorAll('h3')].every((heading, index) => heading.textContent === 'Probe section ' + index)
-        && node.lastElementChild.textContent === 'Finalized reply.')`);
+    const row = `Array.from(${log}.querySelectorAll('.assistant')).find(node => node.dataset.text?.startsWith('\\n### Probe section'))`;
+    await until(`${row}?.querySelectorAll('h3').length === ${size} && ${pinned}`);
+    const after = await metrics();
     const { ticks, renders, animations } = await js(`(() => {
         const probe = window.chatStreamProbe;
         cancelAnimationFrame(probe.frame);
@@ -296,16 +570,23 @@ export async function profileChatStream(contents, { emit, until }) {
     assert.ok(renders.length >= 10 && frameGaps.length > 10);
     const result = { p95Frame: p95(frameGaps), maxFrame: Math.max(...frameGaps),
         over33: frameGaps.filter(gap => gap >= 33).length, renders: renders.length,
-        p95RenderGap: p95(gaps(renders)), maxRenderGap: Math.max(...gaps(renders)), animations };
+        p95RenderGap: p95(gaps(renders)), maxRenderGap: Math.max(...gaps(renders)), animations, nodes: after.Nodes,
+        layouts: after.LayoutCount - before.LayoutCount,
+        layoutMs: Math.round((after.LayoutDuration - before.LayoutDuration) * 1000),
+        styleMs: Math.round((after.RecalcStyleDuration - before.RecalcStyleDuration) * 1000) };
     console.log('Chat streaming:', JSON.stringify(result));
+    assert.equal(animations, 0, 'Streaming chunks do not repeatedly animate reply height');
     if (process.env.WORKBENCH_CHAT_STREAM_BUDGET) {
         assert.ok(result.p95Frame < Number(process.env.WORKBENCH_CHAT_STREAM_BUDGET), 'Long streaming reply starves the main thread');
     }
 
-    const row = `Array.from(document.querySelectorAll('#chat-log .assistant')).find(node => node.dataset.text?.startsWith('\\n### Probe section'))`;
-    const log = `document.querySelector('#chat-log')`;
     const last = blocks.join('');
-    await until(`${log}.scrollHeight - ${log}.scrollTop - ${log}.clientHeight <= 1`);
+    const content = `${last}\nFinalized reply.`;
+    emit('assistant.message', { messageId: 'probe', content });
+    await until(`${row}.dataset.text === ${JSON.stringify(content)}
+        && ${row}.querySelectorAll('h3').length === ${size}
+        && [...${row}.querySelectorAll('h3')].every((heading, index) => heading.textContent === 'Probe section ' + index)
+        && ${row}.lastElementChild.textContent === 'Finalized reply.' && ${pinned}`);
     await js(`window.chatStreamFirstHeading = ${row}.querySelector('h3'); ${log}.scrollTop = 0;`);
     const draft = `${last}\nA [late reference][workbench-probe].\n\n\`\`\`text\nunfinished`;
     const draftStart = draft.slice(last.length);
@@ -323,6 +604,33 @@ export async function profileChatStream(contents, { emit, until }) {
         expected.innerHTML = renderMarkdown(${JSON.stringify(final)}, undefined, { hideHandoff: true, sourceLinks: true });
         const actual = ${row}.cloneNode(true);
         actual.querySelector('.chat-timestamp')?.remove();
+        for (const node of actual.querySelectorAll('[data-chat-first-block], [data-chat-last-block]')) {
+            node.removeAttribute('data-chat-first-block');
+            node.removeAttribute('data-chat-last-block');
+        }
         return actual.innerHTML === expected.innerHTML && ${log}.scrollTop === 0;
     })()`), 'A final fence and late link definition produce exact Markdown without moving the reader');
+
+    await cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+    await js(`(() => {
+        const log = ${log};
+        const get = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollHeight').get;
+        log.scrollTop = log.scrollHeight;
+        window.finalReplyScrollReads = 0;
+        Object.defineProperty(log, 'scrollHeight', { configurable: true, get() {
+            window.finalReplyScrollReads++;
+            return get.call(this);
+        } });
+    })()`);
+    emit('assistant.message', { messageId: 'final-with-reasoning', content: 'Final reply with reasoning',
+        reasoningText: 'Final reasoning fixture' });
+    await until(`${log}.querySelector('.assistant[data-text="Final reply with reasoning"] > p')
+        && ${log}.querySelector('.chat-reasoning[data-text="Final reasoning fixture"] .chat-tool-summary')`);
+    const reads = await js(`(() => {
+        delete ${log}.scrollHeight;
+        return window.finalReplyScrollReads;
+    })()`);
+    console.log('Final reply scroll-height reads:', reads);
+    assert.ok(reads <= 2, 'A final reply with reasoning samples scroll intent and pins only once');
+    assert.ok(await js(pinned), 'The final reply with reasoning keeps a pinned transcript at the bottom');
 }

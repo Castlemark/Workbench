@@ -82,8 +82,9 @@ dialog .eyebrow { color: var(--danger-accent); }
 #close-warning { color: var(--danger-text); font-size: 13px; }
 .dialog-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 12px; margin-top: 24px; }
 .neutral-dialog .dialog-actions > :is(.quiet, .primary) { min-block-size: 36px; margin: 0; padding: 8px 14px; }
-#link-error-dialog { --dialog-width: 560px; max-block-size: calc(100dvh - 24px); overflow: hidden; }
-#link-error-dialog[open] { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; }
+.bounded-dialog[open], .bounded-dialog-frame { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; overflow: hidden; }
+.bounded-dialog-frame { grid-template-rows: minmax(0, 1fr) auto; min-block-size: 0; }
+#link-error-dialog { --dialog-width: 560px; max-block-size: calc(100dvh - 24px); }
 #link-issue-preview h3 { margin: 20px 0 4px; font-size: 14px; }
 #link-issue-preview .hint { margin: 0 0 12px; }
 .link-issue-fields { padding: 12px 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }

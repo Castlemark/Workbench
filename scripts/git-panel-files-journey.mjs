@@ -3,7 +3,7 @@ import { createGitPanelFixture } from './git-panel-fixture.mjs';
 
 export async function runFilesPreview(desktopWindow) {
     const fixture = await createGitPanelFixture(desktopWindow);
-    try {
+    await fixture.run(async () => {
         await fixture.openPanel();
         assert.ok(await fixture.evaluate(`!document.querySelector('#git-browse-view').checkVisibility()
             && document.querySelector('#git-changes').checkVisibility()
@@ -366,7 +366,5 @@ export async function runFilesPreview(desktopWindow) {
         })()`);
         assert.ok(statusPlacement.sameRow && statusPlacement.statusRightOfHeading,
             `Repository status is beside the Git heading: ${JSON.stringify(statusPlacement)}`);
-    } finally {
-        await fixture.close();
-    }
+    });
 }
