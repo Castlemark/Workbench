@@ -138,6 +138,21 @@ function crossingCount(edges) {
     return crossings;
 }
 
+test('a long ticket connector uses a bottom exit instead of crowding short links', () => {
+    const blockers = [[], [], [], [1], [1], [2], [1], [4], [5], [6], [7]];
+    const graph = ticketLayout(blockers.map((blockedBy, index) => ({
+        source: `${index + 1}`, number: index + 1, blockedBy
+    })));
+    const long = graph.edges.find(edge => edge.from === '1' && edge.to === '7');
+    const source = graph.positions.get(long.from);
+    assert.equal(long.line.points[0][1], source.y + source.height);
+    assert.equal(crossingCount(graph.edges), 0);
+    assertAvoidsCards(graph.edges, graph.positions);
+    for (const edge of graph.edges.filter(({ to }) => Number(to) >= 8)) {
+        assert.equal(edge.line.points.length, 2, 'Aligned outgoing links stay straight');
+    }
+});
+
 test('the Wayfinder dependency graph minimizes connector crossings', () => {
     const blockers = [[], [1], [1, 2], [2], [1], [2, 3, 4, 5]];
     const graph = ticketLayout(blockers.map((blockedBy, index) => ({
