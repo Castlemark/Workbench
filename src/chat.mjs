@@ -219,7 +219,7 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
     let handoffDraft = null;
     const completeLabel = completeButton.textContent;
     const intent = $('#chat-intent');
-    const intentLabel = intent.querySelector('span');
+    const intentLabel = intent.querySelector('.chat-intent-label');
     const defaultIntent = intentLabel.textContent;
     intent.prepend(pickaxe('busy'));
     const turnDiff = $('#chat-turn-diff');

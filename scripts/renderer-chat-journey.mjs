@@ -935,6 +935,14 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
     }
     await activeDelegates(1, ['Interrupted assignment']);
     await openDelegatePreview('Interrupted assignment', 'running');
+    const previewIntent = `document.querySelector('#subagent-preview:popover-open .chat-intent:not([hidden])')`;
+    assert.deepEqual(await contents.executeJavaScript(`(() => {
+        const intent = ${previewIntent};
+        return {
+            label: intent.lastElementChild.textContent,
+            busyIconVisible: intent.querySelector('.pickaxe[data-motion="busy"] .pickaxe-tool')?.checkVisibility() ?? false
+        };
+    })()`), { label: 'Analyzing', busyIconVisible: true }, 'The subagent intent shows the busy pickaxe beside its label');
     const dispatchSummary = `Array.from(document.querySelectorAll('#subagent-preview .chat-tool > summary'))
         .find(summary => summary.querySelector('.chat-tool-title')?.textContent === 'Dispatch details'
             && summary.nextElementSibling?.textContent === ${JSON.stringify(longDispatch)})`;
