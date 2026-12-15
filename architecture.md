@@ -480,6 +480,14 @@ validation and locking. The delivery lock is
 debugging. If repairing an artifact manually with Workbench closed, preserve its
 format marker, version, item identities, and revision.
 
+### Ticket implementation
+
+[Workbench's implementation prompts](src/workflows.mjs) own ticket scheduling
+and worktree policy for branch-backed workflows. Whole-spec runs reassess
+unblocked tickets as changes land and use separate worktrees for safe concurrent
+work. Single-ticket and sequential work use the workflow checkout. This is
+guidance sent to the implementing agent, not a Workbench scheduler.
+
 ### Workflow completion
 
 Final acceptance with a linked tracker holds that same per-work lock while the
