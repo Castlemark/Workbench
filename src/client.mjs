@@ -440,11 +440,14 @@ function finishFor(work, step, workflow) {
             || (workflow.id === 'wayfinder' && step.id === 'chart') || work.project
             ? () => {
                 const latest = liveWork(work);
+                const claimed = new Set(state.items.filter(item => item.id !== work.id && !item.unlinkedTracker)
+                    .map(item => item.project?.folder).filter(Boolean));
                 return {
                     saved: latest?.trackerFolder,
                     suggested: latest?.project?.folder,
                     allowUnlinkedSelection: !['shape', 'design'].includes(step.id),
-                    folders: state.projectWorkflows.filter(project => project.folder).map(project => project.folder)
+                    claimed,
+                    folders: state.projectWorkflows.map(project => project.folder).filter(folder => folder && !claimed.has(folder))
                 };
             } : undefined,
         complete: ({ notes, evidence, trackerFolder, requireDeliveryAcknowledgment, humanInput }) => update('complete', {

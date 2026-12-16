@@ -665,6 +665,8 @@ enables chat interaction.
 Step prompts tell the agent to commit approved, in-scope changes locally on the
 workflow branch under the chat's permission mode. They do not authorize pushes,
 publishing, or PR creation; delivery is a separate action.
+**Write the spec** shows the full proposal in chat for review. After approval,
+the final reply notes what changed and links to the saved spec without repeating it.
 
 The skills must be available to the Copilot CLI (for example through the
 `mattpocock-skills` plugin). If a skill is unavailable, the agent is instructed to
@@ -771,9 +773,11 @@ same durable, explicit confirmations as created work. Later tracker edits update
 ticket details but never override an invoked step or a manually chosen path.
 When a step creates a spec or map, the agent proposes its folder in the handoff.
 Workbench shows the **Tracker folder** field when it needs a selection.
+The picker excludes folders already linked to another workflow. To use another
+workflow's tracker as background, reference it in the notes without linking it.
 After **Grill with docs**, it only shows the field if Workbench has discovered
-the proposed folder's spec or map, or has already linked a tracker to the
-workflow. A planned path alone does not require confirmation.
+an available spec or map in the proposed folder, or has found a tracker for
+the current workflow. A planned path alone does not require confirmation.
 If a folder is already selected, use **More** to review or change it.
 Completing the step saves the selected folder on the workflow. Workbench reads
 its spec, map, and numbered tickets from there.

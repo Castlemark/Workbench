@@ -2002,9 +2002,16 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
     await until(`!document.querySelector('#chat-log .chat-start-feedback')
         && document.querySelector('#chat-log').textContent.includes('Shape the idea')`);
     emit('assistant.turn_start', {});
-    projectFixture.projectWorkflows = ['proposed', 'corrected'].map(name => ({
+    projectFixture.projectWorkflows = ['proposed', 'corrected', 'claimed'].map(name => ({
         folder: `.scratch/${name}`, source: `.scratch/${name}/spec.md`, tickets: []
     }));
+    const trackerOwner = queue.find(item => item.id === 'true-1');
+    const originalProject = trackerOwner.project;
+    trackerOwner.project = projectFixture.projectWorkflows[2];
+    const unlinkedTracker = queue.find(item => item.id === 'true-2');
+    const originalUnlinkedProject = unlinkedTracker.project;
+    unlinkedTracker.project = projectFixture.projectWorkflows[1];
+    unlinkedTracker.unlinkedTracker = true;
     await contents.executeJavaScript(`document.querySelector('#refresh').click()`);
     const note = '- Keep **saved files only**.';
     emit('assistant.message', { messageId: 'shape-without-tracker', content: draft('Decisions recorded; write the spec next.') });
@@ -2066,13 +2073,24 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
     assert.equal(await contents.executeJavaScript(`document.querySelector('#chat-finish-tracker').hidden`), true,
         'A proposed path without a spec or map does not show the tracker picker after grilling');
     emit('assistant.turn_start', {});
+    emit('assistant.message', { messageId: 'claimed-tracker', content: draft('Tracker folder: .scratch/claimed\n\nReference only.')
+        .replace('Decisions ready.', 'Decisions ready; see the parent tracker.') });
+    chatFixture.sessionStatus = 'idle';
+    emit('session.idle', {});
+    await until(`!document.querySelector('#chat-finish-complete').disabled
+        && document.querySelector('#chat-log').textContent.includes('Decisions ready; see the parent tracker.')`);
+    assert.equal(await contents.executeJavaScript(`document.querySelector('#chat-finish-tracker').hidden`), true,
+        'A tracker owned by another workflow is not preselected from a handoff');
+    emit('assistant.turn_start', {});
     emit('assistant.message', { messageId: 'legitimate-handoff', content: draft(`Tracker folder: .scratch/proposed\n\n${note}`) });
     chatFixture.sessionStatus = 'idle';
     emit('session.idle', {});
     await until(`!document.querySelector('#chat-finish-complete').disabled
         && document.querySelector('#chat-log').textContent.includes('Decisions ready.')`);
     const tracker = `document.querySelector('#chat-finish-tracker:not([hidden]) select')`;
-    await until(`${tracker}?.options.length === 3 && ${tracker}.value === '.scratch/proposed'`);
+    await until(`${tracker}?.value === '.scratch/proposed'`);
+    assert.deepEqual(await contents.executeJavaScript(`Array.from(${tracker}.options, option => option.value)`),
+        ['', '.scratch/proposed', '.scratch/corrected'], 'Only available trackers appear in the picker');
     assert.ok(await contents.executeJavaScript(`${tracker}.closest('#chat-finish-details[inert]') !== null`),
         'The valid preselection is hidden under More');
     await contents.executeJavaScript(`document.querySelector('#chat-finish-more').click()`);
@@ -2089,6 +2107,9 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
         && document.querySelector('#chat-restore').checkVisibility()`);
     assert.equal(queue.find(item => item.id === skillRequest.workId).trackerFolder, '.scratch/corrected');
     projectFixture.projectWorkflows = [];
+    trackerOwner.project = originalProject;
+    unlinkedTracker.project = originalUnlinkedProject;
+    delete unlinkedTracker.unlinkedTracker;
     await contents.executeJavaScript(`document.querySelector('#chat-close').click()`);
     assert.deepEqual(await contents.executeJavaScript(`(() => {
         const detail = ${disclosure};

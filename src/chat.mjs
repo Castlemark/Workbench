@@ -455,7 +455,7 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
         if (JSON.stringify(choices) !== JSON.stringify(Array.from(trackerSelect.options, option => option.value))) {
             trackerSelect.replaceChildren(...choices.map(folder => new Option(folder || 'Choose a tracker folder', folder)));
         }
-        const selected = trackerChoice ?? proposed ?? tracker.suggested ?? '';
+        const selected = trackerChoice ?? (tracker.claimed.has(proposed) ? tracker.suggested : proposed ?? tracker.suggested) ?? '';
         trackerSelect.value = choices.includes(selected) ? selected : '';
         const details = $('#chat-finish-details');
         const underMore = details.contains(trackerRow);
@@ -470,9 +470,11 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
                 (trackerSelect.value && details.inert ? $('#chat-finish-more') : trackerSelect).focus({ preventScroll: true });
             }
         }
-        trackerHint.textContent = proposed && !choices.includes(proposed)
-            ? `Workbench hasn’t found ${proposed}. Choose a discovered folder or refresh the dashboard.`
-            : 'Saved when you complete the step.';
+        trackerHint.textContent = tracker.claimed.has(proposed)
+            ? `${proposed} is already linked to another workflow. Choose a different folder or leave the selection blank.`
+            : proposed && !choices.includes(proposed)
+                ? `Workbench hasn’t found ${proposed}. Choose a discovered folder or refresh the dashboard.`
+                : 'Saved when you complete the step.';
     }
 
     function resetFinish() {

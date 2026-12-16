@@ -65,6 +65,6 @@ export function dashboardItems(items, projects) {
             }
             return project ? { ...work, project, closed: work.closed || project.closed } : work;
         }),
-        ...Array.from(unlinked.values(), ({ work, project }) => ({ ...work, project }))
+        ...Array.from(unlinked.values(), ({ work, project }) => ({ ...work, project, unlinkedTracker: true }))
     ];
 }

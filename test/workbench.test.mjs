@@ -2476,6 +2476,7 @@ test('discovered work resumes, dispatches, confirms, and persists without duplic
     const board = createWorkbench(file, async message => { messages.push(message); return { messageId: 'message-1', sessionId: 'session-1' }; }, { projectRoot: root });
     let state = await board.getState();
     const id = state.items[0].id;
+    assert.equal(state.items[0].unlinkedTracker, true);
     assert.equal(state.items[0].workflow, 'optimization');
     assert.equal(state.items[0].currentStepId, 'tickets');
     await writeFile(path.join(folder, 'issues', '01-first.md'), '# First\nStatus: ready-for-agent\n');
@@ -2495,6 +2496,7 @@ test('discovered work resumes, dispatches, confirms, and persists without duplic
     await assert.rejects(board.choosePath({ ...operation(state), nextStepId: 'review' }), { code: 'INVALID_STEP' });
     assert.equal(JSON.parse(await readFile(file, 'utf8')).items.length, 0);
     state = await board.choosePath({ ...operation(state), nextStepId: 'implement-spec' });
+    assert.equal(state.items[0].unlinkedTracker, undefined);
     assert.equal(state.items[0].currentStepId, 'implement-spec');
     assert.deepEqual(state.items[0].history, []);
     assert.deepEqual(state.items[0].inferredHistory.at(-1), { stepId: 'tickets', nextStepId: 'implement-spec' });
@@ -3817,7 +3819,7 @@ test('Wayfinder decision prompts present submitted proposals for user confirmati
     }
 });
 
-test('shaping and spec prompts make the material for agreement visible', () => {
+test('shaping and spec prompts make the material visible without repeating the full spec', () => {
     for (const [workflowId, stepId] of [['feature', 'shape'], ['architecture', 'design'],
         ['feature', 'spec'], ['optimization', 'spec'], ['simplification', 'spec'], ['architecture', 'spec']]) {
         const workflow = workflows.find(candidate => candidate.id === workflowId);
@@ -3825,7 +3827,9 @@ test('shaping and spec prompts make the material for agreement visible', () => {
         const prompt = skillPrompt(work, workflow.steps.find(step => step.id === stepId), 'state.json');
         if (stepId === 'spec') {
             assert.match(prompt, /Before asking the user to agree, post the complete proposed spec in the visible chat/);
-            assert.match(prompt, /At the end, post the final spec in the visible response/);
+            assert.doesNotMatch(prompt, /At the end, post the final spec in the visible response/);
+            assert.match(prompt, /After approval, do not reprint the spec/);
+            assert.match(prompt, /summarize changes made since the proposal.*link to the saved spec/);
             assert.match(prompt, /Clearly distinguish a proposal from an approved spec/);
         } else {
             assert.match(prompt, /Before asking the user to agree, present the proposed scope and domain decisions in the visible chat/);
