@@ -31,6 +31,11 @@ composer. Let users open a preview without leaving chat.
 Let users press Up and Down in the chat composer to browse previously sent
 messages and bring one back into the composer to edit or resend.
 
+## Add quick messages to the chat composer
+
+Offer shortcuts for commonly used messages. Selecting one inserts it into
+the composer for editing or sending without submitting it automatically.
+
 ## Queue messages instead of steering an active turn
 
 Offer a Wait to send option while the agent is working. Hold the message
@@ -69,6 +74,11 @@ agent work finishes or needs attention, even when Workbench is not in focus.
 
 Add a guided workflow for reproducing a reported bug, diagnosing its cause,
 and verifying the fix with a regression test where practical.
+
+## Suggest a branch name when starting a workflow
+
+When a workflow asks for a branch name, suggest a valid name based on the
+work item title. Let users edit it before confirming.
 
 ## Offer an optional retrospective before workflow completion
 

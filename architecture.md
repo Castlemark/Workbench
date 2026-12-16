@@ -1029,9 +1029,11 @@ reader's anchor separately.
   In a crowded chat, attached panels scroll internally before taking the
   transcript's remaining space, including during their reveal animations.
   Analyzing floats above the transcript without a background, including when
-  it shares the transparent delegated-task summary. The expanded task list
-  keeps its own background; trailing scroll
-  space keeps the latest message reachable when the delegated list is open.
+  it shares the transparent delegated-task summary. The task list opens at its
+  final height and uses the same opacity and slide reveal as transcript
+  disclosures. It keeps its own background. Trailing scroll space updates once
+  per toggle without inheriting through the transcript, keeping the latest
+  message reachable when the list is open.
   The transcript has no fade.
   Ticket links preview their source document. The status can preview a matching
   subagent using explicit ticket paths from dispatch events in that chat,

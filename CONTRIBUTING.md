@@ -89,10 +89,12 @@ regressions. Replay them with
 `npm run test:renderer -- chat-transitions chat-summary-layout`.
 The transition fixture reports frame gaps and
 style/layout work separately for file-edit summary bursts, question
-open/close, and keyboard toggling of grouped tool summaries, in both full
-and reduced motion. It checks that a tool burst doesn't restyle most of the
-transcript, that summary toggles don't repeatedly lay it out, and that adding
-output to an open group doesn't replay its reveal. Frame gaps are diagnostic,
+open/close, and keyboard toggling of grouped tool summaries and running
+delegated tasks, in both full and reduced motion. It checks that a tool burst
+doesn't restyle most of the transcript, that delegated tasks resize the
+activity overlay only once per toggle, that summary toggles don't repeatedly
+lay out the transcript, and that adding output to an open group doesn't replay
+its reveal. Frame gaps are diagnostic,
 not pass/fail thresholds. The summary layout journey checks mixed-summary
 badge and preview geometry in narrow desktop and side-tab views.
 Set `WORKBENCH_CHAT_STREAM_PROBE=1` and run `npm run test:renderer -- chat` to

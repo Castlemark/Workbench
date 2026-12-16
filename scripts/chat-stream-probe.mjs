@@ -151,6 +151,54 @@ export async function profileChatTransitions(contents, { emit, until }) {
         }
     }
 
+    async function checkDelegatedTasks() {
+        const delegated = `document.querySelector('#chat-subagents')`;
+        for (let index = 0; index < 3; index++) {
+            const toolCallId = `transition-delegate-${index}`;
+            emit('tool.execution_start', { toolCallId, toolName: 'task', summary: `Fixture delegate ${index}` });
+            emit('subagent.started', { toolCallId, name: 'runtime-profile', displayName: 'Runtime profile' });
+            emit('tool.execution_complete', { toolCallId, success: true });
+        }
+        await until(`!${delegated}.hidden && ${delegated}.querySelectorAll('.chat-subagent').length === 3`);
+        const historyElements = await js(`${log}.querySelectorAll('*').length`);
+        for (const motion of ['no-preference', 'reduce']) {
+            await cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: motion }] });
+            await js(`${delegated}.firstElementChild.focus({ preventScroll: true }); ${log}.scrollTop = ${log}.scrollHeight`);
+            for (const opening of [true, false]) {
+                await js(`(() => {
+                    const activity = document.querySelector('#chat-activity');
+                    const heights = new Set([activity.offsetHeight]);
+                    const observer = new ResizeObserver(([entry]) => heights.add(Math.round(entry.borderBoxSize[0].blockSize)));
+                    observer.observe(activity, { box: 'border-box' });
+                    window.delegatedResizeProbe = { observer, heights };
+                })()`);
+                const label = `${motion} delegated tasks ${opening ? 'open' : 'close'}`;
+                let fullLayouts = 0;
+                let broadRestyles = 0;
+                await traceChat(contents, () => measure(label, () => {
+                    contents.sendInputEvent({ type: 'keyDown', keyCode: 'Space' });
+                    contents.sendInputEvent({ type: 'keyUp', keyCode: 'Space' });
+                }, `${delegated}.open === ${opening}`), event => {
+                    if (isFullLayout(event)) fullLayouts++;
+                    if (event.ph === 'X' && event.name === 'UpdateLayoutTree'
+                        && event.args.elementCount >= historyElements / 2) broadRestyles++;
+                });
+                const heights = await js(`(() => {
+                    const { observer, heights } = window.delegatedResizeProbe;
+                    observer.disconnect();
+                    delete window.delegatedResizeProbe;
+                    return [...heights];
+                })()`);
+                console.log('Delegated tasks rendering:', JSON.stringify({ label, fullLayouts, broadRestyles, heights }));
+                assert.equal(heights.length, 2, 'The activity overlay resizes once, not on every frame of the reveal');
+                assert.ok(broadRestyles <= 2, 'Toggling delegated tasks must not repeatedly restyle the transcript');
+                assert.ok(await js(`document.activeElement === ${delegated}.firstElementChild
+                    && Math.abs(${log}.scrollHeight - ${log}.clientHeight - ${log}.scrollTop) <= 1`),
+                'Toggling delegated tasks keeps keyboard focus and the pinned transcript at the bottom');
+            }
+        }
+    }
+
     const tool = `${log}.querySelector('.chat-summary-stack > details.chat-group')`;
     for (const motion of ['no-preference', 'reduce']) {
         await cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: motion }] });
@@ -242,6 +290,7 @@ export async function profileChatTransitions(contents, { emit, until }) {
         'The open command still exposes its newly grouped output');
     assert.equal(reveals, 0, 'Adding output to an open disclosure does not replay its reveal');
     assert.ok(liveLayouts <= 8, `Live grouping exceeded the layout budget: ${liveLayouts} full passes`);
+    await checkDelegatedTasks();
 }
 
 export function prepareChatScroll(contents) {
