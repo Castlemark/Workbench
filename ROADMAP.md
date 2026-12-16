@@ -83,6 +83,12 @@ Let users browse, manage, and delete older sessions from a side panel.
 Use native OS notifications and an app icon status indicator to show when
 agent work finishes or needs attention, even when Workbench is not in focus.
 
+## Add overnight mode
+
+Let users edit per-project instructions describing how the agent should work
+while they sleep. When overnight mode is active, make those instructions
+available to the agent and enable Autopilot mode.
+
 ## Add a bugfixing workflow
 
 Add a guided workflow for reproducing a reported bug, diagnosing its cause,
@@ -97,6 +103,14 @@ work item title. Let users edit it before confirming.
 
 Let users run the retro skill as a final step before completing a workflow.
 Users can skip the retrospective and complete the workflow as usual.
+
+## Offer to commit unrelated changes before workflow delivery
+
+When unrelated changes would block workflow completion, ask whether the user
+wants to commit them and proceed with the selected merge or pull request,
+instead of immediately failing. Let the user review the changes and explicitly
+confirm the commit; preserve them and stop delivery if they decline or the
+commit fails.
 
 ## Custom workflows
 
