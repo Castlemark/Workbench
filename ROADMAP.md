@@ -36,10 +36,12 @@ messages and bring one back into the composer to edit or resend.
 Offer shortcuts for commonly used messages. Selecting one inserts it into
 the composer for editing or sending without submitting it automatically.
 
-## Queue messages instead of steering an active turn
+## Manage queued chat messages during an active turn
 
-Offer a Wait to send option while the agent is working. Hold the message
-until the current turn ends instead of sending it as a steering message.
+While the agent is working, let users edit, remove, or send a queued message
+immediately to steer the active turn, like in VS Code. If the user does
+nothing, keep the current behavior: wait until the active turn ends before
+sending the message.
 
 ## Render Markdown in the chat composer
 
