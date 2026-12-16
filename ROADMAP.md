@@ -1,5 +1,16 @@
 # Workbench roadmap
 
+## Select Copilot Fusion effort
+
+Let users choose among the Copilot Fusion Standard, High, and Max routing
+tiers offered to their account. Workbench currently selects the first
+available tier and disables the effort picker for Fusion.
+
+Treat Fusion tiers separately from individual models' reasoning effort.
+Preserve the selection when starting, switching, and resuming sessions,
+and verify unavailable tiers and existing model settings in both desktop
+and side-tab runtimes.
+
 ## Virtualize long chat transcripts
 
 Keep only the visible rows and a buffer above and below them mounted. Unmount
