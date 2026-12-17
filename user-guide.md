@@ -936,6 +936,9 @@ path. The parallel path starts a separate Workbench agent session for each
 independent, ready, unclaimed ticket. You can discuss grilling, prototype, and
 ready-for-human decisions with the agent in the decision chat; for a parallel
 batch, open each ticket's agent chat. Agents must not invent your preferences.
+To revise a proposal before confirming, ask the same decision chat to resubmit
+the complete proposal. The latest successful submission replaces the earlier
+one for that ticket, including any proposed changes to other tickets or fog.
 Review all proposed results before confirming; Complete step approves each proposal, even
 without a separate chat answer. After a confirmed
 run, Workbench returns to the chart so you can repeat either path or switch.

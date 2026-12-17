@@ -17,12 +17,12 @@ export function recordDecisionResult(state, sessionId, input) {
         requireValue(source, 'A ticketSource is required for a parallel decision result.', 'INVALID_INPUT');
         requireValue(work.wayfinderParallelClaims.some(claim => claim.source === source && claim.sessionId === sessionId),
             'The result ticket is not claimed by this parallel session.', 'INVALID_TICKET');
-        requireValue(!work.wayfinderParallelResults[source], 'A decision result is already awaiting user confirmation for this ticket.', 'INVALID_STEP');
         work.wayfinderParallelResults[source] = input;
         return { status: 'awaiting-user-confirmation', ticketSource: source };
     }
     const work = matches[0];
-    requireValue(!work.wayfinderResult, 'A decision result is already awaiting user confirmation.', 'INVALID_STEP');
+    requireValue(input.ticketSource === undefined || input.ticketSource === work.wayfinderClaim.source,
+        'The result ticket is not claimed by this session.', 'INVALID_TICKET');
     work.wayfinderResult = input;
     return { status: 'awaiting-user-confirmation', ticketSource: work.wayfinderClaim.source };
 }

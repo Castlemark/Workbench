@@ -390,7 +390,7 @@ test('Wayfinder dispatches independent SDK sessions without upfront human answer
         { ticketSource: source2, answer: 'Wrong session.' }, { sessionId: first.sessionId }), { code: 'INVALID_TICKET' });
     await Promise.all([
         first.config.tools.find(tool => tool.name === 'workbench_wayfinder_result').handler(
-            { ticketSource: source1, answer: 'Option A.' }, { sessionId: first.sessionId }),
+            { ticketSource: source1, answer: 'Initial proposal.' }, { sessionId: first.sessionId }),
         second.config.tools.find(tool => tool.name === 'workbench_wayfinder_result').handler(
             { ticketSource: source2, answer: 'Option B.' }, { sessionId: second.sessionId })
     ]);
@@ -401,6 +401,12 @@ test('Wayfinder dispatches independent SDK sessions without upfront human answer
         if (state.items.find(item => item.id === workId).wayfinderParallelClaims.every(claim => claim.status === 'completed')) break;
         await new Promise(resolve => setTimeout(resolve, 10));
     }
+    const revise = first.config.tools.find(tool => tool.name === 'workbench_wayfinder_result');
+    await assert.rejects(revise.handler({ ticketSource: source2, answer: 'Wrong ticket.' },
+        { sessionId: first.sessionId }), { code: 'INVALID_TICKET' });
+    await revise.handler({ ticketSource: source1, answer: 'Option A.' }, { sessionId: first.sessionId });
+    await assert.rejects(board.completeStep({ ...input('parallel'), confirmed: true }), { code: 'STALE_STATE' });
+    state = await board.getState();
     state = await board.completeStep({ ...input('parallel'), confirmed: true, notes: 'Confirmed.' });
     assert.match(await readFile(path.join(folder, 'issues', '01-first.md'), 'utf8'), /Status: resolved/);
     assert.doesNotMatch(await readFile(path.join(folder, 'issues', '01-first.md'), 'utf8'), /User input:/);
@@ -418,12 +424,19 @@ test('Wayfinder dispatches independent SDK sessions without upfront human answer
     state = await board.startStep(input('one'));
     const singleClaim = state.items.find(item => item.id === workId).wayfinderClaim;
     const singleSession = client.sessions.get(singleClaim.sessionId);
-    await singleSession.config.tools.find(tool => tool.name === 'workbench_wayfinder_result').handler(
-        { ticketSource: singleClaim.source, answer: 'Use option C.' }, { sessionId: singleSession.sessionId });
+    const propose = singleSession.config.tools.find(tool => tool.name === 'workbench_wayfinder_result');
+    const invocation = { sessionId: singleSession.sessionId };
+    await propose.handler({ ticketSource: singleClaim.source, answer: 'Original answer.', resolvedFog: ['Old fog'] }, invocation);
+    await assert.rejects(propose.handler({ ticketSource: source1, answer: 'Wrong ticket.' }, invocation), { code: 'INVALID_TICKET' });
+    await propose.handler({ ticketSource: singleClaim.source, answer: 'Use option C.' }, invocation);
     state = await board.getState();
+    assert.deepEqual(state.items.find(item => item.id === workId).wayfinderResult,
+        { ticketSource: singleClaim.source, answer: 'Use option C.' });
+    assert.match(await readFile(path.join(folder, 'issues', '03-third.md'), 'utf8'), /Status: claimed/);
     state = await board.completeStep({ ...input('one'), confirmed: true,
         humanInput: 'I reviewed and agree.', notes: 'Confirmed.' });
-    assert.match(await readFile(path.join(folder, 'issues', '03-third.md'), 'utf8'), /Status: resolved/);
+    assert.match(await readFile(path.join(folder, 'issues', '03-third.md'), 'utf8'), /Status: resolved[\s\S]*Use option C\./);
+    await assert.rejects(propose.handler({ answer: 'Too late.' }, invocation), { code: 'INVALID_STEP' });
     state = await board.choosePath({ ...input('one'), nextStepId: 'chart' });
     state = await board.startStep(input('chart'));
     state = await board.completeStep({ ...input('chart'), confirmed: true, notes: 'Switch back to parallel.' });

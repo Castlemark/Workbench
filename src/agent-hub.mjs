@@ -554,7 +554,7 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
             clientName: 'workbench', reasoningSummary, includeSubAgentStreamingEvents: true,
             tools: [...(agentBrowser?.tools ?? []), languageTool, ...(submitWayfinderResult ? [{
                 name: 'workbench_wayfinder_result',
-                description: 'Submit a proposed result for a Wayfinder decision claimed by this session. For parallel runs, include the exact ticketSource. This does not resolve it; the user must confirm. Never edit tracker files directly.',
+                description: 'Submit a proposed result for a Wayfinder decision claimed by this session. For parallel runs, include the exact ticketSource. To revise before user confirmation, resubmit the complete proposal for the same ticket; it replaces the previous proposal. This does not resolve it; the user must confirm. Never edit tracker files directly.',
                 parameters: {
                     type: 'object', additionalProperties: false, required: ['answer'],
                     properties: {
