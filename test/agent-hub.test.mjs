@@ -87,6 +87,7 @@ function fakeClient() {
         },
         async createSession(config) {
             const calls = [];
+            let permissionMode = config.permissionMode;
             const session = {
                 config, calls, sessionId: config.sessionId,
                 emit: (type, data, extra = {}) => config.onEvent({ id: `${type}-${calls.length}`, type, timestamp: new Date().toISOString(), data, ...extra }),
@@ -120,8 +121,10 @@ function fakeClient() {
                     mode: { set: async options => calls.push(['mode', options]), get: async () => 'interactive' },
                     agent: { select: async options => calls.push(['agent', options]), deselect: async () => calls.push(['deselect']), getCurrent: async () => ({ agent: null }) },
                     permissions: {
+                        getMode: async () => ({ mode: permissionMode }),
                         setMode: async options => {
                             calls.push(['permissions', options]);
+                            permissionMode = options.mode;
                             return { success: true, mode: options.mode };
                         },
                         pendingRequests: async () => ({ items: [] }),
@@ -217,8 +220,10 @@ test('SDK chart trigger dispatches only ready research and streams its lifecycle
         interruptWayfinderResearch: (id, reason) => board.interruptWayfinderResearch(id, reason)
     });
     const createSession = client.createSession;
+    let rejectWorkerMode = false;
     client.createSession = async config => {
         const session = await createSession(config);
+        if (rejectWorkerMode) session.permissionModeResult = { success: false, mode: 'manual' };
         session.rpc.skills.list = async () => ({ skills: ['wayfinder', 'research'].map(name => ({
             name, commandName: `mattpocock-skills:${name}`, enabled: true, userInvocable: true
         })) });
@@ -244,6 +249,7 @@ test('SDK chart trigger dispatches only ready research and streams its lifecycle
     const workId = state.createdId;
     state = await board.startStep({ revision: state.revision, workId, stepId: 'chart' });
     const parentId = state.items.find(work => work.id === workId).sessionId;
+    await hub.configure(parentId, { permissionMode: 'allow-all' });
     const events = [];
     const subscription = await hub.subscribe(parentId, event => events.push(event));
     t.after(() => subscription.close?.());
@@ -252,6 +258,8 @@ test('SDK chart trigger dispatches only ready research and streams its lifecycle
     await assert.rejects(trigger.handler({ trackerFolder: '.scratch/route' }, { sessionId: 'foreign' }), { code: 'INVALID_STEP' });
     const chart = JSON.parse(await trigger.handler({ trackerFolder: '.scratch/route' }, { sessionId: parentId }));
     assert.equal(chart.trackerFolder, '.scratch/route');
+    assert.deepEqual(chart.research.map(({ sessionId }) => client.sessions.get(sessionId).config.permissionMode),
+        ['allow-all', 'allow-all']);
     assert.ok(chart.mapIssues.includes('Missing section: Destination.'));
     state = await board.getState();
     let work = state.items.find(work => work.id === workId);
@@ -279,6 +287,15 @@ test('SDK chart trigger dispatches only ready research and streams its lifecycle
     assert.equal(work.project.tickets[3].status, 'interrupted');
     assert.ok(events.some(event => event.type === 'subagent.failed'));
     assert.match(await readFile(path.join(folder, 'map.md'), 'utf8'), /Keep this decision/);
+
+    rejectWorkerMode = true;
+    const retriggered = JSON.parse(await trigger.handler({ trackerFolder: '.scratch/route' }, { sessionId: parentId }));
+    const rejected = retriggered.research.find(research => research.source.endsWith('02-dependent.md'));
+    assert.equal(rejected.status, 'failed');
+    assert.match(rejected.error, /Copilot did not apply the selected permission mode/);
+    assert.ok(!client.sessions.get(rejected.sessionId).calls.some(([call]) => call === 'send' || call === 'command'));
+    work = (await board.getState()).items.find(item => item.id === workId);
+    assert.equal(work.project.tickets[1].status, 'failed');
 });
 
 test('Wayfinder dispatches independent SDK sessions without upfront human answers', async t => {
@@ -3594,10 +3611,12 @@ test('Fusion leads the model list and selects the account-offered routing tier',
     assert.equal(received[0].data.settings.model, 'fusion');
 });
 
-test('automatic Wayfinder research does not change the model for new workflows', async t => {
+test('automatic Wayfinder research inherits permission mode without changing defaults', async t => {
     let saved = {};
     const { hub, client } = await hubFixture(t, {
-        preferences: { load: async () => saved, save: async settings => { saved = settings; } }
+        preferences: { load: async () => saved, save: async (settings, { rememberPermissionMode }) => {
+            saved = { ...settings, permissionMode: rememberPermissionMode ? settings.permissionMode : saved.permissionMode };
+        } }
     });
     client.rpc.models.list = async () => ({
         models: await client.listModels(),
@@ -3606,14 +3625,19 @@ test('automatic Wayfinder research does not change the model for new workflows',
     const { sessionId } = await hub.start({ settings: { model: 'auto' }, prompt: 'Start workflow' });
     await hub.configure(sessionId, { model: 'fusion' });
 
-    const research = await hub.start({
-        settings: {}, prompt: 'Research the ticket',
-        generatedRequest: { kind: 'wayfinder-research', parentSessionId: sessionId, toolCallId: 'research' }
-    });
-    assert.equal(client.sessions.get(research.sessionId).config.model, undefined);
+    for (const permissionMode of ['manual', 'assisted']) {
+        await hub.configure(sessionId, { permissionMode }, { rememberPermissionMode: false });
+        const research = await hub.start({
+            settings: {}, prompt: 'Research the ticket',
+            generatedRequest: { kind: 'wayfinder-research', parentSessionId: sessionId, toolCallId: permissionMode }
+        });
+        assert.equal(client.sessions.get(research.sessionId).config.permissionMode, permissionMode);
+        assert.equal(client.sessions.get(research.sessionId).config.model, undefined);
+    }
 
     const next = await hub.start({ settings: (await hub.catalog()).defaults, prompt: 'Start another workflow' });
     assert.equal(client.sessions.get(next.sessionId).config.model, 'fusion');
+    assert.equal(client.sessions.get(next.sessionId).config.permissionMode, 'manual');
 });
 
 test('Fusion is not offered when its routing tiers are unavailable', async t => {

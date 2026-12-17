@@ -917,6 +917,10 @@ when no research is dispatched. If needed, choose the tracker folder when
 confirming charting. Workbench flags missing, duplicate, or empty required map sections;
 correct them before finishing. A clear route without a map requires explicit
 confirmation that no map or decision tickets are needed.
+New automatic research sessions use the chart's current **Permissions** setting.
+If Copilot cannot apply that setting, Workbench reports the failed dispatch and
+leaves the research unresolved. Changing the setting does not affect research
+sessions that already started.
 If an earlier chart was confirmed without its map linked, open its last chat,
 choose **Restore chat**, select the tracker folder, and confirm the step again.
 

@@ -1044,12 +1044,20 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
     }
 
     async function startTurn({ previousSessionId = null, reuse = false, settings: requested, prompt, skill, attachments, acquireSessionId, generatedRequest, deliveryAttemptId }) {
-        const settings = validateSettings(requested, await loadCatalog());
+        const automaticResearch = generatedRequest?.kind === 'wayfinder-research';
+        let researchSettings;
+        if (automaticResearch) {
+            const parent = live.get(generatedRequest.parentSessionId);
+            requireValue(parent?.session && !parent.summarizing, 'The Wayfinder chart session is unavailable for research dispatch.', 'SESSION_UNAVAILABLE');
+            const { mode: parentMode } = await parent.session.rpc.permissions.getMode();
+            requireValue(permissionModes.includes(parentMode), 'Cannot determine the Wayfinder chart permission mode.', 'SESSION_UNAVAILABLE');
+            researchSettings = { ...requested, permissionMode: parentMode };
+        }
+        const settings = validateSettings(researchSettings ?? requested, await loadCatalog());
         const files = validateAttachments(attachments);
         requireValue(typeof prompt === 'string' && prompt.trim(), 'A prompt is required.');
         requireValue(skill === undefined || (typeof skill === 'string' && /^[\w.:-]{1,120}$/.test(skill)), 'Invalid skill name.');
         const rememberPermissionMode = generatedRequest?.kind !== 'setup' && requested?.permissionMode !== undefined;
-        const automaticResearch = generatedRequest?.kind === 'wayfinder-research';
         requireValue(previousSessionId === null || sessionIdText(previousSessionId), 'Invalid previous session.');
         requireValue(!reuse || previousSessionId, 'There is no previous session to continue.');
         if (!reuse && !automaticResearch) await remember(settings, rememberPermissionMode);
@@ -1058,6 +1066,12 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
             ? generatedRequest?.kind === 'setup' ? await attachWithoutDesktop(previousSessionId) : await attach(previousSessionId, { workflowChat })
             : await createSession(settings, { previousSessionId, acquireSessionId, workflowChat });
         if (automaticResearch) {
+            try {
+                await confirmPermissionMode(entry.session, settings.permissionMode);
+            } catch (error) {
+                await release(entry.sessionId);
+                throw error;
+            }
             entry.researchParent = { parentSessionId: generatedRequest.parentSessionId, toolCallId: generatedRequest.toolCallId };
             const parent = live.get(generatedRequest.parentSessionId);
             if (parent) {
