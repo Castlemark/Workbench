@@ -1,4 +1,5 @@
 import { lstat, open, readFile, realpath } from 'node:fs/promises';
+import { isUtf8 } from 'node:buffer';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { WorkbenchError, requireValue } from './errors.mjs';
@@ -1682,27 +1683,33 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
 
     async function getProjectAttachment(file, { source = false } = {}) {
         requireValue(projectRoot, 'File attachments need a project root.', 'NOT_FOUND');
-        if (source && typeof file === 'string' && /^(?:[a-z]:)?\//i.test(file)) {
-            requireValue(path.isAbsolute(file) && !file.startsWith('//')
-                && (process.platform !== 'win32' || /^[a-z]:\//i.test(file)),
-            'This path is not inside the active project.', 'BLOCKED_LINK');
-            file = path.relative(projectRoot, file).split(path.sep).join('/');
-            requireValue(isProjectFilePath(file), 'This path is not inside the active project or points to a protected location.', 'BLOCKED_LINK');
+        requireValue(typeof file === 'string' && file.length <= 4096, 'Provide a valid file path.');
+        const absolute = source && path.isAbsolute(file);
+        if (source) {
+            const localRoot = process.platform === 'win32' ? /^[a-z]:\//i : /^\/(?!\/)/;
+            requireValue(!absolute || localRoot.test(file), 'Workbench only opens local files.', 'BLOCKED_LINK');
+            const relative = absolute ? file.slice(path.parse(file).root.length) : file;
+            requireValue(isProjectFilePath(relative), 'This path is invalid or points to a protected location.', 'BLOCKED_LINK');
+            if (process.platform === 'win32') {
+                requireValue(!relative.split('/').some(part => /[. ]$|^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(part)),
+                    'Workbench cannot preview a device or an ambiguous Windows path.', 'BLOCKED_LINK');
+            }
+        } else {
+            requireValue(isProjectFilePath(file), 'Provide a project-relative file path.');
+            requireValue((await workingTreeFiles(projectRoot, file)).includes(file), 'Project file not found.', 'NOT_FOUND');
         }
-        requireValue(isProjectFilePath(file) && file.length <= 4096, 'Provide a project-relative file path.');
-        requireValue((await workingTreeFiles(projectRoot, file)).includes(file), 'Project file not found.', 'NOT_FOUND');
+        const missing = source ? 'File not found.' : 'Project file not found.';
         try {
-            const root = await realpath(projectRoot);
-            const requested = path.resolve(root, file);
+            const requested = absolute ? path.normalize(file) : path.resolve(await realpath(projectRoot), file);
             requireValue(path.relative(requested, await realpath(requested)) === '',
                 source ? 'Workbench does not follow symbolic links when opening source files.'
                     : 'Project file links cannot be attached from autocomplete.',
                 source ? 'BLOCKED_LINK' : 'NOT_FOUND');
-            requireValue((await lstat(requested)).isFile(), 'Project file not found.', 'NOT_FOUND');
+            requireValue((await lstat(requested)).isFile(), missing, 'NOT_FOUND');
             const handle = await open(requested, 'r');
             try {
                 const info = await handle.stat();
-                requireValue(info.isFile(), 'Project file not found.', 'NOT_FOUND');
+                requireValue(info.isFile(), missing, 'NOT_FOUND');
                 const name = path.basename(requested);
                 const sizeMessage = `"${name}" is too large (10 MB per file).`;
                 requireValue(info.size <= maxProjectAttachmentBytes, sizeMessage);
@@ -1714,12 +1721,18 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
                     offset += bytesRead;
                 }
                 requireValue(offset <= info.size, offset > maxProjectAttachmentBytes ? sizeMessage : 'The project file changed while reading. Try again.');
-                return { bytes: buffer.subarray(0, offset), mimeType: attachmentImageTypes.get(path.extname(name).toLowerCase()) ?? 'application/octet-stream' };
+                const bytes = buffer.subarray(0, offset);
+                if (source) {
+                    requireValue(isUtf8(bytes) && !bytes.includes(0), 'This file cannot be shown as UTF-8 text.');
+                    return { bytes, mimeType: 'text/plain; charset=utf-8' };
+                }
+                return { bytes, mimeType: attachmentImageTypes.get(path.extname(name).toLowerCase()) ?? 'application/octet-stream' };
             } finally {
                 await handle.close();
             }
         } catch (error) {
-            if (['ENOENT', 'ENOTDIR'].includes(error.code)) throw new WorkbenchError('NOT_FOUND', 'Project file not found.');
+            if (['ENOENT', 'ENOTDIR'].includes(error.code)) throw new WorkbenchError('NOT_FOUND', missing);
+            if (source && ['EACCES', 'EPERM'].includes(error.code)) throw new WorkbenchError('BLOCKED_LINK', 'Workbench does not have permission to read this file.');
             throw error;
         }
     }

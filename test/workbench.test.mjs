@@ -3768,9 +3768,17 @@ test('project file autocomplete lists tracked and unignored files and serves onl
     const absolute = (folder, file) => path.join(folder, file).split(path.sep).join('/');
     assert.equal(await (await attach(absolute(docs, 'notes.txt'), true)).text(), 'working copy');
     assert.equal((await attach(absolute(docs, 'notes.txt'))).status, 400, 'Attachments still accept only relative paths');
-    const blocked = await attach(absolute(outside, 'notes.txt'), true);
-    assert.equal(blocked.status, 403);
-    assert.equal((await blocked.json()).code, 'BLOCKED_LINK');
+    const external = absolute(outside, 'notes.txt');
+    assert.equal(await (await attach(external, true)).text(), 'not in project');
+    assert.equal((await attach(external)).status, 400);
+    assert.equal(await (await attach('ignored.txt', true)).text(), 'not indexed');
+    assert.equal((await attach(absolute(project, 'large.txt'), true)).status, 400);
+    assert.equal((await attach(absolute(project, 'new image.png'), true)).status, 400);
+    for (const file of ['//host/share/file.md', absolute(project, '.git/config'), `${external}/../notes.txt`]) {
+        const blocked = await attach(file, true);
+        assert.equal(blocked.status, 403);
+        assert.equal((await blocked.json()).code, 'BLOCKED_LINK');
+    }
     const image = await attach('new image.png');
     assert.equal(image.headers.get('content-type'), 'image/png');
     assert.deepEqual(Buffer.from(await image.arrayBuffer()), photo);

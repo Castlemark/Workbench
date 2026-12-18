@@ -569,7 +569,11 @@ before requesting document content.
 The [document loader](src/document-content.mjs) shares in-flight reads between
 previews and the viewer; each surface renders its own DOM and a later
 activation reads fresh content. The authenticated server still decides which
-tracker documents and project files can be read. The
+tracker documents and local files can be read. Source previews and full views
+accept regular local UTF-8 files up to 10 MB without requiring Git membership.
+Relative paths start in the project; absolute paths may refer to other local
+folders. Attachment autocomplete and attachment reads still require project
+working-tree membership. The
 [navigation module](src/navigation.mjs) commits a viewer history entry only
 after a current activation succeeds. Modified or middle activations of
 internal links retain normal browser behavior; external HTTP(S) activations

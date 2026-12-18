@@ -428,8 +428,11 @@ after the step starts. Hover over or focus a file-and-line link in an agent
 reply to preview the cited line or range and its surroundings. Open the link
 to read the full project file with the citation highlighted. Plain file links
 and Markdown heading links also work, including links between viewed Markdown
-documents. Absolute paths and file URLs can open
-only files inside the active project. Web links open in your default browser.
+documents. Absolute paths and local file URLs can preview and open UTF-8 text
+files up to 10 MB anywhere on this computer, including Copilot session reports.
+Hovering or focusing a link can display private text without a prompt.
+Network paths, symbolic links and Git metadata are blocked. Attachment
+autocomplete remains limited to the project. Web links open in your default browser.
 For an unsupported format, including links in work notes and direct viewer
 URLs, Workbench explains the link type and previews the issue title and body.
 In a short window, the details scroll while the actions stay visible.

@@ -1,13 +1,13 @@
 const formats = {
-    'file-url': ['File URL', 'file://host/example.txt', 'Workbench can open file URLs only for files on this computer inside the active project.'],
-    absolute: ['Absolute file path', '/outside-project/example.txt', 'Workbench can open absolute paths only when they point to files inside the active project.'],
+    'file-url': ['File URL', 'file://host/example.txt', 'Workbench needs a valid file URL for a local file.'],
+    absolute: ['Absolute file path', '/example.txt', 'Workbench needs a valid absolute path to a local file.'],
     scheme: ['Custom URL scheme', 'example-scheme:resource', 'Workbench does not launch other apps from custom URL schemes.'],
     fragment: ['File link with a fragment', 'src/example.js#section', 'Workbench recognizes line citations and Markdown headings, but could not read this fragment.'],
-    path: ['Local path', '../outside-project/example.txt', 'Workbench needs a valid path to a file inside the active project.']
+    path: ['Local path', '../outside-project/example.txt', 'Workbench needs a valid local file path.']
 };
 const blockedMessages = {
-    'remote-file': 'This link points to a file on another computer. Workbench only opens local files inside the active project.',
-    'outside-project': 'This link uses a parent-directory path. Workbench only opens files inside the active project.',
+    'remote-file': 'This link points to a file on another computer. Workbench only opens local files.',
+    'outside-project': 'This link uses a parent-directory path. Use an absolute local path instead.',
     'git-metadata': 'This link points to Git metadata. Workbench does not open files inside .git.'
 };
 
@@ -26,7 +26,7 @@ export function describeLinkOutcome({ status, reason, title, message, notice, la
     }
     if (status === 'blocked') return {
         title: 'Link blocked', message: message ?? (Object.hasOwn(blockedMessages, reason)
-            ? blockedMessages[reason] : 'Workbench only opens local files inside the active project.')
+            ? blockedMessages[reason] : 'Workbench cannot open this file.')
     };
     return {
         title: status === 'missing' ? 'File not found' : status === 'browser' ? 'Cannot open browser' : 'Cannot open document',
