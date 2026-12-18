@@ -477,6 +477,18 @@ test('Markdown viewer links preserve canonical routes and document-relative head
     assert.deepEqual(hrefs('[Canonical](/ticket.html#file=README.md&heading=setup)', undefined, { sourceLinks: true }), [
         ['/ticket.html', { file: 'README.md', heading: 'setup' }]
     ]);
+    assert.deepEqual(hrefs(String.raw`[Report](C:\Users\demo\.copilot\files\report.md) [Notes](<D:\My Files\.notes\a.md>) [Web](https://example.org/a\.md)`,
+        undefined, { sourceLinks: true }), [
+        ['/ticket.html', { file: 'C:/Users/demo/.copilot/files/report.md' }],
+        ['/ticket.html', { file: 'D:/My Files/.notes/a.md' }],
+        ['/a.md', {}]
+    ]);
+    assert.deepEqual(hrefs(String.raw`[Root](C:\.config\app.md) [Hidden](<D:\.env>) [Escaped](C:/docs/report\.md)`,
+        undefined, { sourceLinks: true }), [
+        ['/ticket.html', { file: 'C:/.config/app.md' }],
+        ['/ticket.html', { file: 'D:/.env' }],
+        ['/ticket.html', { file: 'C:/docs/report.md' }]
+    ]);
 });
 
 test('direct viewer routes and source citations share one validation contract', () => {

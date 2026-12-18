@@ -17,6 +17,20 @@ markdown.renderer.rules.fence = (tokens, index, options, environment, renderer) 
 function configure(markdown, { localLinks = false } = {}) {
     markdown.linkify.set({ fuzzyLink: true });
     if (localLinks) {
+        const { parseLinkDestination } = markdown.helpers;
+        markdown.helpers = {
+            ...markdown.helpers,
+            parseLinkDestination(text, start, end) {
+                const result = parseLinkDestination(text, start, end);
+                if (!result.ok) return result;
+                const raw = text[start] === '<' ? text.slice(start + 1, result.pos - 1) : text.slice(start, result.pos);
+                if (/^[a-z]:\\/i.test(raw)) {
+                    // Markdown unescapes `\.` before the local resolver can see the directory separator.
+                    result.str = markdown.utils.unescapeAll(raw.replace(/(?<!\\)\\\./g, '/.'));
+                }
+                return result;
+            }
+        };
         const validateLink = markdown.validateLink.bind(markdown);
         markdown.validateLink = href => /^file:/i.test(href) || validateLink(href);
         const renderImage = markdown.renderer.rules.image;
