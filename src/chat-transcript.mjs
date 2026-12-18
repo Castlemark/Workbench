@@ -75,8 +75,8 @@ const lookupLabels = new Map([
 
 const subagentStateLabels = { running: 'Running', done: 'Done', failed: 'Failed', cancelled: 'Cancelled' };
 
-function transcriptState(log, resumePrompt) {
-    return { log, replies: new Map(), reasoning: new Map(), stepTitle: null, tools: new Map(), resumePrompt };
+function transcriptState(log) {
+    return { log, replies: new Map(), reasoning: new Map(), stepTitle: null, tools: new Map() };
 }
 
 function updateSubagentTime(agent) {
@@ -766,8 +766,8 @@ export function createTranscriptRenderer({ log, summaryIcon, delegation, loadMed
         return row;
     }
 
-    function createTranscript(target, { resumePrompt, surface = 'preview' } = {}) {
-        const transcript = transcriptState(target, resumePrompt);
+    function createTranscript(target, { surface = 'preview' } = {}) {
+        const transcript = transcriptState(target);
         transcriptOwners.set(target, target);
         const agents = surface === 'preview' ? undefined : { byCallId: new Map(), byId: new Map() };
         const requests = agents && createRequestPresentation(transcript);
@@ -1194,7 +1194,7 @@ export function createTranscriptRenderer({ log, summaryIcon, delegation, loadMed
 
     function userMessage(event, transcript) {
         const { data, timestamp } = event;
-        const { resumed, summary, stepTitle, skill, prompt, text } = interpretUserMessage(data, transcript.resumePrompt);
+        const { resumed, summary, stepTitle, skill, prompt, text } = interpretUserMessage(data);
         if (resumed) {
             appendResumed(data.content, timestamp, transcript.log);
             return;

@@ -3691,7 +3691,7 @@ test('attachment-only prompts remain distinct from identical typed text after re
         assert.equal(data.request?.kind, prompt ? undefined : 'attachments');
     }
     const legacy = normalizeEvent({ type: 'user.message', data: { content: placeholder, attachments } });
-    assert.equal(legacy.data.request.kind, 'attachments');
+    assert.equal(legacy.data.request, undefined);
 });
 
 test('start creates a configured session, sends attachments, and replacing it deletes the previous one', async t => {

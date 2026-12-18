@@ -309,7 +309,8 @@ if (['wayfinder-parallel', 'wayfinder-single', 'wayfinder-routing'].includes(jou
 const event = (type, data) => ({ type, data, timestamp: new Date().toISOString() });
 const rows = [
     event('user.message', { content: 'A plain message.' }),
-    event('user.message', { content: 'The user clicked "Shape the idea" in Workbench, which invoked the "grilling" skill.' })
+    event('user.message', { content: 'The user clicked "Shape the idea" in Workbench, which invoked the "grilling" skill.',
+        request: { kind: 'step', title: 'Shape the idea', skill: 'grilling' } })
 ].concat(['one', 'two'].flatMap(toolCallId => [
     event('tool.execution_start', { toolCallId, toolName: 'view', title: 'Read path', summary: `${toolCallId}.md` }),
     event('tool.execution_complete', { toolCallId, success: true, result: 'Read completed' })
@@ -517,7 +518,8 @@ const hub = {
             return { messageId: `freestyle-${conversation.turns.length}` };
         }
         sent.push({ id, ...input });
-        const message = event('user.message', { content: input.prompt, clientTurnId: input.clientTurnId });
+        const message = event('user.message', { content: input.prompt, clientTurnId: input.clientTurnId,
+            ...(input.resume ? { request: { kind: 'resume' } } : {}) });
         const resumed = event('assistant.turn_start', { resumed: true });
         rows.push(message, resumed);
         chatFixture.sessionStatus = 'busy';

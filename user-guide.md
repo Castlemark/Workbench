@@ -478,6 +478,8 @@ the draft. The chat supports:
   Recall uses the current conversation's loaded messages, even after
   reopening, and skips consecutive duplicates. Only text is recalled,
   not attachments. When suggestions are open, arrows navigate those instead.
+  Older conversations may show and recall full workflow prompts if they
+  were saved without a marker identifying them as generated.
 - **Immediate message feedback**: messages and their attachments appear as soon
   as you send them, then the confirmed transcript replaces the pending copy.
   If delivery fails or can't be confirmed, the draft stays in the composer.

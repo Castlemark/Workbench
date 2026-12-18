@@ -1,25 +1,20 @@
-const noteMarker = '\n\nMessage from the user for this step:\n\n';
-
 export function isDelegated(event) {
     return Boolean(event.agentId || event.data?.parentToolCallId);
 }
 
-export function interpretUserMessage({ content, request, attachments }, resumePrompt) {
-    if (request?.kind === 'wayfinder-research') return { text: '' };
-    if (resumePrompt !== undefined && (request?.kind === 'resume'
-        || (!request && content === resumePrompt && !attachments?.length))) return { resumed: true };
-    if (['summary', 'roadmap'].includes(request?.kind)
-        || (!request && content.startsWith('Write a short Markdown completion summary for the Workbench workflow "'))) {
-        return { summary: request?.label ?? 'Workflow summary request' };
+export function interpretUserMessage({ content, request }) {
+    if (!request) return { text: content };
+    if (request.kind === 'resume') return { resumed: true };
+    if (request.kind === 'summary' || request.kind === 'roadmap') {
+        return { summary: request.label ?? 'Workflow summary request' };
     }
-    const [, stepTitle, skill] = request ? [null, request.title, request.skill]
-        : /^The user clicked "([^"\n]+)" in (?:[^\n,]+ )?Workbench, which invoked(?: the "([^"\n]+)" skill)?/.exec(content) ?? [];
-    if (!stepTitle) return { text: request ? '' : content };
-
-    const split = request ? request.promptLength : content.indexOf(noteMarker);
-    if (request ? !request.noteLength : split === -1) return { stepTitle, skill, prompt: content, text: '' };
-    const noteStart = request ? -request.noteLength : split + noteMarker.length;
-    return { stepTitle, skill, prompt: content.slice(0, split), text: content.slice(noteStart).trim() };
+    if (request.kind !== 'step' && request.kind !== 'setup') return { text: '' };
+    const { title: stepTitle, skill, promptLength, noteLength } = request;
+    return {
+        stepTitle, skill,
+        prompt: noteLength ? content.slice(0, promptLength) : content,
+        text: noteLength ? content.slice(-noteLength).trim() : ''
+    };
 }
 
 function sameMessage(a, b) {
@@ -27,16 +22,16 @@ function sameMessage(a, b) {
         && a.files.every((id, index) => id === b.files[index]);
 }
 
-function historyEntry(event, resumePrompt) {
+function historyEntry(event) {
     if (event.type !== 'user.message' || isDelegated(event)) return;
-    const { text } = interpretUserMessage(event.data, resumePrompt);
+    const { text } = interpretUserMessage(event.data);
     if (!text) return;
     const files = (event.data.attachments ?? []).map(item => typeof item === 'string' ? item : item.id ?? item.name);
     const id = event.id ?? event.data.clientTurnId ?? (event.timestamp ? JSON.stringify([event.timestamp, text, files]) : Symbol());
     return { id, text, files };
 }
 
-export function createInputHistory(resumePrompt) {
+export function createInputHistory() {
     let messages = [];
     let cursor;
     let draft = '';
@@ -65,7 +60,7 @@ export function createInputHistory(resumePrompt) {
 
     function load(events, prepend) {
         const entries = [];
-        for (const event of events) add(entries, historyEntry(event, resumePrompt));
+        for (const event of events) add(entries, historyEntry(event));
         if (prepend) add(entries, messages[0]);
         messages = prepend ? entries.concat(messages.slice(1)) : entries;
         if (cursor) cursor.index = messages.findIndex(entry => entry.id === cursor.entry.id);
@@ -77,7 +72,7 @@ export function createInputHistory(resumePrompt) {
             return cursor ? draft : undefined;
         },
         append(event) {
-            add(messages, historyEntry(event, resumePrompt));
+            add(messages, historyEntry(event));
         },
         replace(events) {
             load(events, false);

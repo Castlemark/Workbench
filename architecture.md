@@ -880,9 +880,9 @@ Grouping uses row metadata; the text and labels in the DOM are presentation.
 Live transcript batches update group membership in event order, then refresh
 each surviving tool group heading once before measuring motion and following
 the scroll position.
-Generated setup, step, resume, and completion requests use metadata carried
-by the persisted Copilot turn ID. Only legacy history falls back to prompt
-text matching. [Runtime event normalization](src/agent-events.mjs) keeps
+Generated requests are identified only by metadata carried by the persisted
+Copilot turn ID. Unmarked messages are ordinary text, regardless of wording.
+[Runtime event normalization](src/agent-events.mjs) keeps
 supported SDK events, delegated admission, and replay visibility in one policy
 table, separate from the hub's session lifecycle. Workbench-generated events
 can also replay without an SDK policy entry. Concurrent

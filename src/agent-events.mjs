@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { attachmentPrompt, readGeneratedTurn } from './generated-request.mjs';
+import { readGeneratedTurn } from './generated-request.mjs';
 import { clip, permissionSummary, toolSummary } from './agent-presentation.mjs';
 
 const maxResultChars = 4000;
@@ -90,12 +90,10 @@ export function pickerModelId(id, autoTier, fusionRoutingIds) {
 
 function userMessage(data, { parent, delegated }) {
     const generated = !delegated && readGeneratedTurn(data.clientTurnId);
-    const request = generated?.request ?? (!delegated && data.attachments?.length && data.content === attachmentPrompt
-        ? { kind: 'attachments' } : undefined);
     return {
         ...parent, content: delegated ? clip(data.content, maxResultChars) : data.content ?? '', source: data.source,
         ...(data.clientTurnId ? { clientTurnId: generated ? generated.turnId : data.clientTurnId } : {}),
-        ...(request && request.kind !== 'message' ? { request } : {}),
+        ...(generated ? { request: generated.request } : {}),
         attachments: (data.attachments ?? []).map(item => item.displayName ?? (item.path ? path.basename(item.path) : item.type))
     };
 }

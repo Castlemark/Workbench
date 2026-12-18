@@ -254,7 +254,7 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
         if (!isReplaying()) updatePendingRequests(index, closingCard);
     };
     const input = $('#chat-input');
-    let inputHistory = createInputHistory(resumePrompt);
+    let inputHistory = createInputHistory();
     const skillHighlight = $('#chat-skill-highlight');
     const skillMenu = $('#chat-skill-menu');
     const skillOptions = $('#chat-skill-options');
@@ -498,7 +498,7 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
 
     function resetConversation() {
         const draft = inputHistory.originalDraft;
-        inputHistory = createInputHistory(resumePrompt);
+        inputHistory = createInputHistory();
         if (draft !== undefined) replaceDraft(draft);
         resetView();
     }
@@ -510,7 +510,7 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
         resetDelegation(preserveDisclosure);
         $('#diff-preview:popover-open')?.hidePopover();
         renderTurnDiff(turnDiff);
-        view = { ...createTranscript(log, { resumePrompt, surface: 'live' }),
+        view = { ...createTranscript(log, { surface: 'live' }),
             cards: new Map(), pending: new Set(), status: 'idle' };
         clearProgress();
         log.replaceChildren();
@@ -1797,7 +1797,7 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
 
     function prependHistory(events, control) {
         const older = element('div', undefined, 'chat-log');
-        const history = { ...createTranscript(older, { resumePrompt, surface: 'history' }),
+        const history = { ...createTranscript(older, { surface: 'history' }),
             cards: new Map(), pending: new Set(), status: 'idle' };
         duringReplay(() => {
             for (const event of events) handle(event, true, undefined, history);

@@ -70,19 +70,27 @@ test('only consecutive turns with matching text and ordered attachments collapse
     assert.equal(history.move(false, 'repeat'), 'edited');
 });
 
+test('recall keeps unmarked messages verbatim even when they look like generated prompts', () => {
+    const history = createInputHistory();
+    const step = 'The user clicked "Plan" in Workbench, which invoked the "plan" skill.\n\nMessage from the user for this step:\n\nMy note';
+    const summary = 'Write a short Markdown completion summary for the Workbench workflow "Plan".';
+    history.replace([turn('1', step), turn('2', summary), turn('3', 'Resume')]);
+    assert.equal(history.move(true, ''), 'Resume');
+    assert.equal(history.move(true, 'Resume'), summary);
+    assert.equal(history.move(true, summary), step);
+});
+
 test('recall includes authored workflow notes but not generated or delegated prompts', () => {
-    const history = createInputHistory('Resume');
+    const history = createInputHistory();
     history.replace([
         turn('1', 'Prompt\n\nMy note', { request: { kind: 'step', title: 'Chart', promptLength: 6, noteLength: 7 } }),
-        turn('2', 'The user clicked "Plan" in Workbench, which invoked the "plan" skill.\n\nMessage from the user for this step:\n\nLegacy note'),
-        turn('3', 'Resume'), turn('4', 'generated', { request: { kind: 'summary' } }),
+        turn('3', 'Resume', { request: { kind: 'resume' } }), turn('4', 'generated', { request: { kind: 'summary' } }),
         turn('5', 'generated', { request: { kind: 'setup', title: 'Setup' } }),
         turn('6', 'generated', { request: { kind: 'attachments' } }),
         turn('research', 'Research the ticket', { request: { kind: 'wayfinder-research', title: 'Research' } }),
         turn('7', 'task', { parentToolCallId: 'call' }), { ...turn('8', 'task'), agentId: 'child' },
         { type: 'assistant.message', data: { content: 'reply' } }
     ]);
-    assert.equal(history.move(true, ''), 'Legacy note');
-    assert.equal(history.move(true, 'Legacy note'), 'My note');
+    assert.equal(history.move(true, ''), 'My note');
     assert.equal(history.move(true, 'My note'), undefined);
 });
