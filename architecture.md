@@ -781,6 +781,12 @@ messages while pending requests and settings are still loading. This preview
 does not enable controls or include requests; the authoritative snapshot
 replaces it. Replay batches request-panel updates, skips scroll-follow checks,
 and scrolls once at the end.
+
+[Composer history](src/chat-input-history.mjs) reads confirmed user turns from
+the session feed, not rendered rows. It shares prompt interpretation with the
+transcript. Refreshing the same conversation keeps the draft and temporary
+edits; switching conversations discards history. Recall replaces text without
+opening suggestions, moving focus, animating, or restoring attachments.
 Chat snapshots send the newest history page, with boundaries between settled
 turns so a long individual turn stays intact. The newest page targets roughly
 100 events, not 100 messages. Older pages are fetched through the same

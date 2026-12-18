@@ -3646,6 +3646,8 @@ test('automatic Wayfinder research inherits permission mode without changing def
         });
         assert.equal(client.sessions.get(research.sessionId).config.permissionMode, permissionMode);
         assert.equal(client.sessions.get(research.sessionId).config.model, undefined);
+        const [, sent] = client.sessions.get(research.sessionId).calls.find(([kind]) => kind === 'send');
+        assert.equal(normalizeEvent({ type: 'user.message', data: sent }).data.request.kind, 'wayfinder-research');
     }
 
     const next = await hub.start({ settings: (await hub.catalog()).defaults, prompt: 'Start another workflow' });
@@ -3672,6 +3674,24 @@ test('catalog remains usable when the runtime cannot report price units', async 
     const { models } = await hub.catalog();
     assert.equal(models[0].id, 'smart');
     assert.equal(models[0].pricing, null);
+});
+
+test('attachment-only prompts remain distinct from identical typed text after replay', async t => {
+    const { hub, client } = await hubFixture(t);
+    const { sessionId } = await hub.start({ settings, prompt: 'Start' });
+    const session = client.sessions.get(sessionId);
+    const attachments = [{ name: 'shot.png', mimeType: 'image/png', data: Buffer.from('png').toString('base64') }];
+    const placeholder = 'See the attached files.';
+    for (const prompt of ['', placeholder]) {
+        const clientTurnId = randomUUID();
+        await hub.send(sessionId, { prompt, attachments, clientTurnId });
+        const [, sent] = session.calls.findLast(([kind]) => kind === 'send');
+        const { data } = normalizeEvent({ type: 'user.message', data: { ...sent, content: sent.prompt } });
+        assert.equal(data.clientTurnId, clientTurnId);
+        assert.equal(data.request?.kind, prompt ? undefined : 'attachments');
+    }
+    const legacy = normalizeEvent({ type: 'user.message', data: { content: placeholder, attachments } });
+    assert.equal(legacy.data.request.kind, 'attachments');
 });
 
 test('start creates a configured session, sends attachments, and replacing it deletes the previous one', async t => {

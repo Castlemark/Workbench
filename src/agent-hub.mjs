@@ -7,7 +7,7 @@ import { replaySavedTurns, sessionTurnStatus } from './session-status.mjs';
 import { activitySummary, clip } from './agent-presentation.mjs';
 import { eventNormalizer, normalizeEvent, pickerModelId, replayable, replayNormalizer } from './agent-events.mjs';
 import { createTurnEdits } from './agent-turn-edits.mjs';
-import { generatedTurnId, readGeneratedTurn } from './generated-request.mjs';
+import { attachmentPrompt, generatedTurnId, readGeneratedTurn } from './generated-request.mjs';
 import { createLanguageTool } from './language-tool.mjs';
 import { createPrerequisiteDownload } from './prerequisite-download.mjs';
 import { desktopPolicyBlock } from './computer-use-profile.mjs';
@@ -1195,10 +1195,14 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
             }
         }
         if (spec) requireValue(entry.status !== 'busy' && entry.deliveries === 0, 'Wait for the agent to finish before starting research.', 'SESSION_BUSY');
+        // Preserve the distinction even when a user types the attachment placeholder verbatim.
+        if (resume) clientTurnId = generatedTurnId({ kind: 'resume' }, clientTurnId);
+        else if (!prompt) clientTurnId = generatedTurnId({ kind: 'attachments' }, clientTurnId);
+        else if (files.length && prompt === attachmentPrompt) clientTurnId = generatedTurnId({ kind: 'message' }, clientTurnId);
         return { messageId: await sendTo(entry, {
-            prompt: slash ? input : prompt || 'See the attached files.', skill, command, displayPrompt: prompt,
+            prompt: slash ? input : prompt || attachmentPrompt, skill, command, displayPrompt: prompt,
             attachments: files, mode, assertActive: assertFirstTurnActive || (entry.connection.client ? requireLiveDesktopConnection : undefined),
-            clientTurnId: resume ? generatedTurnId({ kind: 'resume' }, clientTurnId) : clientTurnId
+            clientTurnId
         }) };
     }
 

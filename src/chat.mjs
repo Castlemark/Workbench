@@ -1,4 +1,5 @@
-import { createTranscriptRenderer, sameSentMessage } from './chat-transcript.mjs';
+import { createTranscriptRenderer } from './chat-transcript.mjs';
+import { createInputHistory } from './chat-input-history.mjs';
 export { toolGroupTitle } from './chat-transcript.mjs';
 import { evidenceInputs } from './context.mjs';
 import { attachTip, hideTip } from './tooltip.mjs';
@@ -253,7 +254,7 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
         if (!isReplaying()) updatePendingRequests(index, closingCard);
     };
     const input = $('#chat-input');
-    let recall;
+    let inputHistory = createInputHistory(resumePrompt);
     const skillHighlight = $('#chat-skill-highlight');
     const skillMenu = $('#chat-skill-menu');
     const skillOptions = $('#chat-skill-options');
@@ -495,8 +496,12 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
         completeButton.textContent = pending ? 'Completing\u2026' : context?.setup ? 'Finish setup' : completeLabel;
     }
 
+    function resetConversation() {
+        inputHistory = createInputHistory(resumePrompt);
+        resetView();
+    }
+
     function resetView(preserveDisclosure = false) {
-        recall = undefined;
         dropToolEvents();
         dropQueuedTranscriptRenders();
         stopHistoryPaging?.();
@@ -1798,9 +1803,7 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
             history.cancelRunningSubagents(events.at(-1)?.timestamp);
         });
         control.after(...older.childNodes);
-        if (sameSentMessage(history.sentMessages.at(-1), view.sentMessages[0])) history.sentMessages.pop();
-        view.sentMessages.unshift(...history.sentMessages);
-        if (recall?.index !== undefined) recall.index += history.sentMessages.length;
+        inputHistory.prepend(events);
     }
 
     function showHistoryPager(sessionId, before) {
@@ -1900,6 +1903,7 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
             mode: preview ? 'preview' : 'live',
             onHistory(event) {
                 event.data.events.forEach(receiveSubmittedTurn);
+                inputHistory.replace(event.data.events);
                 resetView();
                 duringReplay(() => {
                     for (const past of event.data.events) renderMainTranscriptEvent(past, { provisional: true });
@@ -1909,11 +1913,13 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
                 measureTranscript('provisional');
             },
             onEvent(event) {
+                inputHistory.append(event);
                 receiveSubmittedTurn(event);
                 toolEvents.push(event);
             },
             onSnapshot(event, replay) {
                 event.data.events.forEach(receiveSubmittedTurn);
+                inputHistory.replace(event.data.events);
                 const replayStartedAt = performance.now();
                 if (!preview) {
                     handle(event, false, replay);
@@ -1987,14 +1993,13 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
         delete dialog.dataset.leaving;
         setupExit.invalidate();
         attachments.clear();
-        input.value = '';
-        renderSkillHighlight();
+        replaceDraft('');
         showError(null);
         const reopenNotice = $('#chat-reopen-error');
         reopenNotice.hidden = true;
         reopenNotice.replaceChildren();
         syncConnectionFeedback();
-        resetView();
+        resetConversation();
         context.liveTickets = isTicketImplementation();
         ticketPanel.open = context.liveTickets;
         renderTickets(work.project?.tickets ?? []);
@@ -2090,7 +2095,7 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
         }
         renderSessionChoice();
         session.disconnect();
-        resetView();
+        resetConversation();
         setStatus('idle');
         if (context.sessionChoice === 'continue') {
             connect(context.previousSessionId, true);
@@ -2281,7 +2286,7 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
             delete context.desktopUse;
             context.readOnly = false;
             clearSessionInfo();
-            resetView();
+            resetConversation();
         }
         if ('error' in feedback) showError(feedback.error);
         if (status) setStatus(status);
@@ -2336,10 +2341,7 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
                 showError(message !== `/${action.name}` ? `/${action.name} does not take arguments.` : `/${action.name} is not available right now.`);
                 return;
             }
-            recall = undefined;
-            input.value = '';
-            hideSkillMenu();
-            renderSkillHighlight();
+            replaceDraft('');
             showError(null);
             action.button.click();
             return;
@@ -2378,11 +2380,7 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
         const clearSubmittedDraft = () => {
             if (resume) return;
             if (opening.rejectedSkill?.draft === draft) opening.rejectedSkill = undefined;
-            if (input.value === draft) {
-                recall = undefined;
-                input.value = '';
-                renderSkillHighlight();
-            }
+            if (input.value === draft) replaceDraft('');
             attachments.remove(files);
         };
         showError(null);
@@ -2727,27 +2725,12 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
         renderSlashOptions(match);
     }
 
-    function recallMessage(event) {
-        if (input.readOnly || input.disabled || input.selectionStart !== input.selectionEnd) return;
-        const older = event.key === 'ArrowUp';
-        const text = input.value;
-        if (input.selectionStart !== (older ? 0 : text.length)) return;
-
-        const messages = view.sentMessages;
-        const index = recall?.index ?? messages.length;
-        if (!messages.length || (!older && index === messages.length)) return;
-        event.preventDefault();
-        if (older && index === 0) return;
-        recall ??= { edits: new Map() };
-        if (index === messages.length) recall.draft = text;
-        else if (text) recall.edits.set(messages[index], text);
-
-        const next = index + (older ? -1 : 1);
-        const message = messages[next];
-        recall.index = message ? next : undefined;
-        input.value = message ? recall.edits.get(message) ?? message.text : recall.draft;
-        const position = older ? 0 : input.value.length;
+    function replaceDraft(text, direction) {
+        if (!direction) inputHistory.reset();
+        input.value = text;
+        const position = direction === 'ArrowUp' ? 0 : input.value.length;
         input.setSelectionRange(position, position);
+        input.scrollTop = position ? input.scrollHeight : 0;
         void updateSkillMenu({ showMenu: false });
     }
 
@@ -2772,30 +2755,32 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
         void submit();
     };
     input.addEventListener('keydown', event => {
-        const navigationKey = !composingDraft && !event.isComposing && !event.shiftKey && !event.ctrlKey && !event.metaKey;
+        if (composingDraft || event.isComposing || event.shiftKey) return;
+        const { key, altKey, ctrlKey, metaKey } = event;
         const menuOpen = skillMenu.matches(':popover-open');
-        if (navigationKey && !event.altKey && menuOpen) {
-            if (event.key === 'Escape') {
+        if (key === 'ArrowUp' || key === 'ArrowDown') {
+            if (ctrlKey || metaKey) return;
+            const up = key === 'ArrowUp';
+            if (menuOpen) {
+                if (altKey) return;
                 event.preventDefault();
-                hideSkillMenu();
+                const count = autocompleteOptions.length;
+                if (count) setActiveSkill((activeSkill + (up ? count - 1 : 1)) % count);
                 return;
             }
-            const count = autocompleteOptions.length;
-            if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-                event.preventDefault();
-                if (count) setActiveSkill((activeSkill + (event.key === 'ArrowDown' ? 1 : count - 1)) % count);
-                return;
-            }
-            if (event.key === 'Enter') {
-                event.preventDefault();
-                if (count) autocompleteOptions[activeSkill].click();
-                return;
-            }
+            if (input.readOnly || input.disabled || input.selectionStart !== input.selectionEnd
+                || input.selectionStart !== (up ? 0 : input.value.length)) return;
+            const text = inputHistory.move(up, input.value);
+            if (text === undefined) return;
+            event.preventDefault();
+            replaceDraft(text, key);
+            return;
         }
-        if (navigationKey && !menuOpen && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
-            recallMessage(event);
-        }
-        if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+        if (menuOpen && !altKey && !ctrlKey && !metaKey && (key === 'Escape' || key === 'Enter')) {
+            event.preventDefault();
+            if (key === 'Escape') hideSkillMenu();
+            else autocompleteOptions[activeSkill]?.click();
+        } else if (key === 'Enter') {
             event.preventDefault();
             void submit();
         }

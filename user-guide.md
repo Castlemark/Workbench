@@ -473,7 +473,8 @@ the draft. The chat supports:
 - **Recall sent messages**: press Up at the start of the message field to
   browse older messages, or Down at the end to move forward and return to
   your draft. Alt+Up and Alt+Down also work. Up places the cursor at the
-  start, Down at the end. Edits stay with each entry while you browse.
+  start, Down at the end. Nonempty edits stay with each entry while you
+  browse. Clearing a recalled message doesn't erase its last saved edit.
   Recall uses the current conversation's loaded messages, even after
   reopening, and skips consecutive duplicates. Only text is recalled,
   not attachments. When suggestions are open, arrows navigate those instead.

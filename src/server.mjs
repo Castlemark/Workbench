@@ -51,6 +51,7 @@ const assets = {
     '/wayfinder-recovery.mjs': ['wayfinder-recovery.mjs', 'text/javascript; charset=utf-8'],
     '/chat.mjs': ['chat.mjs', 'text/javascript; charset=utf-8'],
     '/chat-session.mjs': ['chat-session.mjs', 'text/javascript; charset=utf-8'],
+    '/chat-input-history.mjs': ['chat-input-history.mjs', 'text/javascript; charset=utf-8'],
     '/chat-requests.mjs': ['chat-requests.mjs', 'text/javascript; charset=utf-8'],
     '/chat-attachments.mjs': ['chat-attachments.mjs', 'text/javascript; charset=utf-8'],
     '/motion.mjs': ['motion.mjs', 'text/javascript; charset=utf-8'],

@@ -2,7 +2,11 @@
 import { randomUUID } from 'node:crypto';
 
 const prefix = 'workbench.request.';
+export const attachmentPrompt = 'See the attached files.';
 const labels = {
+    attachments: 'Attachment-only message',
+    message: 'User message',
+    'wayfinder-research': 'Automatic Wayfinder research',
     step: 'Skill request',
     setup: 'Skill request',
     resume: 'Session resumed',

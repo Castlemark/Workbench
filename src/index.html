@@ -484,8 +484,9 @@
             <ul id="chat-attachments" class="chat-attachments" aria-label="Attachments"></ul>
             <div class="chat-input-wrap">
                 <label for="chat-input" class="visually-hidden">Message</label>
+                <span id="chat-recall-help" class="visually-hidden">At the start of the message, press Up to recall older messages. At the end, press Down to return to your draft.</span>
                 <div id="chat-skill-highlight" class="chat-skill-highlight" aria-hidden="true" hidden></div>
-                <textarea id="chat-input" rows="3" maxlength="12000" aria-autocomplete="list" aria-controls="chat-skill-options" placeholder="Add context for this step, paste a screenshot, or drop files…"></textarea>
+                <textarea id="chat-input" rows="3" maxlength="12000" aria-describedby="chat-recall-help" aria-autocomplete="list" aria-controls="chat-skill-options" placeholder="Add context for this step, paste a screenshot, or drop files…"></textarea>
             </div>
             <div class="chat-skill-menu preview-panel speech-bubble flip-wedge surface-reveal" id="chat-skill-menu" popover="manual" data-wedge="bottom">
                 <div class="chat-skill-menu-body scroll-gutters">

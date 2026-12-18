@@ -1,4 +1,5 @@
 import { renderMarkdown } from './markdown.mjs';
+import { interpretUserMessage, isDelegated } from './chat-input-history.mjs';
 import { installDiffPreview, installSubagentPreview, renderFileChanges } from './preview.mjs';
 import { measureBlockSize, motionAllowed, prepareBlockSizeAnimation } from './motion.mjs';
 
@@ -73,11 +74,6 @@ const lookupLabels = new Map([
 ]);
 
 const subagentStateLabels = { running: 'Running', done: 'Done', failed: 'Failed', cancelled: 'Cancelled' };
-
-export function sameSentMessage(a, b) {
-    return a && b && a.text === b.text && a.attachmentIds.length === b.attachmentIds.length
-        && a.attachmentIds.every((id, index) => id === b.attachmentIds[index]);
-}
 
 function transcriptState(log, resumePrompt) {
     return { log, replies: new Map(), reasoning: new Map(), stepTitle: null, tools: new Map(), resumePrompt };
@@ -490,10 +486,6 @@ export function createTranscriptRenderer({ log, summaryIcon, delegation, loadMed
         };
     }
 
-    function isDelegated(event) {
-        return Boolean(event.agentId || event.data?.parentToolCallId);
-    }
-
     let transcriptHeight = log.clientHeight;
     new ResizeObserver(() => {
         const height = log.clientHeight;
@@ -776,7 +768,6 @@ export function createTranscriptRenderer({ log, summaryIcon, delegation, loadMed
 
     function createTranscript(target, { resumePrompt, surface = 'preview' } = {}) {
         const transcript = transcriptState(target, resumePrompt);
-        if (surface !== 'preview') transcript.sentMessages = [];
         transcriptOwners.set(target, target);
         const agents = surface === 'preview' ? undefined : { byCallId: new Map(), byId: new Map() };
         const requests = agents && createRequestPresentation(transcript);
@@ -784,7 +775,6 @@ export function createTranscriptRenderer({ log, summaryIcon, delegation, loadMed
 
         return {
             log: target,
-            sentMessages: transcript.sentMessages,
             isDelegated,
             addRequest: requests?.addRequest,
             resolveRequest: requests?.resolveRequest,
@@ -867,7 +857,7 @@ export function createTranscriptRenderer({ log, summaryIcon, delegation, loadMed
                 groupCompletedTool(transcript, row, data, linkToolPermission);
             }
         } else {
-            return renderMessageEvent(event, transcript, transcript.resumePrompt);
+            return renderMessageEvent(event, transcript);
         }
         return true;
     }
@@ -1048,8 +1038,6 @@ export function createTranscriptRenderer({ log, summaryIcon, delegation, loadMed
         if (stick) scrollToBottom(target);
     }
 
-    const noteMarker = '\n\nMessage from the user for this step:\n\n';
-
     function appendPreviousStepDivider(title, target = log) {
         append(element('div', `Previous step: ${title}`, 'chat-step-divider'), target);
     }
@@ -1206,15 +1194,17 @@ export function createTranscriptRenderer({ log, summaryIcon, delegation, loadMed
 
     function userMessage(event, transcript) {
         const { data, timestamp } = event;
-        const request = data.request;
-        if (['summary', 'roadmap'].includes(request?.kind) || (!request && data.content.startsWith('Write a short Markdown completion summary for the Workbench workflow "'))) {
-            const bubble = foldedRequest(request?.label ?? 'Workflow summary request', data.content);
+        const { resumed, summary, stepTitle, skill, prompt, text } = interpretUserMessage(data, transcript.resumePrompt);
+        if (resumed) {
+            appendResumed(data.content, timestamp, transcript.log);
+            return;
+        }
+        if (summary) {
+            const bubble = foldedRequest(summary, data.content);
             stampMessage(bubble, timestamp);
             append(bubble, transcript.log);
             return;
         }
-        const [, stepTitle, skill] = request ? [null, request.title, request.skill]
-            : /^The user clicked "([^"\n]+)" in (?:[^\n,]+ )?Workbench, which invoked(?: the "([^"\n]+)" skill)?/.exec(data.content) ?? [];
         if (stepTitle) {
             if (transcript.stepTitle) {
                 appendPreviousStepDivider(transcript.stepTitle, transcript.log);
@@ -1222,25 +1212,13 @@ export function createTranscriptRenderer({ log, summaryIcon, delegation, loadMed
             transcript.stepTitle = stepTitle;
         }
         const bubble = element('div', undefined, 'chat-message user');
-        let note = request?.noteLength ? data.content.slice(-request.noteLength).trim() : '';
         if (stepTitle && (skill || data.content.length > 500)) {
-            const noteStart = request ? request.noteLength ? request.promptLength : -1 : data.content.indexOf(noteMarker);
-            const prompt = noteStart === -1 ? data.content : data.content.slice(0, noteStart);
-            if (!request && noteStart !== -1) note = data.content.slice(noteStart + noteMarker.length).trim();
-            const skillBubble = foldedRequest(request?.label ?? 'Skill request', prompt, skill ? `${stepTitle} \u00b7 /${skill}` : stepTitle);
+            const skillBubble = foldedRequest(data.request?.label ?? 'Skill request', prompt, skill ? `${stepTitle} \u00b7 /${skill}` : stepTitle);
             stampMessage(skillBubble, timestamp);
             append(skillBubble, transcript.log);
-            if (note) {
-                bubble.append(element('p', note));
-            }
+            if (text) bubble.append(element('p', text));
         } else {
             bubble.append(element('p', data.content));
-        }
-        const sentText = request || stepTitle ? note : data.content;
-        if (transcript.sentMessages && !isDelegated(event) && sentText && !(data.attachments?.length && sentText === 'See the attached files.')) {
-            const message = { text: sentText, attachmentIds: (data.attachments ?? []).map(item =>
-                typeof item === 'string' ? item : item.id ?? item.name) };
-            if (!sameSentMessage(transcript.sentMessages.at(-1), message)) transcript.sentMessages.push(message);
         }
         appendMessageAttachments(bubble, data.attachments);
         if (bubble.childElementCount) {
@@ -1787,17 +1765,12 @@ export function createTranscriptRenderer({ log, summaryIcon, delegation, loadMed
         });
     }
 
-    function renderMessageEvent(event, transcript, resumePrompt) {
+    function renderMessageEvent(event, transcript) {
         const { type, data, timestamp } = event;
         const target = transcript.log;
         switch (type) {
             case 'user.message':
-                if (resumePrompt !== undefined && (data.request?.kind === 'resume'
-                    || (!data.request && data.content === resumePrompt && !data.attachments?.length))) {
-                    appendResumed(data.content, timestamp, target);
-                } else {
-                    userMessage(event, transcript);
-                }
+                userMessage(event, transcript);
                 break;
             case 'assistant.message_delta': {
                 const node = assistantMessage(data, transcript);

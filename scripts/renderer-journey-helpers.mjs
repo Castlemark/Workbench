@@ -47,14 +47,14 @@ export function inputControls(contents) {
         await pointer('mousePressed', x, y, { button: 'left', clickCount: 1 });
         await pointer('mouseReleased', x, y, { button: 'left', clickCount: 1 });
     };
-    const escape = async () => {
+    const pressKey = async (key, windowsVirtualKeyCode, modifiers = 0) => {
         for (const type of ['keyDown', 'keyUp']) {
             await contents.debugger.sendCommand('Input.dispatchKeyEvent', {
-                type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27
+                type, key, code: key, windowsVirtualKeyCode, modifiers
             });
         }
     };
-    return { pointer, clickAt, escape };
+    return { pointer, clickAt, pressKey, escape: () => pressKey('Escape', 27) };
 }
 
 export const resolveCssColor = `(scope, value) => {

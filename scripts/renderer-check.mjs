@@ -2297,16 +2297,32 @@ async function checkFreestyleLayout(contents) {
 }
 
 async function checkFreestyleReopen(contents) {
-    const { execute, send, typePrompt } = freestyleControls(contents);
-    const arrow = (key, options = {}) => execute(`(() => {
-        const input = document.querySelector('#chat-input');
-        const handled = !input.dispatchEvent(new KeyboardEvent('keydown', {
-            key: '${key}', cancelable: true, ...${JSON.stringify(options)}
-        }));
-        return [handled, input.value];
-    })()`);
-    const moveCaret = position => execute(`document.querySelector('#chat-input').setSelectionRange(${position}, ${position})`);
-    const caret = () => execute(`document.querySelector('#chat-input').selectionStart`);
+    const { execute, send, typePrompt, submit } = freestyleControls(contents);
+    const { pressKey, escape } = inputControls(contents);
+    const input = `document.querySelector('#chat-input')`;
+    const mirror = `document.querySelector('#chat-skill-highlight')`;
+    const start = () => execute(`${input}.setSelectionRange(0, 0)`);
+    const end = () => execute(`${input}.setSelectionRange(${input}.value.length, ${input}.value.length)`);
+    const up = (alt = false) => pressKey('ArrowUp', 38, alt ? 1 : 0);
+    const down = (alt = false) => pressKey('ArrowDown', 40, alt ? 1 : 0);
+    async function checkRecallLayout() {
+        const draft = '/fixture-skill ' + 'wrapped text '.repeat(120) + '\nlast line';
+        await typePrompt(draft);
+        await until(`!${mirror}.hidden`);
+        const height = await execute(`${input}.offsetHeight`);
+        await up();
+        assert.equal(await execute(`${input}.value`), draft, 'Up inside a wrapped draft moves the caret');
+        await start();
+        await up(true);
+        assert.deepEqual(await execute(`[${input}.value, ${input}.selectionStart]`), ['List the docs.', 0]);
+        await end();
+        await down(true);
+        assert.equal(await execute(`${input}.value`), draft);
+        await until(`${input}.selectionStart === ${draft.length} && ${input}.scrollTop > 0
+            && ${mirror}.scrollTop === ${input}.scrollTop && ${input}.offsetHeight === ${height}
+            && document.activeElement === ${input} && !document.querySelector('#chat-skill-menu:popover-open')`);
+        await typePrompt('');
+    }
     await createFreestyle(contents);
     const workId = queue.at(-1).id;
     const selectGuided = () => execute(`document.querySelector('[data-work-id="fixture"] .item-select').click()`);
@@ -2373,19 +2389,25 @@ async function checkFreestyleReopen(contents) {
     await until(`document.querySelector('#chat-log').textContent.includes('List the docs.')
         && !document.querySelector('#chat-input').value`);
     assert.deepEqual(freestyleTurns().map(turn => turn.data.content), ['What is in this repo?', 'List the docs.']);
-    assert.deepEqual(await arrow('ArrowUp'), [true, 'List the docs.']);
-    assert.equal(await caret(), 0);
+    await execute(`${input}.focus()`);
+    await up();
+    assert.equal(await execute(`${input}.value`), 'List the docs.');
+    await down();
+    assert.equal(await execute(`${input}.value`), 'List the docs.', 'Down inside text keeps native navigation');
+    await execute(`${input}.setSelectionRange(0, 2)`);
+    await up();
+    assert.equal(await execute(`${input}.value`), 'List the docs.', 'Selection is not replaced');
+    await execute(`${input}.setSelectionRange(0, 0); ${input}.dispatchEvent(new CompositionEvent('compositionstart'))`);
+    await up();
+    assert.equal(await execute(`${input}.value`), 'List the docs.', 'IME composition keeps its arrow keys');
+    await execute(`${input}.dispatchEvent(new CompositionEvent('compositionend'))`);
     await typePrompt('List the docs and tests.');
-    assert.deepEqual(await arrow('ArrowDown'), [true, '']);
-    assert.deepEqual(await arrow('ArrowUp'), [true, 'List the docs and tests.']);
-    await execute(`document.querySelector('#chat-stop').click()`);
-    await until(`document.querySelector('#chat-stop').hidden && !document.querySelector('#chat-input').disabled`);
-    await send('List the docs.');
-    await until(`!document.querySelector('#chat-input').value`);
-    assert.equal(freestyleTurns().length, 3);
-    assert.deepEqual(await arrow('ArrowUp'), [true, 'List the docs.']);
-    assert.deepEqual(await arrow('ArrowUp'), [true, 'What is in this repo?']);
-    await typePrompt('');
+    freestyle.rejectPermission = true;
+    await submit();
+    await until(`document.querySelector('#chat-error').textContent.includes('Copilot did not apply') && !${input}.disabled`);
+    assert.equal(await execute(`${input}.value`), 'List the docs and tests.');
+    await down();
+    assert.equal(await execute(`${input}.value`), '', 'Failed submission preserves the original draft slot');
     await selectGuided();
     await until(`!document.querySelector('#chat-dialog').open && document.querySelector('.workflow-graph .step.current')`);
     await selectFreestyle();
@@ -2397,28 +2419,15 @@ async function checkFreestyleReopen(contents) {
         && document.querySelector('#chat-log').textContent.includes('List the docs.')`;
     await until(restored);
     await until(`!document.querySelector('#chat-input').disabled && !document.querySelector('#chat-input').readOnly`);
-    await typePrompt('Unsent\nsecond line');
-    assert.deepEqual(await arrow('ArrowUp'), [false, 'Unsent\nsecond line']);
-    await moveCaret(3);
-    assert.deepEqual(await arrow('ArrowUp'), [false, 'Unsent\nsecond line']);
-    await moveCaret(0);
-    assert.deepEqual(await arrow('ArrowUp', { shiftKey: true }), [false, 'Unsent\nsecond line']);
-    assert.deepEqual(await arrow('ArrowUp', { altKey: true }), [true, 'List the docs.']);
-    assert.deepEqual(await arrow('ArrowDown'), [false, 'List the docs.']);
-    await typePrompt('Edited second message');
-    await moveCaret(0);
-    assert.deepEqual(await arrow('ArrowUp'), [true, 'What is in this repo?']);
-    assert.deepEqual(await arrow('ArrowUp'), [true, 'What is in this repo?']);
-    await typePrompt('Edited first message');
-    assert.deepEqual(await arrow('ArrowDown', { altKey: true }), [true, 'Edited second message']);
-    assert.equal(await caret(), 'Edited second message'.length);
-    assert.deepEqual(await arrow('ArrowDown'), [true, 'Unsent\nsecond line']);
-    assert.equal(await caret(), 'Unsent\nsecond line'.length);
-    await moveCaret(0);
-    assert.deepEqual(await arrow('ArrowUp'), [true, 'Edited second message']);
-    assert.deepEqual(await arrow('ArrowUp'), [true, 'Edited first message']);
-    assert.equal(freestyleTurns().length, 3);
-    await typePrompt('');
+    await execute(`${input}.focus()`);
+    await typePrompt('/fixture-skill');
+    await until(`${skillOption}?.textContent.includes('/fixture-skill')`);
+    await start();
+    await up();
+    assert.equal(await execute(`${input}.value`), '/fixture-skill', 'Autocomplete owns the arrows');
+    await escape();
+    await checkRecallLayout();
+    assert.equal(freestyleTurns().length, 2);
     const wideSize = window.getContentSize();
     window.setContentSize(560, 620);
     const narrowQueue = `(() => {
@@ -2430,6 +2439,22 @@ async function checkFreestyleReopen(contents) {
             && row.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
     })()`;
     await until(narrowQueue);
+    await execute(`${input}.focus()`);
+    await checkRecallLayout();
+    await contents.debugger.sendCommand('Emulation.setEmulatedMedia', {
+        features: [{ name: 'forced-colors', value: 'active' }, { name: 'prefers-reduced-motion', value: 'reduce' }]
+    });
+    await typePrompt('/fixture-skill with context');
+    await start();
+    await up();
+    await end();
+    await down();
+    assert.ok(await execute(`${input}.value === '/fixture-skill with context' && !${mirror}.checkVisibility()
+        && getComputedStyle(${input}).color !== 'rgba(0, 0, 0, 0)'`), 'Forced colors shows native text without a mirror');
+    await contents.debugger.sendCommand('Emulation.setEmulatedMedia', {
+        features: [{ name: 'prefers-reduced-motion', value: 'reduce' }]
+    });
+    await typePrompt('');
     await selectGuided();
     await until(`!document.querySelector('#chat-dialog').open && document.querySelector('.workflow-graph .step.current')`);
     await selectFreestyle();
@@ -2493,7 +2518,7 @@ async function checkFreestyleReopen(contents) {
             && document.querySelector('#chat-input').readOnly
             && document.querySelector('#chat-send').disabled`);
     }
-    assert.equal(freestyleTurns().length, 4);
+    assert.equal(freestyleTurns().length, 3);
     assert.equal(queue.at(-1).sessionId, freestyleSession);
 }
 
