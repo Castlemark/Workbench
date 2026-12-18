@@ -79,7 +79,10 @@ export function installChatSelection(log, input, showError) {
     window.addEventListener('pointerup', event => {
         if (!dragging || !event.isPrimary) return;
         dragging = false;
-        present();
+        // Let the selecting click finish native popover dismissal before opening the menu.
+        requestAnimationFrame(() => {
+            if (!dragging && log.checkVisibility() && !menu.matches(':popover-open')) present();
+        });
     });
     window.addEventListener('pointercancel', () => { dragging = false; });
     document.addEventListener('selectionchange', () => {

@@ -495,6 +495,36 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
         return getSelection().toString();
     })()`);
     const selectionOpen = `document.querySelector('#chat-selection-menu').matches(':popover-open')`;
+    const [left, right, midY] = await contents.executeJavaScript(`(async () => {
+        const paragraph = document.querySelector('#chat-log > .assistant p');
+        paragraph.scrollIntoView({ block: 'center', behavior: 'instant' });
+        await new Promise(requestAnimationFrame);
+        const word = document.createRange();
+        word.setStart(paragraph.firstChild, 0);
+        word.setEnd(paragraph.firstChild, 8);
+        const rect = word.getBoundingClientRect();
+        return [rect.left, rect.right, rect.top + rect.height / 2];
+    })()`);
+    const midX = (left + right) / 2;
+    const nextFrame = () => contents.executeJavaScript('new Promise(requestAnimationFrame)');
+    await clickAt(midX, midY);
+    await pointer('mousePressed', midX, midY, { button: 'left', clickCount: 2 });
+    await nextFrame();
+    await pointer('mouseReleased', midX, midY, { button: 'left', clickCount: 2 });
+    const checkAutomaticMenu = async gesture => {
+        await nextFrame();
+        await nextFrame();
+        assert.deepEqual(await contents.executeJavaScript(`[getSelection().toString().trim(), ${selectionOpen}]`),
+            ['Finished', true], `${gesture} opens the selection menu without a right-click`);
+        await escape();
+    };
+    await checkAutomaticMenu('Double-click');
+    await clickAt(right + 8, midY);
+    await pointer('mousePressed', left + 1, midY, { button: 'left', clickCount: 1 });
+    await pointer('mouseMoved', right, midY, { button: 'left', buttons: 1 });
+    await nextFrame();
+    await pointer('mouseReleased', right, midY, { button: 'left', clickCount: 1 });
+    await checkAutomaticMenu('Drag');
     const anchoredAt = (selector, offset) => `(() => {
         const caret = document.createRange();
         caret.setStart(document.querySelector('#chat-log > .assistant ${selector}').firstChild, ${offset});
