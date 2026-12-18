@@ -1,3 +1,5 @@
+import { installContextMenu, isContextMenuKey, menuItem as item } from './context-menu.mjs';
+
 export function installBranchActions({ submitAction, previewRebase, saveArchive, canAct,
     hasCommit, commitParents, copyCommit, copyRefName, isBranchSelected, toggleBranch, readTagDetails }) {
     const graph = document.querySelector('#git-history');
@@ -33,13 +35,9 @@ export function installBranchActions({ submitAction, previewRebase, saveArchive,
     const branchNetwork = action => action === 'fetch-branch' || action === 'pull';
     const tagNetwork = action => action === 'push-tag' || action === 'delete-remote-tag';
     const tagName = ref => ref.slice('refs/tags/'.length);
-    let snapshot, active, awaiting, menuRow;
+    let snapshot, active, awaiting;
     graph.setAttribute('data-branch-actions', '');
-
-    function hideMenu() {
-        if (menu.matches(':popover-open')) menu.hidePopover();
-        menuRow = undefined;
-    }
+    const { show, hide: hideMenu } = installContextMenu(menu, graph);
 
     function closeDialog() {
         const row = active?.row;
@@ -146,20 +144,9 @@ export function installBranchActions({ submitAction, previewRebase, saveArchive,
         ];
     }
 
-    function item(label, data, activate) {
-        const button = document.createElement('button');
-        button.type = 'button';
-        button.className = 'picker-option';
-        button.textContent = label;
-        Object.assign(button.dataset, data);
-        button.onclick = activate;
-        return button;
-    }
-
     function showMenu(row, ref, x, y, keyboard = false) {
         const actions = actionsFor(row, ref);
         if (!actions.length) return;
-        menuRow = row;
         menu.replaceChildren(...actions.flatMap(action => {
             const button = item(action.label, { branchAction: action.forceFetch ? 'force-fetch-tracking-branch'
                 : action.fetchDestination ? 'fetch-tracking-branch' : action.action }, () => openAction(row, action));
@@ -184,10 +171,7 @@ export function installBranchActions({ submitAction, previewRebase, saveArchive,
                     { menuRef: target }, () => showMenu(row, target, x, y, true)));
             }
         }
-        if (!menu.matches(':popover-open')) menu.showPopover({ source: row });
-        menu.style.left = `${Math.max(4, Math.min(x, innerWidth - menu.offsetWidth - 4))}px`;
-        menu.style.top = `${Math.max(4, Math.min(y, innerHeight - menu.offsetHeight - 4))}px`;
-        menu.firstElementChild.focus({ preventScroll: true });
+        show(row, { x, y });
     }
 
     function renderHeading(action) {
@@ -718,7 +702,7 @@ export function installBranchActions({ submitAction, previewRebase, saveArchive,
     });
     graph.addEventListener('keydown', event => {
         const row = event.target.closest('[data-commit]');
-        if (!row || !canAct() || !(event.key === 'ContextMenu' || event.shiftKey && event.key === 'F10')) return;
+        if (!row || !canAct() || !isContextMenuKey(event)) return;
         event.preventDefault();
         const box = row.querySelector('.git-history-subject').getBoundingClientRect();
         showMenu(row, undefined, box.left, box.bottom, true);
@@ -729,22 +713,6 @@ export function installBranchActions({ submitAction, previewRebase, saveArchive,
         const row = badge.closest('[data-commit]');
         const action = actionsFor(row, badge.dataset.gitRef).find(item => item.action === 'checkout-branch');
         if (action) openAction(row, action);
-    });
-    graph.addEventListener('scroll', hideMenu, { passive: true });
-    menu.addEventListener('keydown', event => {
-        if (event.key === 'Escape') {
-            event.preventDefault();
-            const row = menuRow;
-            hideMenu();
-            row?.focus({ preventScroll: true });
-        } else if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
-            event.preventDefault();
-            const items = [...menu.querySelectorAll('button:not(:disabled)')];
-            const index = items.indexOf(document.activeElement);
-            const next = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1
-                : (index + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
-            items[next]?.focus();
-        }
     });
     form.addEventListener('submit', event => {
         event.preventDefault();

@@ -410,6 +410,14 @@ dialog.neutral-dialog.new-work-dialog { max-width: 900px; max-height: calc(100dv
     --surface-dismiss-easing: ease-in;
     transform-origin: top center;
 }
+.context-menu {
+    position: fixed; inset: auto; margin: 0; padding: 4px;
+    max-inline-size: calc(100vw - 8px); max-block-size: calc(100dvh - 8px); overflow: auto;
+    color: var(--text); background: var(--popover-surface); border: 1px solid var(--control-border);
+    border-radius: 10px; box-shadow: 0 12px 28px #0009; font-size: 13px;
+}
+.context-menu .picker-option { overflow-wrap: anywhere; }
+.context-menu hr { margin: 3px 4px; border: 0; border-block-start: 1px solid var(--line); }
 .surface-fade { --surface-hidden-transform: none; }
 @container workbench-motion style(--motion: full) {
     .surface-reveal:not(dialog, [popover]) { animation: surface-reveal var(--surface-reveal-duration) var(--surface-reveal-easing) both; }

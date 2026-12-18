@@ -249,6 +249,7 @@ dialog.completion-dialog:has(.completion-progress:not([hidden])) { height: min(5
 }
 :is(.chat-summary-stack, .chat-message):is(:hover, :focus-within) > .chat-timestamp { opacity: 1; pointer-events: auto; }
 .chat-message.user > .chat-timestamp { inset-inline: auto 0; text-align: end; }
+.chat-message.assistant > .chat-timestamp { user-select: none; }
 .chat-timestamp > span { grid-area: 1 / 1; }
 .chat-timestamp-exact, .chat-timestamp:is(:hover, :focus) > .chat-timestamp-relative { opacity: 0; }
 .chat-timestamp:is(:hover, :focus) > .chat-timestamp-exact { opacity: 1; }

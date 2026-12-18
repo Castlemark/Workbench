@@ -419,6 +419,8 @@ export function createTranscriptRenderer({ log, summaryIcon, delegation, loadMed
             batchTarget(target).scroll = true;
             return;
         }
+        const selection = window.getSelection();
+        if (!selection.isCollapsed && target.contains(selection.anchorNode)) return;
         target.scrollTop = target.scrollHeight;
     }
 

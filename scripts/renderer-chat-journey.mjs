@@ -484,6 +484,71 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
     assert.ok(deliveryTiming.every(entry => entry.duration >= 0
         && !('prompt' in entry.detail) && !('token' in entry.detail)));
     assert.equal(await contents.executeJavaScript(`document.querySelector('#chat-input').value`), 'Keep this draft');
+    const { pressKey } = inputControls(contents);
+    const selectReply = (backward = false, startSelector = 'h3') => contents.executeJavaScript(`(() => {
+        const reply = document.querySelector('#chat-log > .assistant');
+        const start = reply.querySelector(${JSON.stringify(startSelector)}).firstChild;
+        const paragraph = reply.querySelector('p').firstChild;
+        document.querySelector('#chat-log').focus({ preventScroll: true });
+        if (${backward}) getSelection().setBaseAndExtent(paragraph, 9, start, 2);
+        else getSelection().setBaseAndExtent(start, 0, paragraph, 9);
+        return getSelection().toString();
+    })()`);
+    const selectionOpen = `document.querySelector('#chat-selection-menu').matches(':popover-open')`;
+    const anchoredAt = (selector, offset) => `(() => {
+        const caret = document.createRange();
+        caret.setStart(document.querySelector('#chat-log > .assistant ${selector}').firstChild, ${offset});
+        caret.collapse(true);
+        return Math.abs(document.querySelector('#chat-selection-menu').offsetLeft - caret.getBoundingClientRect().left) < 1;
+    })()`;
+    assert.equal(await selectReply(), 'Results\nFinished ');
+    await until(selectionOpen);
+    await until(anchoredAt('p', 8));
+    await selectReply(true);
+    await until(anchoredAt('h3', 2));
+    await pressKey('F10', 121, 8);
+    await pressKey('ArrowDown', 40);
+    assert.equal(await contents.executeJavaScript('document.activeElement.textContent'), 'Copy');
+    await escape();
+    assert.ok(await contents.executeJavaScript(`!${selectionOpen} && document.activeElement.id === 'chat-log'
+        && document.querySelector('#chat-dialog').open`));
+    await contents.executeJavaScript(`document.querySelector('#chat-input').setSelectionRange(0, 4)`);
+    await selectReply();
+    await contents.executeJavaScript(`document.querySelector('#chat-log > .assistant p')
+        .dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: innerWidth, clientY: innerHeight }))`);
+    await until(anchoredAt('p', 8));
+    assert.ok(await contents.executeJavaScript(`(() => {
+        const menu = document.querySelector('#chat-selection-menu');
+        return menu.offsetLeft + menu.offsetWidth <= innerWidth && menu.offsetTop + menu.offsetHeight <= innerHeight
+            && document.activeElement.textContent === 'Quote';
+    })()`));
+    await until(`getComputedStyle(document.querySelector('#chat-selection-menu')).transform === 'none'`);
+    const quotePoint = await contents.executeJavaScript(`(() => {
+        const rect = document.activeElement.getBoundingClientRect();
+        return [rect.left + rect.width / 2, rect.top + rect.height / 2];
+    })()`);
+    await clickAt(...quotePoint);
+    assert.deepEqual(await contents.executeJavaScript(`(() => {
+        const field = document.querySelector('#chat-input');
+        return [field.value, field === document.activeElement, field.selectionStart === field.value.length, ${selectionOpen}];
+    })()`), ['Keep this draft\n> Results\n> Finished\n\n', true, true, false]);
+    await contents.executeJavaScript(`document.querySelector('#chat-input').readOnly = true`);
+    assert.equal(await selectReply(false, '.chat-timestamp-relative'), 'Results\nFinished ',
+        'A selection spanning the timestamp excludes both timestamp labels');
+    await until(selectionOpen);
+    assert.deepEqual(await contents.executeJavaScript(`(() => {
+        const [quote, copy] = document.querySelectorAll('#chat-selection-menu button');
+        let copied;
+        Object.defineProperty(navigator.clipboard, 'writeText', { configurable: true, value: async value => { copied = value; } });
+        try {
+            copy.click();
+            return [quote.disabled, copied, ${selectionOpen}];
+        } finally {
+            delete navigator.clipboard.writeText;
+            document.querySelector('#chat-input').readOnly = false;
+            getSelection().removeAllRanges();
+        }
+    })()`), [true, 'Results\nFinished', false]);
     const composerTop = await contents.executeJavaScript(`document.querySelector('#chat-input').getBoundingClientRect().top`);
     const autocompleteLayout = [];
     for (const [draft, option] of [['/fixture', '/fixture-skill'], ['<notes', 'docs/notes.txt']]) {

@@ -1,5 +1,6 @@
 import { createTranscriptRenderer } from './chat-transcript.mjs';
 import { createInputHistory } from './chat-input-history.mjs';
+import { installChatSelection } from './chat-selection.mjs';
 export { toolGroupTitle } from './chat-transcript.mjs';
 import { evidenceInputs } from './context.mjs';
 import { attachTip, hideTip } from './tooltip.mjs';
@@ -254,6 +255,7 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
         if (!isReplaying()) updatePendingRequests(index, closingCard);
     };
     const input = $('#chat-input');
+    const selectionMenu = installChatSelection(log, input, showError);
     let inputHistory = createInputHistory();
     const skillHighlight = $('#chat-skill-highlight');
     const skillMenu = $('#chat-skill-menu');
@@ -366,6 +368,7 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
             || (view?.status !== 'unavailable' && view?.pending.size > 0);
         input.readOnly = waitingForSession || !actions.editable;
         input.disabled = actions.inputDisabled;
+        selectionMenu.sync();
         if (input.readOnly || input.disabled) hideSkillMenu();
         sendButton.disabled = !actions.send;
         dictation.setDisabled(!actions.dictate);
@@ -504,6 +507,7 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
     }
 
     function resetView(preserveDisclosure = false) {
+        selectionMenu.hide();
         dropToolEvents();
         dropQueuedTranscriptRenders();
         stopHistoryPaging?.();
@@ -2801,6 +2805,7 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
     function teardown() {
         if (chatTornDown) return;
         chatTornDown = true;
+        selectionMenu.hide();
         setupExit.invalidate();
         dropToolEvents();
         dropQueuedTranscriptRenders();
@@ -2911,6 +2916,12 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
         }
     };
     dialog.addEventListener('keydown', event => {
+        if (event.key === 'Escape' && selectionMenu.open) {
+            event.preventDefault();
+            selectionMenu.hide();
+            log.focus({ preventScroll: true });
+            return;
+        }
         if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || !context?.freestyle
             || event.target.matches('select:open, select:open option')) return;
         event.preventDefault();

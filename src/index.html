@@ -209,7 +209,7 @@
             </div>
         </form>
     </dialog>
-    <div id="git-branch-menu" popover="auto" role="group" aria-label="Git graph actions"></div>
+    <div id="git-branch-menu" class="context-menu" popover="auto" role="group" aria-label="Git graph actions"></div>
     <dialog id="git-branch-dialog" class="neutral-dialog surface-reveal" closedby="any" aria-labelledby="git-branch-heading" aria-describedby="git-branch-target">
         <p id="git-branch-warning" class="eyebrow" hidden>
             <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
@@ -436,6 +436,8 @@
                 </details>
             </section>
         </div>
+        <div id="chat-selection-menu" class="context-menu" popover="auto" role="group" aria-label="Chat selection actions"></div>
+        <span id="chat-selection-status" class="visually-hidden" role="status"></span>
         <div id="chat-finish-reveal" class="chat-finish-reveal foldable-reveal" inert>
             <div>
                 <section id="chat-finish" class="chat-finish" aria-label="Finish this step">

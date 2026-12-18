@@ -473,6 +473,10 @@ the draft. The chat supports:
   attach the selected file without sending, and Escape to dismiss. Search covers
   tracked files and unignored new files in the active project. The same
   attachment limits apply as with **+**.
+- **Quote a reply**: select text in an assistant reply or its expanded
+  thinking to open **Quote** and **Copy**. Quote appends a Markdown block
+  quote to your draft and puts the cursor below it without sending.
+  Copy remains available in read-only chats.
 - **Recall sent messages**: press Up at the start of the message field to
   browse older messages, or Down at the end to move forward and return to
   your draft. Alt+Up and Alt+Down also work. Up places the cursor at the
