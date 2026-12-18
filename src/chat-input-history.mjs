@@ -27,15 +27,13 @@ function sameMessage(a, b) {
         && a.files.every((id, index) => id === b.files[index]);
 }
 
-function collect(messages, event, resumePrompt) {
+function historyEntry(event, resumePrompt) {
     if (event.type !== 'user.message' || isDelegated(event)) return;
     const { text } = interpretUserMessage(event.data, resumePrompt);
     if (!text) return;
     const files = (event.data.attachments ?? []).map(item => typeof item === 'string' ? item : item.id ?? item.name);
-    const fallbackId = () => event.timestamp ? JSON.stringify([event.timestamp, text, files]) : Symbol();
-    const id = event.id ?? event.data.clientTurnId ?? fallbackId();
-    const message = { id, text, files };
-    if (!sameMessage(messages.at(-1), message)) messages.push(message);
+    const id = event.id ?? event.data.clientTurnId ?? (event.timestamp ? JSON.stringify([event.timestamp, text, files]) : Symbol());
+    return { id, text, files };
 }
 
 export function createInputHistory(resumePrompt) {
@@ -50,18 +48,36 @@ export function createInputHistory(resumePrompt) {
         edits.clear();
     }
 
+    function add(entries, entry) {
+        if (!entry) return;
+        // Keep the newest turn, even if a replay splits a run of duplicates across pages.
+        const previous = entries.at(-1);
+        if (sameMessage(previous, entry)) {
+            entries.pop();
+            if (previous.id !== entry.id) {
+                if (edits.has(previous.id)) edits.set(entry.id, edits.get(previous.id));
+                edits.delete(previous.id);
+                if (cursor?.entry.id === previous.id) cursor.entry = entry;
+            }
+        }
+        entries.push(entry);
+    }
+
     function load(events, prepend) {
         const entries = [];
-        for (const event of events) collect(entries, event, resumePrompt);
-        if (prepend && sameMessage(entries.at(-1), messages[0])) entries.pop();
-        messages = prepend ? entries.concat(messages) : entries;
+        for (const event of events) add(entries, historyEntry(event, resumePrompt));
+        if (prepend) add(entries, messages[0]);
+        messages = prepend ? entries.concat(messages.slice(1)) : entries;
         if (cursor) cursor.index = messages.findIndex(entry => entry.id === cursor.entry.id);
     }
 
     return {
         reset,
+        get originalDraft() {
+            return cursor ? draft : undefined;
+        },
         append(event) {
-            collect(messages, event, resumePrompt);
+            add(messages, historyEntry(event, resumePrompt));
         },
         replace(events) {
             load(events, false);

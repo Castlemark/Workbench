@@ -2773,6 +2773,9 @@ async function checkFreestyleSettings(contents) {
     })()`);
     await until(`document.querySelector('#chat-error').textContent.includes('Could not start fresh.')
         && document.querySelector('#chat-status').textContent === 'Idle' && !${startFresh}.disabled`);
+    await execute(`document.querySelector('#chat-input').focus(); document.querySelector('#chat-input').setSelectionRange(0, 0)`);
+    await inputControls(contents).pressKey('ArrowUp', 38);
+    assert.equal(await execute(`document.querySelector('#chat-input').value`), 'Start a different Freestyle conversation.');
     await execute(`window.confirm = () => true; ${startFresh}.click(); delete window.confirm`);
     await until(`${startFresh}.disabled && !document.querySelector('#chat-send').disabled
         && document.querySelector('#chat-input').value === 'Keep this draft from a healthy chat.'

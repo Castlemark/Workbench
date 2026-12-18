@@ -25,6 +25,23 @@ test('replay and paging retain the active turn, independent edits and the unsent
     assert.equal(history.move(true, ''), 'third');
 });
 
+test('a duplicate split across reconnect pages keeps its edit and cursor', () => {
+    const history = createInputHistory();
+    const first = turn('1', 'repeat');
+    const second = turn('2', 'repeat');
+    const last = turn('3', 'last');
+    history.replace([first, second, last]);
+    assert.equal(history.move(true, 'draft'), 'last');
+    assert.equal(history.move(true, 'last'), 'repeat');
+    assert.equal(history.move(false, 'edited'), 'last');
+    history.replace([second, last]);
+    history.prepend([first]);
+    assert.equal(history.move(true, 'last'), 'edited');
+    history.replace([first, second, last]);
+    assert.equal(history.move(false, 'edited'), 'last');
+    assert.equal(history.move(false, 'last'), 'draft');
+});
+
 test('a reconnect missing the selected page still allows returning to the draft', () => {
     const history = createInputHistory();
     history.append(turn('1', 'earlier'));

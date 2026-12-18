@@ -497,7 +497,9 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
     }
 
     function resetConversation() {
+        const draft = inputHistory.originalDraft;
         inputHistory = createInputHistory(resumePrompt);
+        if (draft !== undefined) replaceDraft(draft);
         resetView();
     }
 
