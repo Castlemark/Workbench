@@ -1820,6 +1820,8 @@ test('Wayfinder single decisions start without upfront answers and require confi
             state = await board.startStep(input('one'));
             const claim = state.items.find(work => work.id === workId).wayfinderClaim;
             assert.equal(claim.source, source);
+            assert.match(request.prompt, /use the ask_user tool for one question at a time and wait for the answer before asking the next/);
+            assert.match(request.prompt, /If a skill suggests plain-text questions or grouped rounds, keep its reasoning approach but use ask_user instead/);
             if (required) {
                 assert.match(request.prompt, /ask the user/i);
                 assert.match(request.prompt, /without a separate answer/i);
@@ -3815,7 +3817,10 @@ test('Wayfinder decision prompts present submitted proposals for user confirmati
         assert.match(prompt, /fog resolutions, new tickets, invalidations, and out-of-scope changes/);
         assert.match(prompt, /if they agree with the proposed changes, they should press Complete step/);
         assert.match(prompt, /Do not claim the decision has been saved or resolved before confirmation/);
-        if (id === 'parallel') assert.match(prompt, /review all proposals and wait for the batch to finish/);
+        if (id === 'parallel') {
+            assert.match(prompt, /review all proposals and wait for the batch to finish/);
+            assert.match(prompt, /use the ask_user tool for one question at a time and wait for the answer before asking the next/);
+        }
     }
 });
 

@@ -676,6 +676,9 @@ report it rather than substitute another workflow. Verify `grill-with-docs`,
 
 ## Dashboard
 
+Use the **×** at the right edge of a dashboard error banner to dismiss the
+message. This does not retry the action or change the workflow state.
+
 The dashboard and its header use the full window width, with responsive padding.
 The Work queue itself does not scroll. **Open workflows** grows from the top
 up to half the available list space. **Completed & closed workflows** grows
@@ -936,6 +939,9 @@ path. The parallel path starts a separate Workbench agent session for each
 independent, ready, unclaimed ticket. You can discuss grilling, prototype, and
 ready-for-human decisions with the agent in the decision chat; for a parallel
 batch, open each ticket's agent chat. Agents must not invent your preferences.
+When an agent needs your input, the decision prompt directs it to use
+Workbench's question card for one question at a time, even if a skill
+describes asking in plain text or grouped rounds.
 To revise a proposal before confirming, ask the same decision chat to resubmit
 the complete proposal. The latest successful submission replaces the earlier
 one for that ticket, including any proposed changes to other tickets or fog.

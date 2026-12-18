@@ -33,7 +33,12 @@
             </aside>
             <section id="active" aria-label="Active workflow"><div id="active-content"></div></section>
         </section>
-        <p id="error" role="alert" hidden></p>
+        <div id="error" class="surface-reveal" hidden>
+            <div class="dashboard-error-content">
+                <span id="error-message" role="alert"></span>
+                <button id="error-close" type="button" class="dialog-close" aria-label="Dismiss error message" title="Dismiss error message"><span class="icon-plus icon-close" aria-hidden="true"></span></button>
+            </div>
+        </div>
         <section id="git-panel" class="surface-reveal" aria-labelledby="git-heading" hidden>
             <div class="git-panel-toolbar">
                 <h2 id="git-heading" tabindex="-1">Git</h2>

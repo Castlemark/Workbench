@@ -2129,6 +2129,17 @@ async function checkCompletion(contents) {
                 && document.querySelector('#error:not([hidden])')?.textContent.includes('Refresh also failed:')`);
             await contents.executeJavaScript(`document.querySelector('${completionDialog} .dialog-close').click()`);
             await until(`!document.querySelector('${completionDialog}').open`);
+            assert.ok(await contents.executeJavaScript(`(() => {
+                const banner = document.querySelector('#error');
+                const message = document.querySelector('#error-message');
+                const close = document.querySelector('#error-close');
+                const atRight = close.getBoundingClientRect().left > message.getBoundingClientRect().left
+                    && banner.getBoundingClientRect().right - close.getBoundingClientRect().right < 20;
+                close.focus();
+                close.click();
+                return atRight && banner.hidden && !banner.checkVisibility()
+                    && document.activeElement.id === 'refresh';
+            })()`), 'The right-aligned close button dismisses the dashboard error and restores focus');
         } finally {
             contents.session.webRequest.onHeadersReceived(null);
             failCompletionSnapshot = false;

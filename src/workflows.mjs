@@ -59,6 +59,7 @@ const wayfinderInstruction = [
 ].join(' ');
 
 const wayfinderProposalInstruction = 'After successfully submitting the result, post the exact proposed answer in your visible response, along with any proposed fog resolutions, new tickets, invalidations, and out-of-scope changes. Tell the user that, if they agree with the proposed changes, they should press Complete step in Workbench; otherwise, discuss changes before completing. Do not claim the decision has been saved or resolved before confirmation.';
+const wayfinderQuestionInstruction = 'When you need input from the user, use the ask_user tool for one question at a time and wait for the answer before asking the next. If a skill suggests plain-text questions or grouped rounds, keep its reasoning approach but use ask_user instead. Do not ask for a separate answer when a proposed decision is ready for Complete step approval.';
 
 const wayfinder = {
     id: 'wayfinder', title: 'Find a way', accent: 'lavender', experimental: true,
@@ -68,9 +69,9 @@ const wayfinder = {
     steps: [
         step('chart', 'Chart the destination', 'mattpocock-skills:wayfinder', wayfinderInstruction, 0, 1),
         step('one', 'Resolve one decision', 'mattpocock-skills:wayfinder',
-            `Workbench has already selected and claimed one decision. Work only on that decision and do not edit the map or decision tickets directly. Submit the proposed answer, graduated fog, new questions and dependencies, and invalidations using workbench_wayfinder_result. Do not invent human preferences: seek input for human-in-the-loop work, or propose an answer for the user's approval. Workbench integrates the result only after the user confirms. ${wayfinderProposalInstruction} Report failures and leave the work unresolved. Never implement the destination.`, 1, 0),
+            `Workbench has already selected and claimed one decision. Work only on that decision and do not edit the map or decision tickets directly. Submit the proposed answer, graduated fog, new questions and dependencies, and invalidations using workbench_wayfinder_result. Do not invent human preferences: seek input for human-in-the-loop work, or propose an answer for the user's approval. ${wayfinderQuestionInstruction} Workbench integrates the result only after the user confirms. ${wayfinderProposalInstruction} Report failures and leave the work unresolved. Never implement the destination.`, 1, 0),
         step('parallel', 'Resolve independent decisions', 'mattpocock-skills:wayfinder',
-            `Workbench dispatches a separate session for each claimed independent decision. Work only on the ticket identified below; do not launch or delegate other tickets and never edit tracker Markdown. Ask the user for input in this session when needed for a human decision; do not invent preferences. Submit your proposed answer through workbench_wayfinder_result with the exact ticketSource. ${wayfinderProposalInstruction} Identify your ticket and tell the user to review all proposals and wait for the batch to finish before pressing Complete step. Leave failures unresolved. Never implement the destination.`, 1, 2)
+            `Workbench dispatches a separate session for each claimed independent decision. Work only on the ticket identified below; do not launch or delegate other tickets and never edit tracker Markdown. Ask the user for input in this session when needed for a human decision; do not invent preferences. ${wayfinderQuestionInstruction} Submit your proposed answer through workbench_wayfinder_result with the exact ticketSource. ${wayfinderProposalInstruction} Identify your ticket and tell the user to review all proposals and wait for the batch to finish before pressing Complete step. Leave failures unresolved. Never implement the destination.`, 1, 2)
     ],
     edges: [
         { ...edge('chart', 'one', 'One decision at a time'), sourceSide: 'top', targetSide: 'left', targetOffset: 24 },

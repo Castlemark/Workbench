@@ -380,8 +380,14 @@ function experimentalBadge() {
 
 function showError(error) {
     $('#error').hidden = false;
-    $('#error').textContent = error.message;
+    $('#error-message').textContent = error.message;
 }
+
+$('#error-close').addEventListener('click', () => {
+    const restoreFocus = document.activeElement === $('#error-close');
+    $('#error').hidden = true;
+    if (restoreFocus) $('#refresh').focus({ preventScroll: true });
+});
 
 async function update(route, input, { throwOnFailure = false } = {}) {
     if (busy) {
@@ -491,7 +497,7 @@ function openStepChat(work, step, workflow, beforeStart) {
         start: async choice => {
             const current = liveWork(work);
             if (beforeStart && !(current?.currentStepId === step.id && current.status === 'ready') && !await beforeStart()) {
-                throw Object.assign(new Error($('#error').textContent || 'Could not select the workflow step. Try again.'), { notSent: true });
+                throw Object.assign(new Error($('#error-message').textContent || 'Could not select the workflow step. Try again.'), { notSent: true });
             }
             try {
                 await update('start', { ...operation(liveWork(work), step), ...choice }, { throwOnFailure: true });
@@ -1115,7 +1121,7 @@ $('#create-form').onsubmit = async event => {
         $('#context').value = '';
         clearRoadmapSelection();
     } catch (error) {
-        $('#create-error').textContent = !$('#error').hidden ? $('#error').textContent : error.message;
+        $('#create-error').textContent = !$('#error').hidden ? $('#error-message').textContent : error.message;
         $('#create-error').hidden = false;
         if (selectedRoadmapItem && error.code === 'STALE_ROADMAP') {
             $('#roadmap-browser').open = true;
