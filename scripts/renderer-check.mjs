@@ -2298,6 +2298,15 @@ async function checkFreestyleLayout(contents) {
 
 async function checkFreestyleReopen(contents) {
     const { execute, send, typePrompt } = freestyleControls(contents);
+    const arrow = (key, options = {}) => execute(`(() => {
+        const input = document.querySelector('#chat-input');
+        const handled = !input.dispatchEvent(new KeyboardEvent('keydown', {
+            key: '${key}', cancelable: true, ...${JSON.stringify(options)}
+        }));
+        return [handled, input.value];
+    })()`);
+    const moveCaret = position => execute(`document.querySelector('#chat-input').setSelectionRange(${position}, ${position})`);
+    const caret = () => execute(`document.querySelector('#chat-input').selectionStart`);
     await createFreestyle(contents);
     const workId = queue.at(-1).id;
     const selectGuided = () => execute(`document.querySelector('[data-work-id="fixture"] .item-select').click()`);
@@ -2364,6 +2373,19 @@ async function checkFreestyleReopen(contents) {
     await until(`document.querySelector('#chat-log').textContent.includes('List the docs.')
         && !document.querySelector('#chat-input').value`);
     assert.deepEqual(freestyleTurns().map(turn => turn.data.content), ['What is in this repo?', 'List the docs.']);
+    assert.deepEqual(await arrow('ArrowUp'), [true, 'List the docs.']);
+    assert.equal(await caret(), 0);
+    await typePrompt('List the docs and tests.');
+    assert.deepEqual(await arrow('ArrowDown'), [true, '']);
+    assert.deepEqual(await arrow('ArrowUp'), [true, 'List the docs and tests.']);
+    await execute(`document.querySelector('#chat-stop').click()`);
+    await until(`document.querySelector('#chat-stop').hidden && !document.querySelector('#chat-input').disabled`);
+    await send('List the docs.');
+    await until(`!document.querySelector('#chat-input').value`);
+    assert.equal(freestyleTurns().length, 3);
+    assert.deepEqual(await arrow('ArrowUp'), [true, 'List the docs.']);
+    assert.deepEqual(await arrow('ArrowUp'), [true, 'What is in this repo?']);
+    await typePrompt('');
     await selectGuided();
     await until(`!document.querySelector('#chat-dialog').open && document.querySelector('.workflow-graph .step.current')`);
     await selectFreestyle();
@@ -2374,6 +2396,29 @@ async function checkFreestyleReopen(contents) {
         && document.querySelector('#chat-log').textContent.includes('What is in this repo?')
         && document.querySelector('#chat-log').textContent.includes('List the docs.')`;
     await until(restored);
+    await until(`!document.querySelector('#chat-input').disabled && !document.querySelector('#chat-input').readOnly`);
+    await typePrompt('Unsent\nsecond line');
+    assert.deepEqual(await arrow('ArrowUp'), [false, 'Unsent\nsecond line']);
+    await moveCaret(3);
+    assert.deepEqual(await arrow('ArrowUp'), [false, 'Unsent\nsecond line']);
+    await moveCaret(0);
+    assert.deepEqual(await arrow('ArrowUp', { shiftKey: true }), [false, 'Unsent\nsecond line']);
+    assert.deepEqual(await arrow('ArrowUp', { altKey: true }), [true, 'List the docs.']);
+    assert.deepEqual(await arrow('ArrowDown'), [false, 'List the docs.']);
+    await typePrompt('Edited second message');
+    await moveCaret(0);
+    assert.deepEqual(await arrow('ArrowUp'), [true, 'What is in this repo?']);
+    assert.deepEqual(await arrow('ArrowUp'), [true, 'What is in this repo?']);
+    await typePrompt('Edited first message');
+    assert.deepEqual(await arrow('ArrowDown', { altKey: true }), [true, 'Edited second message']);
+    assert.equal(await caret(), 'Edited second message'.length);
+    assert.deepEqual(await arrow('ArrowDown'), [true, 'Unsent\nsecond line']);
+    assert.equal(await caret(), 'Unsent\nsecond line'.length);
+    await moveCaret(0);
+    assert.deepEqual(await arrow('ArrowUp'), [true, 'Edited second message']);
+    assert.deepEqual(await arrow('ArrowUp'), [true, 'Edited first message']);
+    assert.equal(freestyleTurns().length, 3);
+    await typePrompt('');
     const wideSize = window.getContentSize();
     window.setContentSize(560, 620);
     const narrowQueue = `(() => {
@@ -2448,7 +2493,7 @@ async function checkFreestyleReopen(contents) {
             && document.querySelector('#chat-input').readOnly
             && document.querySelector('#chat-send').disabled`);
     }
-    assert.equal(freestyleTurns().length, 3);
+    assert.equal(freestyleTurns().length, 4);
     assert.equal(queue.at(-1).sessionId, freestyleSession);
 }
 

@@ -74,6 +74,11 @@ const lookupLabels = new Map([
 
 const subagentStateLabels = { running: 'Running', done: 'Done', failed: 'Failed', cancelled: 'Cancelled' };
 
+export function sameSentMessage(a, b) {
+    return a && b && a.text === b.text && a.attachmentIds.length === b.attachmentIds.length
+        && a.attachmentIds.every((id, index) => id === b.attachmentIds[index]);
+}
+
 function transcriptState(log, resumePrompt) {
     return { log, replies: new Map(), reasoning: new Map(), stepTitle: null, tools: new Map(), resumePrompt };
 }
@@ -771,6 +776,7 @@ export function createTranscriptRenderer({ log, summaryIcon, delegation, loadMed
 
     function createTranscript(target, { resumePrompt, surface = 'preview' } = {}) {
         const transcript = transcriptState(target, resumePrompt);
+        if (surface !== 'preview') transcript.sentMessages = [];
         transcriptOwners.set(target, target);
         const agents = surface === 'preview' ? undefined : { byCallId: new Map(), byId: new Map() };
         const requests = agents && createRequestPresentation(transcript);
@@ -778,6 +784,7 @@ export function createTranscriptRenderer({ log, summaryIcon, delegation, loadMed
 
         return {
             log: target,
+            sentMessages: transcript.sentMessages,
             isDelegated,
             addRequest: requests?.addRequest,
             resolveRequest: requests?.resolveRequest,
@@ -1197,7 +1204,8 @@ export function createTranscriptRenderer({ log, summaryIcon, delegation, loadMed
         append(bubble, target);
     }
 
-    function userMessage(data, transcript, timestamp) {
+    function userMessage(event, transcript) {
+        const { data, timestamp } = event;
         const request = data.request;
         if (['summary', 'roadmap'].includes(request?.kind) || (!request && data.content.startsWith('Write a short Markdown completion summary for the Workbench workflow "'))) {
             const bubble = foldedRequest(request?.label ?? 'Workflow summary request', data.content);
@@ -1214,10 +1222,11 @@ export function createTranscriptRenderer({ log, summaryIcon, delegation, loadMed
             transcript.stepTitle = stepTitle;
         }
         const bubble = element('div', undefined, 'chat-message user');
+        let note = request?.noteLength ? data.content.slice(-request.noteLength).trim() : '';
         if (stepTitle && (skill || data.content.length > 500)) {
             const noteStart = request ? request.noteLength ? request.promptLength : -1 : data.content.indexOf(noteMarker);
             const prompt = noteStart === -1 ? data.content : data.content.slice(0, noteStart);
-            const note = noteStart === -1 ? '' : (request ? data.content.slice(-request.noteLength) : data.content.slice(noteStart + noteMarker.length)).trim();
+            if (!request && noteStart !== -1) note = data.content.slice(noteStart + noteMarker.length).trim();
             const skillBubble = foldedRequest(request?.label ?? 'Skill request', prompt, skill ? `${stepTitle} \u00b7 /${skill}` : stepTitle);
             stampMessage(skillBubble, timestamp);
             append(skillBubble, transcript.log);
@@ -1226,6 +1235,12 @@ export function createTranscriptRenderer({ log, summaryIcon, delegation, loadMed
             }
         } else {
             bubble.append(element('p', data.content));
+        }
+        const sentText = request || stepTitle ? note : data.content;
+        if (transcript.sentMessages && !isDelegated(event) && sentText && !(data.attachments?.length && sentText === 'See the attached files.')) {
+            const message = { text: sentText, attachmentIds: (data.attachments ?? []).map(item =>
+                typeof item === 'string' ? item : item.id ?? item.name) };
+            if (!sameSentMessage(transcript.sentMessages.at(-1), message)) transcript.sentMessages.push(message);
         }
         appendMessageAttachments(bubble, data.attachments);
         if (bubble.childElementCount) {
@@ -1772,7 +1787,8 @@ export function createTranscriptRenderer({ log, summaryIcon, delegation, loadMed
         });
     }
 
-    function renderMessageEvent({ type, data, timestamp }, transcript, resumePrompt) {
+    function renderMessageEvent(event, transcript, resumePrompt) {
+        const { type, data, timestamp } = event;
         const target = transcript.log;
         switch (type) {
             case 'user.message':
@@ -1780,7 +1796,7 @@ export function createTranscriptRenderer({ log, summaryIcon, delegation, loadMed
                     || (!data.request && data.content === resumePrompt && !data.attachments?.length))) {
                     appendResumed(data.content, timestamp, target);
                 } else {
-                    userMessage(data, transcript, timestamp);
+                    userMessage(event, transcript);
                 }
                 break;
             case 'assistant.message_delta': {

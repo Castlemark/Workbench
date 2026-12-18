@@ -1,4 +1,4 @@
-import { createTranscriptRenderer } from './chat-transcript.mjs';
+import { createTranscriptRenderer, sameSentMessage } from './chat-transcript.mjs';
 export { toolGroupTitle } from './chat-transcript.mjs';
 import { evidenceInputs } from './context.mjs';
 import { attachTip, hideTip } from './tooltip.mjs';
@@ -253,6 +253,7 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
         if (!isReplaying()) updatePendingRequests(index, closingCard);
     };
     const input = $('#chat-input');
+    let recall;
     const skillHighlight = $('#chat-skill-highlight');
     const skillMenu = $('#chat-skill-menu');
     const skillOptions = $('#chat-skill-options');
@@ -495,6 +496,7 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
     }
 
     function resetView(preserveDisclosure = false) {
+        recall = undefined;
         dropToolEvents();
         dropQueuedTranscriptRenders();
         stopHistoryPaging?.();
@@ -1796,6 +1798,9 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
             history.cancelRunningSubagents(events.at(-1)?.timestamp);
         });
         control.after(...older.childNodes);
+        if (sameSentMessage(history.sentMessages.at(-1), view.sentMessages[0])) history.sentMessages.pop();
+        view.sentMessages.unshift(...history.sentMessages);
+        if (recall?.index !== undefined) recall.index += history.sentMessages.length;
     }
 
     function showHistoryPager(sessionId, before) {
@@ -2331,6 +2336,7 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
                 showError(message !== `/${action.name}` ? `/${action.name} does not take arguments.` : `/${action.name} is not available right now.`);
                 return;
             }
+            recall = undefined;
             input.value = '';
             hideSkillMenu();
             renderSkillHighlight();
@@ -2373,6 +2379,7 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
             if (resume) return;
             if (opening.rejectedSkill?.draft === draft) opening.rejectedSkill = undefined;
             if (input.value === draft) {
+                recall = undefined;
                 input.value = '';
                 renderSkillHighlight();
             }
@@ -2720,6 +2727,30 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
         renderSlashOptions(match);
     }
 
+    function recallMessage(event) {
+        if (input.readOnly || input.disabled || input.selectionStart !== input.selectionEnd) return;
+        const older = event.key === 'ArrowUp';
+        const text = input.value;
+        if (input.selectionStart !== (older ? 0 : text.length)) return;
+
+        const messages = view.sentMessages;
+        const index = recall?.index ?? messages.length;
+        if (!messages.length || (!older && index === messages.length)) return;
+        event.preventDefault();
+        if (older && index === 0) return;
+        recall ??= { edits: new Map() };
+        if (index === messages.length) recall.draft = text;
+        else if (text) recall.edits.set(messages[index], text);
+
+        const next = index + (older ? -1 : 1);
+        const message = messages[next];
+        recall.index = message ? next : undefined;
+        input.value = message ? recall.edits.get(message) ?? message.text : recall.draft;
+        const position = older ? 0 : input.value.length;
+        input.setSelectionRange(position, position);
+        void updateSkillMenu({ showMenu: false });
+    }
+
     new ResizeObserver(syncSkillHighlight).observe(input);
     input.addEventListener('scroll', syncSkillHighlight);
     input.addEventListener('input', event => { if (!event.isComposing) void updateSkillMenu(); });
@@ -2741,7 +2772,9 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
         void submit();
     };
     input.addEventListener('keydown', event => {
-        if (skillMenu.matches(':popover-open') && !event.isComposing && !event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey) {
+        const navigationKey = !composingDraft && !event.isComposing && !event.shiftKey && !event.ctrlKey && !event.metaKey;
+        const menuOpen = skillMenu.matches(':popover-open');
+        if (navigationKey && !event.altKey && menuOpen) {
             if (event.key === 'Escape') {
                 event.preventDefault();
                 hideSkillMenu();
@@ -2758,6 +2791,9 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
                 if (count) autocompleteOptions[activeSkill].click();
                 return;
             }
+        }
+        if (navigationKey && !menuOpen && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
+            recallMessage(event);
         }
         if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
             event.preventDefault();

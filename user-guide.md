@@ -470,6 +470,13 @@ the draft. The chat supports:
   attach the selected file without sending, and Escape to dismiss. Search covers
   tracked files and unignored new files in the active project. The same
   attachment limits apply as with **+**.
+- **Recall sent messages**: press Up at the start of the message field to
+  browse older messages, or Down at the end to move forward and return to
+  your draft. Alt+Up and Alt+Down also work. Up places the cursor at the
+  start, Down at the end. Edits stay with each entry while you browse.
+  Recall uses the current conversation's loaded messages, even after
+  reopening, and skips consecutive duplicates. Only text is recalled,
+  not attachments. When suggestions are open, arrows navigate those instead.
 - **Immediate message feedback**: messages and their attachments appear as soon
   as you send them, then the confirmed transcript replaces the pending copy.
   If delivery fails or can't be confirmed, the draft stays in the composer.

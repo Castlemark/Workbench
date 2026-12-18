@@ -37,11 +37,6 @@ Separate the dashboard's `state.json` into smaller files organized by concern.
 Refactor attachment previews in both the chat transcript and the chat
 composer. Let users open a preview without leaving chat.
 
-## Recall sent messages in the chat composer
-
-Let users press Up and Down in the chat composer to browse previously sent
-messages and bring one back into the composer to edit or resend.
-
 ## Add quick messages to the chat composer
 
 Offer shortcuts for commonly used messages. Selecting one inserts it into
