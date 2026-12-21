@@ -36,7 +36,15 @@ function configure(markdown, { localLinks = false } = {}) {
         const renderImage = markdown.renderer.rules.image;
         markdown.renderer.rules.image = (tokens, index, options, environment, renderer) => {
             const token = tokens[index];
-            if (/^file:/i.test(token.attrGet('src'))) token.attrs = token.attrs.filter(([name]) => name !== 'src');
+            const src = token.attrGet('src');
+            if (environment.sourceLinks && !/^data:image\//i.test(src)) {
+                const target = resolveLink(src, environment);
+                const alt = renderer.renderInlineAsText(token.children, options, environment) || 'Image';
+                const label = markdown.utils.escapeHtml(alt);
+                if (target?.kind !== 'file') return `${label} (image blocked)`;
+                return `<span data-local-image="${markdown.utils.escapeHtml(target.path)}">${label}</span>`;
+            }
+            if (/^file:/i.test(src)) token.attrs = token.attrs.filter(([name]) => name !== 'src');
             return renderImage(tokens, index, options, environment, renderer);
         };
     }

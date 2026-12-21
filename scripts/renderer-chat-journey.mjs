@@ -1410,10 +1410,17 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
     assert.equal(await contents.executeJavaScript(`document.querySelector('.chat-card.question textarea').value`), 'Keep this answer');
     emit('permission.completed', { requestId: 'pager-permission', result: 'approve-once' });
     await pendingPage('question', '1/2');
-    await contents.executeJavaScript(`document.querySelector('.chat-card.question button[type="submit"]').click()`);
+    await contents.executeJavaScript(`document.querySelector('.chat-card.question textarea').focus()`);
+    await contents.debugger.sendCommand('Input.dispatchKeyEvent', {
+        type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, modifiers: 8, text: '\r'
+    });
+    await contents.debugger.sendCommand('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+    assert.equal(await contents.executeJavaScript('document.activeElement.value'), 'Keep this answer\n');
+    await contents.insertText('Second line');
+    await pressKey('Enter', 13);
     await pendingPage('plan', '');
     assert.equal(responses.at(-1)?.requestId, 'pager-question');
-    assert.equal(responses.at(-1)?.answer, 'Keep this answer');
+    assert.equal(responses.at(-1)?.answer, 'Keep this answer\nSecond line');
     emit('workbench.resolved', { requestId: 'pager-plan', kind: 'plan', approved: true });
     await until(`document.querySelector('#chat-pending-reveal').inert`);
     assert.ok(await contents.executeJavaScript(`(() => {
@@ -2366,6 +2373,23 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
             const log = document.querySelector('#chat-log');
             return log.scrollHeight - log.clientHeight - log.scrollTop <= 1;
         })()`), 'A batched reply keeps a pinned reader at the bottom');
+
+        const imageTable = [
+            '| Owned | Ordered |', '| --- | --- |',
+            '| ![Owned](artifacts/runs/desktop.png) | ![Ordered](file:///C:/mock/ordered.png) |',
+            '| ![Missing](missing.png) | ![Remote](https://example.invalid/image.png) |'
+        ].join('\n');
+        delta('image-table', imageTable);
+        await until(reply('| Owned |'));
+        await contents.executeJavaScript('window.runReplyFrame()');
+        await until(`document.querySelector('#chat-log td img[alt="Owned"]')?.naturalWidth === 1
+            && document.querySelector('#chat-log td img[alt="Ordered"]')?.naturalWidth === 1`);
+        await until(`document.querySelector('#chat-log').textContent.includes('Missing: File not found.')`);
+        assert.ok(await contents.executeJavaScript(`!document.querySelector('#chat-log td img[alt="Remote"]')`));
+        const imageUrl = await contents.executeJavaScript(`document.querySelector('#chat-log td img[alt="Owned"]').src`);
+        chatFixture.publish(event('assistant.message', { messageId: 'image-table', content: imageTable + '\n\nImages finished' }));
+        await until(`document.querySelector('#chat-log').textContent.includes('Images finished')`);
+        assert.equal(await contents.executeJavaScript(`document.querySelector('#chat-log td img[alt="Owned"]')?.src`), imageUrl);
 
         delta('end-test', 'Turn end fixture **retained**');
         await until(reply('Turn end fixture'));

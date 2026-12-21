@@ -473,6 +473,10 @@ the draft. The chat supports:
   attach the selected file without sending, and Escape to dismiss. Search covers
   tracked files and unignored new files in the active project. The same
   attachment limits apply as with **+**.
+- **Inline images**: chat displays local PNG, JPEG, GIF and WebP images
+  embedded in Markdown, including in tables (up to 10 MB each). Relative
+  paths start at the project root. Absolute local paths and Git-ignored
+  files work too. Workbench does not fetch remote images.
 - **Quote a reply**: select text in an assistant reply or its expanded
   thinking to open **Quote** and **Copy**. Quote appends a Markdown block
   quote to your draft and puts the cursor below it without sending.
@@ -522,6 +526,8 @@ the draft. The chat supports:
   stays open between requests and slides back into the message box after the last.
   While requests are pending, respond in the panel. The main message box,
   dictation, and attachments are disabled without clearing your draft.
+  In a question's custom answer field, press Enter to send your answer or
+  Shift+Enter to add a new line.
   Answer and plan feedback fields grow with their text, up to three times
   their starting height, then scroll. The panel grows with the field until
   it reaches its own height limit. The transcript fits the space left by the

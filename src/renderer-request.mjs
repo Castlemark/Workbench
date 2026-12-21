@@ -29,7 +29,9 @@ export function loadDocument(request, source) {
     return request(`document?${new URLSearchParams({ source })}`);
 }
 
-export function loadProjectFile(request, file, { source = false } = {}) {
-    return request(`project-files/attachment?${new URLSearchParams({ path: file, ...(source ? { source: '1' } : {}) })}`,
-        undefined, { blob: true });
+export function loadProjectFile(request, file, { source = false, image = false } = {}) {
+    const query = new URLSearchParams({ path: file });
+    if (source) query.set('source', '1');
+    if (image) query.set('image', '1');
+    return request(`project-files/attachment?${query}`, undefined, { blob: true });
 }

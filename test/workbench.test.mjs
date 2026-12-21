@@ -3759,7 +3759,10 @@ test('project file autocomplete lists tracked and unignored files and serves onl
     await git('init', '-q');
     const photo = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
     await Promise.all([
-        writeFile(path.join(project, '.gitignore'), 'ignored.txt\n'),
+        writeFile(path.join(project, '.gitignore'), 'ignored.txt\nignored.png\n'),
+        writeFile(path.join(project, 'ignored.png'), photo),
+        writeFile(path.join(outside, 'external.png'), photo),
+        writeFile(path.join(outside, 'invalid.png'), 'not an image'),
         writeFile(path.join(project, 'ignored.txt'), 'not indexed'),
         writeFile(path.join(project, 'large.txt'), Buffer.alloc(10 * 1024 * 1024 + 1)),
         writeFile(path.join(project, 'new image.png'), photo),
@@ -3786,6 +3789,16 @@ test('project file autocomplete lists tracked and unignored files and serves onl
     assert.equal(await (await attach('ignored.txt', true)).text(), 'not indexed');
     assert.equal((await attach(absolute(project, 'large.txt'), true)).status, 400);
     assert.equal((await attach(absolute(project, 'new image.png'), true)).status, 400);
+    const previewImage = file => get(`project-files/attachment?${new URLSearchParams({ path: file, image: '1' })}`);
+    for (const file of ['ignored.png', absolute(outside, 'external.png')]) {
+        const response = await previewImage(file);
+        assert.equal(response.headers.get('content-type'), 'image/png');
+        assert.deepEqual(Buffer.from(await response.arrayBuffer()), photo);
+    }
+    assert.equal((await attach('ignored.png')).status, 404);
+    assert.equal((await previewImage(external)).status, 400);
+    assert.equal((await previewImage(absolute(outside, 'invalid.png'))).status, 400);
+    assert.equal((await previewImage('../outside/external.png')).status, 403);
     for (const file of ['//host/share/file.md', absolute(project, '.git/config'), `${external}/../notes.txt`]) {
         const blocked = await attach(file, true);
         assert.equal(blocked.status, 403);

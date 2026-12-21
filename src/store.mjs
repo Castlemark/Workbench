@@ -24,6 +24,17 @@ const attachmentImageTypes = new Map([
     ['.gif', 'image/gif'], ['.webp', 'image/webp']
 ]);
 
+function matchesImageType(bytes, mimeType) {
+    const header = bytes.toString('latin1', 0, 12);
+    switch (mimeType) {
+        case 'image/png': return header.startsWith('\x89PNG\r\n\x1a\n');
+        case 'image/jpeg': return header.startsWith('\xff\xd8\xff');
+        case 'image/gif': return /^GIF8[79]a/.test(header);
+        case 'image/webp': return header.startsWith('RIFF') && header.slice(8) === 'WEBP';
+        default: return false;
+    }
+}
+
 function isProjectFilePath(file) {
     return typeof file === 'string' && !/[\\:\x00-\x1f]/.test(file)
         && file.split('/').every(part => part && !['.', '..', '.git'].includes(part.toLowerCase()));
@@ -1681,11 +1692,13 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
         return (await workingTreeFiles(projectRoot)).filter(isProjectFilePath);
     }
 
-    async function getProjectAttachment(file, { source = false } = {}) {
+    async function getProjectAttachment(file, { source = false, image = false } = {}) {
         requireValue(projectRoot, 'File attachments need a project root.', 'NOT_FOUND');
         requireValue(typeof file === 'string' && file.length <= 4096, 'Provide a valid file path.');
-        const absolute = source && path.isAbsolute(file);
-        if (source) {
+        const preview = source || image;
+        const absolute = preview && path.isAbsolute(file);
+        const imageType = attachmentImageTypes.get(path.extname(file).toLowerCase());
+        if (preview) {
             const localRoot = process.platform === 'win32' ? /^[a-z]:\//i : /^\/(?!\/)/;
             requireValue(!absolute || localRoot.test(file), 'Workbench only opens local files.', 'BLOCKED_LINK');
             const relative = absolute ? file.slice(path.parse(file).root.length) : file;
@@ -1698,13 +1711,14 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
             requireValue(isProjectFilePath(file), 'Provide a project-relative file path.');
             requireValue((await workingTreeFiles(projectRoot, file)).includes(file), 'Project file not found.', 'NOT_FOUND');
         }
-        const missing = source ? 'File not found.' : 'Project file not found.';
+        if (image) requireValue(imageType && !source, 'Expected a PNG, JPEG, GIF or WebP image.');
+        const missing = preview ? 'File not found.' : 'Project file not found.';
         try {
             const requested = absolute ? path.normalize(file) : path.resolve(await realpath(projectRoot), file);
             requireValue(path.relative(requested, await realpath(requested)) === '',
-                source ? 'Workbench does not follow symbolic links when opening source files.'
+                preview ? 'Workbench does not follow symbolic links when opening source files.'
                     : 'Project file links cannot be attached from autocomplete.',
-                source ? 'BLOCKED_LINK' : 'NOT_FOUND');
+                preview ? 'BLOCKED_LINK' : 'NOT_FOUND');
             requireValue((await lstat(requested)).isFile(), missing, 'NOT_FOUND');
             const handle = await open(requested, 'r');
             try {
@@ -1726,13 +1740,14 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
                     requireValue(isUtf8(bytes) && !bytes.includes(0), 'This file cannot be shown as UTF-8 text.');
                     return { bytes, mimeType: 'text/plain; charset=utf-8' };
                 }
-                return { bytes, mimeType: attachmentImageTypes.get(path.extname(name).toLowerCase()) ?? 'application/octet-stream' };
+                if (image) requireValue(matchesImageType(bytes, imageType), 'Image content does not match the file extension.');
+                return { bytes, mimeType: imageType ?? 'application/octet-stream' };
             } finally {
                 await handle.close();
             }
         } catch (error) {
             if (['ENOENT', 'ENOTDIR'].includes(error.code)) throw new WorkbenchError('NOT_FOUND', missing);
-            if (source && ['EACCES', 'EPERM'].includes(error.code)) throw new WorkbenchError('BLOCKED_LINK', 'Workbench does not have permission to read this file.');
+            if (preview && ['EACCES', 'EPERM'].includes(error.code)) throw new WorkbenchError('BLOCKED_LINK', 'Workbench does not have permission to read this file.');
             throw error;
         }
     }

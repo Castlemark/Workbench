@@ -69,6 +69,13 @@ desktop and side-tab runtimes.
 Verify the adapter against real JavaScript and TypeScript projects before
 removing the Dependabot hold on TypeScript 7 and later.
 
+## Add MCP servers from Workbench
+
+Let users add MCP servers from the Workbench UI without editing Copilot CLI
+configuration by hand. Save them through the Copilot CLI configuration that
+Workbench already uses, and show their connection status and available tools
+in **Session Info → MCP integrations**.
+
 ## Add a session control side panel
 
 Let users browse, manage, and delete older sessions from a side panel.

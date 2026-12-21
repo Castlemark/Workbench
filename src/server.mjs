@@ -445,7 +445,8 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
             }
             if (board && request.method === 'GET' && url.pathname === '/api/project-files/attachment') {
                 const { bytes, mimeType } = await board.getProjectAttachment(url.searchParams.get('path'), {
-                    source: url.searchParams.get('source') === '1'
+                    source: url.searchParams.get('source') === '1',
+                    image: url.searchParams.get('image') === '1'
                 });
                 assertActive();
                 response.writeHead(200, { 'Content-Type': mimeType, 'Content-Disposition': 'attachment' });

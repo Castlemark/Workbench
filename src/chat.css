@@ -150,6 +150,8 @@ dialog.completion-dialog:has(.completion-progress:not([hidden])) { height: min(5
 .chat-message.assistant :is(ul, ol),
 .chat-card.question.resolved > .markdown-body :is(ul, ol) { padding-inline-start: 1.6em; }
 .chat-message.assistant pre { padding: 10px; }
+.markdown-body [data-local-image] img { display: block; max-inline-size: 100%; max-block-size: 60dvh; object-fit: contain; }
+.markdown-body table:has([data-local-image]) { display: table; inline-size: 100%; table-layout: fixed; overflow-wrap: anywhere; }
 .chat-message.assistant :is(th, td) { padding: 4px 9px; }
 .chat-message.assistant p,
 .chat-card.question.resolved > .markdown-body p:not(:last-child) { margin-bottom: .5em; }
@@ -270,7 +272,7 @@ dialog.completion-dialog:has(.completion-progress:not([hidden])) { height: min(5
 .chat-nested-summaries { overflow: hidden; border: 1px solid color-mix(in srgb, var(--tool-tint) 40%, var(--line)); border-radius: 8px; background: color-mix(in srgb, var(--tool-tint) 5%, var(--chat-detail-surface)); }
 .chat-nested-summaries > .chat-tool > summary { border: 0; border-radius: 0; background: none; }
 .chat-group:not(.chat-mixed-lookups) > .chat-group-items > .chat-tool > summary > .chat-tool-icon,
-.chat-group:not(.chat-mixed-lookups) > .chat-group-items > .chat-tool > summary:has(> .chat-tool-summary:not(:empty)) > .chat-tool-title { display: none; }
+.chat-group:not(.chat-mixed-lookups) > .chat-group-items > .chat-tool > summary > .chat-tool-title:has(~ .chat-tool-summary:not(:empty)) { display: none; }
 .chat-nested-summaries > .chat-tool + .chat-tool { border-top: 1px solid color-mix(in srgb, var(--tool-tint) 30%, var(--line)); }
 .chat-tool-icon { flex: none; width: 14px; height: 14px; display: grid; place-items: center; color: var(--summary-icon-color, var(--muted)); line-height: 1; }
 .chat-tool-icon svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
@@ -565,7 +567,7 @@ dialog:has(#chat-input:disabled) .chat-composer :is(.chat-input-wrap, #chat-dict
 .chat-info-pill { display: flex; align-items: center; justify-content: center; box-sizing: border-box; height: 100%; padding: 0 5px; overflow: hidden; background: var(--surface); border: 1px solid var(--chat-control-edge); border-radius: 6px; transition: border-color .18s, background-color .18s, box-shadow .18s; }
 #chat-info-button:hover .chat-info-pill, #chat-info-button:has(+ :popover-open) .chat-info-pill { color: var(--text); background: light-dark(#edf3fd, #1e2433); border-color: var(--info); box-shadow: 0 0 0 3px #9dc8ff1f; }
 #chat-info-button svg { flex: none; width: 15px; height: 15px; fill: none; stroke: var(--info); stroke-width: 2; transition: transform .5s cubic-bezier(.3, 1.4, .5, 1), filter .2s; }
-#chat-info-button:hover svg, #chat-info-button:has(+ :popover-open) svg { transform: rotate(360deg); filter: drop-shadow(0 0 3px #9dc8ff88); }
+#chat-info-button:hover .chat-info-meter, #chat-info-button:has(+ :popover-open) .chat-info-meter { transform: rotate(360deg); filter: drop-shadow(0 0 3px #9dc8ff88); }
 #chat-info-ring { transition: stroke-dasharray .4s ease-out; }
 #chat-info-percent { display: inline-block; max-width: 0; overflow: hidden; opacity: 0; transform: translateX(8px) scale(.8); transition: max-width .3s cubic-bezier(.3, 1.2, .5, 1), margin .3s cubic-bezier(.3, 1.2, .5, 1), opacity .18s, transform .3s cubic-bezier(.3, 1.4, .5, 1); }
 #chat-info-button:is(:hover, :focus-visible) #chat-info-percent, #chat-info-button:has(+ :popover-open) #chat-info-percent { max-width: 4em; margin-right: 4px; opacity: 1; transform: none; }

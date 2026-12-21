@@ -203,6 +203,12 @@ output and both scroll-follow states. It deliberately has no default timing
 gate because refresh rate and machine load differ. Set
 `WORKBENCH_CHAT_STREAM_BUDGET` in milliseconds to check a local p95 limit.
 
+After timing the stream, the probe adds 600 completed tools interleaved
+with replies and checks the restyle count for one more Markdown update.
+Keep the session meter selector specific and the grouped title condition
+on the title itself: broad descendants after `:has()` caused Chromium to
+recalculate styles for historical tool icons and titles on every update.
+
 ## Follow-up: idle chat, Git panel, and scrollbar
 
 A 25.6-second Windows DevTools capture on December 11 showed about

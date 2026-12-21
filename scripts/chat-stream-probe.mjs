@@ -682,4 +682,28 @@ export async function profileChatStream(contents, { emit, until }) {
     console.log('Final reply scroll-height reads:', reads);
     assert.ok(reads <= 2, 'A final reply with reasoning samples scroll intent and pins only once');
     assert.ok(await js(pinned), 'The final reply with reasoning keeps a pinned transcript at the bottom');
+
+    // Separate tools with replies so they remain visible instead of folding into one group.
+    async function measureAppend(messageId) {
+        emit('assistant.message_delta', { messageId, delta: messageId });
+        const reply = `${log}.querySelector('.assistant[data-text^="${messageId}"]')`;
+        await until(`${reply}?.querySelector('p') && ${pinned}`);
+        return measureStyleScope(contents, async () => {
+            emit('assistant.message_delta', { messageId, delta: '\n\n- **Streaming**' });
+            await until(`${reply}?.querySelector('strong')`);
+        }, stack => stack[0]?.functionName === 'scrollToBottom');
+    }
+    const beforeTools = await measureAppend('before-tools');
+    const toolRows = 600;
+    for (let index = 0; index < toolRows; index++) {
+        const toolCallId = `stream-tool-${index}`;
+        emit('tool.execution_start', { toolCallId, toolName: 'view', title: 'Read', summary: `File ${index}` });
+        emit('tool.execution_complete', { toolCallId, success: true, result: 'Done' });
+        emit('assistant.message', { messageId: `after-${toolCallId}`, content: 'Read complete.' });
+    }
+    await until(`${log}.querySelectorAll('.chat-tool.succeeded').length >= ${toolRows}`);
+    const afterTools = await measureAppend('after-tools');
+    console.log('Streaming after tools:', JSON.stringify({ toolRows, beforeTools, afterTools }));
+    assert.ok(beforeTools > 0 && afterTools > 0 && afterTools - beforeTools < toolRows,
+        'Appending one Markdown block must not restyle an icon or title per historical tool');
 }

@@ -550,7 +550,7 @@ verified against SHA-512 integrity
 
 Renderer tests cover supported CommonMark and GFM syntax, not unrestricted
 GitHub rendering. Raw HTML is escaped, the content security policy blocks
-image fetching, and table alignment uses stylesheet classes rather than
+remote image fetching, and table alignment uses stylesheet classes rather than
 inline styles. Markdown typography is independent of card padding and color.
 The ticket page and dashboard cards opt into a surface; chat and previews
 control their own spacing and scrolling.
@@ -572,7 +572,9 @@ activation reads fresh content. The authenticated server still decides which
 tracker documents and local files can be read. Source previews and full views
 accept regular local UTF-8 files up to 10 MB without requiring Git membership.
 Relative paths start in the project; absolute paths may refer to other local
-folders. Attachment autocomplete and attachment reads still require project
+folders. Chat Markdown images use the same authenticated preview path checks
+and size limit, with PNG, JPEG, GIF or WebP extension and signature checks
+instead of UTF-8 validation. Attachment autocomplete and attachment reads still require project
 working-tree membership. The
 [navigation module](src/navigation.mjs) commits a viewer history entry only
 after a current activation succeeds. Modified or middle activations of

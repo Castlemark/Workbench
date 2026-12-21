@@ -231,6 +231,7 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
         attachTicketPreview, syncDelegation, suspendDelegation, resetDelegation, hideSubagentPreview, placeSubagentPreview,
         dropQueuedTranscriptRenders, flushQueuedTranscriptRenders } =
         createTranscriptRenderer({ log, summaryIcon,
+            loadImage: file => loadProjectFile(request, file, { image: true }),
             delegation: { dialog, intent, disclosure: $('#chat-subagents'), count: $('#chat-delegated-count') },
             loadMedia: ({ sessionId, id }) => request(`agent/media?${new URLSearchParams({ sessionId, id })}`, undefined, { blob: true })
         });
@@ -1455,6 +1456,11 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
             const submit = element('button', 'Answer', recommendedIndex === -1 ? 'primary' : 'quiet');
             submit.type = 'submit';
             form.append(field, submit);
+            field.addEventListener('keydown', event => {
+                if (event.key !== 'Enter' || event.shiftKey || event.isComposing) return;
+                event.preventDefault();
+                if (!event.repeat && !submit.disabled) form.requestSubmit(submit);
+            });
             form.onsubmit = event => {
                 event.preventDefault();
                 if (field.value.trim()) {

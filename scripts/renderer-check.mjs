@@ -282,7 +282,12 @@ const board = {
         return { merged: true };
     },
     ownsSession: async id => queue.some(item => item.sessionId === id || item.wayfinderParallelClaims?.some(claim => claim.sessionId === id)),
-    async getProjectAttachment(file) {
+    async getProjectAttachment(file, { image } = {}) {
+        if (image) {
+            if (file === 'missing.png') throw new WorkbenchError('NOT_FOUND', 'File not found.');
+            assert.ok(['artifacts/runs/desktop.png', 'C:/mock/ordered.png'].includes(file));
+            return { mimeType: 'image/png', bytes: fixturePng };
+        }
         if (file === 'missing.txt') throw new WorkbenchError('NOT_FOUND', 'Project file not found.');
         if (file === 'README.md') {
             return { bytes: Buffer.from('# Fixture\n\n## Setup\n\nInstall the fixture.\n\n[Jump to details](#details)\n\n## Details\n\nMore about the fixture.'), mimeType: 'application/octet-stream' };
@@ -426,6 +431,7 @@ const chatSnapshot = Promise.withResolvers();
 const firstHistoryPage = Promise.withResolvers();
 const olderHistoryPage = Promise.withResolvers();
 const historyRequests = [];
+const fixturePng = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aDb0AAAAASUVORK5CYII=', 'base64');
 const hub = {
     busyCount: () => 0,
     async readChatMedia(sessionId, id) {
@@ -434,7 +440,7 @@ const hub = {
             await chatImageFixture.promise;
             return {
                 mimeType: 'image/png',
-                bytes: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aDb0AAAAASUVORK5CYII=', 'base64')
+                bytes: fixturePng
             };
         }
         assert.equal(id, 'markdown-fixture');

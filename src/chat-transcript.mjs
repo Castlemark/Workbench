@@ -108,7 +108,20 @@ function exactChatTime(date) {
 
 const timestampValue = value => typeof value === 'number' ? value : Date.parse(value);
 
-export function createTranscriptRenderer({ log, summaryIcon, delegation, loadMedia }) {
+async function decodeImage(blob, alt) {
+    const image = element('img');
+    image.alt = alt;
+    const url = URL.createObjectURL(blob);
+    try {
+        image.src = url;
+        await image.decode();
+        return image;
+    } finally {
+        URL.revokeObjectURL(url);
+    }
+}
+
+export function createTranscriptRenderer({ log, summaryIcon, delegation, loadMedia, loadImage }) {
     const records = new WeakMap();
     const pairs = new WeakMap();
     const pairGroups = new WeakMap();
@@ -597,12 +610,29 @@ export function createTranscriptRenderer({ log, summaryIcon, delegation, loadMed
         node.append(template.content);
     }
 
+    async function showLocalImage(slot, target) {
+        const file = slot.dataset.localImage;
+        const alt = slot.textContent;
+        try {
+            const blob = await loadImage(file);
+            if (!slot.isConnected) return;
+            const image = await decodeImage(blob, alt);
+            if (!slot.isConnected) return;
+            const stick = nearBottom(target);
+            slot.replaceChildren(image);
+            if (stick) scrollToBottom(target);
+        } catch (error) {
+            slot.textContent = `${alt}: ${error.message}`;
+        }
+    }
+
     function markdown(node, text, target = log, { reusePrefix = false, reply = false } = {}) {
         const stick = nearBottom(target);
         track(node, target);
         const time = node.querySelector(':scope > .chat-timestamp');
         const timeFocused = time && document.activeElement === time;
         const html = renderMarkdown(text, undefined, { hideHandoff: true, sourceLinks: true });
+        const previousImages = html.includes('data-local-image=') ? node.querySelectorAll('[data-local-image]') : null;
         if (reusePrefix) {
             replaceMarkdownSuffix(node, html, time);
         } else {
@@ -611,6 +641,19 @@ export function createTranscriptRenderer({ log, summaryIcon, delegation, loadMed
             if (timeFocused) time.focus({ preventScroll: true });
         }
         if (reply) markReplyEdges(node, true);
+        if (previousImages) {
+            // Keep decoded images and pending reads across streamed Markdown updates.
+            node.querySelectorAll('[data-local-image]').forEach((slot, index) => {
+                const previous = previousImages[index];
+                if (slot === previous) return;
+                if (previous?.dataset.localImage === slot.dataset.localImage
+                    && (previous.firstElementChild?.alt ?? previous.textContent) === slot.textContent) {
+                    slot.replaceWith(previous);
+                } else {
+                    void showLocalImage(slot, target);
+                }
+            });
+        }
         if (stick) {
             scrollToBottom(target);
         }
@@ -1096,20 +1139,14 @@ export function createTranscriptRenderer({ log, summaryIcon, delegation, loadMed
                 const blob = await fetchMedia(media);
                 if (!current()) return;
                 if (media.preview === 'image') {
-                    const image = element('img');
-                    image.alt = media.name;
-                    const url = URL.createObjectURL(blob);
                     try {
-                        image.src = url;
-                        await image.decode();
+                        const image = await decodeImage(blob, media.name);
                         if (current()) body.append(image);
                     } catch {
                         if (current()) {
                             previewStatus = 'Image preview unavailable.';
                             updateStatus();
                         }
-                    } finally {
-                        URL.revokeObjectURL(url);
                     }
                     return;
                 }
