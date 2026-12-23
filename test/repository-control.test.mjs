@@ -108,6 +108,26 @@ test('exact Git snapshots report current changes without rewriting the index', a
     assert.ok(!before.equals(await readFile(index)), 'Plain git status should refresh the stale index in this fixture');
 });
 
+test('exact Git snapshots read indexes larger than the default Git output buffer', { timeout: 30000 }, async t => {
+    const { git, request, root } = await repositoryFixture(t);
+    const directory = path.join(root, 'many');
+    await mkdir(directory);
+    const prefix = 'f'.repeat(200);
+    await Promise.all(Array.from({ length: 5000 }, (_, i) => writeFile(path.join(directory, `${prefix}${i}`), 'same\n')));
+    await git('add', 'many');
+    await git('commit', '-qm', 'Many files');
+    const { stdout: listing } = await promisify(execFile)('git', ['ls-files', '--stage', '-z'], { cwd: root, maxBuffer: 8 * 1024 * 1024 });
+    assert.ok(listing.length > 1024 * 1024, 'Fixture index listing must exceed 1 MiB');
+
+    const initial = await request();
+    assert.equal(initial.state, 'available');
+    assert.equal(initial.changes.length, 0);
+
+    await git('update-index', '--chmod=+x', `many/${prefix}0`);
+    const changed = await request();
+    assert.notEqual(changed.version, initial.version);
+});
+
 test('repository snapshots recover when Git config briefly cannot be read', {
     skip: process.platform !== 'win32' && 'Requires a Windows file sharing lock'
 }, async t => {

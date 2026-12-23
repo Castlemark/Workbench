@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { realpath } from 'node:fs/promises';
 import path from 'node:path';
@@ -7,10 +7,13 @@ import { WorkbenchError, requireValue } from './errors.mjs';
 const maxPaths = 40;
 const separator = '\x1f';
 
+const gitArgs = (args, literalPathspecs) => ['--no-pager', ...(literalPathspecs ? ['--literal-pathspecs'] : []), ...args];
+const gitEnv = env => ({ ...process.env, GIT_TERMINAL_PROMPT: '0', ...env });
+
 function git(root, args, maxBuffer = 1024 * 1024, timeout = 5000, { input, env, encoding = 'utf8', literalPathspecs = true, onFailureOutput } = {}) {
     return new Promise((resolve, reject) => {
-        const child = execFile('git', ['--no-pager', ...(literalPathspecs ? ['--literal-pathspecs'] : []), ...args], { cwd: root, timeout, maxBuffer,
-            encoding, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', ...env } },
+        const child = execFile('git', gitArgs(args, literalPathspecs), { cwd: root, timeout, maxBuffer,
+            encoding, env: gitEnv(env) },
             (error, stdout, stderr) => {
                 if (!error) { resolve(stdout); return; }
                 onFailureOutput?.(stdout.toString());
@@ -24,6 +27,31 @@ function git(root, args, maxBuffer = 1024 * 1024, timeout = 5000, { input, env, 
 }
 
 export { git as runGit };
+
+// Passes stdout chunks to onChunk instead of buffering, for output with no useful size bound.
+export function streamGit(root, args, onChunk, timeout = 5000, { env, literalPathspecs = true } = {}) {
+    return new Promise((resolve, reject) => {
+        const child = spawn('git', gitArgs(args, literalPathspecs), { cwd: root, timeout, env: gitEnv(env), stdio: ['ignore', 'pipe', 'pipe'] });
+        const stderr = [];
+        let stderrBytes = 0;
+        let failure;
+        child.stdout.on('data', chunk => {
+            if (failure) return;
+            try { onChunk(chunk); } catch (error) { failure = error; child.kill(); }
+        });
+        child.stderr.on('data', chunk => {
+            if (stderrBytes < 64 * 1024) { stderr.push(chunk); stderrBytes += chunk.length; }
+        });
+        child.on('error', reject);
+        child.on('close', (code, signal) => {
+            if (failure) { reject(failure); return; }
+            if (code === 0) { resolve(); return; }
+            const cause = Object.assign(new Error(signal ? `git ${args[0]} was terminated by ${signal}` : `git ${args[0]} exited with code ${code}`),
+                { code, signal, killed: child.killed });
+            reject(new Error(Buffer.concat(stderr).toString().trim() || cause.message, { cause }));
+        });
+    });
+}
 
 const gitOwners = new Map();
 const gitContext = new AsyncLocalStorage();

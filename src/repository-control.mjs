@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createPatch } from 'diff';
-import { acquireGitOperation, runGit } from './git.mjs';
+import { acquireGitOperation, runGit, streamGit } from './git.mjs';
 import { requireValue } from './errors.mjs';
 import { conflicted, staged, canUnstage, unstaged } from './git-status.mjs';
 import { branchActions, planBranchAction, reconcileRemoteDeletion } from './repository-branches.mjs';
@@ -1135,7 +1135,7 @@ export function createRepositoryControl(projectRoot, reportError) {
             return { ...snapshot, version: displayVersion.version };
         }
         if (background) displayVersion = undefined;
-        digest.update(await runGit(checkout, ['ls-files', '--stage', '-z']));
+        await streamGit(checkout, ['ls-files', '--stage', '-z'], chunk => digest.update(chunk));
         let bytes = 0;
         for (const change of changes) {
             const file = path.join(checkout, change.path);
