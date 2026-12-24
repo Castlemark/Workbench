@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, writeFile, rm, mkdir, readdir, rmdir, symlink } from 'node:fs/promises';
+import { mkdtemp, readFile, writeFile, rm, mkdir, readdir, rmdir, symlink, realpath } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createWorkbench } from '../src/store.mjs';
@@ -3749,7 +3749,8 @@ test('Jira links use the local checkout configuration and reject unsafe base URL
 });
 
 test('project file autocomplete lists tracked and unignored files and serves only safe, size-limited attachments', async t => {
-    const root = await mkdtemp(path.join(os.tmpdir(), 'workbench-files-'));
+    // Windows runners report an 8.3 temp path (RUNNER~1) that previews would treat as a link.
+    const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'workbench-files-')));
     t.after(() => rm(root, { recursive: true, force: true }));
     const project = path.join(root, 'project');
     const outside = path.join(root, 'outside');
