@@ -127,6 +127,9 @@ export function createTranscriptRenderer({ log, summaryIcon, delegation, loadMed
     const pairGroups = new WeakMap();
     const resizing = new WeakMap();
     const following = new WeakMap();
+    // scrollTop snaps to device pixels at non-integer zoom (scrollHeight stays rounded),
+    // so a log at its bottom, or one just scrolled there, can read up to about a pixel off.
+    const scrollSlack = 2;
     const transcriptOwners = new WeakMap();
     const transcriptAgents = new WeakMap();
     const loadingMedia = new Map();
@@ -307,7 +310,7 @@ export function createTranscriptRenderer({ log, summaryIcon, delegation, loadMed
             }
             const scrollTop = target.scrollTop;
             const next = bottom();
-            if (scrollTop < top - 1 && next - scrollTop > 1) {
+            if (scrollTop < top - scrollSlack && next - scrollTop >= scrollSlack) {
                 following.delete(target);
                 return;
             }
@@ -378,10 +381,8 @@ export function createTranscriptRenderer({ log, summaryIcon, delegation, loadMed
         return target.scrollHeight - target.scrollTop - height;
     }
 
-    // scrollHeight is rounded while scrollTop is fractional at non-integer zoom,
-    // so a log at its bottom can read up to about a pixel away.
     function atBottom(target = log, height = target.clientHeight) {
-        return distanceFromBottom(target, height) < 2;
+        return distanceFromBottom(target, height) < scrollSlack;
     }
 
     function preserveScrollAnchor(anchor, update) {
