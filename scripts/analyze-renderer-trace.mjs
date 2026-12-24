@@ -1,4 +1,5 @@
 import { createReadStream } from 'node:fs';
+import { pipeline } from 'node:stream';
 import { createGunzip } from 'node:zlib';
 
 const frameCallback = 'AnimationFrame::Script::Execute';
@@ -19,7 +20,8 @@ if (!path || extra.length) {
 
 async function* lines(path) {
     const file = createReadStream(path);
-    const input = path.endsWith('.gz') ? file.compose(createGunzip()) : file;
+    // The iterator below surfaces stream errors; pipeline keeps a late Gunzip error from going unhandled.
+    const input = path.endsWith('.gz') ? pipeline(file, createGunzip(), () => {}) : file;
     let pending = '';
     for await (const chunk of input.setEncoding('utf8')) {
         const text = pending + chunk;
