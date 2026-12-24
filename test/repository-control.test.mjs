@@ -115,6 +115,8 @@ test('exact Git snapshots read indexes larger than the default Git output buffer
     // Keep names short enough for Windows MAX_PATH; the file count makes the listing exceed 1 MiB.
     const prefix = 'f'.repeat(80);
     await Promise.all(Array.from({ length: 8000 }, (_, i) => writeFile(path.join(directory, `${prefix}${i}`), 'same\n')));
+    // Windows runners enable autocrlf, and a warning per file would overflow execFile's stderr buffer.
+    await git('config', 'core.autocrlf', 'false');
     await git('add', 'many');
     await git('commit', '-qm', 'Many files');
     const { stdout: listing } = await promisify(execFile)('git', ['ls-files', '--stage', '-z'], { cwd: root, maxBuffer: 8 * 1024 * 1024 });
