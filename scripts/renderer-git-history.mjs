@@ -370,7 +370,7 @@ async function run() {
             const hint = document.querySelector('#git-history-selection');
             const status = document.querySelector('#git-history-status');
             return hint.parentElement === status.parentElement && hint.textContent === 'Ctrl+click to compare commits';
-        })()`));
+        })()`), 'The compare hint sits beside the history status');
         await until(`document.querySelector('#git-files [data-git-file="pending.txt"]')`);
         await evaluate(`document.querySelector('#git-browse-toggle').click()`);
         assert.ok(await evaluate(`(() => {
@@ -489,7 +489,7 @@ async function run() {
         await evaluate(`document.querySelector('#git-revision-detail [data-revision-diff="pending.txt"]').click()`);
         await until(`document.querySelector('#git-revision-detail #git-revision-preview-content')?.textContent.includes('+pending')`);
         assert.ok(await evaluate(`document.querySelector('#git-revision-preview-content')
-            .closest('[aria-label="Changed files and comparisons"]')`));
+            .closest('[aria-label="Changed files and comparisons"]')`), 'The revision preview lives in the changed-files region');
         assert.ok(await evaluate(`document.querySelector('#git-file-preview').hidden`));
         assert.equal(await evaluate(`document.querySelector('#git-revision-preview-close')`), null);
         assert.ok(await evaluate(`(() => {
@@ -678,7 +678,7 @@ async function run() {
         })()`), 'Narrow preview keeps its header fixed while contents scroll');
         await evaluate(`document.querySelector('#git-file-close').click()`);
         assert.ok(await evaluate(`document.querySelector('#git-changes').checkVisibility()
-            && document.querySelector('#git-history-group').checkVisibility()`));
+            && document.querySelector('#git-history-group').checkVisibility()`), 'Changes and History are visible');
         assert.equal(await evaluate(`document.activeElement.dataset.gitDiff`), 'pending.txt');
         window.setSize(1400, 900);
         await until(`innerWidth > 999`);
@@ -792,7 +792,7 @@ async function run() {
             && !document.querySelector('#git-history [data-commit="${main}"] .git-history-head-marker')`),
             'Marker follows HEAD rather than the diverged upstream');
         assert.ok(await evaluate(`Array.from(document.querySelectorAll('#git-history [data-commit="${main}"] .git-history-ref-branch'))
-            .some(badge => badge.textContent === 'origin/main')`));
+            .some(badge => badge.textContent === 'origin/main')`), 'The main commit shows its origin/main badge');
         await git('remote', 'add', 'fork', 'https://example.invalid/fork');
         await git('update-ref', 'refs/remotes/fork/main', main);
         await git('branch', 'mirror', main);
@@ -913,7 +913,7 @@ async function run() {
             const picker = document.querySelector('#git-history-branches');
             return getComputedStyle(label).fontSize === getComputedStyle(headings).fontSize
                 && picker.getBoundingClientRect().width <= 384;
-        })()`));
+        })()`), 'The branch picker label matches the column headings and fits its width');
         await evaluate(`document.querySelector('#git-history-show-remotes').click()`);
         await until(`document.querySelector('#git-history [data-git-ref="refs/remotes/origin/main"]')`);
         assert.equal(await evaluate(`document.querySelector('#git-history-show-remotes').getAttribute('aria-pressed')`), 'true');

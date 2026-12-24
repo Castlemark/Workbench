@@ -103,12 +103,12 @@ export async function runChangesActions() {
         await fixture.evaluate(`document.querySelector('#git-refresh').click()`);
         await fixture.until(`document.querySelector('#git-unstaged')?.textContent.includes('mixed.txt')`);
         assert.ok(await fixture.evaluate(`document.querySelector('#git-commit-form').compareDocumentPosition(
-            document.querySelector('#git-staged-group')) & Node.DOCUMENT_POSITION_FOLLOWING`));
+            document.querySelector('#git-staged-group')) & Node.DOCUMENT_POSITION_FOLLOWING`), 'The commit form sits above the staged group');
         assert.equal(await fixture.evaluate(`document.querySelector('#git-message').type`), 'text');
         assert.equal(await fixture.evaluate(`document.querySelector('#git-message').getAttribute('aria-label')`), 'Commit message');
         assert.equal(await fixture.evaluate(`document.querySelector('#git-message').getBoundingClientRect().height <= 44`), true);
         assert.ok(await fixture.evaluate(`Math.abs(document.querySelector('#git-message').getBoundingClientRect().bottom
-            - document.querySelector('#git-commit').getBoundingClientRect().top) < 1`));
+            - document.querySelector('#git-commit').getBoundingClientRect().top) < 1`), 'The commit message box meets the Commit button');
         assert.equal(await fixture.evaluate(`document.querySelector('#git-changes-group').open`), true);
         await fixture.evaluate(`document.querySelector('#git-message').value = 'Draft';
             document.querySelector('#git-changes-group > summary').click()`);
@@ -247,7 +247,7 @@ export async function runChangesActions() {
                 && style.backgroundColor !== getComputedStyle(document.querySelector('#git-panel')).backgroundColor
                 && group.contains(document.querySelector(selector + ' summary'))
                 && group.contains(document.querySelector(selector + ' ul'));
-        })`));
+        })`), 'Staged and unstaged groups each sit on their own surface');
         assert.equal(await fixture.evaluate(`document.querySelector('#git-staged-count').textContent`), '2');
         assert.equal(await fixture.evaluate(`document.querySelector('#git-unstaged-count').textContent`), '3');
         assert.ok(await fixture.evaluate(`['git-staged-group', 'git-unstaged-group'].every((id, index) => {
@@ -255,7 +255,7 @@ export async function runChangesActions() {
             const action = document.querySelector(index ? '#git-stage-all' : '#git-unstage-all');
             return Math.abs(action.getBoundingClientRect().top -
                 group.querySelector('summary').getBoundingClientRect().top) <= 4;
-        })`));
+        })`), 'Stage all and Unstage all align with their group headings');
         await fixture.evaluate(`document.querySelector('#git-staged-group > summary').click()`);
         assert.equal(await fixture.evaluate(`document.querySelector('#git-staged-group').open`), false);
         assert.equal(await fixture.evaluate(`document.querySelector('#git-unstage-all').disabled`), false);

@@ -43,7 +43,7 @@ export async function checkChat(contents, fixture) {
             await until(`document.querySelector('#chat-log').textContent.includes('Provisional fixture history')`);
             assert.ok(await contents.executeJavaScript(`document.querySelector('#chat-input').readOnly
                 && document.querySelector('#chat-send').disabled && document.querySelector('#chat-attach').disabled
-                && [...document.querySelectorAll('#chat-dialog .chat-picker-group select')].every(select => select.disabled)`));
+                && [...document.querySelectorAll('#chat-dialog .chat-picker-group select')].every(select => select.disabled)`), 'Provisional history keeps the composer and pickers disabled until the session attaches');
             assert.equal(await contents.executeJavaScript(
                 `document.querySelector('#chat-desktop-computer-use-control').getClientRects().length`), 0,
             'The desktop switch takes no space while the chat state is unknown');
@@ -483,7 +483,7 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
         && deliveryStages.indexOf('rendered') < deliveryStages.indexOf('accepted'),
         'Transcript receipt and DOM rendering are measured even before the send response arrives');
     assert.ok(deliveryTiming.every(entry => entry.duration >= 0
-        && !('prompt' in entry.detail) && !('token' in entry.detail)));
+        && !('prompt' in entry.detail) && !('token' in entry.detail)), 'Delivery timing entries carry no prompt or token detail');
     assert.equal(await contents.executeJavaScript(`document.querySelector('#chat-input').value`), 'Keep this draft');
     const { pressKey } = inputControls(contents);
     const selectReply = (backward = false, startSelector = 'h3') => contents.executeJavaScript(`(() => {
@@ -542,7 +542,7 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
     assert.equal(await contents.executeJavaScript('document.activeElement.textContent'), 'Copy');
     await escape();
     assert.ok(await contents.executeJavaScript(`!${selectionOpen} && document.activeElement.id === 'chat-log'
-        && document.querySelector('#chat-dialog').open`));
+        && document.querySelector('#chat-dialog').open`), 'Closing the selection menu returns focus to the open transcript');
     await contents.executeJavaScript(`document.querySelector('#chat-input').setSelectionRange(0, 4)`);
     await selectReply();
     await contents.executeJavaScript(`document.querySelector('#chat-log > .assistant p')
@@ -552,7 +552,7 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
         const menu = document.querySelector('#chat-selection-menu');
         return menu.offsetLeft + menu.offsetWidth <= innerWidth && menu.offsetTop + menu.offsetHeight <= innerHeight
             && document.activeElement.textContent === 'Quote';
-    })()`));
+    })()`), 'The selection menu stays in the window and focuses Quote');
     await until(`getComputedStyle(document.querySelector('#chat-selection-menu')).transform === 'none'`);
     const quotePoint = await contents.executeJavaScript(`(() => {
         const rect = document.activeElement.getBoundingClientRect();
@@ -1737,7 +1737,7 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
     emit('permission.requested', { requestId: 'archive-test', kind: 'read', title: 'Archived request', detail: 'fixture.md' });
     await until(`document.querySelector('#chat-pending-requests').textContent.includes('Archived request')`);
     assert.ok(await contents.executeJavaScript(`(${closedChat}) && !document.querySelector('#chat-log .chat-progress')
-        && !document.querySelector('#chat-pending-reveal').checkVisibility()`));
+        && !document.querySelector('#chat-pending-reveal').checkVisibility()`), 'Closed chat leaves no progress row or pending reveal');
     await contents.debugger.sendCommand('Emulation.setEmulatedMedia', {
         features: [{ name: 'prefers-reduced-motion', value: 'reduce' }]
     });
@@ -2202,7 +2202,7 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
     await contents.executeJavaScript(`document.querySelector('#chat-finish-more').click()`);
     assert.ok(await contents.executeJavaScript(`document.querySelector('#chat-finish-details').inert
         && !document.querySelector('#chat-log').textContent.includes('saved files only')
-        && !document.querySelector('#chat-log').textContent.includes('A different work item.')`));
+        && !document.querySelector('#chat-log').textContent.includes('A different work item.')`), 'Closing More hides finish details and keeps them out of the transcript');
     await contents.executeJavaScript(`document.querySelector('#chat-finish-complete').click()`);
     const disclosure = `document.querySelector('.timeline details')`;
     await until(`${disclosure}?.querySelector('.timeline-notes')?.textContent.includes('saved files only')`);
@@ -2267,7 +2267,7 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
         document.querySelector('#chat-input').value = 'Unsent paging draft';
         window.verifyHistoryAnchor = () => anchor.isConnected && Math.abs(anchor.getBoundingClientRect().top - top) <= 1;
         return log.scrollTop > 0 && !log.textContent.includes('Prefetched message 1');
-    })()`));
+    })()`), 'The transcript can scroll up before the earliest history loads');
     firstHistoryPage.resolve();
     await until(`document.querySelector('#chat-log').textContent.includes('Prefetched message 100')`);
     assert.ok(await contents.executeJavaScript(`window.verifyHistoryAnchor()`));
@@ -2285,7 +2285,7 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
     await until(`document.querySelector('.chat-history-status')?.textContent === 'No more history available'`);
     assert.ok(await contents.executeJavaScript(`document.querySelector('#chat-log').textContent.includes('Earliest fixture message')
         && document.querySelector('#chat-log .chat-tool-result').textContent === 'Earlier result'
-        && document.querySelector('#chat-input').value === 'Unsent paging draft'`));
+        && document.querySelector('#chat-input').value === 'Unsent paging draft'`), 'Paging in history keeps earlier messages and the unsent draft');
     await checkToolBurst(contents, { until, event, chatFixture });
     await sampleMotion('chat streaming', async () => {
         const chunk = '\n- **Animation profile**: parse and display this chunk.';

@@ -38,7 +38,7 @@ export async function runBranchManagement() {
             const icon = badge.querySelector('svg');
             return badge.textContent === 'release' && icon?.getBoundingClientRect().width > 0
                 && badge.closest('[role="option"]').getAttribute('aria-label').includes('tags/release');
-        })()`));
+        })()`), 'The tag badge shows its name and icon and labels its option');
         await fixture.evaluate(`document.querySelector('[data-git-ref="refs/tags/release"]').dispatchEvent(
             new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 200, clientY: 200 }))`);
         assert.equal(await fixture.evaluate(`document.querySelector('#git-branch-menu').matches(':popover-open')`), true,
@@ -143,7 +143,7 @@ export async function runBranchManagement() {
         assert.ok(await fixture.evaluate(`document.querySelector('#git-branch-heading').textContent === 'Add tag to commit aaaaaaaa:'
             && document.querySelector('#git-branch-tag-type').value === 'annotated'
             && !document.querySelector('#git-branch-tag-push').checked
-            && document.querySelector('#git-branch-submit').disabled`));
+            && document.querySelector('#git-branch-submit').disabled`), 'The tag dialog opens for the commit with annotated, unpushed defaults and no name');
         await fixture.evaluate(`document.querySelector('#git-branch-tag-type').value = 'lightweight';
             document.querySelector('#git-branch-tag-type').dispatchEvent(new Event('change', { bubbles: true }));
             document.querySelector('#git-branch-tag-push').click();
@@ -152,7 +152,7 @@ export async function runBranchManagement() {
             tagName.dispatchEvent(new Event('input', { bubbles: true }));`);
         assert.ok(await fixture.evaluate(`document.querySelector('#git-branch-tag-message-field').hidden
             && !document.querySelector('#git-branch-tag-remote-field').hidden
-            && document.querySelector('#git-branch-submit').disabled`));
+            && document.querySelector('#git-branch-submit').disabled`), 'A lightweight tag hides the message field and shows the remote field');
         await fixture.evaluate(`const remote = document.querySelector('#git-branch-tag-remote');
             remote.value = 'backup';
             remote.dispatchEvent(new Event('change', { bubbles: true }));
@@ -170,7 +170,7 @@ export async function runBranchManagement() {
         await fixture.evaluate(`document.querySelector('#git-pull').click()`);
         assert.ok(await fixture.evaluate(`document.querySelector('#git-branch-dialog').open
             && !document.querySelector('#git-branch-network').hidden
-            && !document.querySelector('#git-branch-mode-field').hidden`));
+            && !document.querySelector('#git-branch-mode-field').hidden`), 'The branch dialog shows the network and mode fields');
         assert.ok(await fixture.evaluate(`['#git-branch-submit', '#git-branch-cancel'].every(selector =>
             getComputedStyle(document.querySelector(selector)).fontSize
             === getComputedStyle(document.querySelector('#git-branch-target')).fontSize)`),
@@ -766,7 +766,7 @@ export async function runBranchManagement() {
             && document.querySelector('#git-recovery-status').textContent.includes('Resolve conflicts')`);
         assert.ok(await fixture.evaluate(`document.querySelector('[data-recovery="continue"]').hidden
             && document.querySelector('[data-recovery="skip"]').hidden
-            && !document.querySelector('[data-recovery="abort"]').hidden`));
+            && !document.querySelector('[data-recovery="abort"]').hidden`), 'Recovery offers only Abort');
         await fixture.evaluate(`document.querySelector('[data-recovery="abort"]').click()`);
         assert.match(await fixture.evaluate(`document.querySelector('#git-branch-heading').textContent`), /Abort merge/);
         assert.deepEqual(await fixture.evaluate(branchPopupStyle), checkoutStyle, 'Recovery matches Create Branch styling');

@@ -939,7 +939,7 @@ async function checkRoadmapPicker(contents) {
         context: document.querySelector('#context').value
     })`);
     assert.ok(preview.text.includes('Second item details.') && preview.text.includes('Nested detail')
-        && preview.text.includes('## not an item') && !preview.text.includes('First item details.'));
+        && preview.text.includes('## not an item') && !preview.text.includes('First item details.'), 'The preview shows only the selected item and its nested details');
     assert.match(preview.html, /<h3>Nested detail<\/h3>/);
     assert.deepEqual(preview.pressed, ['false', 'true']);
     assert.deepEqual([preview.title, preview.context], ['Repeat', roadmapItems[1].context]);
@@ -1919,7 +1919,7 @@ async function checkCompletion(contents) {
     await escape();
     await clickAt(5, 5);
     assert.ok(await contents.executeJavaScript(`document.querySelector('${completionDialog}').open
-        && !document.querySelector('.workflow-completion-summary')`));
+        && !document.querySelector('.workflow-completion-summary')`), 'Escape and an outside click keep the completion dialog open with no inline summary');
     assert.ok(await contents.executeJavaScript(`(() => {
         const dialog = document.querySelector('${completionDialog}');
         return !dialog.querySelector('.dialog-close').checkVisibility()
@@ -2201,7 +2201,7 @@ async function createFreestyle(contents) {
     assert.ok(await execute(`!document.querySelector('#active .workflow-graph')
         && !document.querySelector('#chat-log').textContent.trim()
         && document.querySelector('#chat-start').hidden
-        && document.querySelector('#chat-finish-reveal').inert`));
+        && document.querySelector('#chat-finish-reveal').inert`), 'A new freestyle workflow starts without a graph, transcript, or finish controls');
 }
 
 const startFresh = `document.querySelector('#chat-freestyle-restart')`;
@@ -2240,7 +2240,7 @@ async function checkFreestyleLayout(contents) {
     await execute(`document.querySelector('#refresh').click()`);
     await until(`document.querySelector('#refresh-status').textContent === 'Dashboard refreshed.'`);
     assert.ok(await execute(`!document.querySelector('#chat-dialog').open
-        && document.querySelector('#active-content button').textContent === 'Open chat'`));
+        && document.querySelector('#active-content button').textContent === 'Open chat'`), 'Closing chat offers Open chat in the active workflow');
     await selectFreestyle();
     const inlineChat = `document.querySelector('#chat-dialog[open][data-presentation="inline"]')`;
     await until(`${inlineChat}?.checkVisibility()`);
@@ -2322,7 +2322,7 @@ async function checkFreestyleReopen(contents) {
     await until(`document.querySelector('#chat-dialog').open && !document.querySelector('#chat-input').disabled
         && !document.querySelector('#chat-input').readOnly`);
     assert.ok(await execute(`!document.querySelector('#chat-log').textContent.trim()
-        && document.querySelector('#chat-input').value === ''`));
+        && document.querySelector('#chat-input').value === ''`), 'The transcript and input are cleared');
     assert.equal(freestyleTurns().length, 0);
     assert.equal(queue.at(-1).sessionId, undefined);
     await typePrompt('Unsent through refresh');
@@ -2551,7 +2551,7 @@ async function checkFreestyleRecovery(contents) {
     assert.ok(await execute(`!document.querySelector('#chat-log .chat-outgoing')`), 'A definite permission rejection leaves no unconfirmed turn');
     await until(`!document.querySelector('#chat-send').disabled && !document.querySelector('#chat-stop').hidden`);
     assert.ok(await execute(`document.querySelector('#chat-input').value === ${JSON.stringify(skillDraft)}
-        && document.querySelector('#chat-attachments').textContent.includes('notes.txt')`));
+        && document.querySelector('#chat-attachments').textContent.includes('notes.txt')`), 'The skill draft and its attachment are restored');
     assert.deepEqual(freestyleTurns(), []);
     const permissionSession = queue.at(-1).sessionId;
     await submit();

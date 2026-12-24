@@ -7,12 +7,12 @@ export async function runFilesPreview() {
         await fixture.openPanel();
         assert.ok(await fixture.evaluate(`!document.querySelector('#git-browse-view').checkVisibility()
             && document.querySelector('#git-changes').checkVisibility()
-            && document.querySelector('#git-history-group').checkVisibility()`));
+            && document.querySelector('#git-history-group').checkVisibility()`), 'Changes and History show while Files is closed');
         await fixture.evaluate(`document.querySelector('#git-browse-toggle').click()`);
         assert.ok(await fixture.evaluate(`document.querySelector('#git-browse-view').checkVisibility()
             && !document.querySelector('#git-changes').checkVisibility()
             && !document.querySelector('#git-history-group').checkVisibility()
-            && document.querySelector('#git-browse-toggle').getAttribute('aria-pressed') === 'true'`));
+            && document.querySelector('#git-browse-toggle').getAttribute('aria-pressed') === 'true'`), 'Files replaces Changes and History when toggled on');
         fixture.repositoryFiles = Array.from({ length: 205 }, (_, index) => ({ path: `file-${index}.txt`, kind: 'file' }));
         fixture.response = { ...fixture.response, version: 'tree-pages' };
         await fixture.evaluate(`document.querySelector('#git-refresh').click()`);
@@ -172,7 +172,7 @@ export async function runFilesPreview() {
             && document.querySelector('#git-browse-view').checkVisibility()
             && document.querySelector('#git-file-preview').checkVisibility()
             && document.querySelector('#git-changes').checkVisibility()
-            && document.querySelector('#git-history-group').checkVisibility()`));
+            && document.querySelector('#git-history-group').checkVisibility()`), 'The expanded panel shows Files, preview, Changes, and History together');
         assert.ok(await fixture.evaluate(`(() => {
             const boxes = ['#git-changes', '#git-browse-view', '#git-file-preview', '#git-history-group']
                 .map(selector => document.querySelector(selector).getBoundingClientRect());

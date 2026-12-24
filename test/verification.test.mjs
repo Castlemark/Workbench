@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import ts from 'typescript';
 import { rendererWaiter } from '../scripts/renderer-journey-helpers.mjs';
 
 test('renderer waits collect numeric values only when the condition fails', async () => {
@@ -25,6 +26,28 @@ test('renderer waits collect numeric values only when the condition fails', asyn
     await assert.rejects(until('drag moved the thumb', undefined, async () => ({ text: 'private fixture text' })), {
         message: 'Renderer condition failed: drag moved the thumb\nRenderer wait values must be a record of finite numbers.'
     });
+});
+
+test('multi-line truthiness asserts in scripts carry a message', async () => {
+    // Without a message, Node rebuilds one from the call's first source line; a template literal
+    // spanning lines then fails as "SyntaxError: Unterminated template" and hides the real failure.
+    const scripts = fileURLToPath(new URL('../scripts/', import.meta.url));
+    const missing = [];
+    for (const name of (await readdir(scripts)).filter(name => name.endsWith('.mjs'))) {
+        const source = ts.createSourceFile(name, await readFile(join(scripts, name), 'utf8'), ts.ScriptTarget.Latest, true);
+        const visit = node => {
+            if (ts.isCallExpression(node) && node.arguments.length < 2
+                && ['assert', 'assert.ok'].includes(node.expression.getText(source))) {
+                const start = source.getLineAndCharacterOfPosition(node.getStart(source)).line;
+                if (start !== source.getLineAndCharacterOfPosition(node.getEnd()).line) {
+                    missing.push(`scripts/${name}:${start + 1}`);
+                }
+            }
+            ts.forEachChild(node, visit);
+        };
+        visit(source);
+    }
+    assert.deepEqual(missing, [], 'Add a message describing the expected behavior to each assert');
 });
 
 test('default Node verification discovers only files in the test directory', async t => {
