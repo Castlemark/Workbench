@@ -10,7 +10,6 @@ and decide when to move on.
   on Matt Pocock / AI Hero skills.
 - Pick up an existing spec and tickets, track progress, and hand off work with
   the decisions and context intact.
-- Run Workbench as a desktop app or in a VS Code side tab.
 
 ![Workbench dashboard showing a work queue, ticket progress, and the current step in a feature workflow](assets/workbench-dashboard.png)
 
@@ -36,7 +35,6 @@ On Windows, use `npm.cmd` if PowerShell blocks `npm.ps1`.
 ## Learn more
 
 - [User guide](user-guide.md): workflows, chat, and managing projects.
-- [VS Code side tab](user-guide.md#run-in-a-vs-code-side-tab): an alternative to the desktop window.
 - [Contributing](CONTRIBUTING.md): run the tests and find your way around the code.
 
 Workbench is available under the [MIT License](LICENSE).

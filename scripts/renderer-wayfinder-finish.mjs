@@ -14,7 +14,7 @@ import { createAgentHub } from '../src/agent-hub.mjs';
 import { serveWorkbench } from '../src/server.mjs';
 import { createWayfinderSessions } from './fixtures/wayfinder-session.mjs';
 
-async function run(desktopWindow, mode) {
+async function run(mode) {
     const root = path.resolve('.scratch', `renderer-wayfinder-finish-${randomUUID()}`);
     const folder = path.join(root, '.scratch', 'route');
     const { client, sessions } = createWayfinderSessions(['wayfinder']);
@@ -76,7 +76,7 @@ async function run(desktopWindow, mode) {
         state = await board.completeStep({ ...input(mode), confirmed: true, notes: 'Reviewed.', ...(mode === 'one' ? { humanInput: 'Confirmed.' } : {}) });
         assert.equal(state.items.find(item => item.id === workId).currentStepId, mode);
         server = await serveWorkbench(board, error => { throw error; }, hub, undefined,
-            { desktopWindow, checkSetup: async () => ({ ready: true, authenticated: true, missingSkills: [] }) });
+            { checkSetup: async () => ({ ready: true, authenticated: true, missingSkills: [] }) });
         window = new BrowserWindow({ show: false, width: 1200, height: 900, webPreferences: { backgroundThrottling: false } });
         const contents = window.webContents;
         const until = rendererWaiter(contents);
@@ -168,7 +168,7 @@ async function run(desktopWindow, mode) {
     }
 }
 
-async function runChartFallback(desktopWindow) {
+async function runChartFallback() {
     const root = path.resolve('.scratch', `renderer-wayfinder-chart-${randomUUID()}`);
     const folder = path.join(root, '.scratch', 'route');
     const { client, sessions } = createWayfinderSessions(['wayfinder']);
@@ -187,7 +187,7 @@ async function runChartFallback(desktopWindow) {
         const sessionId = state.items.find(item => item.id === workId).sessionId;
         state = await board.completeStep({ revision: state.revision, workId, stepId: 'chart', confirmed: true });
         server = await serveWorkbench(board, error => { throw error; }, hub, undefined,
-            { desktopWindow, checkSetup: async () => ({ ready: true, authenticated: true, missingSkills: [] }) });
+            { checkSetup: async () => ({ ready: true, authenticated: true, missingSkills: [] }) });
         window = new BrowserWindow({ show: false, width: 1200, height: 900, webPreferences: { backgroundThrottling: false } });
         const contents = window.webContents;
         const until = rendererWaiter(contents);
@@ -251,7 +251,7 @@ async function runChartFallback(desktopWindow) {
 
 app.on('window-all-closed', () => {});
 app.whenReady().then(async () => {
-    for (const desktop of [true, false]) for (const mode of ['one', 'parallel']) await run(desktop, mode);
-    for (const desktop of [true, false]) await runChartFallback(desktop);
-    console.log('Renderer journey passed: Wayfinder finish (single and parallel, desktop and side tab)');
+    for (const mode of ['one', 'parallel']) await run(mode);
+    await runChartFallback();
+    console.log('Renderer journey passed: Wayfinder finish (single and parallel)');
 }).catch(reportRendererFailure).finally(() => app.exit(process.exitCode ?? 0));

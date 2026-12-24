@@ -22,7 +22,7 @@ discover supported CLI configuration and MCP tools; it does not inherit
 actions that run inside the VS Code extension host. **Session Info → MCP
 integrations** shows what the current session discovered and which MCP
 tools are offered to the agent.
-The [side tab](src/main.mjs#L13) hosts the interface; it does not give the
+Workbench runs as its own desktop app; it does not give the
 Workbench agent control of VS Code's browser or desktop tools.
 
 ## 1. Browser actions

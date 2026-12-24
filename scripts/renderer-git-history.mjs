@@ -229,7 +229,7 @@ async function olderPageNavigationProof() {
     });
 }
 
-async function run(desktopWindow) {
+async function run() {
     const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'workbench-history-renderer-')));
     let window, server;
     try {
@@ -270,7 +270,7 @@ async function run(desktopWindow) {
         const errors = [];
         const board = createWorkbench(path.join(root, '.git', 'workbench-state.json'), assert.fail, { projectRoot: root });
         server = await serveWorkbench(board, error => errors.push(error), undefined, undefined, {
-            desktopWindow, motionPreference: { load: async () => 'reduce' },
+            motionPreference: { load: async () => 'reduce' },
             checkSetup: async () => ({ ready: true, authenticated: true, missingSkills: [] })
         });
         const displays = new Map();
@@ -1173,7 +1173,7 @@ async function run(desktopWindow) {
         await evaluate(`document.querySelector('#git-history [data-working-changes]').click()`);
         assert.equal(await evaluate(`document.activeElement.id`), 'git-message');
         assert.equal(errors.length, 0, errors.map(error => error.message).join('\n'));
-        console.log(`Real Git history journey passed: ${desktopWindow ? 'desktop' : 'side tab'}`);
+        console.log('Real Git history journey passed');
     } finally {
         destroyRendererWindow(window);
         await server?.close();
@@ -1185,8 +1185,7 @@ app.whenReady().then(async () => {
     await queuedRetryProof();
     await staleHistoryRepliesProof();
     await olderPageNavigationProof();
-    await run(true);
-    await run(false);
+    await run();
 })
     .catch(reportRendererFailure)
     .finally(() => app.exit(process.exitCode ?? 0));

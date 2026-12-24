@@ -48,9 +48,8 @@ The standard Chat journey starts at an Electron content size of 728 × 678
 device-independent pixels on both local and hosted runs. It still exercises
 its scripted resizes and zoom changes without changing desktop resolution.
 Use `npm run test:renderer -- dashboard roadmap` for desktop dashboard
-checks and the roadmap picker in both desktop and side-tab modes.
-Use `npm run test:renderer -- links` for link behavior in both desktop and
-side-tab modes. On an interactive desktop, `npm run test:browser-smoke` opens
+checks and the roadmap picker.
+Use `npm run test:renderer -- links` for link behavior. On an interactive desktop, `npm run test:browser-smoke` opens
 a temporary local page in the system default browser and verifies it arrives.
 Both suites use fixtures instead of real agent requests. On Windows, the two
 file symlink cases report a skip if the OS denies symlink creation. Use
@@ -96,7 +95,7 @@ activity overlay only once per toggle, that summary toggles don't repeatedly
 lay out the transcript, and that adding output to an open group doesn't replay
 its reveal. Frame gaps are diagnostic,
 not pass/fail thresholds. The summary layout journey checks mixed-summary
-badge and preview geometry in narrow desktop and side-tab views.
+badge and preview geometry in narrow views.
 Set `WORKBENCH_CHAT_STREAM_PROBE=1` and run `npm run test:renderer -- chat` to
 measure streaming frame gaps and layout work in a long transcript, check that a Markdown append
 doesn't restyle the entire transcript, and verify bottom pinning and scroll-up

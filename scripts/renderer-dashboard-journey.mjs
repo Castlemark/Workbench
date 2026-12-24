@@ -4,7 +4,7 @@ import { workflowCatalog } from '../src/workflows.mjs';
 import manifest from '../package.json' with { type: 'json' };
 import { arrowEndLengths, assertWorkflowLabelsClear, inputControls, resolveCssColor, sampleMotion } from './renderer-journey-helpers.mjs';
 
-export async function checkHeaderSettings(contents, desktop, inProject, { until, dashboardFixture }) {
+export async function checkHeaderSettings(contents, inProject, { until, dashboardFixture }) {
     const originalZoom = contents.getZoomFactor();
     const popupGaps = await contents.executeJavaScript(`(() => {
         const header = document.querySelector('body > header').getBoundingClientRect();
@@ -26,10 +26,9 @@ export async function checkHeaderSettings(contents, desktop, inProject, { until,
     await until(`document.querySelector('#settings-menu:popover-open')
         && document.querySelector('#settings-version').textContent === ${JSON.stringify(manifest.version)}`);
     assert.deepEqual(await contents.executeJavaScript(`[
-        document.querySelector('#settings-runtime').textContent,
         document.querySelector('#settings-zoom').hidden,
         document.querySelectorAll('#setup-panel').length
-    ]`), [desktop ? 'Desktop app' : 'Browser / VS Code side tab', !desktop, 1]);
+    ]`), [false, 1]);
     const adapter = "document.querySelector('#settings-javascript-typescript')";
     const dotnet = "document.querySelector('#settings-dotnet')";
     await until(`${adapter} && !${adapter}.disabled`);
@@ -45,15 +44,11 @@ export async function checkHeaderSettings(contents, desktop, inProject, { until,
                 return text.right < tracks[index].left && text.top < tracks[index].bottom && text.bottom > tracks[index].top;
             });
     })()`), 'Language switches sit beside their labels and align at the trailing edge');
-    if (desktop) {
-        await contents.executeJavaScript(`${dotnet}.focus()`);
-        for (const type of ['keyDown', 'keyUp']) {
-            await contents.debugger.sendCommand('Input.dispatchKeyEvent', {
-                type, key: ' ', code: 'Space', windowsVirtualKeyCode: 32
-            });
-        }
-    } else {
-        await contents.executeJavaScript(`${dotnet}.labels[0].firstElementChild.click()`);
+    await contents.executeJavaScript(`${dotnet}.focus()`);
+    for (const type of ['keyDown', 'keyUp']) {
+        await contents.debugger.sendCommand('Input.dispatchKeyEvent', {
+            type, key: ' ', code: 'Space', windowsVirtualKeyCode: 32
+        });
     }
     await until(`!${dotnet}.disabled && ${dotnet}.checked && !${adapter}.checked`);
     for (const enabled of [true, false]) {
@@ -132,21 +127,19 @@ export async function checkHeaderSettings(contents, desktop, inProject, { until,
     )?.checkVisibility())`));
     if (inProject) assert.ok(await contents.executeJavaScript(`document.querySelector('#dashboard')
         && document.querySelector('#settings-menu:popover-open')`));
-    if (desktop) {
-        assert.ok(await contents.executeJavaScript(`['in', 'out'].every(direction => {
-            const button = document.querySelector('#settings-zoom [data-zoom="' + direction + '"]');
-            const stroke = getComputedStyle(button.querySelector('.symbol-icon'), '::before');
-            return stroke.visibility === 'visible' && stroke.width === '12px'
-                && Math.abs(parseFloat(stroke.left) - button.clientWidth / 2) < 1
-                && Math.abs(parseFloat(stroke.top) - button.clientHeight / 2) < 1;
-        })`));
-        await contents.executeJavaScript(`document.querySelector('#settings-zoom [data-zoom="in"]').click()`);
-        await until(`document.querySelector('#settings-zoom-value').value === '130%'`);
-        assert.ok(Math.abs(contents.getZoomFactor() - 1.3) < 0.001);
-        await contents.executeJavaScript(`document.querySelector('#settings-zoom [data-zoom="reset"]').click()`);
-        await until(`document.querySelector('#settings-zoom-value').value === '100%'`);
-        contents.setZoomFactor(originalZoom);
-    }
+    assert.ok(await contents.executeJavaScript(`['in', 'out'].every(direction => {
+        const button = document.querySelector('#settings-zoom [data-zoom="' + direction + '"]');
+        const stroke = getComputedStyle(button.querySelector('.symbol-icon'), '::before');
+        return stroke.visibility === 'visible' && Math.abs(parseFloat(stroke.width) - 12) < 0.05
+            && Math.abs(parseFloat(stroke.left) - button.clientWidth / 2) < 1
+            && Math.abs(parseFloat(stroke.top) - button.clientHeight / 2) < 1;
+    })`));
+    await contents.executeJavaScript(`document.querySelector('#settings-zoom [data-zoom="in"]').click()`);
+    await until(`document.querySelector('#settings-zoom-value').value === '130%'`);
+    assert.ok(Math.abs(contents.getZoomFactor() - 1.3) < 0.001);
+    await contents.executeJavaScript(`document.querySelector('#settings-zoom [data-zoom="reset"]').click()`);
+    await until(`document.querySelector('#settings-zoom-value').value === '100%'`);
+    contents.setZoomFactor(originalZoom);
     await contents.executeJavaScript(`document.querySelector('#settings-button').click()`);
     await until(`!document.querySelector('#settings-menu').matches(':popover-open')`);
     if (!inProject) await until(`document.querySelector('.welcome-grid > #setup-panel')`);
@@ -631,7 +624,7 @@ export async function checkDashboard(contents, {
     await contents.executeJavaScript(`document.querySelector('#dashboard').scrollTop = 0`);
     await checkWorkflowQueueLayout(contents);
     await checkWorkflowListScrollbar(contents, until);
-    await checkHeaderSettings(contents, true, true, { until, dashboardFixture });
+    await checkHeaderSettings(contents, true, { until, dashboardFixture });
     window.setContentSize(...originalContentSize);
     contents.setZoomFactor(1.25);
     await contents.debugger.sendCommand('Emulation.setDeviceMetricsOverride', {

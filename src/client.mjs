@@ -414,7 +414,7 @@ async function update(route, input, { throwOnFailure = false } = {}) {
         return true;
     } catch (failure) {
         const error = route === 'finish-workflow' && failure.status === 404 && failure.message === 'Endpoint not found.'
-            ? new Error('The running Workbench server does not support this completion request. Restart Workbench, reopen the side tab, and try again.', { cause: failure })
+            ? new Error('The running Workbench server does not support this completion request. Restart Workbench and try again.', { cause: failure })
             : failure;
         if (route === 'close') {
             closeErrors.set(input.workId, error.message);

@@ -5,26 +5,12 @@
       "label": "Launch Workbench desktop",
       "type": "shell",
       "command": "npm",
-      "args": ["start", "--", "--switch-to-desktop"],
+      "args": ["start"],
       "windows": { "command": "npm.cmd" },
       "options": { "cwd": "${workspaceFolder}" },
       "inAgents": true,
       "problemMatcher": [],
       "presentation": { "reveal": "never", "revealProblems": "never", "panel": "dedicated", "clear": true }
-    },
-    {
-      "label": "Restart Workbench side tab",
-      "type": "process",
-      "command": "node",
-      "args": ["scripts/restart-side-tab.mjs"],
-      "windows": {
-        "command": "./scripts/restart-side-tab.cmd",
-        "args": []
-      },
-      "options": { "cwd": "${workspaceFolder}" },
-      "inAgents": true,
-      "problemMatcher": [],
-      "presentation": { "reveal": "always", "panel": "dedicated", "clear": true }
     }
   ]
 }

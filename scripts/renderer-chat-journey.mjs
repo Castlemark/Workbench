@@ -105,8 +105,7 @@ async function checkSummaryLayout(contents, { emit, until, window }) {
             return [badge.textContent, fits(badge.getBoundingClientRect(), segment.getBoundingClientRect()),
                 fits(segment.getBoundingClientRect(), titleBox)];
         });
-        return { desktop: document.querySelector('body > header').classList.contains('desktop-titlebar'),
-            viewport: innerWidth, runs, previewClipped: preview.scrollWidth > preview.clientWidth,
+        return { viewport: innerWidth, runs, previewClipped: preview.scrollWidth > preview.clientWidth,
             titleFits: fits(titleBox, summaryBox) };
     })()`);
     console.log('Narrow mixed summary:', JSON.stringify(result));
@@ -373,8 +372,9 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
     assert.deepEqual(await shellSummary(), [...shellRows, ['live-shell', ['live-read']]],
         'Live tool batches group output with its originating command');
     const [chatX, chatY, logY, outsideY] = await contents.executeJavaScript(`(() => {
-        document.body.style.minHeight = '200vh';
-        window.scrollTo(0, 0);
+        const dashboard = document.querySelector('#dashboard');
+        dashboard.style.paddingBottom = '200vh';
+        dashboard.scrollTop = 0;
         const { left, width, top } = document.querySelector('#chat-dialog').getBoundingClientRect();
         const log = document.querySelector('#chat-log');
         log.scrollTop = 0;
@@ -386,12 +386,13 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
     await pointer('mouseWheel', chatX, logY, { deltaX: 0, deltaY: 400 });
     await pointer('mouseWheel', chatX, chatY, { deltaX: 0, deltaY: 400 });
     await delay(200);
-    assert.equal(await contents.executeJavaScript('window.scrollY'), 0, 'Wheel input inside chat never scrolls the dashboard');
+    assert.equal(await contents.executeJavaScript(`document.querySelector('#dashboard').scrollTop`), 0, 'Wheel input inside chat never scrolls the dashboard');
     await clickAt(chatX, outsideY);
     await until(`!document.querySelector('#chat-dialog').open`);
-    await pointer('mouseWheel', chatX, chatY, { deltaX: 0, deltaY: 400 });
-    await until('window.scrollY > 0');
-    await contents.executeJavaScript(`document.body.style.removeProperty('min-height'); window.scrollTo(0, 0)`);
+    const dashboardY = await contents.executeJavaScript(`Math.ceil(Math.max(0, document.querySelector('#dashboard').getBoundingClientRect().top) + 40)`);
+    await pointer('mouseWheel', chatX, dashboardY, { deltaX: 0, deltaY: 400 });
+    await until(`document.querySelector('#dashboard').scrollTop > 0`);
+    await contents.executeJavaScript(`(() => { const dashboard = document.querySelector('#dashboard'); dashboard.style.removeProperty('padding-bottom'); dashboard.scrollTop = 0; })()`);
     await open();
     await escape();
     await until(`!document.querySelector('#chat-dialog').open`);

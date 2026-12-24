@@ -7,7 +7,6 @@ import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { setTimeout as delay } from 'node:timers/promises';
 import { createHash, randomUUID } from 'node:crypto';
 import { CopilotClient, RuntimeConnection } from '@github/copilot-sdk';
 import { createWorkbench, WorkbenchError } from './store.mjs';
@@ -24,9 +23,6 @@ import { replaceFileAtomically } from './atomic-file.mjs';
 
 const prefsFile = () => path.join(app.getPath('userData'), 'prefs.json');
 const languagePrefsFile = () => path.join(app.getPath('userData'), 'language-adapters.json');
-const restartSideTab = process.argv.includes('--restart-side-tab');
-const sideTab = restartSideTab || process.argv.includes('--side-tab');
-const switchToDesktop = !sideTab && process.argv.includes('--switch-to-desktop');
 const dispatchBrowser = url => shell.openExternal(url);
 const updates = createDesktopUpdateNotifications({
     version: app.getVersion(), platform: process.platform, arch: process.arch,
@@ -37,7 +33,6 @@ let appearance = resolveAppearance();
 let running;
 let quitPending = false;
 let readyToQuit = false;
-let startup;
 let diagnosticFile;
 let diagnosticWrites = Promise.resolve();
 const activeSessionCount = () => running?.hub?.busyCount() ?? 0;
@@ -140,17 +135,16 @@ async function stopRunning() {
     }
 }
 
-async function quitWorkbench(switchingToDesktop) {
-    if (switchingToDesktop) await startup;
-    const count = !sideTab || switchingToDesktop ? activeSessionCount() : 0;
+async function quitWorkbench() {
+    const count = activeSessionCount();
     if (count) {
-        const title = switchingToDesktop ? 'Switch to Workbench desktop?' : 'Quit Workbench?';
+        const title = 'Quit Workbench?';
         const options = {
             type: 'warning',
             title,
             message: title,
             detail: `${count === 1 ? 'An active Copilot session' : `${count} active Copilot sessions`} will be interrupted. Your chat history will be saved, but the current run may not resume.`,
-            buttons: ['Keep Workbench open', switchingToDesktop ? 'Switch to desktop' : 'Quit anyway'],
+            buttons: ['Keep Workbench open', 'Quit anyway'],
             defaultId: 0,
             cancelId: 0
         };
@@ -159,20 +153,16 @@ async function quitWorkbench(switchingToDesktop) {
     }
     try {
         await stopRunning();
-        if (switchingToDesktop) {
-            const args = process.argv.slice(1).filter(arg => arg !== '--side-tab' && arg !== '--restart-side-tab');
-            app.relaunch({ args });
-        }
     } finally {
         readyToQuit = true;
         app.quit();
     }
 }
 
-function requestQuit(switchingToDesktop = false) {
+function requestQuit() {
     if (quitPending || readyToQuit) return;
     quitPending = true;
-    void quitWorkbench(switchingToDesktop).catch(reportError).finally(() => { quitPending = false; });
+    void quitWorkbench().catch(reportError).finally(() => { quitPending = false; });
 }
 
 async function computerUseRelease() {
@@ -233,17 +223,14 @@ async function startServer() {
                 syncWindowAppearance();
             }
         },
-        desktopWindow: !sideTab,
-        desktopZoom: sideTab ? undefined : action => {
+        desktopZoom: action => {
             const contents = window.webContents;
             if (action) {
                 const zoom = Math.round(contents.getZoomFactor() * 100);
                 contents.setZoomFactor(action === 'reset' ? 1 : Math.max(50, Math.min(300, zoom + (action === 'in' ? 10 : -10))) / 100);
             }
             return contents.getZoomFactor();
-        },
-        port: restartSideTab ? 47631 : 0,
-        onLastTabClosed: sideTab ? () => app.quit() : undefined
+        }
     });
     running = { server, cancelSignIn: setup.cancelSignIn };
 }
@@ -416,10 +403,6 @@ async function addProject() {
 
 async function showFatal(error) {
     reportError(error);
-    if (sideTab) {
-        app.quit();
-        return;
-    }
     const options = { type: 'error', message: 'Workbench could not start.', detail: error.message };
     if (window && !window.isDestroyed() && !window.isVisible()) window.show();
     await (window ? dialog.showMessageBox(window, options) : dialog.showMessageBox(options));
@@ -528,16 +511,14 @@ async function startWorkbench() {
     diagnosticFile = path.join(app.getPath('userData'), 'startup-diagnostics.log');
     diagnosticWrites = writeFile(diagnosticFile, '')
         .catch(error => console.error('[workbench] Could not initialize startup diagnostics:', error));
-    recordDiagnostic('startup', { pid: process.pid, electron: process.versions.electron, sideTab });
+    recordDiagnostic('startup', { pid: process.pid, electron: process.versions.electron });
     app.on('child-process-gone', (_event, { type, reason, exitCode }) => {
         recordDiagnostic('child-process.gone', { type, reason, exitCode });
     });
-    if (!sideTab) {
-        appearance = resolveAppearance((await readPrefs()).appearance);
-        buildMenu();
-        createWindow();
-        nativeTheme.on('updated', syncWindowAppearance);
-    }
+    appearance = resolveAppearance((await readPrefs()).appearance);
+    buildMenu();
+    createWindow();
+    nativeTheme.on('updated', syncWindowAppearance);
     const repository = await projects.startupProject();
     recordDiagnostic('startup.project-selected', { hasProject: Boolean(repository) });
     await startServer();
@@ -545,51 +526,20 @@ async function startWorkbench() {
     void updates.launch();
     await (repository ? switchProject(repository) : window?.loadURL(running.server.url));
     recordDiagnostic('startup.completed');
-    if (sideTab) {
-        console.log(`Workbench: ${running.server.url}`);
-    }
 }
 
-async function acquireInstance() {
-    if (app.requestSingleInstanceLock({ restartSideTab, switchToDesktop })) return true;
-    if (!restartSideTab) return false;
-    const deadline = Date.now() + 15000;
-    while (Date.now() < deadline) {
-        await delay(250);
-        if (app.requestSingleInstanceLock()) return true;
-    }
-    return false;
-}
-
-if (await acquireInstance()) {
-    app.on('second-instance', (_event, _argv, _directory, intent) => {
-        if (intent?.restartSideTab === true) {
-            app.quit();
-            return;
-        }
-        if (sideTab && intent?.switchToDesktop === true) {
-            // Let Electron acknowledge the second instance before shutting down to relaunch.
-            setImmediate(() => requestQuit(true));
-            return;
-        }
+if (app.requestSingleInstanceLock()) {
+    app.on('second-instance', () => {
         if (window && !window.isDestroyed()) {
             if (window.isMinimized()) {
                 window.restore();
             }
             window.focus();
-        } else if (sideTab && running) {
-            console.log(`Workbench is already running: ${running.server.url}`);
         }
     });
-    startup = app.whenReady().then(startWorkbench);
-    void startup.catch(showFatal);
-} else if (switchToDesktop) {
-    console.log('Requested Workbench desktop. If active work would be interrupted, confirm the switch in Workbench.');
-    app.quit();
+    void app.whenReady().then(startWorkbench).catch(showFatal);
 } else {
-    console.error(restartSideTab
-        ? 'The running Workbench did not shut down. Close an older Workbench window or all its side tabs, then try the task again.'
-        : 'Workbench is already running. Reuse its existing window or side-tab URL.');
+    console.log('Workbench is already running. Focusing its window.');
     app.quit();
 }
 
@@ -600,7 +550,5 @@ app.on('before-quit', event => {
 });
 
 app.on('window-all-closed', () => {
-    if (!sideTab) {
-        app.quit();
-    }
+    app.quit();
 });

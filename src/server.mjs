@@ -64,7 +64,6 @@ const assets = {
     '/dictation-processor.mjs': ['dictation-processor.mjs', 'text/javascript; charset=utf-8'],
     '/project-picker.mjs': ['project-picker.mjs', 'text/javascript; charset=utf-8'],
     '/desktop-scrollbar.mjs': ['desktop-scrollbar.mjs', 'text/javascript; charset=utf-8'],
-    '/side-tab.mjs': ['side-tab.mjs', 'text/javascript; charset=utf-8'],
     '/tooltip.mjs': ['tooltip.mjs', 'text/javascript; charset=utf-8'],
     '/insights.mjs': ['insights.mjs', 'text/javascript; charset=utf-8'],
     '/context.mjs': ['context.mjs', 'text/javascript; charset=utf-8'],
@@ -107,13 +106,11 @@ function authorized(supplied, token) {
 }
 
 export async function serveWorkbench(initialBoard, reportError, initialHub, projects, {
-    checkSetup, signIn, signInStatus, cancelSignIn, installSkills, onLastTabClosed, port = 0, desktopWindow = false,
+    checkSetup, signIn, signInStatus, cancelSignIn, installSkills,
     dictation = createNemotronDictation(), desktopZoom, languageAdapters, motionPreference, appearancePreference, updates, computerUse, openExternal, openPath, chooseArchive
 } = {}) {
     let active = { board: initialBoard, hub: initialHub, token: randomBytes(32).toString('hex') };
     const streams = new Set();
-    let connectedTabs = 0;
-    let tabCloseTimer;
     let closing = false;
 
     async function streamEvents(response, subscribe, { heartbeat = false, onError } = {}) {
@@ -185,7 +182,6 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
         '/setup-panel.mjs': assets['/setup-panel.mjs'],
         '/desktop-scrollbar.mjs': assets['/desktop-scrollbar.mjs'],
         '/motion.mjs': assets['/motion.mjs'],
-        '/side-tab.mjs': assets['/side-tab.mjs'],
         '/tooltip.mjs': assets['/tooltip.mjs'],
         '/overlay-position.mjs': assets['/overlay-position.mjs'],
         ...Object.fromEntries(Object.entries(assets).filter(([url]) => url.endsWith('.css'))),
@@ -353,9 +349,8 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
                     const setupMarker = '<!-- WORKBENCH_SETUP -->';
                     const header = headerTemplate.replace(setupMarker, () => board ? setupPanel.trimEnd() : '');
                     contents = contents.replace(setupMarker, () => setupPanel.trimEnd());
-                    contents = contents.replace('<!-- WORKBENCH_HEADER -->', () => desktopWindow
-                        ? header.trimEnd().replace('<header>', '<header class="desktop-titlebar">')
-                        : header.trimEnd());
+                    contents = contents.replace('<!-- WORKBENCH_HEADER -->',
+                        () => header.trimEnd().replace('<header>', '<header class="desktop-titlebar">'));
                     contents = contents.replace('__REQUEST_TOKEN__', token);
                     contents = contents.replace('__DICTATION_AVAILABLE__', dictation ? 'true' : 'false');
                     const [motion, savedAppearance] = await Promise.all([motionPreference?.load(), appearancePreference?.load()]);
@@ -363,9 +358,6 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
                     const { appearance, contrast } = resolveAppearance(savedAppearance);
                     contents = contents.replace('__APPEARANCE__', appearancePreference ? appearance : 'unavailable')
                         .replace('__CONTRAST__', contrast);
-                    if (onLastTabClosed) {
-                        contents = contents.replace('</head>', '    <script type="module" src="/side-tab.mjs"></script>\n</head>');
-                    }
                 } else {
                     contents = await readFile(asset);
                 }
@@ -376,9 +368,8 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
             const url = new URL(request.url, origin);
             // EventSource cannot send headers, so only event streams accept the token as a query parameter.
             const streaming = request.method === 'GET' && url.pathname === '/api/agent/events';
-            const trackingTab = onLastTabClosed && request.method === 'GET' && url.pathname === '/api/side-tab/events';
             const updateEvents = request.method === 'GET' && url.pathname === '/api/settings/updates/events';
-            const supplied = streaming || trackingTab || updateEvents ? url.searchParams.get('token') : request.headers['x-workbench-token'];
+            const supplied = streaming || updateEvents ? url.searchParams.get('token') : request.headers['x-workbench-token'];
             if (!authorized(supplied, token) || (request.headers.origin && request.headers.origin !== origin)) {
                 throw new WorkbenchError('FORBIDDEN', 'Invalid request origin or token.');
             }
@@ -391,20 +382,6 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
                     publish(updates.state());
                     return updates.subscribe(publish);
                 });
-                return;
-            }
-            if (trackingTab) {
-                clearTimeout(tabCloseTimer);
-                connectedTabs += 1;
-                response.once('close', () => {
-                    connectedTabs -= 1;
-                    if (!closing && connectedTabs === 0) {
-                        // A refresh or project switch briefly disconnects the old page.
-                        tabCloseTimer = setTimeout(onLastTabClosed, 5000);
-                    }
-                });
-                response.writeHead(200, { 'Content-Type': 'text/event-stream' });
-                response.write(': connected\n\n');
                 return;
             }
             if (board && dictation && request.method === 'GET' && url.pathname === '/api/dictation/status') {
@@ -489,7 +466,7 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
             const readSession = () => ownedSession(url.searchParams.get('sessionId'));
             const readDocument = () => board.getDocument({ source: parameter('source', 'Provide exactly one document source.') });
             const exactReads = {
-                '/api/settings': async () => ({ version: manifest.version, desktop: desktopWindow, dictation: Boolean(dictation),
+                '/api/settings': async () => ({ version: manifest.version, dictation: Boolean(dictation),
                     zoom: desktopZoom?.(), languageAdapters: await adapterSettings(),
                     workflowDelivery: await board?.workflowDeliveryMode?.(), computerUse: await acquisitionState() }),
                 '/api/settings/computer-use': acquisitionState,
@@ -703,7 +680,7 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
     });
     await new Promise((resolve, reject) => {
         server.once('error', reject);
-        server.listen(port, '127.0.0.1', resolve);
+        server.listen(0, '127.0.0.1', resolve);
     });
     origin = `http://127.0.0.1:${server.address().port}`;
     server.on('error', error => { void reportError(error); });
@@ -720,7 +697,6 @@ export async function serveWorkbench(initialBoard, reportError, initialHub, proj
         close: () => new Promise((resolve, reject) => {
             closing = true;
             acquisitionRequest?.download.cancel();
-            clearTimeout(tabCloseTimer);
             server.close(error => error ? reject(error) : resolve());
             server.closeAllConnections();
         })

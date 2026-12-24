@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { createGitPanelFixture } from './git-panel-fixture.mjs';
 
-export async function runChangesActions(desktopWindow) {
-    const fixture = await createGitPanelFixture(desktopWindow);
+export async function runChangesActions() {
+    const fixture = await createGitPanelFixture();
     await fixture.run(async () => {
         const initialResponse = fixture.response;
         fixture.response = { ...initialResponse, changes: [{ index: '?', worktree: '?', path: 'new.txt' }] };

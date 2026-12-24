@@ -3,8 +3,6 @@ import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { setTimeout as delay } from 'node:timers/promises';
-import { runInNewContext } from 'node:vm';
 import { createProjects, projectPaths } from '../src/projects.mjs';
 import { activateProject } from '../src/project-activation.mjs';
 import { serveWorkbench } from '../src/server.mjs';
@@ -217,36 +215,6 @@ test('a session write cannot dispatch after a project switch during ownership lo
     assert.equal(aborts, 0);
 });
 
-test('an open side tab reloads only when Workbench comes back with a fresh token', async () => {
-    const token = 'a'.repeat(64);
-    const replacement = 'b'.repeat(64);
-    const callbacks = [];
-    const listeners = new Map();
-    let activeToken = token;
-    let reloads = 0;
-    runInNewContext(await readFile(new URL('../src/side-tab.mjs', import.meta.url), 'utf8'), {
-        AbortSignal,
-        document: { querySelector: () => ({ content: token }) },
-        location: { reload: () => { reloads += 1; } },
-        window: { addEventListener() {} },
-        EventSource: class {
-            addEventListener(event, listener) { listeners.set(event, listener); }
-        },
-        setTimeout: callback => callbacks.push(callback),
-        clearTimeout() {},
-        fetch: async () => ({
-            ok: true,
-            text: async () => `<meta name="workbench-token" content="${activeToken}"><script src="/side-tab.mjs"></script>`
-        })
-    });
-    listeners.get('error')();
-    await callbacks.shift()();
-    assert.equal(reloads, 0);
-    activeToken = replacement;
-    await callbacks.shift()();
-    assert.equal(reloads, 1);
-});
-
 function fixture({ chosen = null, repositories = [a, b, chosenPath], prefs, active = a, beforeOpen, onSwitch } = {}) {
     let saved = prefs ?? { repository: a, chat: { model: 'smart' } };
     let current = active;
@@ -434,44 +402,6 @@ test('home, dashboard, and ticket pages share the desktop icon as their favicon'
     live.setProject({}, null);
     await checkFavicon('/');
     await checkFavicon('/ticket.html');
-});
-
-test('side-tab shutdown waits for the last tab and survives reconnecting even with active work', { timeout: 20000 }, async t => {
-    let shutdowns = 0;
-    let notifyShutdown;
-    const shutdown = new Promise(resolve => { notifyShutdown = resolve; });
-    const live = await serveWorkbench(null, assert.fail, null, null, {
-        onLastTabClosed: () => { shutdowns += 1; notifyShutdown(); }
-    });
-    t.after(() => live.close());
-    const events = new URL('/api/side-tab/events', live.url);
-    async function openTab() {
-        const html = await (await fetch(live.url)).text();
-        assert.match(html, /src="\/side-tab\.mjs"/);
-        const url = new URL(events);
-        url.searchParams.set('token', html.match(/name="workbench-token" content="([^"]+)"/)[1]);
-        const controller = new AbortController();
-        const stream = await fetch(url, { signal: controller.signal });
-        assert.equal(stream.status, 200);
-        assert.match(stream.headers.get('content-type'), /text\/event-stream/);
-        return () => controller.abort();
-    }
-
-    assert.equal((await fetch(events)).status, 403);
-    const closeFirst = await openTab();
-    const closeSecond = await openTab();
-    closeFirst();
-    live.setProject({}, { busyCount: () => 1 });
-    await delay(5100);
-    assert.equal(shutdowns, 0);
-    closeSecond();
-    await delay(50);
-    const closeReplacement = await openTab();
-    await delay(5100);
-    assert.equal(shutdowns, 0);
-    closeReplacement();
-    await shutdown;
-    assert.equal(shutdowns, 1);
 });
 
 test('home stays locked until Copilot is signed in and every required plugin skill is usable', async t => {

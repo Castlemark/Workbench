@@ -80,8 +80,8 @@ async function checkScrollbarPointerBatch(fixture) {
     }, 'Pointer bursts measure only the latest position, never ordinary child boxes, and cancel on exit');
 }
 
-export async function runLayoutMotionAccessibility(desktopWindow) {
-    const fixture = await createGitPanelFixture(desktopWindow);
+export async function runLayoutMotionAccessibility() {
+    const fixture = await createGitPanelFixture();
     await fixture.run(async () => {
         const commitCount = 600;
         const commitId = index => index === 0 ? fixture.response.head.oid : `fixture-${index}`;

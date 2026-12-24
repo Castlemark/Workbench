@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { createGitPanelFixture } from './git-panel-fixture.mjs';
 
-export async function runPersistenceLifecycle(desktopWindow) {
-    const fixture = await createGitPanelFixture(desktopWindow);
+export async function runPersistenceLifecycle() {
+    const fixture = await createGitPanelFixture();
     await fixture.run(async () => {
         assert.equal(await fixture.evaluate(`document.querySelector('#git-panel').hidden`), true);
         assert.ok(await fixture.evaluate(`(() => {

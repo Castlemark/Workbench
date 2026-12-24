@@ -8,8 +8,7 @@ available tier and disables the effort picker for Fusion.
 
 Treat Fusion tiers separately from individual models' reasoning effort.
 Preserve the selection when starting, switching, and resuming sessions,
-and verify unavailable tiers and existing model settings in both desktop
-and side-tab runtimes.
+and verify unavailable tiers and existing model settings.
 
 ## Virtualize long chat transcripts
 
@@ -63,8 +62,7 @@ Copilot SDK and Matt Pocock skills, and report available updates.
 
 Replace the JavaScript language-service API integration with a supported
 TypeScript 7+ integration. Preserve saved-file diagnostics, definitions,
-references, symbol inspection, file symbols, and result pagination in both
-desktop and side-tab runtimes.
+references, symbol inspection, file symbols, and result pagination.
 
 Verify the adapter against real JavaScript and TypeScript projects before
 removing the Dependabot hold on TypeScript 7 and later.
@@ -198,8 +196,7 @@ Locality: one stale-update owner. Leverage: manual/background callers use
 the same acceptance rules, not the same UX.
 
 **Verify.** Count renders, DOM mutations and responses across repeats and
-external edits, branch changes, setup and draft protection; check both
-desktop and side tab. Keep manual feedback and faster session-activity
+external edits, branch changes, setup and draft protection. Keep manual feedback and faster session-activity
 updates distinct.
 
 ## Retain Git Files branches, not just their expanded state

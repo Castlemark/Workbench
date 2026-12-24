@@ -605,9 +605,9 @@ let computerUseReleaseFixture;
 const acquisition = { retrievals: 0, policy: undefined };
 const openedWebLinks = [];
 const webLinkDispatch = new EventEmitter();
-async function openDashboard(desktopWindow = journey === 'dashboard') {
+async function openDashboard() {
     const project = { path: 'fixture', name: 'Renderer project', available: true };
-    const zoomFactor = desktopWindow ? 1.2 : 1.25;
+    const zoomFactor = 1.2;
     let active = false;
     const projectHub = computerUseFixture ? createAgentHub({
         repo: project.path, computerUse: { ...computerUseFixture, policy: () => acquisition.policy,
@@ -639,12 +639,10 @@ async function openDashboard(desktopWindow = journey === 'dashboard') {
             return { changed: true, name: project.name };
         }
     }, {
-        desktopWindow,
         openExternal: async url => {
             openedWebLinks.push(url);
             webLinkDispatch.emit('open', url);
         },
-        ...(['freestyle', 'links'].includes(journey) && !desktopWindow ? { onLastTabClosed() {} } : {}),
         computerUse: computerUseReleaseFixture ?? computerUseFixture,
         updates: releaseNotifications,
         motionPreference: {
@@ -679,38 +677,22 @@ async function openDashboard(desktopWindow = journey === 'dashboard') {
                 adapters[key] = enabled;
             }
         },
-        desktopZoom: desktopWindow ? action => {
+        desktopZoom: action => {
             if (action) window.webContents.setZoomFactor(action === 'reset' ? 1 : 1.3);
             return window.webContents.getZoomFactor();
-        } : undefined,
+        },
         ...(journey === 'chat' ? { dictation: { status: async () => ({ installed: true }) } } : {}),
         checkSetup: async () => ({ ready: true, authenticated: true, missingSkills: [] })
     });
     const chatContentSize = journey === 'chat' && !process.env.WORKBENCH_CHAT_STREAM_PROBE ? [728, 678] : null;
     window = new BrowserWindow({ show: false, width: journey === 'freestyle' ? 1000 : 750, height: 760,
         ...(chatContentSize && { width: chatContentSize[0], height: chatContentSize[1], useContentSize: true }),
-        ...(desktopWindow ? {
-            titleBarStyle: 'hidden',
-            titleBarOverlay: process.platform === 'darwin' ? true : { color: '#101119', symbolColor: '#eeedf5', height: 36 }
-        } : {}),
-        webPreferences: { partition: desktopWindow ? 'workbench-renderer-test-desktop' : 'workbench-renderer-test',
+        titleBarStyle: 'hidden',
+        titleBarOverlay: process.platform === 'darwin' ? true : { color: '#101119', symbolColor: '#eeedf5', height: 36 },
+        webPreferences: { partition: `workbench-renderer-test-${randomUUID()}`,
             backgroundThrottling: false, zoomFactor } });
     const contents = window.webContents;
-    const sideTabStream = journey === 'links' && !desktopWindow ? Promise.withResolvers() : null;
-    const webRequest = contents.session.webRequest;
-    if (sideTabStream) {
-        const stream = new URL('/api/side-tab/events', live.url);
-        webRequest.onResponseStarted({ urls: [`${stream.href}*`] }, ({ statusCode, webContentsId }) => {
-            if (webContentsId === contents.id) sideTabStream.resolve(statusCode);
-        });
-    }
-    try {
-        await window.loadURL(live.url);
-        if (sideTabStream) assert.equal(await Promise.race([sideTabStream.promise, delay(5000, null, { ref: false })]),
-            200, 'The side tab opened its authenticated event stream');
-    } finally {
-        if (sideTabStream) webRequest.onResponseStarted(null);
-    }
+    await window.loadURL(live.url);
     assert.ok(Math.abs(contents.getZoomFactor() - zoomFactor) < 0.001, 'The starting window zoom applies on first load');
     if (chatContentSize) {
         assert.deepEqual(window.getContentSize(), chatContentSize, 'Chat starts with the same content size locally and in CI');
@@ -725,9 +707,7 @@ async function openDashboard(desktopWindow = journey === 'dashboard') {
         assert.ok(await contents.executeJavaScript(`!document.querySelector('#workflow-button')?.checkVisibility()`),
             'The welcome screen does not expose a workflow picker');
     }
-    assert.equal(await contents.executeJavaScript(`document.querySelector('body > header').classList.contains('desktop-titlebar')`),
-        desktopWindow, 'Only the desktop view opts into the custom title bar');
-    if (journey === 'setup') await checkHeaderSettings(contents, false, false, { until, dashboardFixture });
+    if (journey === 'setup') await checkHeaderSettings(contents, false, { until, dashboardFixture });
     await contents.executeJavaScript(`document.querySelector('#welcome-projects button').click()`);
     return contents;
 }
@@ -739,7 +719,7 @@ async function checkSetup(contents) {
         const header = getComputedStyle(document.querySelector('body > header'));
         const dashboard = getComputedStyle(document.querySelector('#dashboard'));
         return [header.paddingBlockStart, header.paddingBlockEnd, dashboard.paddingBlockEnd];
-    })()`), ['4px', '4px', '12px'], 'The side-tab dashboard uses compact header and bottom padding');
+    })()`), ['4px', '4px', '12px'], 'The dashboard uses compact header and bottom padding');
     await checkDashboardFit(contents);
     assert.ok(await contents.executeJavaScript(`(() => {
         const chat = document.querySelector('#active > #chat-dialog');
@@ -1786,7 +1766,7 @@ async function checkCompletion(contents) {
     await until(`document.activeElement.id === 'finish-and-deliver'`);
     await until(`(() => {
         const icon = document.querySelector('#finish-and-deliver .git-branch-icon');
-        return icon.getBoundingClientRect().width === 16 && icon.querySelector('use').getBBox().width > 0;
+        return Math.abs(icon.getBoundingClientRect().width - 16) < 0.05 && icon.querySelector('use').getBBox().width > 0;
     })()`);
     await until(`document.querySelector('#workbench-tooltip:not([hidden])')?.textContent.includes('fast-forward main')`);
     await contents.executeJavaScript(`document.querySelector('#finish-workflow-only').focus()`);
@@ -3084,7 +3064,7 @@ app.whenReady().then(async () => {
     if (journey === 'computer-use-download') {
         app.on('window-all-closed', () => {});
         const { privateKey, publicKey } = generateKeyPairSync('ed25519');
-        for (const [desktopWindow, target] of [[true, 'win32-x64'], [false, 'darwin-arm64']]) {
+        for (const target of ['win32-x64', 'darwin-arm64']) {
             const directory = path.resolve('.scratch', `renderer-computer-use-${randomUUID()}`);
             const tuple = { target, sdkVersion: 'fixture-sdk', runtimeVersion: 'fixture-runtime', pluginVersion: 'fixture-plugin' };
             const bytes = Buffer.from(JSON.stringify({ kind: 'workbench-computer-use-fixture', ...tuple }));
@@ -3100,7 +3080,7 @@ app.whenReady().then(async () => {
                 }
             }) };
             try {
-                await check(await openDashboard(desktopWindow));
+                await check(await openDashboard());
             } finally {
                 destroyRendererWindow(window);
                 await live?.close();
@@ -3110,60 +3090,36 @@ app.whenReady().then(async () => {
         }
     } else if (journey === 'computer-use-release') {
         app.on('window-all-closed', () => {});
-        for (const desktopWindow of [true, false]) {
-            const directory = path.resolve('.scratch', `renderer-computer-use-release-${randomUUID()}`);
-            acquisition.retrievals = 0;
-            let enabled = false;
-            computerUseReleaseFixture = { profileClient: async (_directory, use) => use({
-                managedSettings: { resolve: async () => ({ account: 'fixture', resolved: { source: 'none', failClosed: false } }) },
-                plugins: {
-                    list: async () => ({ plugins: [{ name: 'computer-use', version: '0.1.102', source: 'builtin', enabled }] }),
-                    enable: async () => { enabled = true; },
-                    disable: async () => { enabled = false; }
-                }
-            }), release: {
-                directory, target: 'win32-x64', sdkVersion: '1.0.34', runtimeVersion: '1.0.112',
-                fixturePin: { sha256: createHash('sha256').update(releaseZip).digest('hex'), size: releaseZip.length },
-                fetch: async url => {
-                    assert.equal(url, releaseUrl);
-                    acquisition.retrievals++;
-                    return new Response(releaseZip);
-                },
-                signature: async () => validSigner
-            } };
-            try {
-                await check(await openDashboard(desktopWindow));
-            } finally {
-                destroyRendererWindow(window);
-                await live?.close();
-                window = live = undefined;
-                await rm(directory, { recursive: true, force: true });
+        const directory = path.resolve('.scratch', `renderer-computer-use-release-${randomUUID()}`);
+        acquisition.retrievals = 0;
+        let enabled = false;
+        computerUseReleaseFixture = { profileClient: async (_directory, use) => use({
+            managedSettings: { resolve: async () => ({ account: 'fixture', resolved: { source: 'none', failClosed: false } }) },
+            plugins: {
+                list: async () => ({ plugins: [{ name: 'computer-use', version: '0.1.102', source: 'builtin', enabled }] }),
+                enable: async () => { enabled = true; },
+                disable: async () => { enabled = false; }
             }
-        }
-    } else if (['roadmap', 'update-notifications', 'freestyle', 'links', 'wayfinder-single', 'wayfinder-parallel'].includes(journey)
-        || (journey === 'chat' && process.env.WORKBENCH_CHAT_STREAM_PROBE === 'summary-layout')) {
-        app.on('window-all-closed', () => {});
-        const surfaces = journey === 'roadmap' ? [true, false] : [false, true];
-        const initialWork = structuredClone(work);
-        for (const desktopWindow of surfaces) {
-            if (journey === 'wayfinder-single' || journey === 'wayfinder-parallel') {
-                for (const key of Object.keys(work)) delete work[key];
-                Object.assign(work, structuredClone(initialWork));
-                stepStarts.length = 0;
-            }
-            const contents = await openDashboard(desktopWindow);
-            await until(`document.querySelector('.workflow-graph .step.current')`);
-            await check(contents, desktopWindow);
+        }), release: {
+            directory, target: 'win32-x64', sdkVersion: '1.0.34', runtimeVersion: '1.0.112',
+            fixturePin: { sha256: createHash('sha256').update(releaseZip).digest('hex'), size: releaseZip.length },
+            fetch: async url => {
+                assert.equal(url, releaseUrl);
+                acquisition.retrievals++;
+                return new Response(releaseZip);
+            },
+            signature: async () => validSigner
+        } };
+        try {
+            await check(await openDashboard());
+        } finally {
             destroyRendererWindow(window);
-            await live.close();
+            await live?.close();
             window = live = undefined;
-            openedReleases.length = 0;
-            openedWebLinks.length = 0;
-            if (journey === 'links') chatFixture.attached = false;
+            await rm(directory, { recursive: true, force: true });
         }
     } else {
-        const contents = await openDashboard(journey === 'dashboard'
-            || (journey === 'chat' && process.env.WORKBENCH_CHAT_STREAM_PROBE === 'scroll'));
+        const contents = await openDashboard();
         if (journey !== 'setup') await until(`document.querySelector('.workflow-graph .step.current')`);
         await check(contents);
         if (journey === 'dashboard') {
@@ -3171,13 +3127,13 @@ app.whenReady().then(async () => {
             destroyRendererWindow(window);
             await live.close();
             window = live = undefined;
-            const sideTab = await openDashboard(false);
+            const narrow = await openDashboard();
             await until(`document.querySelector('.workflow-graph .step.current')`);
-            await checkWorkflowPicker(sideTab, { until, dashboardFixture });
-            sideTab.setZoomFactor(1);
+            await checkWorkflowPicker(narrow, { until, dashboardFixture });
+            narrow.setZoomFactor(1);
             window.setContentSize(560, 900);
             await until(`matchMedia('(max-width: 700px)').matches && innerHeight >= 800`);
-            await checkWorkflowQueueLayout(sideTab);
+            await checkWorkflowQueueLayout(narrow);
         }
     }
     console.log(`Renderer journey passed: ${journey}`);

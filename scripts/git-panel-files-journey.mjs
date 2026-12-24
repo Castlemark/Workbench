@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { createGitPanelFixture } from './git-panel-fixture.mjs';
 
-export async function runFilesPreview(desktopWindow) {
-    const fixture = await createGitPanelFixture(desktopWindow);
+export async function runFilesPreview() {
+    const fixture = await createGitPanelFixture();
     await fixture.run(async () => {
         await fixture.openPanel();
         assert.ok(await fixture.evaluate(`!document.querySelector('#git-browse-view').checkVisibility()

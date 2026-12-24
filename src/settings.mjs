@@ -201,7 +201,6 @@ panel.addEventListener('toggle', event => {
             if (revision === computerUseRevision) renderComputerUse(settings.computerUse);
             confirmedAdapters = settings.languageAdapters;
             document.querySelector('#settings-version').textContent = settings.version;
-            document.querySelector('#settings-runtime').textContent = settings.desktop ? 'Desktop app' : 'Browser / VS Code side tab';
             document.querySelector('#settings-dictation').textContent = settings.dictation ? 'Available' : 'Unavailable on this platform';
             zoom.hidden = settings.zoom === undefined;
             if (!zoom.hidden) renderZoom(settings.zoom);

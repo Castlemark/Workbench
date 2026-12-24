@@ -17,11 +17,9 @@ app.whenReady().then(async () => {
         ['Branches/actions', runBranchManagement]
     ];
     const filter = process.argv[2] === 'git-panel' ? undefined : process.argv[2];
-    for (const desktopWindow of [true, false]) {
-        for (const [name, run] of journeys) {
-            if (filter && !name.startsWith(filter)) continue;
-            await run(desktopWindow);
-            console.log(`Git panel ${name} journey passed: ${desktopWindow ? 'desktop' : 'side tab'}`);
-        }
+    for (const [name, run] of journeys) {
+        if (filter && !name.startsWith(filter)) continue;
+        await run();
+        console.log(`Git panel ${name} journey passed`);
     }
 }).catch(reportRendererFailure).finally(() => app.exit(process.exitCode ?? 0));

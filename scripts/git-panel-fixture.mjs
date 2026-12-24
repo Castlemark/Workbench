@@ -8,7 +8,7 @@ import { workflowCatalog } from '../src/workflows.mjs';
 
 app.on('window-all-closed', () => {});
 
-export async function createGitPanelFixture(desktopWindow, { width = 1400, height = 900 } = {}) {
+export async function createGitPanelFixture({ width = 1400, height = 900 } = {}) {
     const root = await mkdtemp(path.join(os.tmpdir(), 'workbench-panel-renderer-'));
     const fixture = {
         root,
@@ -180,7 +180,6 @@ export async function createGitPanelFixture(desktopWindow, { width = 1400, heigh
             undefined,
             { list: async () => ({ current: root, projects: [{ path: root, name: 'Fixture', available: true }] }) },
             {
-                desktopWindow,
                 openPath: async () => fixture.openError ?? '',
                 chooseArchive: async () => fixture.archiveDestination,
                 motionPreference: { load: async () => 'reduce' },

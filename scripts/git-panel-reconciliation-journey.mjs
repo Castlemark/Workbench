@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { WorkbenchError } from '../src/errors.mjs';
 import { createGitPanelFixture } from './git-panel-fixture.mjs';
 
-export async function runChangesReconciliation(desktopWindow) {
-    const fixture = await createGitPanelFixture(desktopWindow);
+export async function runChangesReconciliation() {
+    const fixture = await createGitPanelFixture();
     let preparation, execution, heldRead;
     await fixture.run(async () => {
         fixture.response = { ...fixture.response, version: 'reconciliation',

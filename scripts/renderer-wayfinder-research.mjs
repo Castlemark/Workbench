@@ -11,7 +11,7 @@ import { createAgentHub } from '../src/agent-hub.mjs';
 import { serveWorkbench } from '../src/server.mjs';
 import { createWayfinderSessions } from './fixtures/wayfinder-session.mjs';
 
-async function run(desktopWindow) {
+async function run() {
     const root = path.resolve('.scratch', `renderer-wayfinder-research-${randomUUID()}`);
     const folder = path.join(root, '.scratch', 'route');
     const { client, sessions } = createWayfinderSessions(['wayfinder', 'research']);
@@ -38,7 +38,7 @@ async function run(desktopWindow) {
         const events = [];
         unsubscribe = await hub.subscribe(parentId, event => events.push(event));
         server = await serveWorkbench(board, error => { throw error; }, hub, undefined,
-            { desktopWindow, checkSetup: async () => ({ ready: true, authenticated: true, missingSkills: [] }) });
+            { checkSetup: async () => ({ ready: true, authenticated: true, missingSkills: [] }) });
         window = new BrowserWindow({ show: false, width: 1200, height: 900,
             webPreferences: { backgroundThrottling: false } });
         const contents = window.webContents;
@@ -113,6 +113,6 @@ async function run(desktopWindow) {
 
 app.on('window-all-closed', () => {});
 app.whenReady().then(async () => {
-    for (const desktop of [true, false]) await run(desktop);
-    console.log('Renderer journey passed: wayfinder-research (desktop and side tab)');
+    await run();
+    console.log('Renderer journey passed: wayfinder-research');
 }).catch(reportRendererFailure).finally(() => app.exit(process.exitCode ?? 0));

@@ -101,13 +101,6 @@
 .evidence-inputs { margin-top: 12px; padding-top: 10px; }
 .reference-link { text-decoration-style: dotted; }
 #dashboard, body:has(> #dashboard:not([hidden])) > header { max-width: none; }
-body:has(> #dashboard:not([hidden])):not(:has(> .desktop-titlebar)) {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto 1fr;
-    min-height: 100dvh;
-}
-body:has(> #dashboard:not([hidden])):not(:has(> .desktop-titlebar)) > :is(header, #dashboard) { margin: 0; }
 #dashboard:not([hidden]) { display: flex; flex-direction: column; padding-block-end: 12px; }
 #dashboard > .workspace { flex: 1 0 auto; }
 @media (max-width: 700px) { header, main { padding-inline: 16px; }main { padding-block: 22px; }.workspace { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }aside { block-size: clamp(360px, 55dvh, 640px); border-right: none; border-bottom: 1px solid var(--line); }#active { padding: 10px; }.workflow-card { padding: 10px 12px; } }

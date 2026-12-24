@@ -49,7 +49,7 @@ prompt does not describe the access you intend.
 
 To ask an agent for JavaScript or TypeScript diagnostics, turn on
 **JavaScript / TypeScript** under **Settings** → **Language analysis**. It is off
-by default and works in both the desktop app and the VS Code side tab. Ask
+by default. Ask
 in chat to check a saved file or the whole project; name JavaScript/TypeScript
 for a project-wide check in a mixed-language repository. Analysis follows
 the chat's permission mode and uses bundled tooling without downloads. It
@@ -72,34 +72,7 @@ can open the integrated terminal even when the task is configured not to reveal
 it. To launch without opening the terminal panel, open the Workbench folder in
 the regular VS Code editor window, then choose **Tasks: Run Task** →
 **Launch Workbench desktop** from the Command Palette. If Workbench is already
-running in a side tab, the task shuts down that instance before opening the
-desktop window. If an agent run is active, Workbench asks whether to switch;
-choosing **Keep Workbench open** leaves that run and the side tab alone.
-
-### Run in a VS Code side tab
-
-Run `npm start -- --side-tab` and open the printed
-localhost URL in the integrated browser. This runs the regular Workbench with
-your usual profile, without opening a desktop window. After the last side tab
-closes, Workbench waits five seconds for a reconnect before shutting down
-without a confirmation dialog. Refreshing or switching projects keeps it running.
-Close the browser editor with its tab's **×** (or **View: Close Editor** while
-that editor is active). Hiding the side panel can leave the browser connected,
-so it doesn't start the five-second timer. Closing the tab can interrupt active
-work but does not send an explicit **Stop**.
-You can also stop Workbench with Ctrl+C; repeat the launch command to open a new
-side tab after it exits.
-
-In the VS Code **Agents** window for the Workbench source folder, choose
-**Restart Workbench side tab** from the top-bar Run menu. Pin the task there
-to run it directly with Play. It gracefully closes a running Workbench and
-starts a fresh one at `http://127.0.0.1:47631/`. The first time, select the URL
-printed in the task terminal to open it in the integrated browser; the Agents
-task runner does not open a new browser tab itself. Leave that tab open and it
-will reconnect on subsequent task runs. If an instance from an older build is
-running, close it (or close its side tabs) before the first task run.
-On Windows, the task uses the Node runtime bundled with Electron, so it
-works even when `node` is not on the Agents terminal's `PATH`.
+running, the task focuses its window.
 
 ### First-run troubleshooting
 
@@ -131,7 +104,7 @@ the error code when available.
 ### Desktop updates
 
 Workbench checks GitHub Releases at launch in the desktop app and in the
-browser / VS Code side tab, including when launched from source. Checks compare
+when launched from source. Checks compare
 the running version number, not the age of the source checkout. Choose **Open release**
 to download and install a newer version yourself, or **Remind me later** to
 dismiss the notice until your next launch. You can also **Check for updates**
@@ -340,7 +313,7 @@ inspect that side's diff. A preview maximizes the panel and appears beside
 the current view; close it to restore the previous side-panel size. On narrow
 windows the preview replaces the current view until closed. **Open in default
 application** uses the desktop host's default application, which may not be an
-editor; the side tab reports when that host action is unavailable. Workbench
+editor. Workbench
 does not currently provide a separate editor integration. Clicking a changed filename opens its staged or unstaged diff;
 the external-open icon opens the file in the default application.
 Previews are limited to 1 MiB and Git diffs to 2 MiB; binary, non-UTF-8,
@@ -1117,7 +1090,7 @@ commit itself failed, use **Resume branch delivery** to retry the commit, or
 commit the records in Git before delivering manually. Reloading the dashboard
 clears these retry controls.
 If the completion endpoint is missing after an update, restart Workbench
-itself; reloading the side tab does not restart its server.
+itself; reloading the dashboard does not restart its server.
 
 The chart uses rounded, colored connectors with solid, rounded triangular
 arrowheads to show each path, including merges and the ticket self-loop. Thicker

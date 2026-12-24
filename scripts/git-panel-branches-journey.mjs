@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { createGitPanelFixture } from './git-panel-fixture.mjs';
 
-export async function runBranchManagement(desktopWindow) {
+export async function runBranchManagement() {
     const operationRunning = `document.querySelector('#git-message').disabled
         && !document.querySelector('#git-refresh').disabled`;
     const operationSettled = `!document.querySelector('#git-message').disabled`;
-    const fixture = await createGitPanelFixture(desktopWindow);
+    const fixture = await createGitPanelFixture();
     const head = 'a'.repeat(40);
     const older = 'b'.repeat(40);
     const remote = 'refs/remotes/origin/topic';

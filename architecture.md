@@ -29,9 +29,8 @@ writing code.
 
 ## Runtime parity
 
-Use the same feature behavior in development and packaged builds, including
-the desktop window and VS Code side tab. Prefer shared server and renderer
-paths. Gate a feature on the capability it needs, not the build type.
+Use the same feature behavior in development and packaged builds. Prefer
+shared server and renderer paths. Gate a feature on the capability it needs, not the build type.
 If a capability requires different behavior, document the reason and test
 both paths.
 
@@ -48,9 +47,7 @@ and streams update state to the renderer. The platform and architecture
 determine whether there is a compatible download, not how Workbench launched.
 Chat and update streams share server-side write and subscription cleanup.
 A project switch ends both streams; late events are ignored, and any
-subscription that finishes opening after closure is still removed. The
-side-tab presence connection stays separate so it can track tab lifetime
-across project switches.
+subscription that finishes opening after closure is still removed.
 
 ### Verification parity
 
@@ -374,7 +371,7 @@ connections; unrelated connections fade, without motion in reduced-motion mode.
 Attachment previews use the transcript disclosure. An opened image preview
 reserves its frame before loading the bytes, so decoding does not resize the row.
 
-Scrollbars on the desktop and in the VS Code side tab share one implementation.
+Scrollbars share one implementation.
 They keep their native gutters and drag behavior; tracks have a subtle background with rounded ends
 and thumbs become fully opaque during scrolling
 or interaction with the scrollbar and settle at one-third opacity when idle. Reduced motion skips the
