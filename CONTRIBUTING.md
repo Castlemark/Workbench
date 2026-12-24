@@ -54,11 +54,12 @@ a temporary local page in the system default browser and verifies it arrives.
 Both suites use fixtures instead of real agent requests. On Windows, the two
 file symlink cases report a skip if the OS denies symlink creation. Use
 Developer Mode or an elevated test shell if permitted. The
-pull request check runs Node tests on Windows and Linux and runs Electron on
-Windows. The shared Node verification command requires file symlinks on Linux.
+verification workflow runs on every pull request and push to `main`, and can
+be started manually from the Actions tab. It runs Node tests on Windows,
+macOS and Linux and runs Electron on Windows and macOS. The shared Node verification command requires file symlinks on Linux.
 The standard verification jobs have a 15-minute timeout, including during
-release runs. The Windows and Linux Node jobs finish independently so one
-platform's failure doesn't hide the other's result.
+release runs. Each platform's Node and Electron jobs finish independently so one
+platform's failure doesn't hide another's result.
 The Node runner gives its test workers a shared 12-minute deadline. If a
 worker is still running and can process timers, it reports the last test
 started, types of open resources, and a file-level `npm test -- <file>` replay
@@ -83,7 +84,7 @@ changes manually unless a specific user-visible regression warrants a test.
 See [UI motion](architecture.md#ui-motion) for what belongs in a dedicated
 motion test.
 
-The default renderer suite (including Windows CI) runs two dedicated Chat
+The default renderer suite (including CI) runs two dedicated Chat
 regressions. Replay them with
 `npm run test:renderer -- chat-transitions chat-summary-layout`.
 The transition fixture reports frame gaps and
