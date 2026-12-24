@@ -378,6 +378,12 @@ export function createTranscriptRenderer({ log, summaryIcon, delegation, loadMed
         return target.scrollHeight - target.scrollTop - height;
     }
 
+    // scrollHeight is rounded while scrollTop is fractional at non-integer zoom,
+    // so a log at its bottom can read up to about a pixel away.
+    function atBottom(target = log, height = target.clientHeight) {
+        return distanceFromBottom(target, height) < 2;
+    }
+
     function preserveScrollAnchor(anchor, update) {
         const top = anchor?.getBoundingClientRect().top;
         const active = following.get(log);
@@ -393,7 +399,7 @@ export function createTranscriptRenderer({ log, summaryIcon, delegation, loadMed
     }
 
     function keepBottomPinned(update) {
-        const pinned = distanceFromBottom() <= 1;
+        const pinned = atBottom();
         update();
         if (pinned) scrollToBottom(log);
     }
@@ -505,7 +511,7 @@ export function createTranscriptRenderer({ log, summaryIcon, delegation, loadMed
     new ResizeObserver(() => {
         const height = log.clientHeight;
         // Keep a pinned transcript at the bottom as the finish panel takes up space.
-        if (height > 0 && height < transcriptHeight && distanceFromBottom(log, transcriptHeight) <= 1) {
+        if (height > 0 && height < transcriptHeight && atBottom(log, transcriptHeight)) {
             scrollToBottom(log);
         }
         transcriptHeight = height;

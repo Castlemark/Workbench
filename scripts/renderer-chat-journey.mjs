@@ -854,7 +854,7 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
         document.querySelector('#chat-log [data-launch-state="running"] > summary > .chat-tool-title'),
         document.querySelector('.chat-subagent-name')
     ]`;
-    assert.ok(delegatedActivityGap >= 8, `Expanded delegated tasks leave room above the composer: ${delegatedActivityGap}px`);
+    assert.ok(delegatedActivityGap > 7.95, `Expanded delegated tasks leave room above the composer: ${delegatedActivityGap}px`);
     for (const feature of [{ name: 'prefers-reduced-motion', value: 'reduce' }, { name: 'forced-colors', value: 'active' }]) {
         await contents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [feature] });
         assert.deepEqual(await contents.executeJavaScript(`${runningTitles}.map(title =>

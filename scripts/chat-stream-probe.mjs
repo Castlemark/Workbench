@@ -143,7 +143,7 @@ export async function profileChatTransitions(contents, { emit, until }) {
         }), `${pending}.inert && ${log}.querySelector('.chat-request-outcome[title="${answer}"]')`, answer);
         assert.equal(close.earlyCloseReads, 0, 'Closing animation is inspected only after the resolved row is in the transcript');
         await until(`!${pending}.querySelector('.chat-card') && !${pending}.hasAttribute('data-sliding')`);
-        assert.ok(await js(`Math.abs(${log}.scrollHeight - ${log}.clientHeight - ${log}.scrollTop) <= 1`),
+        assert.ok(await js(`Math.abs(${log}.scrollHeight - ${log}.clientHeight - ${log}.scrollTop) < 2`),
             'Resolving a focused question keeps the pinned transcript at the bottom');
         if (value === 'reduce') {
             assert.equal(open.panelAnimationReads + close.panelAnimationReads, 0,
@@ -193,7 +193,7 @@ export async function profileChatTransitions(contents, { emit, until }) {
                 assert.equal(heights.length, 2, 'The activity overlay resizes once, not on every frame of the reveal');
                 assert.ok(broadRestyles <= 2, 'Toggling delegated tasks must not repeatedly restyle the transcript');
                 assert.ok(await js(`document.activeElement === ${delegated}.firstElementChild
-                    && Math.abs(${log}.scrollHeight - ${log}.clientHeight - ${log}.scrollTop) <= 1`),
+                    && Math.abs(${log}.scrollHeight - ${log}.clientHeight - ${log}.scrollTop) < 2`),
                 'Toggling delegated tasks keeps keyboard focus and the pinned transcript at the bottom');
             }
         }
