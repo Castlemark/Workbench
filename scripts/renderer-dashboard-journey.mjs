@@ -97,9 +97,11 @@ export async function checkHeaderSettings(contents, inProject, { until, dashboar
             'Reopening during a save keeps both switches disabled until the queued load finishes');
         await contents.executeJavaScript(`(() => {
             const panel = document.querySelector('#settings-menu');
-            panel.addEventListener('animationend', event => {
-                if (event.target === panel && event.animationName === 'accent-wipe') panel.dataset.wipeFinished = 'true';
-            }, { once: true });
+            panel.addEventListener('animationend', function finished(event) {
+                if (event.target !== panel || event.animationName !== 'accent-wipe') return;
+                panel.dataset.wipeFinished = 'true';
+                panel.removeEventListener('animationend', finished);
+            });
         })()`);
         reload.release.resolve();
         await until(`document.querySelector('#settings-menu').dataset.wipeFinished === 'true'`);
@@ -282,6 +284,8 @@ export async function checkWorkflowPicker(contents, { until, dashboardFixture })
         return preview.getAttribute('aria-label') === ${JSON.stringify(`${workflowCatalog[1].title} workflow preview`)}
             && rect.left >= 0 && rect.right <= innerWidth && rect.top >= 0 && rect.bottom <= innerHeight;
     })()`), 'Hovering another workflow shows its graph within the viewport');
+    // A pointer left over a card re-anchors the preview whenever the card is uncovered.
+    await contents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 0, y: 0 });
     for (const id of ['optimization', 'simplification']) {
         const title = workflowCatalog.find(flow => flow.id === id).title;
         await contents.executeJavaScript(`[...document.querySelectorAll('#workflow-menu .workflow-card')]

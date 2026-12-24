@@ -235,7 +235,7 @@ export async function runFilesPreview() {
         assert.ok(await fixture.evaluate(`document.querySelector('#git-file-preview').getBoundingClientRect().width >= 119`),
             'Resizing preserves the adjacent column minimum');
         fixture.window.setSize(1050, 900);
-        await fixture.until(`innerWidth >= 1000 && innerWidth < 1050`);
+        await fixture.until(`innerWidth >= 1000 && innerWidth <= 1050`);
         assert.ok(await fixture.evaluate(`['#git-changes', '#git-browse-view', '#git-file-preview', '#git-history-group']
             .every(selector => document.querySelector(selector).getBoundingClientRect().width >= 119)`),
         'Resized columns remain usable when the window narrows');

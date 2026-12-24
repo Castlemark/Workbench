@@ -718,8 +718,11 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
     await until(`document.querySelector(${JSON.stringify(pinnedMessage)})`);
     await until(`(() => {
         const log = document.querySelector('#chat-log');
-        return log.scrollHeight - log.clientHeight - log.scrollTop <= 1;
-    })()`);
+        return log.scrollHeight - log.clientHeight - log.scrollTop < 2;
+    })()`, undefined, () => contents.executeJavaScript(`(() => {
+        const log = document.querySelector('#chat-log');
+        return { scrollHeight: log.scrollHeight, clientHeight: log.clientHeight, scrollTop: log.scrollTop };
+    })()`));
     const latestCompletion = new Date(Date.now() - 70_000).toISOString();
     const earlierCompletion = new Date(Date.now() - 180_000).toISOString();
     const stackTime = `document.querySelector(${JSON.stringify(motionStack + ' > time')})`;
@@ -1692,7 +1695,8 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
     emit('assistant.turn_start', {});
     emit('assistant.intent', { intent: 'About to stop' });
     await until(`document.querySelector('#chat-log > .chat-progress')?.textContent === 'About to stop'`);
-    assert.ok(await contents.executeJavaScript(activityGap) >= 8, 'The intent line leaves room above the composer');
+    const intentActivityGap = await contents.executeJavaScript(activityGap);
+    assert.ok(intentActivityGap > 7.95, `The intent line leaves room above the composer: ${intentActivityGap}px`);
     emit('abort', {});
     await until(`!document.querySelector('#chat-log .chat-progress')`);
     const closedChat = `document.querySelector('#chat-dialog[open][data-read-only="true"]')

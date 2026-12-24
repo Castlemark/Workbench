@@ -369,7 +369,7 @@ async function run() {
         assert.ok(await evaluate(`(() => {
             const hint = document.querySelector('#git-history-selection');
             const status = document.querySelector('#git-history-status');
-            return hint.parentElement === status.parentElement && hint.textContent === 'Ctrl+click to compare commits';
+            return hint.parentElement === status.parentElement && hint.textContent === (/Mac/i.test(navigator.platform) ? 'Cmd' : 'Ctrl') + '+click to compare commits';
         })()`), 'The compare hint sits beside the history status');
         await until(`document.querySelector('#git-files [data-git-file="pending.txt"]')`);
         await evaluate(`document.querySelector('#git-browse-toggle').click()`);
