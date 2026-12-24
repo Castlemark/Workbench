@@ -15,7 +15,7 @@ export function createWayfinderSessions(names) {
         },
         createSession: async config => {
             const session = {
-                sessionId: config.sessionId, config,
+                sessionId: config.sessionId, config, permissionMode: 'manual',
                 send: async () => randomUUID(), abort: async () => {}, disconnect: async () => {},
                 getEvents: async () => [],
                 emit: (type, data) => config.onEvent({ id: randomUUID(), type,
@@ -30,7 +30,11 @@ export function createWayfinderSessions(names) {
                     agent: { getCurrent: async () => ({ agent: null }) },
                     mode: { get: async () => 'interactive' },
                     permissions: { pendingRequests: async () => ({ items: [] }),
-                        setMode: async () => ({ success: true }) }
+                        getMode: async () => ({ mode: session.permissionMode }),
+                        setMode: async ({ mode }) => {
+                            session.permissionMode = mode;
+                            return { success: true, mode };
+                        } }
                 }
             };
             sessions.set(config.sessionId, session);
