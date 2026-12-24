@@ -2034,12 +2034,14 @@ test('choosing .NET scope does not grant SDK download consent, even in Allow all
 });
 
 async function waitForEvent(events, type, predicate = () => true, attempts = 200) {
+    const started = performance.now();
     for (let attempt = 0; attempt < attempts; attempt++) {
         const event = events.find(event => event.type === type && predicate(event.data));
         if (event) return event;
         await new Promise(resolve => setTimeout(resolve, 10));
     }
-    throw new Error(`Timed out waiting for ${type}`);
+    throw new Error(`Timed out waiting for ${type} after ${Math.round(performance.now() - started)}ms; saw ${
+        events.map(event => event.type).join(', ') || 'no events'}`);
 }
 
 test('approved SDK download waits for verification and resumes analysis; cached tooling needs no request', async t => {
