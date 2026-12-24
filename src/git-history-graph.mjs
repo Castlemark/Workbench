@@ -16,13 +16,21 @@ export function layoutHistoryRows(commits, headId, branchHeads = []) {
     const pathFor = new Map();
     const laneFor = new Map();
     const paths = [];
+    // A first-parent edge to a commit outside the loaded page runs to the bottom, so that parent owns a lane to the end.
+    const tailOwner = new Map();
     const anchor = byId.has(headId) ? headId
         : branchHeads.find(id => byId.has(id)) ?? commits.find(commit => !commit.stash)?.id;
     for (let id = anchor; byId.has(id) && !pathFor.has(id);) {
         pathFor.set(id, -1);
         laneFor.set(id, 0);
         const parent = byId.get(id).commit.parents[0];
-        if (!byId.has(parent)) break;
+        if (!byId.has(parent)) {
+            if (parent) {
+                tailOwner.set(parent, null);
+                laneFor.set(parent, 0);
+            }
+            break;
+        }
         id = parent;
     }
 
@@ -53,6 +61,11 @@ export function layoutHistoryRows(commits, headId, branchHeads = []) {
             end = Math.max(end, joinIndex);
         }
         const path = { ids, start, end };
+        if (id && !byId.has(id) && !tailOwner.has(id)) {
+            path.end = commits.length;
+            path.tail = id;
+            tailOwner.set(id, path);
+        }
         const pathIndex = paths.push(path) - 1;
         for (const pathId of ids) pathFor.set(pathId, pathIndex);
     }
@@ -63,20 +76,30 @@ export function layoutHistoryRows(commits, headId, branchHeads = []) {
     }
     for (const commit of commits) addPath(commit.id);
 
+    commits.forEach((commit, index) => {
+        if (commit.stash || byId.has(commit.parents[0])) return;
+        const owner = tailOwner.get(commit.parents[0]);
+        if (owner && owner !== paths[pathFor.get(commit.id)]) owner.start = Math.min(owner.start, index);
+    });
+
     const occupied = [];
-    for (const path of paths) {
+    for (const path of paths.toSorted((a, b) => a.start - b.start || a.end - b.end)) {
         let lane = 1;
         while ((occupied[lane] ?? []).some(other => path.start <= other.end && path.end >= other.start)) lane++;
         if (!occupied[lane]) occupied[lane] = [];
         occupied[lane].push(path);
         for (const id of path.ids) laneFor.set(id, lane);
+        if (path.tail) laneFor.set(path.tail, lane);
     }
 
     const rows = commits.map((commit, index) => {
         const lane = laneFor.get(commit.id) ?? 0;
-        const parents = commit.parents.map(id => {
+        const parents = commit.parents.map((id, parentIndex) => {
+            if (!commit.stash && parentIndex > 0 && !byId.has(id)) {
+                return { id, lane, joins: false, colorLane: lane, unloaded: true };
+            }
             const parentLane = laneFor.get(id) ?? (commit.stash ? 0 : lane);
-            const joins = parentLane < lane;
+            const joins = byId.has(id) && parentLane < lane;
             return { id, lane: parentLane, joins, colorLane: joins ? lane : parentLane };
         });
         return { ...commit, lane, parents, index };
@@ -394,6 +417,20 @@ export function mountGraph(container, { detail, headings, bindColumnResize, onSe
             const baseY = (index + offset) * ROW_HEIGHT + ROW_CENTER;
             for (const parent of commit.parents) {
                 const target = byId.get(parent.id);
+                if (parent.unloaded) {
+                    if (index + offset < first || index + offset >= end) continue;
+                    const stub = document.createElementNS(namespace, 'path');
+                    stub.dataset.from = commit.id;
+                    stub.dataset.to = parent.id;
+                    stub.classList.add('git-history-continuation');
+                    stub.style.setProperty('--git-lane-hue', laneHue(parent.colorLane));
+                    trackPosition(({ y }) => {
+                        const center = y(baseY);
+                        return `M${x},${center} C${x},${center + ROW_CENTER * 0.6} ${x + LANE_CENTER},${center + ROW_CENTER * 0.4} ${x + LANE_CENTER},${center + ROW_CENTER}`;
+                    }, value => stub.setAttribute('d', value));
+                    svg.append(stub);
+                    continue;
+                }
                 const baseEnd = target ? (target.index + offset) * ROW_HEIGHT + ROW_CENTER
                     : (rows.length + offset) * ROW_HEIGHT + ROW_CENTER;
                 if (baseY > end * ROW_HEIGHT || baseEnd < first * ROW_HEIGHT) continue;

@@ -186,7 +186,10 @@ Workbench preferences keyed by the canonical common Git directory.
 The checked-out HEAD's first-parent chain anchors lane zero. If a branch filter
 excludes HEAD, the first selected branch anchors it; other scopes fall back to
 the first available ref or loaded commit. Other first-parent paths use reusable
-side lanes, keeping the anchor chain continuous through merges. Cross-lane
+side lanes, allocated from the top of the loaded history so the graph packs
+toward the anchor, keeping the anchor chain continuous through merges. A path
+whose parent is not loaded yet keeps its lane to the bottom of the page; a
+merge's unloaded side parent shows as a short dashed stub. Cross-lane
 edges depart toward higher-index lanes and join toward lower-index lanes.
 The History toolbar uses a searchable multi-select branch dropdown with selected
 branches first and a Show All reset. History's footer joins pagination, HEAD,
