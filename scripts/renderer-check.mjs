@@ -289,6 +289,9 @@ const board = {
             return { mimeType: 'image/png', bytes: fixturePng };
         }
         if (file === 'missing.txt') throw new WorkbenchError('NOT_FOUND', 'Project file not found.');
+        if (file === 'artifacts/runs/desktop.png') {
+            throw new WorkbenchError('INVALID_INPUT', 'This file cannot be shown as UTF-8 text.');
+        }
         if (file === 'README.md') {
             return { bytes: Buffer.from('# Fixture\n\n## Setup\n\nInstall the fixture.\n\n[Jump to details](#details)\n\n## Details\n\nMore about the fixture.'), mimeType: 'application/octet-stream' };
         }
@@ -1414,6 +1417,21 @@ async function checkLinkOpening(contents) {
     await until(`document.querySelector('#chat-log .chat-message.assistant')?.textContent.includes('Finished checking the files.')
         && getComputedStyle(document.querySelector('#chat-dialog')).transform === 'none'`);
     const replyLink = title => `[...document.querySelectorAll('#chat-log a')].find(link => link.textContent === ${JSON.stringify(title)})`;
+    chatFixture.publish(event('assistant.message', { messageId: 'image-link-preview',
+        content: '[View comparison](artifacts/runs/desktop.png)' }));
+    const imageLink = replyLink('View comparison');
+    await until(imageLink);
+    await contents.executeJavaScript(`${imageLink}.focus()`);
+    await until(`!document.querySelector('#document-preview').hidden
+        && document.querySelector('#document-preview article').textContent !== 'Loading preview...'`);
+    assert.equal(await contents.executeJavaScript(
+        `document.querySelector('#document-preview article img')?.naturalWidth`), 1,
+        'A linked local image is shown in the preview instead of being decoded as text');
+    await contents.executeJavaScript(`document.querySelector('#document-preview .preview-fullscreen').click()`);
+    await until(`document.querySelector('#document-overlay').open
+        && document.querySelector('#ticket-contents img')?.naturalWidth === 1`);
+    await escape();
+    await until(`!document.querySelector('#document-overlay').open && document.activeElement === ${imageLink}`);
     const ticketLink = `document.querySelector('#chat-log a[href^="/ticket.html"]')`;
     const ticketPoint = await contents.executeJavaScript(`(() => {
         const link = ${ticketLink};

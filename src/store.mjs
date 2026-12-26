@@ -17,12 +17,9 @@ import { commitRoadmapCreation, commitWorkflowRecords, createWorkflowBranch, cur
 import { findRoadmap, readRoadmapItems, removeRoadmapItem, validRoadmapEntries, appendRoadmapEntries } from './roadmap.mjs';
 import { replaceFileAtomically } from './atomic-file.mjs';
 import { createDecisionLifecycle, recordDecisionResult, recordDecisionSessionEvent, trackDecisionEvents } from './wayfinder-decisions.mjs';
+import { localImageType } from './local-image.mjs';
 
 const maxProjectAttachmentBytes = 10 * 1024 * 1024;
-const attachmentImageTypes = new Map([
-    ['.png', 'image/png'], ['.jpg', 'image/jpeg'], ['.jpeg', 'image/jpeg'],
-    ['.gif', 'image/gif'], ['.webp', 'image/webp']
-]);
 
 function matchesImageType(bytes, mimeType) {
     const header = bytes.toString('latin1', 0, 12);
@@ -1697,7 +1694,7 @@ export function createWorkbench(file, send, { projectRoot, jiraBase = null, lock
         requireValue(typeof file === 'string' && file.length <= 4096, 'Provide a valid file path.');
         const preview = source || image;
         const absolute = preview && path.isAbsolute(file);
-        const imageType = attachmentImageTypes.get(path.extname(file).toLowerCase());
+        const imageType = localImageType(file);
         if (preview) {
             const localRoot = process.platform === 'win32' ? /^[a-z]:\//i : /^\/(?!\/)/;
             requireValue(!absolute || localRoot.test(file), 'Workbench only opens local files.', 'BLOCKED_LINK');

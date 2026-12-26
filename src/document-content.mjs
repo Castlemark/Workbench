@@ -1,5 +1,8 @@
 import { renderMarkdown } from './markdown.mjs';
 import { loadDocument, loadProjectFile } from './renderer-request.mjs';
+import { decodeImage, localImageType } from './local-image.mjs';
+
+const isImageLink = target => target.kind === 'file' && target.line == null && !target.heading && localImageType(target.path);
 
 function markdownBody(text, target) {
     const template = document.createElement('template');
@@ -54,6 +57,7 @@ function decodeText(bytes) {
 }
 
 export function documentKind(target) {
+    if (isImageLink(target)) return 'IMAGE';
     if (target.kind === 'file') return 'SOURCE';
     return target.path.endsWith('/spec.md') ? 'SPEC' : target.path.endsWith('/map.md') ? 'MAP' : 'TICKET';
 }
@@ -67,11 +71,12 @@ export function scrollToCitation(scroller, target, { center = false } = {}) {
 
 export function createDocumentLoader(request) {
     const reads = new Map();
-    function read({ kind, path }) {
-        const key = `${kind}:${path}`;
+    function read({ kind, path }, image) {
+        const key = `${image ? 'image' : kind}:${path}`;
         if (reads.has(key)) return reads.get(key);
-        const promise = (kind === 'document' ? loadDocument(request, path) :
-            loadProjectFile(request, path, { source: true }).then(blob => blob.arrayBuffer()).then(decodeText))
+        const promise = (kind === 'document' ? loadDocument(request, path) : image
+            ? loadProjectFile(request, path, { image: true })
+            : loadProjectFile(request, path, { source: true }).then(blob => blob.arrayBuffer()).then(decodeText))
             .finally(() => reads.delete(key));
         reads.set(key, promise);
         return promise;
@@ -80,12 +85,20 @@ export function createDocumentLoader(request) {
     return async function load(target, { preview = false } = {}) {
         try {
             const { path, heading } = target;
-            const data = await read(target);
+            const image = isImageLink(target);
+            const data = await read(target, image);
             if (target.kind === 'document') {
                 const doc = data;
                 const rendered = markdownBody(doc.contents, { ...target, path: doc.source });
                 return { ...rendered, status: 'ready', title: doc.title,
                     label: rendered.label ?? `${doc.source} / ${doc.status}` };
+            }
+            if (image) {
+                const body = await decodeImage(data, path.split(/[\\/]/).at(-1)).catch(error => {
+                    throw new Error('This file cannot be shown as an image.', { cause: error });
+                });
+                body.className = 'linked-document-image';
+                return { body, status: 'ready', title: path, label: `${body.naturalWidth} × ${body.naturalHeight}` };
             }
             const rendered = heading ? markdownBody(data, target) : sourceBody(data, target, preview);
             return { ...rendered, title: path, status: 'ready' };

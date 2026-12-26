@@ -450,6 +450,9 @@ the draft. The chat supports:
   embedded in Markdown, including in tables (up to 10 MB each). Relative
   paths start at the project root. Absolute local paths and Git-ignored
   files work too. Workbench does not fetch remote images.
+- **Image links**: hover over or focus a link to a local PNG, JPEG, GIF, or
+  WebP image to preview it. Open the link to see it fullscreen. The same
+  10 MB limit applies.
 - **Quote a reply**: select text in an assistant reply or its expanded
   thinking to open **Quote** and **Copy**. Quote appends a Markdown block
   quote to your draft and puts the cursor below it without sending.

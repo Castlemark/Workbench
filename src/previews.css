@@ -64,4 +64,6 @@
 .document-preview-header a.preview-fullscreen { flex-shrink: 0; display: grid; place-items: center; width: 34px; height: 34px; padding: 0; color: var(--info); font-size: 20px; line-height: 1; text-decoration: none; }
 .preview-fullscreen:hover { border-color: var(--info); background: var(--surface-hover); }
 .document-preview > .markdown-body { margin: 0; padding: 14px 16px; background: var(--surface); border-radius: 0 0 10px 10px; font-size: 13px; line-height: 1.6; }
+.linked-document-image { display: block; max-inline-size: 100%; block-size: auto; margin-inline: auto; }
+.document-preview .linked-document-image { max-block-size: 40vh; object-fit: contain; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }

@@ -2,6 +2,7 @@ import { renderMarkdown } from './markdown.mjs';
 import { interpretUserMessage, isDelegated } from './chat-input-history.mjs';
 import { installDiffPreview, installSubagentPreview, renderFileChanges } from './preview.mjs';
 import { measureBlockSize, motionAllowed, prepareBlockSizeAnimation } from './motion.mjs';
+import { decodeImage } from './local-image.mjs';
 
 function element(tag, text, className) {
     const node = document.createElement(tag);
@@ -107,19 +108,6 @@ function exactChatTime(date) {
 }
 
 const timestampValue = value => typeof value === 'number' ? value : Date.parse(value);
-
-async function decodeImage(blob, alt) {
-    const image = element('img');
-    image.alt = alt;
-    const url = URL.createObjectURL(blob);
-    try {
-        image.src = url;
-        await image.decode();
-        return image;
-    } finally {
-        URL.revokeObjectURL(url);
-    }
-}
 
 export function createTranscriptRenderer({ log, summaryIcon, delegation, loadMedia, loadImage }) {
     const records = new WeakMap();

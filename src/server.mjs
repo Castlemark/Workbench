@@ -22,6 +22,7 @@ const assets = {
     '/link-target.mjs': ['link-target.mjs', 'text/javascript; charset=utf-8'],
     '/link-outcome.mjs': ['link-outcome.mjs', 'text/javascript; charset=utf-8'],
     '/document-content.mjs': ['document-content.mjs', 'text/javascript; charset=utf-8'],
+    '/local-image.mjs': ['local-image.mjs', 'text/javascript; charset=utf-8'],
     '/markdown.mjs': ['markdown.mjs', 'text/javascript; charset=utf-8'],
     '/preview.mjs': ['preview.mjs', 'text/javascript; charset=utf-8'],
     '/overlay-position.mjs': ['overlay-position.mjs', 'text/javascript; charset=utf-8'],
