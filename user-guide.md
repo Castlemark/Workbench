@@ -521,7 +521,7 @@ the draft. The chat supports:
   while the turn is queued or running. If startup fails, the draft and attachments are kept;
   when delivery can't be confirmed, use **Check session** before retrying.
 - **Attachments**: file picker, paste, or drag & drop (up to 10 items). Pick
-  **Attach → Reference local files** or drop files from your file manager to
+  **Attach → Files** or drop files from your file manager to
   reference non-image files by their original paths without copying them. A
   **File reference** doesn't use the upload budget; edits affect what the
   agent sees, and moving or deleting it breaks the reference. A video file
