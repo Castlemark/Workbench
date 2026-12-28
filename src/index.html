@@ -499,6 +499,10 @@
             <div class="chat-toolbar">
                 <div class="chat-options">
                     <button id="chat-attach" type="button" class="chat-icon-button" aria-label="Attach files" title="Attach files"><span class="icon-plus" aria-hidden="true"></span></button>
+                    <div id="chat-attach-menu" class="context-menu" popover="auto" role="group" aria-label="Attach files">
+                        <button id="chat-reference-files" type="button" class="picker-option">Reference local files</button>
+                        <button id="chat-copy-files" type="button" class="picker-option">Upload a copy</button>
+                    </div>
                     <input id="chat-files" type="file" multiple hidden>
                     <label id="chat-desktop-computer-use-control" class="native-switch chat-switch" hidden>
                         <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="9" rx="1.5"/><path d="M8 11.5v2m-3 0h6"/></svg>

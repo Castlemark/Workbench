@@ -57,6 +57,7 @@ const assets = {
     '/chat-selection.mjs': ['chat-selection.mjs', 'text/javascript; charset=utf-8'],
     '/chat-requests.mjs': ['chat-requests.mjs', 'text/javascript; charset=utf-8'],
     '/chat-attachments.mjs': ['chat-attachments.mjs', 'text/javascript; charset=utf-8'],
+    '/chat-attachment-limits.mjs': ['chat-attachment-limits.mjs', 'text/javascript; charset=utf-8'],
     '/motion.mjs': ['motion.mjs', 'text/javascript; charset=utf-8'],
     '/chat-transcript.mjs': ['chat-transcript.mjs', 'text/javascript; charset=utf-8'],
     '/session-status.mjs': ['session-status.mjs', 'text/javascript; charset=utf-8'],

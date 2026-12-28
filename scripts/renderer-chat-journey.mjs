@@ -35,6 +35,7 @@ export async function checkChat(contents, fixture) {
         }
         return profileChatStream(contents, { emit, until });
     }
+    await checkLargeAttachments(contents);
     const { pointer, clickAt, escape } = inputControls(contents);
     const open = async () => {
         await until(`Array.from(document.querySelectorAll('button')).find(button => button.textContent === 'Open chat')?.outerHTML`);
@@ -81,6 +82,105 @@ export async function checkChat(contents, fixture) {
     assert.deepEqual(await chatPopupGaps(), [16, 16], 'The chat popup leaves 16px above and below');
     await until(`document.querySelector('#chat-pending-requests .permission h3')?.textContent === 'Update file'`);
     return checkChatTranscript(contents, { open, transcript, chatPopupGaps, pointer, clickAt, escape }, fixture);
+}
+
+async function checkLargeAttachments(contents) {
+    const result = await contents.executeJavaScript(`(async () => {
+        const { createComposerAttachments } = await import('/chat-attachments.mjs');
+        const list = document.createElement('ul');
+        const scope = {};
+        let error;
+        const attachments = createComposerAttachments(list, {
+            getScope: () => scope, canEdit: () => true, showError: message => { error = message; }
+        });
+        const canvas = document.createElement('canvas');
+        canvas.width = canvas.height = 2400;
+        const context = canvas.getContext('2d', { alpha: false });
+        const pixels = context.createImageData(canvas.width, canvas.height);
+        let random = 12345;
+        for (let i = 0; i < pixels.data.length; i += 4) {
+            random ^= random << 13;
+            random ^= random >>> 17;
+            random ^= random << 5;
+            pixels.data.set([random & 255, random >>> 8 & 255, random >>> 16 & 255, 255], i);
+        }
+        context.putImageData(pixels, 0, 0);
+        const blob = await new Promise(resolve => canvas.toBlob(resolve));
+        const file = new File([blob], 'large.png', { type: blob.type });
+        const reader = new FileReader();
+        const original = await new Promise((resolve, reject) => {
+            reader.onload = () => resolve(reader.result);
+            reader.onerror = () => reject(reader.error);
+            reader.readAsDataURL(file);
+        });
+        const accepted = await attachments.add([file]);
+        const unchanged = list.querySelector('img')?.src === original;
+        attachments.clear();
+        const budget = 8 * 1024 * 1024;
+        await attachments.add([new File([new Uint8Array(10 * 1024 * 1024)], 'notes.txt')]);
+        const fitted = await attachments.add([file]);
+        const copy = attachments.snapshot().at(-1);
+        const label = list.textContent;
+        const changed = list.querySelector('img')?.src !== original;
+        const decoded = list.querySelector('img');
+        if (decoded) await decoded.decode();
+        return { originalSize: file.size, accepted, unchanged, fitted, withinBudget: copy?.size <= budget,
+            changed, label, error, width: decoded?.naturalWidth };
+    })()`);
+    assert.ok(result.originalSize > 10 * 1024 * 1024 && result.originalSize <= 18 * 1024 * 1024);
+    assert.equal(result.accepted, 1, 'Large image fits the empty composer');
+    assert.ok(result.unchanged, 'An image that fits is not re-encoded');
+    assert.equal(result.fitted, 1, 'The same image also fits when space is limited');
+    assert.ok(result.withinBudget && result.changed && result.width > 0);
+    assert.match(result.label, /Resized/);
+    assert.equal(result.error, null);
+}
+
+async function checkLocalFileReferences(contents, until, { video, note }) {
+    const execute = script => contents.executeJavaScript(script);
+    assert.equal(await execute(`window.workbenchFileReferences.register(new File(['data'], 'no-path.txt'))`), null);
+    await until(`!document.querySelector('#chat-attach').disabled`);
+    await execute(`void (document.querySelector('#chat-files').click = () => {})`);
+    async function selectFile(selector, filename) {
+        const { root } = await contents.debugger.sendCommand('DOM.getDocument');
+        const { nodeId } = await contents.debugger.sendCommand('DOM.querySelector', { nodeId: root.nodeId, selector });
+        await contents.debugger.sendCommand('DOM.setFileInputFiles', { nodeId, files: [filename] });
+    }
+    async function choose(option, filename) {
+        await execute(`document.querySelector('#chat-attach').click()`);
+        await until(`document.querySelector('#chat-attach-menu').matches(':popover-open')`);
+        await execute(`document.querySelector(${JSON.stringify(option)}).click()`);
+        await selectFile('#chat-files', filename);
+    }
+    const chips = `document.querySelector('#chat-attachments')`;
+    const remove = () => execute(`${chips}.querySelector('button').click()`);
+    await choose('#chat-reference-files', video);
+    await until(`${chips}.textContent.includes('large-reference.webm') && ${chips}.textContent.includes('File reference')`);
+    await remove();
+    await choose('#chat-copy-files', video);
+    await until(`document.querySelector('#chat-error').textContent.includes('10 MB per non-image file') && ${chips}.hidden`);
+    await choose('#chat-copy-files', note);
+    await until(`${chips}.textContent.includes('copy-note.txt') && !${chips}.textContent.includes('File reference')`);
+    await remove();
+
+    await execute(`(() => {
+        const source = document.createElement('input');
+        source.id = 'drag-file-fixture';
+        source.type = 'file';
+        source.hidden = true;
+        document.body.append(source);
+    })()`);
+    await selectFile('#drag-file-fixture', video);
+    await execute(`(() => {
+        const source = document.querySelector('#drag-file-fixture');
+        const dataTransfer = new DataTransfer();
+        dataTransfer.items.add(source.files[0]);
+        document.querySelector('#chat-dialog').dispatchEvent(new DragEvent('drop', { dataTransfer, cancelable: true }));
+        source.remove();
+    })()`);
+    await until(`${chips}.textContent.includes('large-reference.webm') && ${chips}.textContent.includes('File reference')`);
+    await remove();
+    await execute(`delete document.querySelector('#chat-files').click`);
 }
 
 async function checkSummaryLayout(contents, { emit, until, window }) {
@@ -1788,6 +1888,7 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
         return visible && !document.querySelector('#chat-dialog #workbench-tooltip:not([hidden])');
     })()`), 'The previous-session tooltip still appears on deliberate focus and hides on blur');
     await until(`document.querySelector('#chat-dialog').open && !document.querySelector('#chat-send').disabled`);
+    await checkLocalFileReferences(contents, until, await fixture.localAttachmentFixture());
     const firstTicket = `document.querySelector('#chat-tickets [data-ticket-source=".scratch/fixture/issues/1-ticket.md"]')`;
     assert.deepEqual(await contents.executeJavaScript(`(() => {
         const tickets = document.querySelector('#chat-tickets');

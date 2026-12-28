@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -14,6 +14,7 @@ import { desktopPolicyBlock } from './computer-use-profile.mjs';
 import { desktopApprovalForm } from './desktop-approval.mjs';
 import { readHandoffDraft } from './markdown.mjs';
 import { createChatMediaStore } from './chat-media-store.mjs';
+import { isChatImage, maxChatAttachments, maxChatAttachmentBytes, maxChatFileBytes } from './chat-attachment-limits.mjs';
 
 import { WorkbenchError as AgentError, requireValue } from './errors.mjs';
 export { WorkbenchError as AgentError } from './errors.mjs';
@@ -23,7 +24,6 @@ export const permissionModes = ['manual', 'assisted', 'allow-all'];
 const humanDecision = { outcome: 'prompted_user', source: 'human_response', surface: 'sdk', responseCapability: 'interactive' };
 const assistedDecision = { outcome: 'auto_approved', source: 'assisted_approval', surface: 'sdk', responseCapability: 'interactive' };
 const efforts = ['low', 'medium', 'high', 'xhigh', 'max'];
-const maxAttachmentBytes = 10 * 1024 * 1024;
 const maxBufferedEvents = 5000;
 const reasoningSummary = 'detailed';
 const slashCommands = {
@@ -82,13 +82,24 @@ export function tolerantSettings(raw, catalog) {
     };
 }
 
-export function validateAttachments(attachments) {
-    requireValue(attachments === undefined || (Array.isArray(attachments) && attachments.length <= 10), 'Attach at most 10 files.');
+export function validateAttachments(attachments, fileReferences) {
+    requireValue(attachments === undefined || (Array.isArray(attachments) && attachments.length <= maxChatAttachments),
+        `Attach at most ${maxChatAttachments} files.`);
+    let totalBytes = 0;
     return (attachments ?? []).map(item => {
+        if (item && Object.hasOwn(item, 'reference')) {
+            const registered = typeof item.reference === 'string' && fileReferences?.get(item.reference);
+            requireValue(registered && Object.keys(item).length === 1, 'This file reference is unavailable. Attach the file again.');
+            return registered;
+        }
         requireValue(item && typeof item.name === 'string' && item.name.length <= 200 && typeof item.mimeType === 'string'
             && item.mimeType.length <= 200 && typeof item.data === 'string', 'Invalid attachment.');
         const bytes = Buffer.from(item.data, 'base64');
-        requireValue(bytes.length > 0 && bytes.length <= maxAttachmentBytes, `Attachment "${item.name}" must be 1 byte to 10 MB.`);
+        const image = isChatImage(item.mimeType);
+        requireValue(bytes.length > 0 && bytes.length <= (image ? maxChatAttachmentBytes : maxChatFileBytes),
+            `Attachment "${item.name}" must be 1 byte to ${image ? 18 : 10} MB.`);
+        totalBytes += bytes.length;
+        requireValue(totalBytes <= maxChatAttachmentBytes, 'Attachments must be at most 18 MB in total.');
         return { name: path.basename(item.name).replace(/[^\w.\- ]/g, '_') || 'attachment', mimeType: item.mimeType, bytes };
     });
 }
@@ -130,6 +141,7 @@ function modelListNotices(model) {
 
 export function createAgentHub({ repo, attachmentDirectory, createClient, agentBrowser, languageAdapters, loadTypeScript, roslynDirectory, dotnetScopeFile, dotnetHost, readSavedHistory = savedSessionHistory, preferences = { load: async () => ({}), save: async () => {} }, computerUse, desktopProfile, isWorkflowChat, submitWayfinderResult, submitWayfinderResearchResult, chartWayfinderResearch, interruptWayfinderResearch, log = () => {} }) {
     const chatMedia = createChatMediaStore();
+    const fileReferences = new Map();
     const languageTool = createLanguageTool({ repo, languageAdapters, loadTypeScript, roslynDirectory, dotnetScopeFile,
         chooseDotnetScope, approveLargerPage, dotnetHost, runDownload, log });
     let clientPromise;
@@ -802,10 +814,40 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
         };
     }
 
+    async function resolveFileReference(filename, name) {
+        try {
+            const target = await realpath(filename);
+            requireValue((await stat(target)).isFile(), `"${name}" is not a regular file.`);
+            return target;
+        } catch (error) {
+            requireValue(!['ENOENT', 'ENOTDIR', 'EACCES', 'EPERM'].includes(error.code),
+                `Cannot access "${name}". It may have moved, been deleted, or become unreadable.`);
+            throw error;
+        }
+    }
+
+    async function registerFileReference(filename) {
+        requireValue(typeof filename === 'string' && path.isAbsolute(filename) && !filename.includes('\0'),
+            'Choose a local file to attach.');
+        const name = path.basename(filename);
+        const target = await resolveFileReference(filename, name);
+        const reference = randomUUID();
+        fileReferences.set(reference, { filename, name, target });
+        if (fileReferences.size > 1024) fileReferences.delete(fileReferences.keys().next().value);
+        return { reference, name };
+    }
+
     async function toAttachments(sessionId, attachments) {
         const results = [];
         for (const item of attachments) {
-            if (/^image\/(png|jpe?g|gif|webp)$/.test(item.mimeType)) {
+            if (item.filename) {
+                const target = await resolveFileReference(item.filename, item.name);
+                requireValue(path.relative(item.target, target) === '',
+                    `"${item.name}" now points to a different file. Attach it again.`);
+                results.push({ type: 'file', path: item.filename, displayName: item.name });
+                continue;
+            }
+            if (isChatImage(item.mimeType)) {
                 results.push({ type: 'blob', data: item.bytes.toString('base64'), mimeType: item.mimeType, displayName: item.name });
                 continue;
             }
@@ -840,6 +882,7 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
                 entry.settings = { ...entry.settings, mode };
             }
             const files = await toAttachments(entry.sessionId, attachments).catch(error => {
+                if (error instanceof AgentError && error.code === 'INVALID_INPUT') throw error;
                 throw new AgentError('DELIVERY_FAILED', error.message);
             });
             assertActive?.(entry);
@@ -1054,7 +1097,7 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
             researchSettings = { ...requested, permissionMode: parentMode };
         }
         const settings = validateSettings(researchSettings ?? requested, await loadCatalog());
-        const files = validateAttachments(attachments);
+        const files = validateAttachments(attachments, fileReferences);
         requireValue(typeof prompt === 'string' && prompt.trim(), 'A prompt is required.');
         requireValue(skill === undefined || (typeof skill === 'string' && /^[\w.:-]{1,120}$/.test(skill)), 'Invalid skill name.');
         const rememberPermissionMode = generatedRequest?.kind !== 'setup' && requested?.permissionMode !== undefined;
@@ -1156,7 +1199,7 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
         requireValue(skill === undefined || slash?.[1] === skill, 'The skill must match the slash command.');
         requireValue(command === undefined || (slash?.[1] === command && Object.hasOwn(slashCommands, command)), 'Unsupported slash command.');
         const input = slash?.[2] ?? '';
-        const files = validateAttachments(attachments);
+        const files = validateAttachments(attachments, fileReferences);
         const spec = command === undefined ? null : slashCommands[command];
         if (spec) {
             requireValue(!firstTurn || spec.outcome !== 'text', 'Send a message before running a text-only command.');
@@ -1969,6 +2012,7 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
         await closeDesktopSessions();
         await Promise.all([...live.keys()].map(release));
         chatMedia.clear();
+        fileReferences.clear();
         if (clientPromise) {
             await (await clientPromise.catch(() => null))?.stop();
         }
@@ -2016,5 +2060,5 @@ export function createAgentHub({ repo, attachmentDirectory, createClient, agentB
         return activityFor(research.sessionId);
     }
 
-    return { warmClient, catalog, listSkills, listCommands, start, findStepDelivery, send, configure, summarize, proposeRoadmap, respond, subscribe, olderHistory, sessionInfo, mcpInfo, compact, abort, release, restartConversation, remove, hasSession, stop, busyCount, activity, activityFor, recoverWayfinderResearch, computerUseState, setComputerUseEnabled, enableDesktopForChat: id => setDesktopForChat(id, true), disableDesktopForChat: id => setDesktopForChat(id, false), closeDesktopSessions, readChatMedia: chatMedia.read, isLive: sessionId => live.has(sessionId) };
+    return { warmClient, catalog, listSkills, listCommands, start, findStepDelivery, send, configure, summarize, proposeRoadmap, respond, subscribe, olderHistory, sessionInfo, mcpInfo, compact, abort, release, restartConversation, remove, hasSession, stop, busyCount, activity, activityFor, recoverWayfinderResearch, computerUseState, setComputerUseEnabled, enableDesktopForChat: id => setDesktopForChat(id, true), disableDesktopForChat: id => setDesktopForChat(id, false), closeDesktopSessions, registerFileReference, readChatMedia: chatMedia.read, isLive: sessionId => live.has(sessionId) };
 }

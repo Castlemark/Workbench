@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { ChildProcess, spawnSync } from 'node:child_process';
 import { createHash, generateKeyPairSync, randomUUID, sign } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
-import { copyFile, mkdtemp, mkdir, readdir, readFile, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
+import { copyFile, mkdtemp, mkdir, readdir, readFile, rm, stat, symlink, truncate, utimes, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createAgentHub } from '../src/agent-hub.mjs';
@@ -3740,6 +3740,62 @@ test('start creates a configured session, sends attachments, and replacing it de
     assert.notEqual(second.sessionId, first.sessionId);
     assert.deepEqual(client.deleted, [first.sessionId]);
     assert.ok(session.calls.some(([kind]) => kind === 'disconnect'));
+});
+
+test('chat sends and previews an 18 MB image unchanged while enforcing file and aggregate limits', async t => {
+    const { hub, client } = await hubFixture(t);
+    const image = Buffer.alloc(18 * 1024 * 1024, 1).toString('base64');
+    const photo = { name: 'large.png', mimeType: 'image/png', data: image };
+    const { sessionId } = await hub.start({ settings, prompt: 'Read the image', attachments: [photo] });
+    const session = client.sessions.get(sessionId);
+    const events = [];
+    t.after(await hub.subscribe(sessionId, event => events.push(event)));
+    const [sent] = session.calls.find(([kind]) => kind === 'send')[1].attachments;
+    assert.equal(sent.type, 'blob');
+    assert.ok(sent.data === image, 'The original bytes are passed to Copilot');
+    session.emit('session.binary_asset', { type: 'image', mimeType: sent.mimeType, data: sent.data, assetId: 'large-fixture' });
+    session.emit('user.message', { content: 'Read the image',
+        attachments: [{ type: 'blob', displayName: sent.displayName, assetId: 'large-fixture' }] });
+    const [preview] = events.find(event => event.type === 'user.message').data.attachments;
+    assert.equal(preview.preview, 'image');
+    const media = await hub.readChatMedia(sessionId, preview.id);
+    assert.ok(media.bytes.toString('base64') === image);
+
+    const note = { name: 'note.txt', mimeType: 'text/plain', data: 'YQ==' };
+    await assert.rejects(hub.send(sessionId, { prompt: 'Over budget', attachments: [photo, note] }), /18 MB in total/);
+    await assert.rejects(hub.send(sessionId, { prompt: 'Large non-image',
+        attachments: [{ ...note, data: image }] }), /10 MB/);
+});
+
+test('chat passes a large selected file by reference without copying it or offering it for download', async t => {
+    const { hub, client, attachmentDirectory } = await hubFixture(t);
+    const originalDirectory = await mkdtemp(path.join(os.tmpdir(), 'workbench-reference-'));
+    t.after(() => rm(originalDirectory, { recursive: true, force: true }));
+    const filename = path.join(originalDirectory, 'recording.webm');
+    await writeFile(filename, '');
+    await truncate(filename, 19 * 1024 * 1024);
+    const { reference, name } = await hub.registerFileReference(filename);
+    assert.equal(name, 'recording.webm');
+    const original = { type: 'file', path: filename, displayName: name };
+    const { sessionId } = await hub.start({ settings, prompt: 'Keep this as a reference', attachments: [{ reference }] });
+    const session = client.sessions.get(sessionId);
+    const events = [];
+    t.after(await hub.subscribe(sessionId, event => events.push(event)));
+    assert.deepEqual(session.calls.find(([kind]) => kind === 'send')[1].attachments, [original]);
+    assert.deepEqual(await readdir(attachmentDirectory), []);
+    session.emit('user.message', { content: 'Keep this as a reference', attachments: [original] });
+    assert.deepEqual(events.find(event => event.type === 'user.message').data.attachments, [name]);
+
+    await hub.remove(sessionId);
+    assert.equal((await stat(filename)).size, 19 * 1024 * 1024);
+    const next = await hub.start({ settings, prompt: 'A separate turn' });
+    const send = item => hub.send(next.sessionId, { prompt: 'Attach this', attachments: [item] });
+    await assert.rejects(send({ path: filename, name }), { code: 'INVALID_INPUT' });
+    await assert.rejects(send({ reference: randomUUID() }), { code: 'INVALID_INPUT' });
+    await assert.rejects(send({ reference, path: filename }), { code: 'INVALID_INPUT' });
+    await rm(filename);
+    await assert.rejects(send({ reference }), { code: 'INVALID_INPUT', message: /may have moved/ });
+    assert.equal(client.sessions.get(next.sessionId).calls.filter(([kind]) => kind === 'send').length, 1);
 });
 
 test('chat media exposes SDK images and sent files only to their owning session', async t => {

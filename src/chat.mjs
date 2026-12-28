@@ -296,7 +296,11 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
     let context;
     const deliveryTimings = new Map();
     const session = createChatSession(token, syncSessionControls);
+    const attachButton = $('#chat-attach');
+    const attachMenu = $('#chat-attach-menu');
+    const registerReference = globalThis.workbenchFileReferences?.register;
     const attachments = createComposerAttachments($('#chat-attachments'), {
+        registerReference,
         getScope: () => context,
         canEdit: () => dialog.open && allowInteraction() && currentActions().attach,
         showError
@@ -373,7 +377,8 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
         if (input.readOnly || input.disabled) hideSkillMenu();
         sendButton.disabled = !actions.send;
         dictation.setDisabled(!actions.dictate);
-        $('#chat-attach').disabled = waitingForSession || !actions.attach;
+        attachButton.disabled = waitingForSession || !actions.attach;
+        if (attachButton.disabled && attachMenu.matches(':popover-open')) attachMenu.hidePopover();
         $('#chat-continue').disabled = !actions.continueSession;
         $('#chat-files').disabled = waitingForSession || !actions.attach;
         $('#chat-attachments').inert = waitingForSession || !actions.attach;
@@ -1308,14 +1313,25 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
 
     const addFiles = attachments.add;
 
-    $('#chat-attach').onclick = () => {
-        if (allowInteraction()) {
-            $('#chat-files').click();
-        }
+    const filePicker = $('#chat-files');
+    let preferReference = false;
+    function pickFiles(reference) {
+        if (!allowInteraction() || attachButton.disabled) return;
+        if (attachMenu.matches(':popover-open')) attachMenu.hidePopover();
+        preferReference = reference;
+        filePicker.click();
+    }
+    if (registerReference) attachButton.setAttribute('popovertarget', attachMenu.id);
+    attachButton.onclick = event => {
+        if (!allowInteraction()) event.preventDefault();
+        else if (!registerReference) pickFiles(false);
     };
-    $('#chat-files').onchange = async event => {
-        await addFiles([...event.target.files]);
-        event.target.value = '';
+    $('#chat-reference-files').onclick = () => pickFiles(true);
+    $('#chat-copy-files').onclick = () => pickFiles(false);
+    filePicker.onchange = () => {
+        const files = [...filePicker.files];
+        filePicker.value = '';
+        void addFiles(files, { preferReference });
     };
     input.addEventListener('paste', event => {
         const files = [...event.clipboardData.files];
@@ -1344,7 +1360,7 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
         event.preventDefault();
         dragDepth = 0;
         dialog.classList.remove('dragging');
-        void addFiles([...event.dataTransfer.files]);
+        void addFiles([...event.dataTransfer.files], { preferReference: true });
     });
 
     // Transcript -------------------------------------------------------------
@@ -2388,7 +2404,7 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
             deliveryTimings.set(timing.key, timing);
             measureDelivery(timing, 'submitted');
         }
-        const payload = files.map(({ size, ...item }) => item);
+        const payload = files.map(({ reference, name, mimeType, data }) => reference ? { reference } : { name, mimeType, data });
         const clearSubmittedDraft = () => {
             if (resume) return;
             if (opening.rejectedSkill?.draft === draft) opening.rejectedSkill = undefined;
@@ -2922,6 +2938,12 @@ export function createChat({ token, request, restoreChat, onDismissFreestyle }) 
         }
     };
     dialog.addEventListener('keydown', event => {
+        if (event.key === 'Escape' && attachMenu.matches(':popover-open')) {
+            event.preventDefault();
+            attachMenu.hidePopover();
+            attachButton.focus();
+            return;
+        }
         if (event.key === 'Escape' && selectionMenu.open) {
             event.preventDefault();
             selectionMenu.hide();

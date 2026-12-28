@@ -20,6 +20,7 @@ import { repositoryJiraUrl } from './git.mjs';
 import { createDesktopUpdateNotifications } from './desktop-update-notifications.mjs';
 import { createSetupActions, inspectSetup, installMattPocockSkills, requireSetup, signInToCopilot } from './setup.mjs';
 import { replaceFileAtomically } from './atomic-file.mjs';
+import { requireValue } from './errors.mjs';
 
 const prefsFile = () => path.join(app.getPath('userData'), 'prefs.json');
 const languagePrefsFile = () => path.join(app.getPath('userData'), 'language-adapters.json');
@@ -457,7 +458,8 @@ function createWindow() {
         titleBarStyle: 'hidden',
         titleBarOverlay: process.platform === 'darwin' ? true : overlay,
         autoHideMenuBar: true,
-        webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: true, zoomFactor: 1.2 }
+        webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: true, zoomFactor: 1.2,
+            preload: fileURLToPath(new URL('./chat-file-preload.cjs', import.meta.url)) }
     });
     recordDiagnostic('window.created');
     window.once('ready-to-show', () => {
@@ -491,6 +493,16 @@ function createWindow() {
         const target = webUrl(url);
         return target && target.origin === webUrl(window.webContents.getURL())?.origin;
     };
+    const contents = window.webContents;
+    contents.ipc.handle('chat-file-reference', async (event, filename) => {
+        const current = running;
+        requireValue(current?.hub && event.senderFrame === contents.mainFrame
+            && webUrl(event.senderFrame.url)?.origin === new URL(current.server.url).origin,
+            'Open the Workbench project before attaching local files.');
+        const reference = await current.hub.registerFileReference(filename);
+        requireValue(running === current, 'The project changed while attaching a local file.');
+        return reference;
+    });
     const openOutside = url => {
         if (webUrl(url)) void openBrowser(url, dispatchBrowser).catch(reportError);
     };

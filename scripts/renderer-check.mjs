@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync, randomUUID, sign } from 'node:crypto';
 import { EventEmitter, once } from 'node:events';
-import { rm } from 'node:fs/promises';
+import { rm, truncate, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { app, BrowserWindow } from 'electron';
 import { destroyRendererWindow, reportRendererFailure } from './renderer-diagnostics.mjs';
 import { createDesktopUpdateNotifications } from '../src/desktop-update-notifications.mjs';
@@ -693,8 +694,16 @@ async function openDashboard() {
         titleBarStyle: 'hidden',
         titleBarOverlay: process.platform === 'darwin' ? true : { color: '#101119', symbolColor: '#eeedf5', height: 36 },
         webPreferences: { partition: `workbench-renderer-test-${randomUUID()}`,
-            backgroundThrottling: false, zoomFactor } });
+            backgroundThrottling: false, zoomFactor,
+            ...(chatContentSize && { preload: fileURLToPath(new URL('../src/chat-file-preload.cjs', import.meta.url)) }) } });
     const contents = window.webContents;
+    if (chatContentSize) {
+        const attachmentHub = createAgentHub({});
+        contents.ipc.handle('chat-file-reference', (event, filename) => {
+            assert.equal(event.senderFrame, contents.mainFrame);
+            return attachmentHub.registerFileReference(filename);
+        });
+    }
     await window.loadURL(live.url);
     assert.ok(Math.abs(contents.getZoomFactor() - zoomFactor) < 0.001, 'The starting window zoom applies on first load');
     if (chatContentSize) {
@@ -3072,7 +3081,14 @@ app.whenReady().then(async () => {
         dashboard: contents => checkDashboard(contents, { until, dashboardFixture, window, live, work, queue, board, hub, workflowSelection }),
         freestyle: checkFreestyle, appearance: checkAppearance, links: checkLinkOpening, completion: checkCompletion,
         chat: contents => checkChat(contents, { until, window, chatFixture, projectFixture, event, rows, sent, responses, resumeAck,
-            chatImageFixture, chatCatalog, chatSnapshot, firstHistoryPage, olderHistoryPage, historyRequests, work, queue, stepStarts }),
+            chatImageFixture, chatCatalog, chatSnapshot, firstHistoryPage, olderHistoryPage, historyRequests, work, queue, stepStarts,
+            localAttachmentFixture: async () => {
+                const video = path.join(app.getPath('userData'), 'large-reference.webm');
+                const note = path.join(app.getPath('userData'), 'copy-note.txt');
+                await Promise.all([writeFile(video, ''), writeFile(note, 'Take a snapshot')]);
+                await truncate(video, 19 * 1024 * 1024);
+                return { video, note };
+            } }),
         'wayfinder-parallel': checkWayfinderParallel, 'wayfinder-single': checkWayfinderSingle, 'wayfinder-routing': checkWayfinderRouting,
         'skill-recommendations': checkSkillRecommendations,
         'update-notifications': contents => checkUpdateNotifications(contents, { until, releaseNotifications, window, live, openedReleases }),

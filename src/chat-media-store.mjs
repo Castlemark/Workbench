@@ -1,11 +1,11 @@
 import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { readFile, rm } from 'node:fs/promises';
 import { requireValue } from './errors.mjs';
+import { maxChatAttachmentBytes } from './chat-attachment-limits.mjs';
 
 const imageExtensions = new Map([
     ['image/png', 'png'], ['image/jpeg', 'jpg'], ['image/gif', 'gif'], ['image/webp', 'webp']
 ]);
-const maxImageBytes = 10 * 1024 * 1024;
 const maxCachedImageBytes = 64 * 1024 * 1024;
 const maxCachedImages = 256;
 
@@ -35,10 +35,10 @@ export function createChatMediaStore() {
         if (mimeType === 'image/jpg') mimeType = 'image/jpeg';
         const extension = imageExtensions.get(mimeType);
         if (!extension || typeof data !== 'string' || !data.length
-            || data.length > Math.ceil(maxImageBytes / 3) * 4 || data.length % 4
+            || data.length > Math.ceil(maxChatAttachmentBytes / 3) * 4 || data.length % 4
             || !/^[A-Za-z0-9+/]+={0,2}$/.test(data)) return null;
         const bytes = Buffer.from(data, 'base64');
-        if (!bytes.length || bytes.length > maxImageBytes) return null;
+        if (!bytes.length || bytes.length > maxChatAttachmentBytes) return null;
         // The same bytes can arrive inline, in a binary asset, or in replay.
         const id = createHmac('sha256', imageKey).update(JSON.stringify([sessionId, mimeType])).update(bytes).digest('hex');
         const media = { id, sessionId, name: `screenshot.${extension}`, preview: 'image' };

@@ -520,9 +520,20 @@ the draft. The chat supports:
   the chat immediately. Once Copilot accepts it, **Complete step** stays hidden
   while the turn is queued or running. If startup fails, the draft and attachments are kept;
   when delivery can't be confirmed, use **Check session** before retrying.
-- **Attachments**: file picker, paste, or drag & drop (up to 10 files, 10 MB
-  each). Images are sent inline; other files are copied to the app's attachments
-  folder and attached by path.
+- **Attachments**: file picker, paste, or drag & drop (up to 10 items). Pick
+  **Attach → Reference local files** or drop files from your file manager to
+  reference non-image files by their original paths without copying them. A
+  **File reference** doesn't use the upload budget; edits affect what the
+  agent sees, and moving or deleting it breaks the reference. A video file
+  reference doesn't let the model watch the video.
+  Pick **Attach → Upload a copy** for a snapshot, or paste content that doesn't
+  have a local path. Non-image copies are limited to 10 MB per file, and
+  copies and inline images share an 18 MB total budget.
+  PNG, JPEG, GIF, and WebP images are sent inline without changes by
+  Workbench if they fit. If an image doesn't fit, Workbench tries to prepare a
+  smaller local copy and labels it **Resized copy**. The original is untouched.
+  Resized animated images use only the first frame. Resize images over 64 MB
+  before attaching them.
 - **Voice dictation (Windows and Apple silicon Macs)**: select the microphone
   beside Send and confirm the one-time Nemotron 3.5 speech model download. Once
   installed, select the microphone, allow access, speak, then select it again
