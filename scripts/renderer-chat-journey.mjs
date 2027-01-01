@@ -1639,6 +1639,14 @@ async function checkChatTranscript(contents, { open, transcript, chatPopupGaps, 
     assert.ok(requestScroll.scrollTop > 0
         && Math.abs(requestScroll.panelHeight - requestHeightCap) < 2,
     `Oversized requests scroll within the available space and height cap: ${JSON.stringify(requestScroll)}`);
+    const longRequestSize = window.getContentSize();
+    window.setContentSize(1100, 920);
+    await until(`innerHeight > 700`);
+    const requestGap = await contents.executeJavaScript(`document.querySelector('#chat-composer').getBoundingClientRect().top
+        - document.querySelector('.chat-pending-frame').getBoundingClientRect().bottom`);
+    assert.ok(Math.abs(requestGap) < 1, `A long request reserves no empty space above the composer: ${requestGap}px`);
+    window.setContentSize(...longRequestSize);
+    await until(`innerHeight < 700`);
     const dismissedRequests = `[...document.querySelectorAll('#chat-log .chat-request-outcome')].filter(node => node.textContent === 'Dismissed').length`;
     const beforeDismiss = await contents.executeJavaScript(dismissedRequests);
     emit('workbench.resolved', { requestId: 'long-plan', kind: 'plan', dismissed: true });

@@ -328,7 +328,9 @@ dialog.completion-dialog:has(.completion-progress:not([hidden])) { height: min(5
 .chat-pending-reveal { grid-template-columns: minmax(0, 1fr); min-block-size: 0; margin-inline: var(--chat-composer-inset); }
 /* Keep room for the request actions once the reveal has settled. */
 .chat-pending-reveal[data-open="true"]:not([data-sliding]) { min-block-size: 60px; }
-.chat-pending-frame { display: flex; flex-direction: column; max-block-size: min(100%, 40cqb, 320px); overflow: clip; }
+/* Cap the grid item: a percentage in the same limit is ignored while the row is sized, reserving the full content height. */
+.chat-pending-reveal > div { max-block-size: min(40cqb, 320px); }
+.chat-pending-frame { display: flex; flex-direction: column; max-block-size: 100%; overflow: clip; }
 .chat-pending-requests { container: pending-requests / inline-size; min-block-size: 0; overflow: auto; overscroll-behavior: contain; }
 .chat-pending-reveal[data-sliding] .chat-pending-requests { scrollbar-width: none; }
 .chat-pending-requests > .chat-card { padding: 7px 12px; border: 0; background: none; animation: none; }
